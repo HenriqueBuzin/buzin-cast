@@ -892,6 +892,42 @@ class ServiceAudioStateContractTest {
         }
     }
 
+    @Test fun localPlaybackClosesRelayListeningAndReplacesAnIncomingMirror() = withoutAutoLaunch {
+        withLocalVideoFixture { location ->
+            main { service.relay.listen() }
+            val listening = service.relay.state.value
+            assertTrue(listening.listening)
+            assertThrows(IllegalStateException::class.java) { service.playLocalVideo(location) }
+            assertEquals(listening, service.relay.state.value)
+            assertNull(service.sessionSnapshot())
+            main { service.playLocalVideo(location) }
+            await("Local playback did not close the relay listener") {
+                !service.relay.state.value.listening && service.networkPlaybackOwner == Protocol.LOCAL
+            }
+            assertThrows(java.net.ConnectException::class.java) {
+                Socket("127.0.0.1", listening.port).close()
+            }
+            service.stopVideoPlayback()
+            await("Initial local playback did not end") { service.sessionSnapshot() == null }
+
+            main { service.relay.listen() }
+            withAuthenticatedRelayPeer(service.relay.state.value) { channel ->
+                sendRelayVideo(channel, 640, 360, 1_000_000_000)
+                val mirror = requireNotNull(service.sessionSnapshot())
+                assertEquals(Protocol.RELAY, mirror.token.protocol)
+                main { service.playLocalVideo(location) }
+                await("Local playback did not replace the incoming mirror") {
+                    !service.relay.state.value.receiving && !service.mirroringActive.value
+                }
+                val playback = requireNotNull(service.sessionSnapshot())
+                assertEquals(Protocol.LOCAL, playback.token.protocol)
+                assertEquals(SessionKind.MEDIA, playback.kind)
+                assertTrue(service.videoPlaybackActive.value)
+                assertEquals(location, service.videoLocation.value)
+            }
+        }
+    }
+
     @Test fun mirrorCallbacksForwardAudioAndSizedVideoBeforeEndingTheRelay() = withoutAutoLaunch {
         val packets = LinkedBlockingQueue<MirrorPacket>()
         val peer = MirrorRelay(context, {}, { packets.add(it) }, {}, { true })
