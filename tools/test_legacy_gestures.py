@@ -15,6 +15,8 @@ def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb',required=True)
     parser.add_argument('--adb-server-port',type=int,default=5037)
+    parser.add_argument('--adb-timeout', type=int, default=0,
+                        help='Extend the minimum ADB timeout in seconds for slow emulators')
     parser.add_argument('--serial',required=True)
     parser.add_argument('--apk',type=Path,required=True)
     parser.add_argument('--test-apk',type=Path,required=True)
@@ -52,8 +54,9 @@ def main():
     local_emulator=local and 5555<=int(local[1])<=5683 and int(local[1])%2==1
     if not re.fullmatch(r'emulator-\d+',args.serial) and not local_emulator:parser.error('Only an isolated emulator is accepted.')
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
+    if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
     def adb(*command,timeout=60):
-        return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=timeout).decode('utf-8','replace')
+        return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
     if adb('shell','getprop','ro.build.version.sdk').strip()!='17' or adb('shell','getprop','ro.kernel.qemu').strip()!='1':
         parser.error('Use the isolated Android API17 emulator.')
     display=None
@@ -64,6 +67,7 @@ def main():
         display=list(map(int,size.groups()))
     args.output.mkdir(parents=True,exist_ok=True)
     report={'status':'running','scope':('Native RTSP identity, real multicast DNS/HTTP, touch/media keys and replacement sender' if args.controls else 'Real touch/DPAD gestures during a native receiver stop/start')+'; not a physical sender interoperability test',
+        'device_sdk':17,'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),
         'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'

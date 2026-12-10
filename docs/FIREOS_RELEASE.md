@@ -314,3 +314,23 @@ Os quatro relatórios `legacy.*-api17-armv7-url-retry/report.json` e
 `legacy.*-api22-url/report.json` ficam no mesmo diretório dos APKs. Na
 edição geral em ARMv7, o Android relatou timeout de abertura. O teste
 confirmou a atividade retomada antes de verificar o receptor e a reprodução.
+
+### Gravação de espelhamento
+
+Em Android 4.2 x86, a prévia geral passou na captura de H.264 e ALAC por
+callbacks sintéticos, gravação em MKV com PCM, abertura pelo link de
+exportação, reprodução local e exclusão do arquivo. A prévia DE/AT passou
+nos testes que verificam a ausência dos controles e o bloqueio interno de
+gravação e download. Os relatórios ficam em `api17-x86-recording-progress`,
+`api17-regional-recording` e `api17-regional-download`, no diretório
+`outputs/fireos/coordinated/legacy-decoder-colors`.
+
+No Android 4.2 ARMv7, o teste gerou um MKV com 60 quadros H.264 e áudio PCM
+estéreo de 44,1 kHz. O FFmpeg decodificou as duas faixas. A reprodução local
+desse vídeo pelo app ainda precisa ser confirmada no ARMv7. Em
+`api17-armv7-recording-progress/instrumentation.txt`, o player chegou ao fim
+de um arquivo de 1.966 ms sem reportar dimensões de vídeo. Outras tentativas
+pararam enquanto esperavam o primeiro quadro gravado ou o fechamento da
+gravação. O teste distingue essas etapas e mostra o último estado observado
+do player. Para repetir em emuladores lentos, use `--adb-timeout 600` com
+`tools/test_legacy_gestures.py`, mantendo o limite padrão nas outras execuções.

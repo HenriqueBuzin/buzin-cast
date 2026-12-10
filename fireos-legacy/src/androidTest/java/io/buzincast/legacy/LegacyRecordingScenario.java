@@ -17,9 +17,12 @@ import java.util.concurrent.atomic.AtomicReference;
 final class LegacyRecordingScenario {
     interface Check {boolean ready() throws Exception;}
     static void await(Check check) throws Exception {
-        long end=SystemClock.elapsedRealtime()+15000;
-        while(SystemClock.elapsedRealtime()<end) {if(check.ready())return;SystemClock.sleep(20);}
-        throw new AssertionError("Recording did not settle at "+new Throwable().getStackTrace()[1]);
+        if(!await(15000, check))throw new AssertionError("Recording did not settle at "+new Throwable().getStackTrace()[1]);
+    }
+    private static boolean await(long timeoutMs, Check check) throws Exception {
+        long end=SystemClock.elapsedRealtime()+timeoutMs;
+        while(SystemClock.elapsedRealtime()<end) {if(check.ready())return true;SystemClock.sleep(20);}
+        return false;
     }
     static Object field(Object owner,String name) throws Exception {java.lang.reflect.Field f=owner.getClass().getDeclaredField(name);f.setAccessible(true);return f.get(owner);}
     static void ui(Instrumentation runner,Runnable action) {
@@ -54,9 +57,14 @@ final class LegacyRecordingScenario {
             for(int n=0;n<4;n++) {audio.invoke(session,packet,2,index==0 && n==0?352:0,audioPts,-12f,index==0 && n==0,false);audioPts+=step;}
             SystemClock.sleep(33);
         }
-        await(()->capture.state().recording);
+        if(!await(60000, () -> capture.state().recording || !capture.active()) || !capture.state().recording) {
+            throw new AssertionError("Recording did not receive a writable keyframe: " + capture.state().message);
+        }
         ui(runner,()-> {activity.onBackPressed();click(activity,"nav-tools");click(activity,"capture-toggle");});
-        await(()->!capture.busy());
+        if(capture.active())throw new AssertionError("The stop control left recording armed: "+capture.state().message);
+        if(!await(60000, () -> !capture.busy())) {
+            throw new AssertionError("Recording writer did not finish: " + capture.state().message);
+        }
         File[] files=capture.files();if(files.length!=1 || files[0].length()<1024)throw new AssertionError("Native recording was not saved");
         String name=files[0].getName();
         // Retain only this synthetic artifact, including on a later assertion failure.
@@ -94,8 +102,24 @@ final class LegacyRecordingScenario {
         ui(runner,()->click(activity,"capture-refresh"));
         ui(runner,()->click(activity,"capture-play:"+name));
         AtomicReference<LegacyUrlPlayer.State> playing=new AtomicReference<>();
-        await(()-> {ui(runner,()->playing.set(service.urlState()));LegacyUrlPlayer.State value=playing.get();
-            return value!=null && value.playing && value.width==160 && value.durationMs>=1900;});
+        AtomicReference<LegacyUrlPlayer.State> lastNonIdle=new AtomicReference<>();
+        // Allow cold Media3/codec initialization on the native ARM Android 4.2 emulator.
+        // The capture's trailing frames can still be in flight when Stop is clicked.
+        // Check real playback progress and leave packet counts to the host verifier.
+        if(!await(60000, () -> {
+            ui(runner, () -> playing.set(service.urlState()));
+            LegacyUrlPlayer.State value = playing.get();
+            if(value != null)lastNonIdle.set(value);
+            return value != null && value.playing && value.width == 160 && value.height == 90
+                    && value.durationMs >= 1600 && value.positionMs >= 250;
+        })) {
+            LegacyUrlPlayer.State value = lastNonIdle.get();
+            Object playerFailure = field(service, "urlFailure");
+            String lastState = value == null ? "never opened" : value.phase + " at " + value.positionMs + " ms, "
+                    + value.width + "x" + value.height + ", duration " + value.durationMs + " ms, playing " + value.playing;
+            throw new AssertionError("Saved recording did not play. Last player state: " + lastState
+                    + ", now idle: " + (playing.get() == null) + ", player error: " + playerFailure);
+        }
         await(()-> {
             AtomicReference<io.buzincast.fireos3probe.LegacyUrlPlayer> current=new AtomicReference<>();
             ui(runner,()-> {try {current.set((io.buzincast.fireos3probe.LegacyUrlPlayer)field(service,"urlPlayer"));}catch(Exception e) {throw new AssertionError(e);}});
