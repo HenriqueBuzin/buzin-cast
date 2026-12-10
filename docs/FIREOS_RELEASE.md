@@ -362,3 +362,32 @@ do teste. A repetição com prazo ampliado passou, incluindo a conferência
 da foto e dos controles. Os relatórios `api17-*-dlna-buffer`, como os relatórios
 anteriores, ficam em
 `outputs/fireos/coordinated/legacy-decoder-colors`.
+
+### Controles e retransmissão entre TVs
+
+O toque e o controle direcional passaram durante a parada e o reinício do
+receptor em Android 4.2 ARMv7. O relatório é
+`api17-armv7-general-gestures/report.json`.
+
+O build nativo da API17 deriva as chaves de pareamento da retransmissão
+com OpenSSL. O código mantém o mesmo protocolo BZCAST02 e os parâmetros
+PBKDF2-HMAC-SHA1, 100.000 iterações e 256 bits. O teste compara o resultado
+a um vetor independente e exercita envio e recepção com um cliente Python.
+No x86, passaram tanto a interoperabilidade quanto o cenário completo com
+interface, vídeo, áudio e alternância de saída. Os relatórios são
+`api17-x86-general-relay-native-kdf` e `api17-x86-general-relay-app-native-kdf`.
+
+Antes da mudança, os testes ARMv7 atingiram o timeout durante a confirmação
+da conexão. Com a derivação nativa, a edição geral conectou, reproduziu AVC
+e PCM e passou na medição do relógio durante a transmissão. O teste chegou
+à troca da retransmissão para a reprodução por URL, etapa que ainda não
+passou nesse ambiente. O relatório é `api17-armv7-general-relay-app-clock`.
+No DE/AT, o mesmo cenário passou pelo vídeo e pelo áudio e avançou até a
+reconexão com o receptor AirPlay parado. A confirmação dessa reconexão
+excedeu o prazo. O relatório é `api17-armv7-nodownload-relay-app-clock`.
+
+Os APKs legados assinados com a alteração são `legacy.general-native-kdf.apk`
+e `legacy.nodownload-native-kdf.apk`. As duas edições passaram na verificação
+de assinatura, abertura, navegação e reprodução AirPlay por URL no Android
+5.1. `legacy-native-kdf-signed.json` registra os SHA-256 dos APKs. Os arquivos
+e relatórios ficam em `outputs/fireos/coordinated/legacy-decoder-colors`.

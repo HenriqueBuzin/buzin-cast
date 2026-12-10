@@ -43,7 +43,7 @@ final class LegacyRelayAppScenario {
             socket=new Socket("127.0.0.1",state.get().getPort());socket.setSoTimeout(10000);
             DataInputStream input=new DataInputStream(socket.getInputStream());OutputStream output=socket.getOutputStream();
             output.write(SecureMirrorChannel.Companion.getMAGIC());output.flush();byte[] salt=new byte[16];input.readFully(salt);
-            channel=new SecureMirrorChannel(input,output,SecureMirrorChannel.Companion.deriveKey(state.get().getCode(),salt),LegacyMirrorCipher.INSTANCE);
+            channel=new SecureMirrorChannel(input,output,LegacyMirrorCipher.deriveKey(state.get().getCode(),salt),LegacyMirrorCipher.INSTANCE);
             channel.send("hello".getBytes("US-ASCII"));if(!java.util.Arrays.equals(channel.receive(),"ready".getBytes("US-ASCII")))throw new AssertionError("Service relay handshake");
             await(()->playback(runner,service)!=null);
         }
@@ -53,6 +53,12 @@ final class LegacyRelayAppScenario {
         @Override public void close() throws IOException {socket.close();}
     }
     static void check(Instrumentation runner,Activity initial) throws Exception {
+        byte[] salt=new byte[16];
+        for(int i=0;i<salt.length;i++)salt[i]=(byte)i;
+        byte[] expected=android.util.Base64.decode("lVoSQykOyOPh8LNoOXgPOBUaYzL5XgCjazRFkugfB7g=",android.util.Base64.DEFAULT);
+        if(!java.util.Arrays.equals(expected,LegacyMirrorCipher.deriveKey("abcd-efgh-jklm",salt).getEncoded())) {
+            throw new AssertionError("Legacy relay key does not match the BZCAST02 test vector");
+        }
         AtomicReference<Activity> current=new AtomicReference<>(initial);
         AtomicReference<LegacyReceiverService> owner=new AtomicReference<>();await(()-> {owner.set((LegacyReceiverService)read(runner,current.get(),"service"));return owner.get()!=null;});
         LegacyReceiverService service=owner.get();await(()->available(runner,service));byte[] frame=LegacyRecordingScenario.frame(runner);
@@ -60,11 +66,22 @@ final class LegacyRelayAppScenario {
         AtomicReference<LegacyRelayPlayback> observed=new AtomicReference<>();
         try {
             try(Peer peer=new Peer(runner,current.get(),service)) {
-                LegacyRelayPlayback p=playback(runner,service);observed.set(p);peer.stream(frame,45,1_000_000_000L);
+                LegacyRelayPlayback p=playback(runner,service);observed.set(p);
+                Object decoder=read(runner,p,"video");
+                java.lang.reflect.Field delayField=decoder.getClass().getDeclaredField("lastRenderDelayNs");
+                delayField.setAccessible(true);
+                long synchronizedDelay=Long.MIN_VALUE;
+                for(int chunk=0;chunk<9;chunk++) {
+                    peer.stream(frame,5,1_000_000_000L+chunk*150_000_000L);
+                    long delay=delayField.getLong(decoder);
+                    if(delay!=Long.MIN_VALUE)synchronizedDelay=delay;
+                }
                 await(()-> {if(p.failure!=null)throw new AssertionError("Relay playback failure",p.failure);return p.decodedFrames>10 && p.playedFrames>4410;});
                 if(p.width!=160 || p.height!=90 || !p.audioActive || p.focusGain!=1)throw new AssertionError("Relay format/audio focus");
-                Object decoder=read(runner,p,"video");long delay=((Number)read(runner,decoder,"lastRenderDelayNs")).longValue();
-                if(delay==Long.MIN_VALUE || delay< -150_000_000L || delay>8_000_000L)throw new AssertionError("Relay did not render against the PCM hardware clock: "+delay);
+                long trailingDelay=delayField.getLong(decoder);
+                if(trailingDelay!=Long.MIN_VALUE)synchronizedDelay=trailingDelay;
+                if(synchronizedDelay==Long.MIN_VALUE || synchronizedDelay< -150_000_000L || synchronizedDelay>8_000_000L)
+                    throw new AssertionError("Relay did not render against the PCM hardware clock: "+synchronizedDelay);
                 android.media.AudioManager manager=(android.media.AudioManager)current.get().getSystemService(android.content.Context.AUDIO_SERVICE);
                 android.media.AudioManager.OnAudioFocusChangeListener interruption=change->{};
                 try {
@@ -181,7 +198,7 @@ final class LegacyRelayAppScenario {
                     if(!java.util.Arrays.equals(magic,SecureMirrorChannel.Companion.getMAGIC()))throw new AssertionError("Relay capture magic");
                     waiting.countDown();if(!allowSalt.await(10,TimeUnit.SECONDS))throw new AssertionError("Relay locale fixture did not resume");
                     byte[] salt=new byte[16];new java.security.SecureRandom().nextBytes(salt);socket.getOutputStream().write(salt);socket.getOutputStream().flush();
-                    SecureMirrorChannel channel=new SecureMirrorChannel(input,socket.getOutputStream(),SecureMirrorChannel.Companion.deriveKey("ABCDEFGHJKLM",salt),LegacyMirrorCipher.INSTANCE);
+                    SecureMirrorChannel channel=new SecureMirrorChannel(input,socket.getOutputStream(),LegacyMirrorCipher.deriveKey("ABCDEFGHJKLM",salt),LegacyMirrorCipher.INSTANCE);
                     if(!java.util.Arrays.equals(channel.receive(),"hello".getBytes("US-ASCII")))throw new AssertionError("Relay capture auth");channel.send("ready".getBytes("US-ASCII"));
                     while(true) {byte[] bytes=channel.receive();if(bytes.length==0)continue;MirrorPacket p=MirrorPacketCodec.INSTANCE.decode(bytes);if(p==MirrorPacket.End.INSTANCE)break;
                         if(p instanceof MirrorPacket.Video) {MirrorPacket.Video v=(MirrorPacket.Video)p;if(v.getWidth()!=160 || v.getHeight()!=90 || v.getData().length<frame.length)throw new AssertionError("Native relay video shape");videos.incrementAndGet();}

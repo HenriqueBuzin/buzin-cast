@@ -9,6 +9,35 @@ static void fail(JNIEnv *env,const char *type,const char *message) {
     jclass cls=(*env)->FindClass(env,type);
     if(cls) {(*env)->ThrowNew(env,cls,message);(*env)->DeleteLocalRef(env,cls);}
 }
+
+JNIEXPORT jbyteArray JNICALL Java_io_buzincast_fireos3probe_LegacyRelayCrypto_deriveKey(
+    JNIEnv *env,jclass cls,jbyteArray code,jbyteArray salt,jint iterations) {
+    (void)cls;
+    if (!code || !salt || (*env)->GetArrayLength(env,code)!=12 ||
+        (*env)->GetArrayLength(env,salt)!=16 || iterations<=0) {
+        fail(env,"java/lang/IllegalArgumentException","Invalid relay key derivation parameters");
+        return NULL;
+    }
+    char password[12]={0};
+    unsigned char salt_bytes[16]={0},key[32]={0};
+    jbyteArray result=NULL;
+    (*env)->GetByteArrayRegion(env,code,0,sizeof(password),(jbyte *)password);
+    (*env)->GetByteArrayRegion(env,salt,0,sizeof(salt_bytes),(jbyte *)salt_bytes);
+    if (!(*env)->ExceptionCheck(env)) {
+        if (PKCS5_PBKDF2_HMAC(password,sizeof(password),salt_bytes,sizeof(salt_bytes),
+                iterations,EVP_sha1(),sizeof(key),key)==1) {
+            result=(*env)->NewByteArray(env,sizeof(key));
+            if (result) (*env)->SetByteArrayRegion(env,result,0,sizeof(key),(const jbyte *)key);
+        } else {
+            fail(env,"java/lang/IllegalStateException","Relay key derivation failed");
+        }
+    }
+    OPENSSL_cleanse(password,sizeof(password));
+    OPENSSL_cleanse(salt_bytes,sizeof(salt_bytes));
+    OPENSSL_cleanse(key,sizeof(key));
+    return result;
+}
+
 JNIEXPORT jbyteArray JNICALL Java_io_buzincast_fireos3probe_LegacyRelayCrypto_crypt(
     JNIEnv *env,jclass cls,jboolean encrypt,jbyteArray key,jbyteArray nonce,jbyteArray aad,jbyteArray data) {
     (void)cls;

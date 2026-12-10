@@ -38,11 +38,12 @@ class SecureMirrorChannel(input: InputStream, output: OutputStream, private val 
 
     companion object {
         val MAGIC = "BZCAST02".toByteArray(Charsets.US_ASCII)
+        const val KEY_DERIVATION_ITERATIONS = 100_000
         fun normalizeCode(code: String) = code.uppercase(java.util.Locale.US).filter { it.isLetterOrDigit() }
         fun deriveKey(code: String, salt: ByteArray): SecretKeySpec {
             val normalized = normalizeCode(code)
             require(normalized.length == 12 && salt.size == 16)
-            val spec = PBEKeySpec(normalized.toCharArray(), salt, 100_000, 256)
+            val spec = PBEKeySpec(normalized.toCharArray(), salt, KEY_DERIVATION_ITERATIONS, 256)
             return try { SecretKeySpec(SecretKeyFactory.getInstance("PBKDF2WithHmacSHA1").generateSecret(spec).encoded, "AES") }
             finally { spec.clearPassword() }
         }

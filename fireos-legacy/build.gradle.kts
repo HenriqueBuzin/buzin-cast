@@ -117,7 +117,8 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
                 line == "    private val alive = AtomicBoolean(false)" ->
                     line + "\n    fun sessionActive(): Boolean = alive.get()"
                 line.trimStart().startsWith("val channel = SecureMirrorChannel(") ->
-                    line.dropLast(1) + ", io.buzincast.legacy.LegacyMirrorCipher.INSTANCE)"
+                    line.dropLast(1).replace("SecureMirrorChannel.deriveKey(", "io.buzincast.legacy.LegacyMirrorCipher.deriveKey(") +
+                        ", io.buzincast.legacy.LegacyMirrorCipher.INSTANCE)"
                 else -> line
             } }
         }
@@ -147,7 +148,8 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
     }
     doFirst {
         val relay = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/media/MirrorRelay.kt").readText()
-        check(relay.lineSequence().count { it.trimStart().startsWith("val channel = SecureMirrorChannel(") && it.endsWith("))") } == 2 &&
+        check(relay.lineSequence().count { it.trimStart().startsWith("val channel = SecureMirrorChannel(") &&
+            it.contains("SecureMirrorChannel.deriveKey(") && it.endsWith("))") } == 2 &&
             relay.contains("    private val queue = ArrayBlockingQueue<MirrorPacket>(120)") &&
             relay.split("    private val alive = AtomicBoolean(false)").size == 2 &&
             relay.contains("import io.github.jqssun.airplay.R")) { "Review API17 relay crypto/resource/queue bindings: shared source changed" }
