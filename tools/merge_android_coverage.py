@@ -21,6 +21,7 @@ from test_emulator import COVERAGE_REQUIRED_RESULTS, validate_instrumentation_ou
 
 
 IDENTITY_KEYS=("apk_sha256","test_apk_sha256","class_files_sha256","class_counts","native_library_sha256")
+ARCHIVED_IDENTITY_KEYS = ("source_files_sha256", "compiled_auxiliary_sha256")
 
 
 def validate_snapshots(snapshots):
@@ -63,6 +64,8 @@ def validate_snapshots(snapshots):
     for manifest in manifests[1:]:
         if manifest["variant"]!=first["variant"] or any(manifest[key]!=first[key] for key in IDENTITY_KEYS):
             raise ValueError("Cannot merge different variants or compiled inputs")
+        if any(manifest.get(key) != first.get(key) for key in ARCHIVED_IDENTITY_KEYS):
+            raise ValueError("Cannot merge different archived sources or compiled test inputs")
     return first,sorted({manifest["emulator_api"] for manifest in manifests})
 
 
@@ -126,7 +129,10 @@ def main():
     if regional: command.append("--no-download")
     if args.require_100: command.append("--require-100")
     # Retain provenance even when the strict metric check returns nonzero.
-    (output/"merged-inputs.json").write_text(json.dumps({"variant":manifest["variant"],"emulator_apis":apis,"snapshot_count":len(snapshots),**expected},indent=2),encoding="utf-8")
+    archived_identity = {key: manifest[key] for key in ARCHIVED_IDENTITY_KEYS if key in manifest}
+    provenance = {"variant": manifest["variant"], "emulator_apis": apis, "snapshot_count": len(snapshots),
+                  **expected, **archived_identity}
+    (output/"merged-inputs.json").write_text(json.dumps(provenance, indent=2), encoding="utf-8")
     subprocess.run(command,cwd=root,env=env,check=True)
 
 

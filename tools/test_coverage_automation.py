@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 from test_emulator import COVERAGE_REQUIRED_RESULTS, Suite, UiUnavailable, validate_instrumentation_output
 from run_android_coverage import (
-    COMPILED_MANIFEST, archive_compiled_inputs, coverage_identity, coverage_subprocess_environment,
+    COMPILED_MANIFEST, archive_compiled_inputs, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment,
     filesystem_path, seal_compiled_snapshot, source_identity, verify_packaged_native_library,
 )
 from merge_android_coverage import IDENTITY_KEYS, validate_snapshots
@@ -599,7 +599,7 @@ class CoverageAutomationTest(unittest.TestCase):
 
     def test_archived_source_changes_cannot_keep_a_valid_compilation_fingerprint(self):
         with TemporaryDirectory(prefix="coverage-source-fingerprint-") as directory:
-            snapshot = Path(directory)
+            snapshot = Path(directory)/"original"
             for name in ("app", "core", "domain"):
                 classes = snapshot/"classes"/name
                 classes.mkdir(parents=True)
@@ -612,18 +612,43 @@ class CoverageAutomationTest(unittest.TestCase):
             native.write_text("// native fixture", encoding="utf-8")
             inputs = snapshot/"inputs"
             inputs.mkdir()
-            for name in ("app.apk", "test.apk", "libairplay_native.so"):
+            for name in ("app.apk", "test.apk", "libairplay_native.so", "native_core_tests"):
                 (inputs/name).write_bytes(name.encode())
             identity = coverage_identity(snapshot,snapshot,inputs/"app.apk",inputs/"test.apk",archive=snapshot)
-            (snapshot/"manifest.json").write_text(json.dumps({"variant":"compat","emulator_api":22,
-                "archived_mappings":True,"source_files_sha256":source_identity(snapshot,archive=snapshot),**identity}),encoding="utf-8")
             runner = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\n"
             results = [{"test":name,"passed":True,"runner":runner} for name in sorted(COVERAGE_REQUIRED_RESULTS)]
             (snapshot/"results.json").write_text(json.dumps(results),encoding="utf-8")
             # This gate checks identities; the report tools parse execution bytes later.
             for name in ("android.ec","native.profraw","core.exec","domain.exec"):
                 (snapshot/name).write_bytes(b"execution fixture")
+            manifest = {"variant":"compat","emulator_api":22,"archived_mappings":True,
+                "source_files_sha256":source_identity(snapshot,archive=snapshot),
+                "compiled_auxiliary_sha256":compiled_auxiliary_hashes(snapshot),**identity}
+            (snapshot/"manifest.json").write_text(json.dumps(manifest),encoding="utf-8")
             validate_snapshots([snapshot])
+
+            replay = Path(directory)/"replay"
+            shutil.copytree(snapshot, replay)
+            replay_manifest = {**manifest,"emulator_api":28}
+            (replay/"manifest.json").write_text(json.dumps(replay_manifest),encoding="utf-8")
+            self.assertEqual([22,28],validate_snapshots([snapshot,replay])[1])
+
+            replay_native = replay/"sources/native/bridge.cpp"
+            replay_native.write_text("// independently archived revision",encoding="utf-8")
+            changed_sources = {**replay_manifest,"source_files_sha256":source_identity(replay,archive=replay)}
+            (replay/"manifest.json").write_text(json.dumps(changed_sources),encoding="utf-8")
+            validate_snapshots([replay])
+            with self.assertRaisesRegex(ValueError,"different archived sources or compiled test inputs"):
+                validate_snapshots([snapshot,replay])
+
+            shutil.copyfile(native, replay_native)
+            (replay/"core.exec").write_bytes(b"different unit test execution")
+            changed_tests = {**replay_manifest,"compiled_auxiliary_sha256":compiled_auxiliary_hashes(replay)}
+            (replay/"manifest.json").write_text(json.dumps(changed_tests),encoding="utf-8")
+            validate_snapshots([replay])
+            with self.assertRaisesRegex(ValueError,"different archived sources or compiled test inputs"):
+                validate_snapshots([snapshot,replay])
+
             native.write_text("// changed after compilation",encoding="utf-8")
             with self.assertRaisesRegex(ValueError,"Archived production sources"):
                 validate_snapshots([snapshot])
