@@ -187,12 +187,26 @@ public final class LegacyUrlDownload implements java.io.Closeable {
             long position=positionInPeriod();period.discardBuffer(position,false);continueLoading();
             if(allocator.getTotalBytesAllocated()>32*1024*1024)throw new IOException("Media buffering exceeded its budget");
             long now=SystemClock.elapsedRealtime();
-            if(now-lastDataMs>45000)throw new IOException("Media loading timed out");
+            if(now-lastDataMs>45000)throw new IOException(stallDescription());
             if(now-lastProgressMs>=250) {
                 lastProgressMs=now;if(temporary.getParentFile().getUsableSpace()<32L*1024*1024)throw new IOException("Storage is nearly full");
                 publish(Phase.WRITING,null);
             }
             schedule(blocked?10:0);
+        }
+        String stallDescription() {
+            StringBuilder detail=new StringBuilder("Media loading timed out at ");
+            detail.append(positionUs/1000).append(" ms after ").append(samples).append(" samples in period ")
+                .append(periodIndex).append("; buffered=").append(period.getBufferedPositionUs());
+            for(Binding binding:bindings) {
+                detail.append("; track ").append(binding.index).append(' ')
+                    .append(binding.format==null?"pending format":binding.format.sampleMimeType);
+                if(binding.ended)detail.append(" ended");
+                else if(binding.sample!=null)detail.append(" ready");
+                else if(binding.transcoder!=null)detail.append(binding.sourceEnded?" draining codec":" waiting for codec");
+                else detail.append(" waiting for source");
+            }
+            return detail.toString();
         }
         long positionInPeriod() {return Math.max(0,positionUs-periodOffsetUs);}
         void continueLoading() {
