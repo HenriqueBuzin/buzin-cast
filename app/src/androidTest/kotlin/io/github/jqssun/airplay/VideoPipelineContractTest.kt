@@ -221,19 +221,19 @@ class VideoPipelineContractTest {
         }
     }
 
-    @Test fun switchingCodecsWaitsForANewKeyframeAndKeepsThePipeline() {
+    @Test fun switchingCodecsWaitsForANewKeyframeAndRecoversWhenNoDecoderWasSelected() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val renderer = VideoRenderer(context)
         val codec = VideoRenderer::class.java.getDeclaredField("codec").apply { isAccessible = true }
         val inputPipeline = VideoRenderer::class.java.getDeclaredField("pipeline")
             .apply { isAccessible = true }.get(renderer) as VideoPipeline
         val (keyframe, reference) = avcFrames()
-        val hevcReference = context.assets.open("mirror/sample.h265").use { input ->
-            val slice = NalUnits.split(input.readBytes()).first { NalUnits.type(it, hevc = true) == 1 }
-            byteArrayOf(0, 0, 0, 1) + slice
-        }
+        val hevcUnits = context.assets.open("mirror/sample.h265").use { NalUnits.split(it.readBytes()) }
+        val startCode = byteArrayOf(0, 0, 0, 1)
+        val hevcReference = startCode + hevcUnits.first { NalUnits.type(it, hevc = true) == 1 }
+        val hevcConfiguration = startCode + hevcUnits.first { NalUnits.type(it, hevc = true) == 32 }
         try {
-            renderer.selectDecoders(32, 32, fps = 10, h265 = false)
+            assertFalse(renderer.selectDecoders(32, 32, fps = 10, h265 = false))
             renderer.startSession()
             renderer.feedFrame(keyframe, 0, isH265 = false)
             assertNull("A decoder opened before receiving a size", codec.get(renderer))
@@ -246,6 +246,10 @@ class VideoPipelineContractTest {
             val surface = requireNotNull(inputPipeline.inputSurface)
             renderer.feedFrame(hevcReference, 300_000_000L, isH265 = true)
             assertNull("The old AVC decoder survived the codec change", codec.get(renderer))
+            assertSame(surface, inputPipeline.inputSurface)
+
+            renderer.feedFrame(hevcConfiguration, 350_000_000L, isH265 = true)
+            assertNull("An unselected HEVC decoder was opened", codec.get(renderer))
             assertSame(surface, inputPipeline.inputSurface)
 
             renderer.feedFrame(reference, 400_000_000L, isH265 = false)
