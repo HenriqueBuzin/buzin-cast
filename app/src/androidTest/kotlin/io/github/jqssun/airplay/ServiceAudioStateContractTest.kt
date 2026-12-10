@@ -53,6 +53,7 @@ import io.github.jqssun.airplay.media.ExternalSubtitles
 import io.github.jqssun.airplay.media.MirrorCapture
 import io.github.jqssun.airplay.media.MirrorRelay
 import io.github.jqssun.airplay.media.PhotoActivity
+import io.github.jqssun.airplay.renderer.AudioRenderer
 import io.github.jqssun.airplay.renderer.PlaybackSnapshot
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 import io.leancast.app.Net
@@ -315,6 +316,28 @@ class ServiceAudioStateContractTest {
             if (originalPort == null) restore.remove(portKey) else restore.putInt(portKey, originalPort)
             assertTrue(restore.commit())
         }
+    }
+
+    @Test fun audioCodecChangesUpdateTheirLabelsAndStopClearsTheLastCodec() = withoutAutoLaunch {
+        val renderer = service.audioRenderer
+        try {
+            main {
+                service.startServer()
+                assertEquals(AirPlayService.ServerState.RUNNING, service.serverState.value)
+                for ((codec, samples, label) in listOf(
+                    Triple(AudioRenderer.CT_ALAC, 352, "ALAC"),
+                    Triple(AudioRenderer.CT_AAC_LC, 1024, "AAC-LC"),
+                    Triple(AudioRenderer.CT_AAC_ELD, 480, "AAC-ELD"),
+                    Triple(99, 480, "?"),
+                )) {
+                    service.onAudioFormat(codec, samples, usingScreen = true)
+                    assertEquals(label, renderer.codecLabel)
+                }
+            }
+        } finally {
+            main { service.stopServer() }
+        }
+        assertEquals("", renderer.codecLabel)
     }
 
     @Test fun pauseFreezesExtrapolatedPositionAndResumeContinuesFromIt() {
