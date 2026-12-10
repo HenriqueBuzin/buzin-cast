@@ -472,13 +472,30 @@ class Suite:
         self.adb("shell","am","start","-S","-n",f"{self.package}/{BASE}DebugTvPlaybackActivity")
         buffer=io.BytesIO()
         with wave.open(buffer,"wb") as wav:
-            wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(8000);wav.writeframes(b"\0\0"*8000*120)
+            wav.setnchannels(1);wav.setsampwidth(2);wav.setframerate(8000);wav.writeframes(b"\0\0"*8000*600)
         body=buffer.getvalue()
         class Media(BaseHTTPRequestHandler):
             def do_GET(self):
-                self.send_response(200);self.send_header("Content-Type","audio/wav")
-                self.send_header("Content-Length",str(len(body)));self.end_headers()
-                try:self.wfile.write(body)
+                start, end = 0, len(body) - 1
+                requested = self.headers.get("Range")
+                if requested:
+                    match = re.fullmatch(r"bytes=(\d+)-(\d*)", requested)
+                    if match is None or int(match[1]) >= len(body) or (match[2] and int(match[2]) < int(match[1])):
+                        self.send_response(416)
+                        self.send_header("Content-Range", f"bytes */{len(body)}")
+                        self.end_headers()
+                        return
+                    start = int(match[1])
+                    if match[2]:
+                        end = min(end, int(match[2]))
+                self.send_response(206 if requested else 200)
+                self.send_header("Content-Type", "audio/wav")
+                self.send_header("Accept-Ranges", "bytes")
+                self.send_header("Content-Length", str(end - start + 1))
+                if requested:
+                    self.send_header("Content-Range", f"bytes {start}-{end}/{len(body)}")
+                self.end_headers()
+                try:self.wfile.write(memoryview(body)[start:end + 1])
                 except (BrokenPipeError,ConnectionResetError):pass
             def log_message(self,*_):pass
         server=ThreadingHTTPServer(("0.0.0.0",0),Media)
@@ -540,7 +557,10 @@ class Suite:
             self.key(127)
             self.activate("CC")
             self.activate("No subtitles", "Sem legenda")
-            self.wait(lambda:not self.debug().get("caption"),"Removing captions left stale text")
+            def paused_without_caption():
+                state = self.debug()
+                return state.get("activeVideo") and not state.get("playing") and not state.get("caption")
+            self.wait(paused_without_caption, "Removing captions did not preserve paused playback")
             self.key(127)
             scales = [
                 ("Best fit", "Ajustar à tela", "Optimale Anpassung"),
@@ -549,6 +569,8 @@ class Suite:
                 ("100%", "100 %"),
             ]
             for current, following in zip(scales, scales[1:] + scales[:1]):
+                self.wait(lambda: any(n.get("content-desc") in current for n in self.ui().iter()),
+                          f"Playback controls did not expose the current scale {current[0]}")
                 self.activate(*current, description=True)
                 self.wait(lambda: any(n.get("content-desc") in following for n in self.ui().iter()),
                           f"Content scale did not change to {following[0]}")
