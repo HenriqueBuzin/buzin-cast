@@ -31,6 +31,7 @@ class VideoDownloader(private val context: Context) {
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
+    private var activeFile: File? = null
 
     // null = idle, -1 = unknown, else 0..100
     private val _progress = MutableStateFlow<Int?>(null)
@@ -49,44 +50,68 @@ class VideoDownloader(private val context: Context) {
 
     fun start(location: String) = mainHandler.post {
         if (transformer != null) return@post
+        val file = try {
+            File.createTempFile("video_download_", ".mp4", context.cacheDir)
+        } catch (failure: Exception) {
+            Log.w(TAG, "could not create an export file", failure)
+            _toast(context.getString(R.string.download_failed))
+            return@post
+        }
+        activeFile = file
         _progress.value = -1
-        val file = File(context.cacheDir, TEMP_NAME)
-        val t = Transformer.Builder(context)
-            .addListener(object : Transformer.Listener {
-                override fun onCompleted(composition: Composition, result: ExportResult) {
-                    _reset()
-                    thread {
-                        val path = _publish(file)
-                        file.delete()
-                        _toast(
-                            if (path != null) context.getString(R.string.download_saved, path)
-                            else context.getString(R.string.download_failed)
-                        )
-                    }
-                }
-                override fun onError(composition: Composition, result: ExportResult, exception: ExportException) {
-                    Log.w(TAG, "export failed", exception)
-                    _reset()
+        val listener = object : Transformer.Listener {
+            override fun onCompleted(composition: Composition, result: ExportResult) {
+                if (activeFile !== file) return
+                _reset()
+                thread {
+                    val path = _publish(file)
                     file.delete()
-                    _toast(context.getString(R.string.download_failed))
+                    _toast(
+                        if (path != null) context.getString(R.string.download_saved, path)
+                        else context.getString(R.string.download_failed)
+                    )
                 }
-            })
-            .build()
-        transformer = t
-        t.start(MediaItem.fromUri(location), file.absolutePath)
-        mainHandler.postDelayed(_progressTick, PROGRESS_INTERVAL_MS)
+            }
+            override fun onError(composition: Composition, result: ExportResult, exception: ExportException) {
+                _failExport(file, exception)
+            }
+        }
+        try {
+            val t = Transformer.Builder(context).addListener(listener).build()
+            transformer = t
+            t.start(MediaItem.fromUri(location), file.absolutePath)
+            mainHandler.postDelayed(_progressTick, PROGRESS_INTERVAL_MS)
+        } catch (failure: Exception) {
+            _failExport(file, failure)
+        }
     }
 
     fun cancel() = mainHandler.post {
-        transformer?.cancel() ?: return@post
+        val file = activeFile ?: return@post
+        val t = transformer
         _reset()
-        File(context.cacheDir, TEMP_NAME).delete()
+        try {
+            t?.cancel()
+        } catch (failure: Exception) {
+            Log.w(TAG, "export cancellation failed", failure)
+        } finally {
+            file.delete()
+        }
     }
 
     private fun _reset() {
         mainHandler.removeCallbacks(_progressTick)
         transformer = null
+        activeFile = null
         _progress.value = null
+    }
+
+    private fun _failExport(file: File, failure: Exception) {
+        if (activeFile !== file) return
+        Log.w(TAG, "export failed", failure)
+        _reset()
+        file.delete()
+        _toast(context.getString(R.string.download_failed))
     }
 
     private fun _publish(file: File): String? {
@@ -128,8 +153,14 @@ class VideoDownloader(private val context: Context) {
             } else {
                 // pre-q public storage needs a runtime permission
                 val dir = context.getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS) ?: return null
-                val dest = File(dir, name)
-                file.copyTo(dest, overwrite = true)
+                val proposed = File(dir, name)
+                val dest = if (proposed.createNewFile()) proposed else File.createTempFile("AirPlay_${stamp}_", ".mp4", dir)
+                try {
+                    dest.outputStream().use { output -> file.inputStream().use { it.copyTo(output) } }
+                } catch (failure: Exception) {
+                    dest.delete()
+                    throw failure
+                }
                 MediaScannerConnection.scanFile(context, arrayOf(dest.absolutePath), arrayOf("video/mp4"), null)
                 return dest.absolutePath
             }
@@ -145,7 +176,6 @@ class VideoDownloader(private val context: Context) {
 
     companion object {
         private const val TAG = "VideoDownloader"
-        private const val TEMP_NAME = "video_download.mp4"
         private const val PROGRESS_INTERVAL_MS = 500L
     }
 }

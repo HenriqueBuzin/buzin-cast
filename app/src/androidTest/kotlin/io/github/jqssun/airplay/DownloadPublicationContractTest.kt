@@ -26,6 +26,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileNotFoundException
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
@@ -42,7 +45,12 @@ class DownloadPublicationContractTest {
     }
     private enum class QueryResult { PATH, NULL_CURSOR, EMPTY_CURSOR, NULL_PATH, PATH_LOOKUP_FAILED }
 
-    private class Store(val output: File, val destination: Destination, val queryResult: QueryResult) : ContentProvider() {
+    private class Store(
+        val output: File,
+        val destination: Destination,
+        val queryResult: QueryResult,
+        private val beforePublication: () -> Unit,
+    ) : ContentProvider() {
         val inserts = mutableListOf<ContentValues>()
         val updates = mutableListOf<ContentValues>()
         val deletes = mutableListOf<Uri>()
@@ -74,6 +82,7 @@ class DownloadPublicationContractTest {
             }
         }
         override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor? {
+            beforePublication()
             if (destination == Destination.STREAM_UNAVAILABLE) return null
             if (destination == Destination.UNWRITABLE) throw FileNotFoundException("Controlled unavailable destination")
             return ParcelFileDescriptor.open(output, ParcelFileDescriptor.MODE_CREATE or
@@ -82,17 +91,24 @@ class DownloadPublicationContractTest {
     }
 
     private data class Fixture(val downloader: VideoDownloader, val root: File, val store: Store?)
-    private fun fixture(destination: Destination = Destination.NORMAL, queryResult: QueryResult = QueryResult.PATH): Fixture {
+    private fun fixture(
+        destination: Destination = Destination.NORMAL,
+        queryResult: QueryResult = QueryResult.PATH,
+        beforePublication: () -> Unit = {},
+    ): Fixture {
         val appContext = context
         val root = File(context.cacheDir, "publication-contract-${System.nanoTime()}").also { it.mkdirs(); roots += it }
         val external = File(root, "downloads")
         if (destination == Destination.UNWRITABLE) external.writeText("Not a directory") else external.mkdirs()
-        val store = if (Build.VERSION.SDK_INT >= 29) Store(File(root, "published.mp4"), destination, queryResult).apply {
+        val store = if (Build.VERSION.SDK_INT >= 29) Store(File(root, "published.mp4"), destination, queryResult, beforePublication).apply {
             attachInfo(appContext, ProviderInfo().apply { authority = "media"; applicationInfo = appContext.applicationInfo })
         } else null
         val wrapped = object : ContextWrapper(context) {
             override fun getCacheDir() = root
-            override fun getExternalFilesDir(type: String?): File? = if (destination == Destination.MISSING) null else external
+            override fun getExternalFilesDir(type: String?): File? {
+                if (Build.VERSION.SDK_INT < 29 && type == Environment.DIRECTORY_DOWNLOADS) beforePublication()
+                return if (destination == Destination.MISSING) null else external
+            }
             override fun getContentResolver(): ContentResolver =
                 if (Build.VERSION.SDK_INT >= 29) ContentResolver.wrap(requireNotNull(store)) else super.getContentResolver()
         }
@@ -101,6 +117,8 @@ class DownloadPublicationContractTest {
     private fun publish(fixture: Fixture, source: File): String? =
         VideoDownloader::class.java.getDeclaredMethod("_publish", File::class.java).apply { isAccessible = true }
             .invoke(fixture.downloader, source) as String?
+    private fun temporaryExports(fixture: Fixture): List<File> =
+        fixture.root.listFiles().orEmpty().filter { it.name.startsWith("video_download") }
 
     @After fun cleanup() {
         roots.forEach { it.deleteRecursively() }
@@ -145,6 +163,23 @@ class DownloadPublicationContractTest {
         assertEquals(0, store.updates.single().getAsInteger(MediaStore.MediaColumns.IS_PENDING).toInt())
         assertTrue(store.deletes.isEmpty())
         assertArrayEquals(bytes, store.output.readBytes())
+    }
+
+    @Test fun aLegacyDownloadKeepsTheExistingVideoWhenItsNameIsTaken() {
+        if (Build.VERSION.SDK_INT >= 29) return
+        val fixture = fixture()
+        val downloads = File(fixture.root, "downloads")
+        val format = SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US)
+        val time = System.currentTimeMillis()
+        val occupied = (-2..5).map { offset ->
+            val stamp = format.format(Date(time + offset * 1000L))
+            File(downloads, "AirPlay_$stamp.mp4").apply { writeText("Existing video") }
+        }
+        val source = File(fixture.root, "source.mp4").apply { writeText("New video") }
+        val published = File(requireNotNull(publish(fixture, source)))
+        assertTrue("The existing name was reused", published !in occupied)
+        assertEquals("New video", published.readText())
+        assertTrue("An existing video was overwritten", occupied.all { it.readText() == "Existing video" })
     }
 
     @Test fun missingOutputStreamRemovesThePendingStoreEntry() {
@@ -218,7 +253,6 @@ class DownloadPublicationContractTest {
 
     @Test fun unreadableMediaResetsProgressAndRemovesTheFailedExport() {
         val fixture = fixture()
-        val temporary = File(fixture.root, "video_download.mp4")
         val started = CountDownLatch(1)
         val initial = AtomicReference<Int?>()
         instrumentation.runOnMainSync {
@@ -234,14 +268,13 @@ class DownloadPublicationContractTest {
         while (fixture.downloader.progress.value != null && System.nanoTime() < deadline) Thread.sleep(20)
         instrumentation.waitForIdleSync()
         assertNull("Failed export remained active", fixture.downloader.progress.value)
-        assertFalse("Failed export left a temporary file", temporary.exists())
+        assertTrue("Failed export left a temporary file", temporaryExports(fixture).isEmpty())
         assertTrue("Failed export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
     }
 
     @Test fun repeatedStartKeepsTheActiveTransformerAndCancellationCleansItsFile() {
         val fixture = fixture()
         val transformer = VideoDownloader::class.java.getDeclaredField("transformer").apply { isAccessible = true }
-        val temporary = File(fixture.root, "video_download.mp4")
         val checked = CountDownLatch(1)
         val first = AtomicReference<Any?>()
         val second = AtomicReference<Any?>()
@@ -251,7 +284,7 @@ class DownloadPublicationContractTest {
             fixture.downloader.start(Uri.fromFile(File(fixture.root, "missing-second.mp4")).toString())
             Handler(Looper.getMainLooper()).post {
                 second.set(transformer.get(fixture.downloader))
-                temporary.writeText("In-flight export")
+                temporaryExports(fixture).single().writeText("In-flight export")
             }
             fixture.downloader.cancel()
             Handler(Looper.getMainLooper()).post { checked.countDown() }
@@ -262,8 +295,48 @@ class DownloadPublicationContractTest {
         assertSame("Repeated start replaced the active export", first.get(), second.get())
         assertNull(transformer.get(fixture.downloader))
         assertNull(fixture.downloader.progress.value)
-        assertFalse("Cancelled export left its temporary file", temporary.exists())
+        assertTrue("Cancelled export left its temporary file", temporaryExports(fixture).isEmpty())
         assertTrue("Cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+    }
+
+    @Test fun cancellingAnotherExportPreservesTheVideoBeingPublished() {
+        val publishing = CountDownLatch(1)
+        val releasePublication = CountDownLatch(1)
+        val fixture = fixture(beforePublication = {
+            publishing.countDown()
+            check(releasePublication.await(15, TimeUnit.SECONDS))
+        })
+        val input = File(fixture.root, "first.mp4")
+        instrumentation.context.assets.open("download/sample.mp4").use { source ->
+            input.outputStream().use(source::copyTo)
+        }
+        val firstBytes: ByteArray
+        try {
+            fixture.downloader.start(Uri.fromFile(input).toString())
+            assertTrue("First export did not reach publication", publishing.await(20, TimeUnit.SECONDS))
+            val first = temporaryExports(fixture).single()
+            firstBytes = first.readBytes()
+            assertTrue(firstBytes.isNotEmpty())
+            val cancelled = CountDownLatch(1)
+            instrumentation.runOnMainSync {
+                fixture.downloader.start(Uri.fromFile(File(fixture.root, "missing-second.mp4")).toString())
+                fixture.downloader.cancel()
+                Handler(Looper.getMainLooper()).post { cancelled.countDown() }
+            }
+            assertTrue("Second export did not reach cancellation", cancelled.await(10, TimeUnit.SECONDS))
+            assertTrue("Cancellation removed the first export during publication", first.isFile)
+            assertArrayEquals(firstBytes, first.readBytes())
+        } finally {
+            releasePublication.countDown()
+        }
+
+        fun published(): File? = fixture.store?.output?.takeIf { it.length() > 0 }
+            ?: File(fixture.root, "downloads").listFiles()?.singleOrNull { it.extension == "mp4" }
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(20)
+        while ((published() == null || temporaryExports(fixture).isNotEmpty()) &&
+            System.nanoTime() < deadline) Thread.sleep(20)
+        assertArrayEquals(firstBytes, requireNotNull(published()) { "The first video was not published" }.readBytes())
+        assertNull(fixture.downloader.progress.value)
     }
 
     @Test fun localVideoExportPublishesAPlayableFileWithEveryVideoSample() {
@@ -283,14 +356,13 @@ class DownloadPublicationContractTest {
         }
         assertTrue("Export did not start", started.await(10, TimeUnit.SECONDS))
         assertEquals(-1, initial.get())
-        val temporary = File(fixture.root, "video_download.mp4")
         fun published(): File? = fixture.store?.output?.takeIf { it.isFile && it.length() > 0 }
             ?: File(fixture.root, "downloads").listFiles()?.singleOrNull { it.extension == "mp4" }
         val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
-        while ((published() == null || temporary.exists() || fixture.downloader.progress.value != null) &&
+        while ((published() == null || temporaryExports(fixture).isNotEmpty() || fixture.downloader.progress.value != null) &&
             System.nanoTime() < deadline) Thread.sleep(20)
         assertNull("Completed export remained active", fixture.downloader.progress.value)
-        assertFalse("Completed export left its temporary file", temporary.exists())
+        assertTrue("Completed export left its temporary file", temporaryExports(fixture).isEmpty())
         val output = requireNotNull(published()) { "Export produced no published video" }
         assertTrue("Export removed its input", input.isFile)
         val extractor = MediaExtractor()
