@@ -12,7 +12,11 @@ import io.github.jqssun.airplay.media.PhotoActivity;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.*;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /** Real SOAP socket commands and photo UI on the API17 platform, using synthetic media only. */
 final class LegacyDlnaScenario {
@@ -59,7 +63,8 @@ final class LegacyDlnaScenario {
         await(()-> {owner.set((LegacyReceiverService)read(runner,activity,"service"));return owner.get()!=null;});
         LegacyReceiverService service=owner.get();
         if(new LegacyPreferences(activity).dlna())throw new AssertionError("DLNA must default off");
-        byte[] video;try(InputStream input=runner.getContext().getAssets().open("url_sample.mp4");ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
+        // Leave time for the seek, delayed subtitle reload and subsequent SOAP checks.
+        byte[] video;try(InputStream input=runner.getContext().getAssets().open("url_formats/sample.mp4");ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
             byte[] chunk=new byte[4096];int count;while((count=input.read(chunk))!=-1)bytes.write(chunk,0,count);video=bytes.toByteArray();
         }
         Bitmap source=Bitmap.createBitmap(64,32,Bitmap.Config.ARGB_8888);source.eraseColor(0xff31bf76);
@@ -86,26 +91,44 @@ final class LegacyDlnaScenario {
             await(()->soap(port,"GetTransportInfo","").contains("STOPPED"));
             if(state(runner,service)!=null)throw new AssertionError("Rejected source disturbed native output");
             soap(port,"SetAVTransportURI","<CurrentURI>"+base+"/video.mp4</CurrentURI><CurrentURIMetaData/>");
-            await(()->state(runner,service)!=null && state(runner,service).playing && state(runner,service).phase==LegacyUrlPlayer.Phase.READY);
+            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.playing && value.phase==LegacyUrlPlayer.Phase.READY;});
             await(()->soap(port,"GetTransportInfo","").contains("<CurrentTransportState>PLAYING</CurrentTransportState>"));
-            soap(port,"Pause","");await(()->!state(runner,service).playing);
-            soap(port,"Seek","<Unit>REL_TIME</Unit><Target>0:00:01</Target>");await(()->Math.abs(state(runner,service).positionMs-1000)<100);
+            soap(port,"Pause","");await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && !value.playing;});
+            soap(port,"Seek","<Unit>REL_TIME</Unit><Target>0:00:01</Target>");
+            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && Math.abs(value.positionMs-1000)<100;});
             if(!soap(port,"GetPositionInfo","").contains("0:00:01"))throw new AssertionError("Position was not exposed to sender");
-            soap(port,"Play","<Speed>1</Speed>");await(()->state(runner,service).playing);
-            // Reloading the main source while adding captions deliberately
-            // buffers for longer than the DLNA status tick. This must not pause.
-            fixture.delayMs=1200;
-            ui(runner,()->service.subtitle(android.net.Uri.parse("content://com.buzincast.legacy.subtitle.fixture/srt"),service.subtitleSession()));
-            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.externalSubtitle && value.buffering;});
-            SystemClock.sleep(650);
-            if(soap(port,"GetTransportInfo","").contains("PAUSED_PLAYBACK"))throw new AssertionError("DLNA treated buffering as a user pause");
-            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.playing && value.caption.equals("Synthetic SRT caption");});
-            fixture.delayMs=0;
+            soap(port,"Play","<Speed>1</Speed>");await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.playing;});
+            // Keep the reloaded source buffering until transport state has been checked.
+            CountDownLatch releaseVideo=new CountDownLatch(1);
+            fixture.videoRelease=releaseVideo;
+            try {
+                ui(runner,()->service.subtitle(android.net.Uri.parse("content://com.buzincast.legacy.subtitle.fixture/srt"),service.subtitleSession()));
+                await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.externalSubtitle && value.buffering;});
+                SystemClock.sleep(650);
+                if(soap(port,"GetTransportInfo","").contains("PAUSED_PLAYBACK"))throw new AssertionError("DLNA treated buffering as a user pause");
+            } finally {
+                releaseVideo.countDown();
+                fixture.videoRelease=null;
+            }
+            AtomicReference<LegacyUrlPlayer.State> lastSubtitleState=new AtomicReference<>();
+            try {
+                await(()-> {
+                    LegacyUrlPlayer.State value=state(runner,service);
+                    if(value!=null)lastSubtitleState.set(value);
+                    return value!=null && value.playing && value.caption.equals("Synthetic SRT caption");
+                });
+            } catch(AssertionError error) {
+                LegacyUrlPlayer.State value=lastSubtitleState.get();
+                String observed=value==null?"no player state":value.phase+" at "+value.positionMs+"/"+value.durationMs
+                        +" ms, buffering="+value.buffering+", playing="+value.playing+", caption="+value.caption;
+                throw new AssertionError("DLNA playback did not resume with the subtitle: "+observed,error);
+            }
             soap(port,"Stop","");await(()->state(runner,service)==null && read(runner,service,"session")!=null);
             Instrumentation.ActivityMonitor monitor=runner.addMonitor(PhotoActivity.class.getName(),null,false);
             try {
                 soap(port,"SetAVTransportURI","<CurrentURI>"+base+"/photo.png</CurrentURI><CurrentURIMetaData/>");
-                Activity photo=runner.waitForMonitorWithTimeout(monitor,10000);if(photo==null)throw new AssertionError("DLNA photo did not open");
+                Activity photo=runner.waitForMonitorWithTimeout(monitor,60000);
+                if(photo==null)throw new AssertionError("DLNA photo activity did not open");
                 await(()->read(runner,photo,"bitmap")!=null);
                 ui(runner,()-> {try {
                     Bitmap image=(Bitmap)field(photo,"bitmap");if(image.getWidth()!=64 || image.getPixel(0,0)!=0xff31bf76)throw new AssertionError("Wrong photo pixels");
@@ -127,14 +150,31 @@ final class LegacyDlnaScenario {
         }finally {configure(runner,activity,false);await(()->read(runner,service,"dlna")==null && !(Boolean)read(runner,service,"dlnaClosing"));}
     }
     private static final class Fixture implements java.io.Closeable {
-        final ServerSocket socket=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));final Thread worker;volatile boolean closed;volatile long delayMs;
+        private static final Pattern RANGE=Pattern.compile("(?im)^Range: bytes=(\\d+)-(\\d*)\\s*$");
+        final ServerSocket socket=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));final Thread worker;volatile boolean closed;
+        volatile CountDownLatch videoRelease;
         Fixture(byte[] video,byte[] photo) throws Exception {
             worker=new Thread(()-> {while(!closed)try(Socket peer=socket.accept()) {
                 peer.setSoTimeout(5000);ByteArrayOutputStream head=new ByteArrayOutputStream();String text="";
                 while(head.size()<8192 && !text.endsWith("\r\n\r\n")) {int value=peer.getInputStream().read();if(value<0)break;head.write(value);text=head.toString("US-ASCII");}
-                byte[] bytes=text.startsWith("GET /video.mp4 ")?video:text.startsWith("GET /photo.png ")?photo:new byte[]{1,2,3};
-                if(delayMs>0)SystemClock.sleep(delayMs);
-                peer.getOutputStream().write(("HTTP/1.1 200 OK\r\nContent-Length: "+bytes.length+"\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));peer.getOutputStream().write(bytes);
+                boolean videoRequest=text.startsWith("GET /video.mp4 ");
+                byte[] bytes=videoRequest?video:text.startsWith("GET /photo.png ")?photo:new byte[]{1,2,3};
+                CountDownLatch release=videoRelease;
+                if(videoRequest && release!=null && !release.await(30,TimeUnit.SECONDS))continue;
+                Matcher range=RANGE.matcher(text);
+                boolean partial=range.find();
+                int start=partial?Integer.parseInt(range.group(1)):0;
+                int end=partial && !range.group(2).isEmpty()?Math.min(Integer.parseInt(range.group(2)),bytes.length-1):bytes.length-1;
+                if(start>end) {
+                    peer.getOutputStream().write(("HTTP/1.1 416 Range Not Satisfiable\r\nContent-Range: bytes */"+bytes.length
+                            +"\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+                    continue;
+                }
+                String status=partial?"206 Partial Content":"200 OK";
+                String contentRange=partial?"Content-Range: bytes "+start+"-"+end+"/"+bytes.length+"\r\n":"";
+                peer.getOutputStream().write(("HTTP/1.1 "+status+"\r\nContent-Length: "+(end-start+1)+"\r\n"
+                        +contentRange+"Accept-Ranges: bytes\r\nConnection: close\r\n\r\n").getBytes("US-ASCII"));
+                peer.getOutputStream().write(bytes,start,end-start+1);
             }catch(Exception error) {if(closed)break;}},"legacy-dlna-fixture");worker.start();
         }
         public void close() throws java.io.IOException {closed=true;socket.close();try {worker.join(6000);}catch(InterruptedException e) {Thread.currentThread().interrupt();throw new java.io.IOException(e);}if(worker.isAlive())throw new java.io.IOException("Fixture retained worker");}

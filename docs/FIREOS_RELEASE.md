@@ -338,3 +338,27 @@ clássico, habilite a GPU e use `--adb-timeout 600` com
 `tools/test_legacy_gestures.py`. A entrada sintética mantém os timestamps
 do vídeo e espaça o envio dos quadros para o decodificador acompanhar na
 emulação ARM. A validação física no Stick de 2014 segue pendente.
+
+### DLNA e FCast no Android 4.2
+
+As prévias geral e DE/AT passaram no FCast v2 no emulador ARMv7 com GPU.
+Os testes verificaram descoberta DNS-SD, negociação TCP, reprodução por
+HTTP, controles e encerramento da sessão. Os relatórios ficam em
+`api17-armv7-general-fcast` e `api17-armv7-nodownload-fcast`.
+
+As duas edições também passaram em DLNA no ARMv7. O cenário cobre descoberta
+SSDP, comandos SOAP, reprodução, busca, legenda e exibição de fotos. Os
+relatórios ficam em `api17-armv7-general-dlna-buffer` e
+`api17-armv7-nodownload-dlna-photo`. A primeira execução DE/AT falhou na
+etapa da legenda. O teste passou a usar um vídeo de oito segundos e um
+servidor de mídia com suporte a requisições HTTP por intervalo.
+
+O cenário mais recente controla a retenção da resposta HTTP durante a
+recarga da legenda, para verificar o buffering antes de liberar o vídeo.
+As duas edições passaram nessa configuração no x86, assim como a geral no
+ARMv7. Na execução DE/AT em ARMv7, a legenda passou e o Android registrou a
+abertura da atividade de foto, mas a atividade excedeu o prazo de espera
+do teste. A repetição com prazo ampliado passou, incluindo a conferência
+da foto e dos controles. Os relatórios `api17-*-dlna-buffer`, como os relatórios
+anteriores, ficam em
+`outputs/fireos/coordinated/legacy-decoder-colors`.
