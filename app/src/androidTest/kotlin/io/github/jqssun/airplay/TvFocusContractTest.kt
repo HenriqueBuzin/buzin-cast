@@ -22,6 +22,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.ImeAction
@@ -30,6 +31,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.jqssun.airplay.ui.TvFormTextField
+import io.github.jqssun.airplay.ui.dpadAdjust
 import io.github.jqssun.airplay.ui.focusRing
 import io.github.jqssun.airplay.ui.requestFocusUntilLanded
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
@@ -130,6 +132,75 @@ class TvFocusContractTest {
                 }
             }
             assertEquals(listOf(true, true, true, true, true), runBlocking { withTimeout(10_000) { result.await() } })
+        }
+    }
+
+    @Test fun directionalSliderKeysNavigateAndCommitEachAdjustmentOnce() {
+        val slider = FocusRequester()
+        val ready = CompletableDeferred<Unit>()
+        val adjustments = mutableListOf<Int>()
+        val forwardedActions = mutableListOf<Int>()
+        var selected = ""
+        val intent = Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
+        ActivityScenario.launch<DebugTvPreviewActivity>(intent).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    AirPlayTheme {
+                        Column {
+                            Box(Modifier.size(48.dp).onFocusChanged {
+                                if (it.isFocused) selected = "above"
+                            }.focusable())
+                            Box(Modifier.size(48.dp).focusRequester(slider).onFocusChanged {
+                                if (it.isFocused) selected = "slider"
+                            }.dpadAdjust(onLeft = { adjustments += -1 }, onRight = { adjustments += 1 })
+                                .onKeyEvent { event ->
+                                    val key = event.nativeKeyEvent
+                                    if (key.keyCode != KeyEvent.KEYCODE_BUTTON_X) false
+                                    else {
+                                        forwardedActions += key.action
+                                        true
+                                    }
+                                }.focusable())
+                            Box(Modifier.size(48.dp).onFocusChanged {
+                                if (it.isFocused) selected = "below"
+                            }.focusable())
+                        }
+                        LaunchedEffect(slider) {
+                            check(slider.requestFocusUntilLanded { selected == "slider" })
+                            ready.complete(Unit)
+                        }
+                    }
+                }
+            }
+            runBlocking { withTimeout(10_000) { ready.await() } }
+            scenario.onActivity { activity ->
+                fun send(action: Int, code: Int) {
+                    assertTrue(activity.dispatchKeyEvent(KeyEvent(action, code)))
+                }
+                fun press(code: Int) {
+                    send(KeyEvent.ACTION_DOWN, code)
+                    send(KeyEvent.ACTION_UP, code)
+                }
+                assertEquals("slider", selected)
+                press(KeyEvent.KEYCODE_DPAD_LEFT)
+                press(KeyEvent.KEYCODE_DPAD_RIGHT)
+                assertEquals(listOf(-1, 1), adjustments)
+                press(KeyEvent.KEYCODE_BUTTON_X)
+                assertEquals(listOf(KeyEvent.ACTION_DOWN, KeyEvent.ACTION_UP), forwardedActions)
+
+                send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_UP)
+                assertEquals("above", selected)
+                slider.requestFocus()
+                send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_UP)
+                assertEquals("slider", selected)
+
+                send(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_DOWN)
+                assertEquals("below", selected)
+                slider.requestFocus()
+                send(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_DOWN)
+                assertEquals("slider", selected)
+                assertEquals(listOf(-1, 1), adjustments)
+            }
         }
     }
 
