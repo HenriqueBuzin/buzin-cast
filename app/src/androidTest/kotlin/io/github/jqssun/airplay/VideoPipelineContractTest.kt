@@ -129,6 +129,37 @@ class VideoPipelineContractTest {
         }
     }
 
+    @Test fun aFrameReceivedBeforeVideoSizeIsKnownIsRepaintedOnceLayoutIsReady() {
+        val size = 64
+        val format = windowPixelFormat()
+        pipeline.start()
+        val input = requireNotNull(pipeline.inputSurface)
+        val texture = inputTexture()
+
+        ImageReader.newInstance(size, size, format, 3).use { reader ->
+            try {
+                pipeline.setDisplaySurface(reader.surface)
+                for (color in listOf(Color.RED, Color.BLUE)) {
+                    val previousTimestamp = texture.timestamp
+                    val canvas = input.lockCanvas(null)
+                    try {
+                        canvas.drawColor(color)
+                    } finally {
+                        input.unlockCanvasAndPost(canvas)
+                    }
+                    awaitConsumedFrame(texture, previousTimestamp)
+                }
+                reader.acquireLatestImage().use { assertNull(it) }
+
+                pipeline.setVideoSize(size, size)
+                pipeline.setMarginPercent(0)
+                awaitPixels(reader, Color.BLUE, Color.BLUE)
+            } finally {
+                pipeline.release()
+            }
+        }
+    }
+
     @Test fun releasedDisplayDoesNotPreventRenderingToTheNextSurface() {
         val size = 64
         val format = windowPixelFormat()

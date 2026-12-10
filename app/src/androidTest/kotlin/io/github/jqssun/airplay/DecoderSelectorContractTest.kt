@@ -133,6 +133,22 @@ class DecoderSelectorContractTest {
         assertEquals(List(3) { MediaCodecList.REGULAR_CODECS } + List(2) { MediaCodecList.ALL_CODECS }, queries)
     }
 
+    @Test fun physicalDevicePolicyFiltersSoftwareAvcFromRegularSelection() {
+        val softwareAvc = MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.first {
+            !it.isEncoder && (Build.VERSION.SDK_INT < 29 || !it.isAlias) &&
+                (it.name.startsWith("omx.google.", true) || it.name.startsWith("c2.android.", true)) &&
+                it.supportedTypes.any { mime -> mime.equals(DecoderSelector.AVC, true) }
+        }
+        val hardware = DecoderSelector(context, emulator = false) { arrayOf(softwareAvc) }
+        val emulator = DecoderSelector(context, emulator = true) { arrayOf(softwareAvc) }
+        val excluded = softwareAvc.name.startsWith("omx.google.", true) ||
+            (Build.VERSION.SDK_INT >= 29 && softwareAvc.isSoftwareOnly)
+
+        assertSame(if (excluded) null else softwareAvc, hardware.avc())
+        assertSame(softwareAvc, hardware.software(DecoderSelector.AVC, 64, 48))
+        assertSame(softwareAvc, emulator.avc())
+    }
+
     @Test fun encodersDoNotBecomeDecodersEvenWhenTheyAdvertiseTheRequestedMime() {
         val avcEncoder = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.first {
             it.isEncoder && it.supportedTypes.any { mime -> mime.equals(DecoderSelector.AVC, ignoreCase = true) }

@@ -16,13 +16,12 @@ import java.util.Locale
 class DecoderSelector internal constructor(
     private val ctx: Context,
     private val readGlRenderer: () -> String? = { EglCore().use { GLES20.glGetString(GLES20.GL_RENDERER) } },
+    private val emulator: Boolean = isEmulatedDevice(Build.HARDWARE, Build.BRAND),
     private val codecInventory: (Int) -> Array<MediaCodecInfo>,
 ) {
     constructor(ctx: Context) : this(ctx, codecInventory = { kind -> MediaCodecList(kind).codecInfos })
 
     var maxOperatingRate: Boolean? = null
-
-    private val emulator = isEmulatedDevice(Build.HARDWARE, Build.BRAND)
 
     private val glRenderer by lazy {
         runCatching(readGlRenderer).getOrNull().orEmpty().lowercase().also { Log.i(TAG, "gl renderer: $it") }

@@ -94,17 +94,19 @@ class DownloadPublicationContractTest {
     private fun fixture(
         destination: Destination = Destination.NORMAL,
         queryResult: QueryResult = QueryResult.PATH,
+        cacheAvailable: Boolean = true,
         beforePublication: () -> Unit = {},
     ): Fixture {
         val appContext = context
         val root = File(context.cacheDir, "publication-contract-${System.nanoTime()}").also { it.mkdirs(); roots += it }
+        val cache = if (cacheAvailable) root else File(root, "unusable-cache").apply { writeText("Not a directory") }
         val external = File(root, "downloads")
         if (destination == Destination.UNWRITABLE) external.writeText("Not a directory") else external.mkdirs()
         val store = if (Build.VERSION.SDK_INT >= 29) Store(File(root, "published.mp4"), destination, queryResult, beforePublication).apply {
             attachInfo(appContext, ProviderInfo().apply { authority = "media"; applicationInfo = appContext.applicationInfo })
         } else null
         val wrapped = object : ContextWrapper(context) {
-            override fun getCacheDir() = root
+            override fun getCacheDir() = cache
             override fun getExternalFilesDir(type: String?): File? {
                 if (Build.VERSION.SDK_INT < 29 && type == Environment.DIRECTORY_DOWNLOADS) beforePublication()
                 return if (destination == Destination.MISSING) null else external
@@ -249,6 +251,37 @@ class DownloadPublicationContractTest {
         instrumentation.runOnMainSync { }
         assertNull(fixture.downloader.progress.value)
         assertEquals("Existing export", file.readText())
+    }
+
+    @Test fun invalidCacheDirectoryKeepsTheDownloaderIdleAndAllowsARetry() {
+        val fixture = fixture(cacheAvailable = false)
+        val cache = File(fixture.root, "unusable-cache")
+        val input = Uri.fromFile(File(fixture.root, "missing-input.mp4")).toString()
+
+        fixture.downloader.start(input)
+        instrumentation.waitForIdleSync()
+        assertNull(fixture.downloader.progress.value)
+        assertEquals("Not a directory", cache.readText())
+        assertTrue(fixture.store?.inserts.orEmpty().isEmpty())
+
+        assertTrue(cache.delete())
+        assertTrue(cache.mkdir())
+        val retryProgress = AtomicReference<Int?>()
+        val inspected = CountDownLatch(1)
+        instrumentation.runOnMainSync {
+            fixture.downloader.start(input)
+            Handler(Looper.getMainLooper()).post {
+                retryProgress.set(fixture.downloader.progress.value)
+                inspected.countDown()
+            }
+            fixture.downloader.cancel()
+        }
+        assertTrue(inspected.await(10, TimeUnit.SECONDS))
+        assertEquals(-1, retryProgress.get())
+        instrumentation.waitForIdleSync()
+        assertNull(fixture.downloader.progress.value)
+        assertTrue(cache.listFiles().orEmpty().isEmpty())
+        assertTrue(fixture.store?.inserts.orEmpty().isEmpty())
     }
 
     @Test fun unreadableMediaResetsProgressAndRemovesTheFailedExport() {
