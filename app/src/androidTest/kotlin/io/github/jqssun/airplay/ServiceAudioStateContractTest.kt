@@ -1817,6 +1817,8 @@ class ServiceAudioStateContractTest {
     }
 
     @Test fun debugSnapshotUpdatesOnlyWhileDiagnosticsAreEnabled() = withoutAutoLaunch {
+        val renderer = service.videoRenderer
+        val reportWindow = renderer.javaClass.getDeclaredField("_lastStatReset").apply { isAccessible = true }
         withIsolatedModel { model ->
             lateinit var enabled: StateFlow<Boolean>
             main {
@@ -1824,12 +1826,17 @@ class ServiceAudioStateContractTest {
                 enabled = model.pref(Prefs.DEBUG_ENABLED)
                 assertFalse(enabled.value)
                 service.onConnectionInit()
+                reportWindow.setLong(renderer, 0L)
+                service.onVideoData(ByteArray(1_000), 0L, false)
+                reportWindow.setLong(renderer, 0L)
+                service.onVideoData(ByteArray(2_000), 33_000_000L, false)
             }
             try {
                 main {
                     model.updateFromService()
                     assertEquals(1, model.connectionCount.value)
                     assertEquals(0, model.debugInfo.value.connections)
+                    assertEquals(0L, model.debugInfo.value.videoBitrate)
                     model.set(Prefs.DEBUG_ENABLED, true)
                 }
                 await("The diagnostic preference was not enabled") { enabled.value }
@@ -1837,6 +1844,8 @@ class ServiceAudioStateContractTest {
                     model.updateFromService()
                     assertEquals(service.collectDebugInfo(), model.debugInfo.value)
                     assertEquals(1, model.debugInfo.value.connections)
+                    assertEquals(8_000L, model.debugInfo.value.videoBitrate)
+                    assertEquals(0L, model.debugInfo.value.framePacingJitterUs)
                     model.set(Prefs.DEBUG_ENABLED, false)
                 }
                 await("The diagnostic preference was not disabled") { !enabled.value }
@@ -1844,9 +1853,13 @@ class ServiceAudioStateContractTest {
                 main { service.onConnectionDestroy() }
             }
             main {
+                reportWindow.setLong(renderer, 0L)
+                service.onVideoData(ByteArray(500), 66_000_000L, false)
+                assertEquals(16_000L, service.collectDebugInfo().videoBitrate)
                 model.updateFromService()
                 assertEquals(0, model.connectionCount.value)
                 assertEquals(1, model.debugInfo.value.connections)
+                assertEquals(8_000L, model.debugInfo.value.videoBitrate)
             }
         }
     }
