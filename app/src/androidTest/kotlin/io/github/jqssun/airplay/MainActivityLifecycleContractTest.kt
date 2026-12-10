@@ -1147,6 +1147,34 @@ class MainActivityLifecycleContractTest {
         }
     }
 
+    @Test fun automaticPictureInPictureFollowsActiveStreamsOnARunningReceiver() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val activity = launch()
+        val params = MainActivity::class.java.getDeclaredMethod("_pipParams").apply { isAccessible = true }
+        fun automaticPipEnabled(): Boolean =
+            (params.invoke(activity) as android.app.PictureInPictureParams).isAutoEnterEnabled
+
+        try {
+            main {
+                // A session callback alone must not pin an activity whose receiver is stopped.
+                service.onConnectionInit()
+                assertFalse(automaticPipEnabled())
+                service.onConnectionDestroy()
+            }
+            start(activity)
+            main {
+                assertFalse("An idle receiver armed automatic PiP", automaticPipEnabled())
+                service.onConnectionInit()
+                assertEquals("An active sender must follow platform PiP support", supportsPip(), automaticPipEnabled())
+                service.onConnectionDestroy()
+                assertFalse("Automatic PiP remained armed after the sender disconnected", automaticPipEnabled())
+            }
+        } finally {
+            main { if (service.connectionCount.value > 0) service.onConnectionDestroy() }
+            finishActivities()
+        }
+    }
+
     @Test fun narrowVideoEntersPictureInPictureAndKeepsThePausedSession() {
         pipPolicy("allow")
         val activity = launch()
