@@ -3,6 +3,8 @@ package io.github.jqssun.airplay
 import android.graphics.Bitmap
 import android.graphics.SurfaceTexture
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import androidx.media3.common.C
@@ -16,6 +18,7 @@ import androidx.media3.common.text.CueGroup
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.buzincast.core.PlaybackRecovery
 import io.buzincast.core.Protocol
 import io.buzincast.core.SessionCoordinator
 import io.buzincast.core.SessionKind
@@ -380,6 +383,40 @@ class AirPlayVideoPlayerContractTest {
             assertTrue(failures.isEmpty())
             assertTrue(ended.isEmpty())
             assertTrue(recoveries.all { it.first == owner })
+        }
+    }
+
+    @Test fun queuedRecoveryDoesNotReprepareAReplacementVideo() {
+        val url = Uri.fromFile(fixture).toString()
+        val first = token()
+        renderer.play(url, 0f, token = first)
+        renderer.setPlaying(false, first)
+        await("The first video did not become ready") { player().playbackState == Player.STATE_READY }
+
+        val next = token()
+        val observationFinished = CountDownLatch(1)
+        val networkFailure = PlaybackException("Offline", null, PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED)
+        val retryDelay = requireNotNull(PlaybackRecovery().nextDelay(networkFailure.errorCode, enabled = true))
+        val handler = Handler(Looper.getMainLooper())
+        main {
+            recoveries.clear()
+            val failedListener = playerField("activeListener") as Player.Listener
+            failedListener.onPlayerError(networkFailure)
+            assertEquals(listOf(first to context.getString(R.string.network_playback_retry, 1)), recoveries)
+            renderer.play(url, 0f, token = next)
+            renderer.setPlaying(false, next)
+            // Put the replacement in IDLE before the first retry is due. A
+            // stale prepare() would change its state even though it is paused.
+            handler.post { player().stop() }
+            handler.postDelayed({ observationFinished.countDown() }, retryDelay + 250)
+        }
+        assertTrue("The main queue never reached the retry deadline", observationFinished.await(10, TimeUnit.SECONDS))
+        main {
+            assertEquals(next, playerField("currentToken"))
+            assertEquals("The previous session restarted the replacement", Player.STATE_IDLE, player().playbackState)
+            assertFalse(player().playWhenReady)
+            assertTrue(failures.isEmpty())
+            assertTrue(ended.isEmpty())
         }
     }
 
