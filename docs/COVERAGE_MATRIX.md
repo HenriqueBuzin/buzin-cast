@@ -3793,3 +3793,13 @@ diagnostics. Its API28-only report under
 methods, and 311/317 classes. All six native metrics reached 100%.
 The original API36 run was interrupted by an emulator System UI ANR
 and contributes no execution data to this report.
+
+The standard Normal `d2af948` run on API36 passed 453 Android tests,
+21 native UBSan tests, all 15 runtime checks, and the VPN and offline
+diagnostics. Its API36-only report covers 84,229/87,258 JVM instructions,
+5,247/5,983 branches (87.70%), 8,401/8,559 lines, 4,543/5,177 complexity
+points (87.75%), 2,308/2,383 methods, and 316/318 classes. All six native
+metrics reached 100%. The sealed report is under
+`coverage-d2af948-normals-api36/run/normal` in the coverage workspace.
+An API28 replay of the same archived inputs is required for a combined
+comparison with the previously recorded two-API checkpoints.
