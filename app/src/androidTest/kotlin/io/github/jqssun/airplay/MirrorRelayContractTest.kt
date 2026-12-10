@@ -13,10 +13,13 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.DataInputStream
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -52,7 +55,8 @@ class MirrorRelayContractTest {
     private val endings = AtomicInteger()
     private val available = AtomicBoolean(true)
 
-    private fun relay() = MirrorRelay(context, {}, { packets.add(it) }, { endings.incrementAndGet() }, available::get)
+    private fun relay(resolveHost: (String) -> InetAddress = InetAddress::getByName) =
+        MirrorRelay(context, {}, { packets.add(it) }, { endings.incrementAndGet() }, available::get, resolveHost)
         .also { relays += it }
 
     private fun await(message: String, timeoutMs: Long = 15_000, predicate: () -> Boolean) {
@@ -249,6 +253,40 @@ class MirrorRelayContractTest {
                 sender.join(5_000)
                 assertFalse("The previous pairing still has a sender thread", sender.isAlive)
                 assertEquals(receiving, relay.state.value)
+            }
+        }
+    }
+
+    @Test fun switchingToReceiveWhileResolvingDoesNotConnectTheOldSender() {
+        val address = localAddress()
+        val resolving = CountDownLatch(1)
+        val resumeResolution = CountDownLatch(1)
+        val previousThreads = Thread.getAllStackTraces().keys
+        val relay = relay { host ->
+            check(host == "pending-relay.test")
+            resolving.countDown()
+            check(resumeResolution.await(15, TimeUnit.SECONDS))
+            address
+        }
+        ServerSocket(0, 1, address).use { oldPeer ->
+            try {
+                relay.connect("pending-relay.test", oldPeer.localPort, "ABCDEFGHIJKL")
+                assertTrue("The sender did not begin resolving", resolving.await(10, TimeUnit.SECONDS))
+                val sender = Thread.getAllStackTraces().keys.single {
+                    it.name == "buzin-relay-send" && it !in previousThreads
+                }
+
+                relay.listen()
+                val replacement = relay.state.value
+                assertTrue(replacement.listening)
+                resumeResolution.countDown()
+                sender.join(5_000)
+                assertFalse("The sender continued pairing after it was replaced", sender.isAlive)
+                oldPeer.soTimeout = 500
+                assertThrows(SocketTimeoutException::class.java) { oldPeer.accept().close() }
+                assertEquals(replacement, relay.state.value)
+            } finally {
+                resumeResolution.countDown()
             }
         }
     }

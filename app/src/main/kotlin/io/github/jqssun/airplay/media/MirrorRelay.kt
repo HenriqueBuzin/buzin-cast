@@ -18,6 +18,7 @@ class MirrorRelay(
     private val incoming: (MirrorPacket) -> Unit,
     private val ended: () -> Unit,
     private val canReceive: () -> Boolean,
+    private val resolveHost: (String) -> InetAddress = InetAddress::getByName,
 ) {
     data class State(val sending: Boolean = false, val receiving: Boolean = false, val listening: Boolean = false,
                      val code: String = "", val port: Int = 0, val message: String = "")
@@ -30,6 +31,12 @@ class MirrorRelay(
     private val random = SecureRandom()
     @Volatile private var generation = 0
     private fun code() = (1..12).map { "ABCDEFGHJKLMNPQRSTUVWXYZ23456789"[random.nextInt(32)] }.joinToString("")
+
+    @Synchronized private fun registerPeer(session: Int, peer: Socket): Boolean {
+        if (session != generation) return false
+        socket = peer
+        return true
+    }
 
     @Synchronized fun listen() {
         stop()
@@ -54,8 +61,8 @@ class MirrorRelay(
                 while (alive.get() && current == generation && System.currentTimeMillis() < deadline && attempts < 8) {
                     val peer = try { listener.accept() } catch (_: SocketTimeoutException) { continue }
                     attempts++
-                    socket = peer
                     try {
+                        if (!registerPeer(current, peer)) break
                         peer.soTimeout = 8000
                         check(canReceive()) { context.getString(R.string.relay_other_stream) }
                         val input = DataInputStream(peer.getInputStream()); val output = DataOutputStream(peer.getOutputStream())
@@ -103,9 +110,11 @@ class MirrorRelay(
         Thread({
             var peerToClose: Socket? = null
             try {
-                val address = InetAddress.getByName(host)
+                val address = resolveHost(host)
                 require(address.isSiteLocalAddress && !address.isLoopbackAddress) { context.getString(R.string.relay_use_local_ip) }
-                val peer = Socket(); peerToClose = peer; socket = peer
+                val peer = Socket()
+                peerToClose = peer
+                if (!registerPeer(current, peer)) return@Thread
                 peer.connect(InetSocketAddress(address, port), 5000); peer.soTimeout = 8000
                 peer.tcpNoDelay = true
                 val output = DataOutputStream(peer.getOutputStream()); val input = DataInputStream(peer.getInputStream())
