@@ -32,6 +32,7 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
@@ -47,6 +48,7 @@ import io.github.jqssun.airplay.service.AirPlayService.ServerState
 import io.github.jqssun.airplay.ui.MainScreen
 import io.github.jqssun.airplay.ui.VolumeSlider
 import io.github.jqssun.airplay.ui.BuzinAbout
+import io.github.jqssun.airplay.ui.formatVideoTime
 import io.github.jqssun.airplay.ui.isTvDevice
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
 import io.github.jqssun.airplay.viewmodel.AudioDebug
@@ -311,6 +313,117 @@ class MainScreenStateContractTest {
             val nodes = snapshot() ?: return@await false
             nodes.any { it.text == "CC" || it.description == "CC" } &&
                 nodes.none { it.text == caption || it.text == status }
+        }
+        assertTrue(model.videoPlaybackActive.value)
+    }
+
+    @Test fun horizontalScrubbingDisplaysSignedOffsetAndRemovesItOnRelease() = screen(allowVideo = true) { scenario ->
+        val status = text(R.string.network_waiting)
+        main {
+            state("_videoPlaybackActive", true)
+            state("_videoDurationMs", 120_000L)
+            state("_videoPositionMs", 60_000L)
+            state("_videoPlaying", false)
+            model.playbackMessage.value = status
+        }
+        await("Playback did not open before scrubbing") { has(status) }
+        for ((direction, sign) in listOf(1 to "+", -1 to "-")) {
+            val initialPosition = model.videoPositionMs.value
+            val down = SystemClock.uptimeMillis()
+            fun dispatch(action: Int, horizontalOffset: Float) {
+                scenario.onActivity { activity ->
+                    val view = activity.window.decorView
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                        view.width * (0.5f + horizontalOffset * direction), view.height * 0.45f, 0)
+                    try {
+                        event.source = InputDevice.SOURCE_TOUCHSCREEN
+                        assertTrue("The video surface did not consume the gesture", view.dispatchTouchEvent(event))
+                    } finally {
+                        event.recycle()
+                    }
+                }
+            }
+            dispatch(MotionEvent.ACTION_DOWN, 0f)
+            dispatch(MotionEvent.ACTION_MOVE, 0.12f)
+            dispatch(MotionEvent.ACTION_MOVE, 0.24f)
+            var indicator = ""
+            await("Scrubbing did not show the signed offset and target time") {
+                val target = model.videoScrubPositionMs.value ?: return@await false
+                val offset = (target - initialPosition) * direction
+                if (offset < 1_000L) return@await false
+                indicator = "$sign${formatVideoTime(offset)}\n[${formatVideoTime(target)}]"
+                has(indicator)
+            }
+            dispatch(MotionEvent.ACTION_UP, 0.24f)
+            val target = requireNotNull(model.videoScrubPositionMs.value)
+            main { state("_videoPositionMs", target) }
+            await("Releasing the gesture left a stale scrub indicator or target") {
+                val nodes = snapshot() ?: return@await false
+                nodes.any { it.text == status } && nodes.none { it.text == indicator } &&
+                    model.videoScrubPositionMs.value == null
+            }
+        }
+    }
+
+    @Test fun pinchZoomShowsTheCurrentPercentageUntilThePointersLift() = screen(allowVideo = true) { scenario ->
+        val status = text(R.string.network_waiting)
+        main {
+            state("_videoPlaybackActive", true)
+            state("_videoDurationMs", 120_000L)
+            state("_videoPlaying", false)
+            model.playbackMessage.value = status
+        }
+        await("Playback did not open before zooming") { has(status) }
+        val down = SystemClock.uptimeMillis()
+        fun dispatch(action: Int, first: Offset, second: Offset? = null) {
+            scenario.onActivity { activity ->
+                val view = activity.window.decorView
+                val points = listOfNotNull(first, second)
+                val properties = Array(points.size) { index ->
+                    MotionEvent.PointerProperties().apply {
+                        id = index
+                        toolType = MotionEvent.TOOL_TYPE_FINGER
+                    }
+                }
+                val coordinates = Array(points.size) { index ->
+                    MotionEvent.PointerCoords().apply {
+                        x = view.width * points[index].x
+                        y = view.height * points[index].y
+                        pressure = 1f
+                        size = 1f
+                    }
+                }
+                val event = MotionEvent.obtain(
+                    down, SystemClock.uptimeMillis(), action, points.size, properties, coordinates,
+                    0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0,
+                )
+                try {
+                    assertTrue("The video surface did not consume the pinch", view.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+        }
+        val left = Offset(0.4f, 0.45f)
+        val right = Offset(0.6f, 0.45f)
+        val expandedLeft = Offset(0.3f, 0.45f)
+        val expandedRight = Offset(0.7f, 0.45f)
+        val secondPointer = 1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT
+        dispatch(MotionEvent.ACTION_DOWN, left)
+        dispatch(MotionEvent.ACTION_POINTER_DOWN or secondPointer, left, right)
+        dispatch(MotionEvent.ACTION_MOVE, expandedLeft, expandedRight)
+        val zoomLabel = Regex("""(\d+)%""")
+        await("A pinch that doubles the finger spacing did not render approximately 200% zoom") {
+            snapshot()?.any { node ->
+                val percent = zoomLabel.matchEntire(node.text)?.groupValues?.get(1)?.toInt()
+                percent != null && percent in 198..201
+            } == true
+        }
+        dispatch(MotionEvent.ACTION_POINTER_UP or secondPointer, expandedLeft, expandedRight)
+        dispatch(MotionEvent.ACTION_UP, expandedLeft)
+        await("The zoom indicator survived the end of the pinch") {
+            val nodes = snapshot() ?: return@await false
+            nodes.any { it.text == status } && nodes.none { zoomLabel.matches(it.text) }
         }
         assertTrue(model.videoPlaybackActive.value)
     }
