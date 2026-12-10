@@ -343,6 +343,12 @@ em `outputs/fireos/coordinated/legacy-download-codec-init/general-api17-armv7-fa
 As verificações dos arquivos estão em `verified-recovered-exports.json`
 no mesmo diretório.
 
+A repetição no Android 4.2 ARMv7 com o prazo corrigido passou do início ao
+fim. O FFmpeg 9.0.2 conferiu os 15 arquivos. A instrumentação verificou
+reprodução local, biblioteca, falha de origem, cancelamento, liberação dos
+codecs e reinício da conversão. O relatório da repetição está em
+`outputs/fireos/coordinated/legacy-relay-constructor/general-api17-armv7-fast/report.json`.
+
 Com os dois APKs recompilados em `outputs/fireos/coordinated/refresh-yuv-5afdc19`,
 o teste pela interface no Android 4.2 x86 converteu um WebM de 40 segundos
 em MP4 na edição geral e confirmou que o controle de download fica oculto
@@ -352,6 +358,12 @@ com um WebM de cerca de 40 segundos. Os mesmos APKs passaram na retomada
 do relay e na troca para AirPlay nos emuladores Android 4.2 ARMv7 e Android
 5.1. O relatório `verified-legacy-signed-api17-armv7-api22.json` vincula
 esses testes aos SHA-256 e às assinaturas dos dois APKs.
+
+A rodada assinada posterior, com a correção do prazo de inatividade e a
+compatibilidade do construtor Java do relay, fica em
+`outputs/fireos/coordinated/legacy-relay-constructor/signed`. O relatório
+`verified-local-candidates.json` confere a assinatura e vincula os APKs aos
+testes Android 4.2 x86 de exportação geral e restrição DE/AT.
 
 Os APKs legados assinados também foram reconstruídos com essa correção.
 `legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
