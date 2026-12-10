@@ -3828,3 +3828,13 @@ factory and the AAudio output MMAP check. Both files reached full native
 coverage in the earlier `96d3de0` report combining Compact API22 and API28,
 and the native source tree is identical across those revisions. The compiled
 inputs are tracked separately for each revision.
+
+The JVM report now omits the Android-generated `BuildConfig` class and the
+Hilt-generated `AirPlayApp_ComponentTreeDeps` class, matching the documented
+production-class scope. Both classes remain in the archived class inventory
+and its fingerprint. The Normal API28/API36 report was regenerated from the
+same two sealed inputs under `coverage-d2af948-normal-api28-api36-owned-classes`.
+A class-by-class comparison verified that these were the only two classes
+removed from the report and every remaining counter was identical. All 316
+production classes were already covered before the correction. JVM branch
+coverage remains 5,274/5,983 (88.15%) and the six native metrics remain at 100%.

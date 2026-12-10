@@ -267,6 +267,7 @@ val productionClasses = files(
     fileTree(coverageClassDirectory("app", layout.buildDirectory.dir("intermediates/classes/debug/transformDebugClassesWithAsm/dirs").get().asFile)) {
         exclude("**/DebugMediaReceiver*", "**/DebugNativeBridge*", "**/DebugCoverage*", "**/DebugTvPreviewActivity*", "**/DebugTvPlaybackActivity*", "**/DebugNativeFixture*", "**/DebugDiagnosticVpnService*")
         exclude("**/Hilt_*", "**/*_Hilt*", "**/*_Factory*", "**/*_MembersInjector*", "**/hilt_aggregated_deps/**", "dagger/**")
+        exclude("io/github/jqssun/airplay/BuildConfig.class", "io/github/jqssun/airplay/AirPlayApp_ComponentTreeDeps.class")
     },
     fileTree(coverageClassDirectory("app-kotlin", layout.buildDirectory.dir("tmp/kotlin-classes/debug").get().asFile)),
     coverageClassDirectory("core", project(":receiver-core").layout.buildDirectory.dir("classes/kotlin/main").get().asFile),
