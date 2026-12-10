@@ -191,13 +191,18 @@ class SettingsScreenStateContractTest {
             if (visible) return@await true
             // The preference can persist before its new text has been composed.
             // Keep looking until the accessibility tree reflects the settled row.
-            runBlocking(Dispatchers.Main) {
-                val position = scrollState.value
-                val step = (scrollState.viewportSize / 2).coerceAtLeast(1)
-                val next = (position + direction * step).coerceIn(0, scrollState.maxValue)
-                if (next == position) direction = -direction else scrollState.scrollTo(next)
-            }
+            direction = scrollForSetting(direction)
             false
+        }
+    }
+
+    private fun scrollForSetting(direction: Int): Int = runBlocking(Dispatchers.Main) {
+        val position = scrollState.value
+        val step = (scrollState.viewportSize / 2).coerceAtLeast(1)
+        val next = (position + direction * step).coerceIn(0, scrollState.maxValue)
+        if (next == position) -direction else {
+            scrollState.scrollTo(next)
+            direction
         }
     }
 
@@ -334,10 +339,14 @@ class SettingsScreenStateContractTest {
 
     @Suppress("DEPRECATION")
     private fun click(value: String, within: String? = null) {
-        reveal(value, within)
+        var direction = 1
         await("No clickable setting: $value") {
-            tree { root ->
-                var node = settingNode(root, value, within) ?: return@tree false
+            var targetMissing = false
+            val clicked = tree { root ->
+                var node = settingNode(root, value, within) ?: run {
+                    targetMissing = true
+                    return@tree false
+                }
                 try {
                     repeat(8) {
                         if (node.isClickable && node.isEnabled) return@tree node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
@@ -347,6 +356,10 @@ class SettingsScreenStateContractTest {
                     false
                 } finally { node.recycle() }
             } == true
+            // The IME can finish hiding between discovery and click on older
+            // Android versions. Resume searching if it moved the setting away.
+            if (targetMissing) direction = scrollForSetting(direction)
+            clicked
         }
     }
 
