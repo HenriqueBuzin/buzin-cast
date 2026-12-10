@@ -3869,3 +3869,12 @@ including the eight branches and one MC/DC condition missing on API22 alone.
 The combined report is under
 `coverage-85d297d-compat-deat-api28-replay/replay/compat-deat/merged` in the
 coverage workspace.
+
+The Normal DE/AT `539e4c7` build passed all 472 Android tests, 21 native UBSan
+tests, and 15 required checks on API28, including VPN and offline diagnostics.
+The snapshot verifier accepted the archive under
+`coverage-539e4c7-deat-api28/run/deat`. This API28 report covers
+82,745/86,863 JVM instructions, 5,156/5,935 branches (86.87%), 8,363/8,576 lines,
+4,486/5,163 complexity points (86.89%), 2,287/2,389 methods, and 312/317
+classes. All six measured native counters reached 100%. The API36 replay uses
+the same compiled inputs to measure platform paths added after API28.
