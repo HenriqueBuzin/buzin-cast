@@ -214,6 +214,24 @@ class DownloadPublicationContractTest {
         }
     }
 
+    @Test fun sourceRemovedDuringPublicationLeavesNoIncompleteDownload() {
+        lateinit var source: File
+        val fixture = fixture(beforePublication = { check(source.delete()) })
+        source = File(fixture.root, "source.mp4").apply { writeBytes(byteArrayOf(3, 1, 4)) }
+
+        assertNull(publish(fixture, source))
+        assertFalse(source.exists())
+        val store = fixture.store
+        if (store != null) {
+            assertTrue(store.updates.isEmpty())
+            assertEquals(listOf(Uri.withAppendedPath(MediaStore.Downloads.EXTERNAL_CONTENT_URI, "1")), store.deletes)
+            assertFalse("Incomplete publication was left in MediaStore", store.output.exists())
+        } else {
+            assertTrue("Incomplete publication was left in Downloads",
+                requireNotNull(File(fixture.root, "downloads").listFiles()).isEmpty())
+        }
+    }
+
     @Test fun rejectedFinalizationRemovesThePendingCopyAndPreservesTheExport() {
         if (Build.VERSION.SDK_INT < 29) return // App-specific storage has no pending MediaStore row.
         val fixture = fixture(Destination.FINALIZATION_REJECTED)
