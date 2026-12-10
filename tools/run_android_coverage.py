@@ -39,10 +39,11 @@ def coverage_subprocess_environment():
             entries = int(count)
         except ValueError:
             entries = -1
-        # A launching shell can pass a count but omit the indexed values.
-        # Git rejects all commands with that incomplete configuration.
+        # Git rejects an incomplete indexed configuration. On Windows an
+        # empty value can also disappear between the wrapper and Gradle.
         if not 0 <= entries <= len(env) // 2 or any(
             not env.get(f"GIT_CONFIG_KEY_{index}") or f"GIT_CONFIG_VALUE_{index}" not in env
+            or (os.name == "nt" and not env[f"GIT_CONFIG_VALUE_{index}"])
             for index in range(entries)
         ):
             del env["GIT_CONFIG_COUNT"]

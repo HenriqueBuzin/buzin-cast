@@ -35,9 +35,17 @@ class CoverageAutomationTest(unittest.TestCase):
             self.assertEqual("1", os.environ["GIT_CONFIG_COUNT"])
 
     def test_coverage_subprocesses_preserve_complete_git_configuration(self):
-        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email", "GIT_CONFIG_VALUE_0": ""}
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "core.autocrlf", "GIT_CONFIG_VALUE_0": "false"}
         with patch.dict(os.environ, env, clear=True):
             self.assertEqual(env, coverage_subprocess_environment())
+
+    def test_empty_indexed_git_config_is_only_dropped_for_the_windows_wrapper(self):
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email", "GIT_CONFIG_VALUE_0": ""}
+        with patch.dict(os.environ, env, clear=True):
+            with patch("run_android_coverage.os.name", "nt"):
+                self.assertNotIn("GIT_CONFIG_COUNT", coverage_subprocess_environment())
+            with patch("run_android_coverage.os.name", "posix"):
+                self.assertEqual(env, coverage_subprocess_environment())
 
     def test_coverage_requires_the_apk_to_match_its_native_mapping(self):
         with TemporaryDirectory() as directory:
