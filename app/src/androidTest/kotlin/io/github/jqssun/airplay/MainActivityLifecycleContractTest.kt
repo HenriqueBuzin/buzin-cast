@@ -1355,6 +1355,12 @@ class MainActivityLifecycleContractTest {
             await("Left on receiver volume did not lower the media stream one step") { audio.getStreamVolume(stream) == raised - 1 }
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
             await("Right on receiver volume did not restore the media stream one step") { audio.getStreamVolume(stream) == raised }
+            val raisedThumbX = receiverBounds.left + receiverBounds.width() * raised.toFloat() / maximum
+            pointerGesture(raisedThumbX, touchY, touchY - receiverBounds.height() * 2f)
+            instrumentation.waitForIdleSync()
+            assertEquals("A vertical swipe through the receiver slider changed media volume",
+                raised, audio.getStreamVolume(stream))
+
             pointerGesture(receiverBounds.left.toFloat() - 24, touchY, touchY - receiverBounds.height() * 2f)
             main { assertFalse(model(activity).clientVolumeAdjustable.value) }
             awaitVolumeControl(R.string.volume_client, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) { node ->
