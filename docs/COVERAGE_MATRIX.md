@@ -3767,3 +3767,19 @@ lines, 170/171 MCDC conditions, and 1,496/1,500 regions. The Compact numbers
 are for API22 alone. Compare them with the earlier combined checkpoint after
 the matching API28 replay. Reports are in `build/coverage-4016cbd-deat-api36`
 and `build/coverage-4016cbd-compat-deat-api22`.
+
+Both matching DE/AT API28 replays of `4016cbd` passed 450 Android tests,
+21 native UBSan tests, and all 15 runtime checks, with VPN and offline
+diagnostics. The merge validated the frozen APKs, classes, native binaries,
+sources, and auxiliary inputs. All six native metrics reached 100% in
+both combined reports.
+
+- Normal (API28 and API36) covered 82,680/86,301 JVM instructions,
+  5,180/5,905 branches, 8,359/8,518 lines, 4,491/5,136 complexity points
+  (87.44%), 2,279/2,377 methods, and 314/317 classes.
+- Compact (API22 and API28) covered 82,241/86,279 JVM instructions,
+  5,138/5,903 branches, 8,319/8,518 lines, 4,460/5,135 complexity points
+  (86.85%), 2,268/2,377 methods, and 310/317 classes.
+
+The combined reports are under `build/coverage-4016cbd-deat-api28/replay/deat/merged`
+and `build/coverage-4016cbd-compat-deat-api28/replay/compat-deat/merged`.
