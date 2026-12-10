@@ -211,6 +211,7 @@ android {
     }
     buildFeatures { buildConfig = true }
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("fireos3-probe/src/main/assets"))
+    sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("app/src/androidTest/assets/playback"))
     if (storeEdition) {
         sourceSets.getByName("release").apply {
             manifest.srcFile("src/store/AndroidManifest.xml")

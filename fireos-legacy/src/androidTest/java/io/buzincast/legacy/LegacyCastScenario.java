@@ -116,7 +116,8 @@ final class LegacyCastScenario {
         if(new LegacyPreferences(activity).castV2())throw new AssertionError("Cast V2 must default off");
         LegacyTlsIdentity.nativeContext(activity); // Instrumentation worker, never the main thread.
         byte[] initial=certificate(activity).getEncoded();
-        byte[] sample;try(InputStream in=runner.getContext().getAssets().open("url_sample.mp4");ByteArrayOutputStream out=new ByteArrayOutputStream()) {
+        // Leave room for the TLS round trips and UI callbacks on a slow API 17 emulator.
+        byte[] sample;try(InputStream in=runner.getContext().getAssets().open("remote-seek.mp4");ByteArrayOutputStream out=new ByteArrayOutputStream()) {
             byte[] block=new byte[4096];int count;while((count=in.read(block))!=-1)out.write(block,0,count);sample=out.toByteArray();
         }
         try(JmDNS observer=JmDNS.create(LegacyNetwork.select().address,"legacy-cast-test-"+UUID.randomUUID().toString().substring(0,8));Fixture fixture=new Fixture(sample)) {
@@ -150,13 +151,25 @@ final class LegacyCastScenario {
                 send(socket,transport,MEDIA,new JSONObject().put("type","LOAD").put("requestId",5).put("autoplay",false).put("media",new JSONObject()
                     .put("contentId","http://127.0.0.1:"+fixture.server.getLocalPort()+"/video.mp4").put("contentType","video/mp4")));
                 JSONObject loaded=reply(socket,5);int media=loaded.getJSONArray("status").getJSONObject(0).getInt("mediaSessionId");
-                await(()->state(runner,service)!=null && state(runner,service).phase==LegacyUrlPlayer.Phase.READY && !state(runner,service).playing);
+                await(()-> {
+                    LegacyUrlPlayer.State current=state(runner,service);
+                    return current!=null && current.phase==LegacyUrlPlayer.Phase.READY && !current.playing;
+                });
                 for(String type:new String[]{"PLAY","PAUSE"}) {
                     int id=type.equals("PLAY")?6:7;send(socket,transport,MEDIA,new JSONObject().put("type",type).put("requestId",id).put("mediaSessionId",media));reply(socket,id);
-                    boolean playing=type.equals("PLAY");await(()->state(runner,service).playing==playing);
+                    boolean playing=type.equals("PLAY");
+                    await(()-> {
+                        LegacyUrlPlayer.State current=state(runner,service);
+                        if(current==null)throw new AssertionError("Cast media session ended while waiting for "+type);
+                        return current.playing==playing;
+                    });
                 }
                 send(socket,transport,MEDIA,new JSONObject().put("type","SEEK").put("requestId",8).put("mediaSessionId",media).put("currentTime",1));reply(socket,8);
-                await(()->Math.abs(state(runner,service).positionMs-1000)<150);
+                await(()-> {
+                    LegacyUrlPlayer.State current=state(runner,service);
+                    if(current==null)throw new AssertionError("Cast media session ended while waiting for SEEK");
+                    return Math.abs(current.positionMs-1000)<150;
+                });
                 send(socket,transport,MEDIA,new JSONObject().put("type","SET_VOLUME").put("requestId",9).put("mediaSessionId",media).put("volume",new JSONObject().put("level",.4).put("muted",true)));reply(socket,9);
                 if((Float)read(runner,service,"urlGain")!=0)throw new AssertionError("Cast mute was not applied");
                 send(socket,transport,MEDIA,new JSONObject().put("type","STOP").put("requestId",10).put("mediaSessionId",media));
