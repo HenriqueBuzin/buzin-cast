@@ -205,6 +205,8 @@ def main():
     certificate=extract_signer_fingerprint(signature)
     report={'status':'running','scope':'Release signature/key, R8 startup/native RTSP/UI on an Android emulator; Appstore licensing and physical ARM validation pending',
             'target':args.target,'device_sdk':int(device_sdk),
+            'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),
+            'native_bridge':adb('shell','getprop','ro.dalvik.vm.native.bridge').strip(),
             'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),'package':package,'signature':'pass','matching_public_key':'pass',
             'certificate_sha256':certificate}
     if min_sdk < 24:report['v1_signature']='pass'
@@ -437,7 +439,6 @@ def main():
             if not re.search(r'^\s*primaryCpuAbi='+re.escape(args.abi)+r'\s*$', package_info, re.M):
                 raise AssertionError('Installed native ABI differs from the requested ABI')
             report['installed_abi'] = args.abi
-            report['native_bridge'] = adb('shell','getprop','ro.dalvik.vm.native.bridge').strip()
         adb('shell','input','keyevent','82');adb('logcat','-c')
         launch=adb('shell','am','start','-W',*launch_args)
         slow_launch = bool(args.adb_timeout and 'Status: timeout' in launch)

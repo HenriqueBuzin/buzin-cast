@@ -338,9 +338,10 @@ o teste pela interface no Android 4.2 x86 converteu um WebM de 40 segundos
 em MP4 na edição geral e confirmou que o controle de download fica oculto
 durante a reprodução no DE/AT. Os relatórios são `*-webm-api17-x86-longer/report.json`.
 Use `--download-smoke --url-fixture /caminho/amostra.webm` em `tools/test_legacy_store.py`
-com um WebM de cerca de 40 segundos. Os mesmos APKs passaram no teste de
-retomada do relay e troca para AirPlay no Android 5.1, nos relatórios
-`legacy.*-relay-handoff-signed-api22/report.json` desse diretório.
+com um WebM de cerca de 40 segundos. Os mesmos APKs passaram na retomada
+do relay e na troca para AirPlay nos emuladores Android 4.2 ARMv7 e Android
+5.1. O relatório `verified-legacy-signed-api17-armv7-api22.json` vincula
+esses testes aos SHA-256 e às assinaturas dos dois APKs.
 
 Os APKs legados assinados também foram reconstruídos com essa correção.
 `legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
