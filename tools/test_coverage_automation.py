@@ -14,10 +14,10 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
-from test_emulator import COVERAGE_REQUIRED_RESULTS, Suite, UiUnavailable, validate_instrumentation_output
+from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, Suite, UiUnavailable, validate_instrumentation_output
 from run_android_coverage import (
     COMPILED_MANIFEST, archive_compiled_inputs, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment,
-    filesystem_path, seal_compiled_snapshot, source_identity, verify_packaged_native_library,
+    filesystem_path, regional_debug_assets, seal_compiled_snapshot, source_identity, verify_packaged_native_library,
 )
 from merge_android_coverage import IDENTITY_KEYS, validate_snapshots
 from report_coverage import coverage_target_met
@@ -25,6 +25,23 @@ from replay_android_coverage import copy_compiled_snapshot, replay_source
 
 
 class CoverageAutomationTest(unittest.TestCase):
+
+    def test_regional_fixture_stays_under_the_checkout_and_tracks_the_public_key(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            key = root / "app/src/main/assets/AppstoreAuthenticationKey.pem"
+            key.parent.mkdir(parents=True)
+            key.write_bytes(b"first public debug key")
+            fixture = regional_debug_assets(root)
+            self.assertEqual(root / "build/regional-debug-assets", fixture.parent)
+            self.assertEqual(key.read_bytes(), (fixture / key.name).read_bytes())
+            self.assertEqual(fixture, regional_debug_assets(root))
+
+            key.write_bytes(b"second public debug key")
+            updated = regional_debug_assets(root)
+            self.assertNotEqual(fixture, updated)
+            self.assertEqual(b"first public debug key", (fixture / key.name).read_bytes())
+            self.assertEqual(b"second public debug key", (updated / key.name).read_bytes())
 
     def test_coverage_subprocesses_ignore_an_incomplete_git_configuration_batch(self):
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email", "ANDROID_HOME": "sdk"}
@@ -90,6 +107,7 @@ class CoverageAutomationTest(unittest.TestCase):
             suite.setting = Mock()
             primary = RuntimeError("Instrumentation aborted because Android crashed")
             suite.check_system_ui = Mock(side_effect=primary)
+            suite.shot = Mock(side_effect=RuntimeError("display service unavailable"))
 
             def adb(*args):
                 if args == ("shell", "getprop", "sys.boot_completed"):
@@ -98,6 +116,8 @@ class CoverageAutomationTest(unittest.TestCase):
                     return "28"
                 if args == ("logcat", "-d", "-t", "1500"):
                     return "Emulator system crash"
+                if args == ("logcat", "-b", "crash", "-d"):
+                    return "AndroidRuntime: FATAL EXCEPTION"
                 if args == ("shell", "am", "force-stop", suite.package):
                     raise RuntimeError("activity service unavailable")
                 return "Success"
@@ -109,6 +129,10 @@ class CoverageAutomationTest(unittest.TestCase):
             self.assertIs(primary, raised.exception)
             self.assertEqual([], json.loads((suite.out / "results.json").read_text(encoding="utf-8")))
             self.assertEqual("Emulator system crash", (suite.out / "logcat.txt").read_text(encoding="utf-8"))
+            self.assertEqual("AndroidRuntime: FATAL EXCEPTION",
+                             (suite.out / "logcat-crash.txt").read_text(encoding="utf-8"))
+            suite.shot.assert_called_once_with("failure")
+            self.assertIn("display service unavailable", stderr.getvalue())
             self.assertIn("activity service unavailable", stderr.getvalue())
             self.assertEqual([
                 call("shell", "wm", "size", "reset"),
@@ -555,6 +579,56 @@ class CoverageAutomationTest(unittest.TestCase):
         suite.collect_coverage.assert_called_once_with()
         self.assertEqual(2, suite.debug.call_count)
 
+    def test_local_network_dialog_opens_settings_after_two_denials_and_awaits_recovery(self):
+        suite = Suite.__new__(Suite)
+        suite.package = "com.buzincast.tv.deat"
+        permission = "android.permission.ACCESS_LOCAL_NETWORK"
+        forbidden = ET.fromstring(
+            '<hierarchy><node resource-id="controller:id/permission_deny_button" bounds="[0,10][20,30]"/></hierarchy>')
+        suite.ui = Mock(side_effect=[
+            forbidden,
+            ET.fromstring('<hierarchy><node text="Allow" package="com.buzincast.tv.deat" bounds="[40,50][60,70]"/></hierarchy>'),
+            ET.fromstring('<hierarchy><node resource-id="controller:id/permission_deny_and_dont_ask_again_button" bounds="[0,10][20,30]"/></hierarchy>'),
+            ET.fromstring('<hierarchy><node text="Open settings" package="com.buzincast.tv.deat" bounds="[90,100][110,120]"/></hierarchy>'),
+        ])
+        suite.adb = Mock(return_value="mCurrentFocus=Window{com.android.settings/.Settings}")
+        suite.setting = Mock()
+        suite.collect_coverage = Mock()
+        suite.debug = Mock(side_effect=[{"serverState": "STOPPED"}, {"serverState": "STOPPED"}, {"serverState": "RUNNING"}])
+
+        suite.local_network_permission_dialog(open_settings=True)
+
+        self.assertEqual([call("shell", "input", "tap", 10, 20), call("shell", "input", "tap", 50, 60),
+                          call("shell", "input", "tap", 10, 20), call("shell", "input", "tap", 100, 110)],
+                         [entry for entry in suite.adb.call_args_list if entry.args[:3] == ("shell", "input", "tap")])
+        self.assertEqual([
+            call("shell", "dumpsys", "window"),
+            call("shell", "pm", "grant", suite.package, permission),
+            call("shell", "input", "keyevent", 4),
+            call("shell", "pm", "grant", suite.package, permission),
+        ], suite.adb.call_args_list[-4:])
+        self.assertEqual(3, suite.collect_coverage.call_count)
+        self.assertEqual(3, suite.debug.call_count)
+
+    def test_permission_cleanup_does_not_hide_the_original_emulator_failure(self):
+        suite = Suite.__new__(Suite)
+        suite.package = "com.buzincast.tv.deat"
+        suite.setting = Mock()
+        failed_dialog = RuntimeError("Android permission dialog crashed")
+        suite.ui = Mock(side_effect=failed_dialog)
+
+        def adb(*args):
+            if args[:3] == ("shell", "pm", "grant"):
+                raise RuntimeError("Android package service unavailable")
+            return ""
+
+        suite.adb = Mock(side_effect=adb)
+        stderr = io.StringIO()
+        with redirect_stderr(stderr), self.assertRaises(RuntimeError) as raised:
+            suite.local_network_permission_dialog(open_settings=True)
+        self.assertIs(failed_dialog, raised.exception)
+        self.assertIn("Android package service unavailable", stderr.getvalue())
+
     @patch("test_emulator.time.sleep")
     @patch("test_emulator.time.monotonic", side_effect=[0, 0, 20])
     def test_persistent_missing_hierarchy_cannot_be_reported_as_empty_focus(self, _clock, _sleep):
@@ -710,6 +784,23 @@ class CoverageAutomationTest(unittest.TestCase):
                 (snapshot/"native.profraw").write_bytes(b"raw data is parsed by LLVM later")
             _,apis=validate_snapshots(snapshots)
             self.assertEqual([22,28],apis)
+            manifest_file = snapshots[1] / "manifest.json"
+            base_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
+            manifest_file.write_text(json.dumps({**base_manifest, "emulator_api": 37}), encoding="utf-8")
+            permission_results = [
+                {"test": name, "passed": True} for name in LOCAL_NETWORK_CHECKS
+            ]
+            for missing in LOCAL_NETWORK_CHECKS:
+                (snapshots[1] / "results.json").write_text(json.dumps(
+                    results + [result for result in permission_results if result["test"] != missing]
+                ), encoding="utf-8")
+                with self.assertRaisesRegex(ValueError, "all local network permission checks"):
+                    validate_snapshots(snapshots)
+            (snapshots[1] / "results.json").write_text(
+                json.dumps(results + permission_results), encoding="utf-8"
+            )
+            self.assertEqual([22, 37], validate_snapshots(snapshots)[1])
+            manifest_file.write_text(json.dumps(base_manifest), encoding="utf-8")
             for missing in COVERAGE_REQUIRED_RESULTS:
                 (snapshots[1]/"results.json").write_text(json.dumps(
                     [result for result in results if result["test"] != missing]),encoding="utf-8")

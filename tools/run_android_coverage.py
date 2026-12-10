@@ -31,6 +31,21 @@ COMPILED_MANIFEST = "compiled-inputs.json"
 COMPILED_AUXILIARY_FILES = ("core.exec", "domain.exec", "inputs/native_core_tests")
 
 
+def regional_debug_assets(root):
+    # Android lint traverses Gradle source sets. Keep its fixture beside
+    # the sources even when coverage reports go to a different volume.
+    key = (root / "app/src/main/assets/AppstoreAuthenticationKey.pem").read_bytes()
+    fixture = root / "build/regional-debug-assets" / hashlib.sha256(key).hexdigest()
+    fixture.mkdir(parents=True, exist_ok=True)
+    target = fixture / "AppstoreAuthenticationKey.pem"
+    if not target.is_file() or target.read_bytes() != key:
+        with TemporaryDirectory(dir=fixture.parent) as directory:
+            candidate = Path(directory) / target.name
+            candidate.write_bytes(key)
+            candidate.replace(target)
+    return fixture
+
+
 def coverage_subprocess_environment():
     env = os.environ.copy()
     count = env.get("GIT_CONFIG_COUNT")
@@ -240,9 +255,7 @@ def main():
         env.pop("ORG_GRADLE_PROJECT_" + name, None)
     output = (args.output or root / "build/android-coverage-matrix").resolve()
     output.mkdir(parents=True, exist_ok=True)
-    fixture = output / "regional-debug-assets"
-    fixture.mkdir(exist_ok=True)
-    shutil.copyfile(root / "app/src/main/assets/AppstoreAuthenticationKey.pem", fixture / "AppstoreAuthenticationKey.pem")
+    fixture = regional_debug_assets(root) if any(VARIANTS[name][1] for name in variants) else None
     gradle = [str(root / "gradlew.bat")] if os.name == "nt" else ["bash", str(root / "gradlew")]
     results = {"emulator_api": api, "selected_variants": variants, "variants": {}, "all_four_target_met": False}
 

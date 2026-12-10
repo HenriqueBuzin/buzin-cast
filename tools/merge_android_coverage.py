@@ -15,9 +15,10 @@ import uuid
 from pathlib import Path
 
 from run_android_coverage import (
-    VARIANTS, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment, source_identity,
+    VARIANTS, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment, regional_debug_assets,
+    source_identity,
 )
-from test_emulator import COVERAGE_REQUIRED_RESULTS, validate_instrumentation_output
+from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, validate_instrumentation_output
 
 
 IDENTITY_KEYS=("apk_sha256","test_apk_sha256","class_files_sha256","class_counts","native_library_sha256")
@@ -36,9 +37,11 @@ def validate_snapshots(snapshots):
         if not isinstance(manifest.get("emulator_api"),int) or manifest["emulator_api"]<minimum:
             raise ValueError("Snapshot has an invalid emulator API for its variant")
         results=json.loads((snapshot/"results.json").read_text(encoding="utf-8"))
-        required=COVERAGE_REQUIRED_RESULTS
-        if not results or not all(result.get("passed") is True for result in results) or not required.issubset({result.get("test") for result in results}):
+        names = {result.get("test") for result in results}
+        if not all(result.get("passed") is True for result in results) or not COVERAGE_REQUIRED_RESULTS.issubset(names):
             raise ValueError("Snapshot must contain a completed instrumented/native/extended UI run")
+        if manifest["emulator_api"] >= 37 and not names.issuperset(LOCAL_NETWORK_CHECKS):
+            raise ValueError("Android API 37+ snapshots must contain all local network permission checks")
         runner=next(result for result in results if result["test"]=="Android socket integration")
         if runner.get("test_class") is not None:
             raise ValueError("Snapshot must contain the full Android instrumentation suite, without --test-class")
@@ -111,10 +114,7 @@ def main():
     if archived is not None:
         flags.append("-PbuzinCoverageMappings="+str(archived))
     if regional:
-        fixture=output/"regional-debug-assets"
-        fixture.mkdir(exist_ok=True)
-        shutil.copyfile(root/"app/src/main/assets/AppstoreAuthenticationKey.pem",fixture/"AppstoreAuthenticationKey.pem")
-        flags.append("-PbuzinRegionalAppstoreAssets="+str(fixture))
+        flags.append("-PbuzinRegionalAppstoreAssets="+str(regional_debug_assets(root)))
     gradle=[str(root/"gradlew.bat")] if os.name=="nt" else ["bash",str(root/"gradlew")]
     with (output/"jacoco.log").open("w",encoding="utf-8") as log:
         checks=[] if archived is not None else [":receiver-core:check",":dlna-domain:check"]

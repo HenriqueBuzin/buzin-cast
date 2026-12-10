@@ -22,6 +22,11 @@ from pathlib import Path
 PKG = "com.buzincast.tv"
 BASE = "io.github.jqssun.airplay."
 LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
+LOCAL_NETWORK_CHECKS = (
+    "local network permission and receiver recovery",
+    "local network permission dialog retry",
+    "local network permission return from settings",
+)
 
 # Coverage snapshots require the complete instrumented/native/extended UI run.
 COVERAGE_REQUIRED_RESULTS = frozenset({
@@ -417,7 +422,7 @@ class Suite:
         finally:
             grant()
 
-    def local_network_permission_dialog(self):
+    def local_network_permission_dialog(self, open_settings=False):
         permission = LOCAL_NETWORK_PERMISSION
 
         def tap_when_visible(matches, message):
@@ -433,6 +438,10 @@ class Suite:
             tap_when_visible(lambda node: node.get("resource-id", "").endswith(f":id/{button}"),
                              f"Android did not display {button}")
 
+        def tap_app_action(labels, message):
+            tap_when_visible(lambda node: node.get("package") == self.package and node.get("text") in labels,
+                             message)
+
         self.setting("auto_start", "true")
         self.adb("shell", "am", "force-stop", self.package)
         try:
@@ -444,14 +453,32 @@ class Suite:
             self.wait(lambda: self.debug()["serverState"] == "STOPPED", "Receiver started before permission was granted")
             self.collect_coverage()
 
-            tap_when_visible(lambda node: node.get("package") == self.package and
-                             node.get("text") in ("Allow", "Permitir"),
-                             "The app did not offer to request permission again")
-            tap_permission_button("permission_allow_button")
+            tap_app_action(("Allow", "Permitir"), "The app did not offer to request permission again")
+            if open_settings:
+                tap_permission_button("permission_deny_and_dont_ask_again_button")
+                self.wait(lambda: self.debug()["serverState"] == "STOPPED",
+                          "Receiver started after the second denial")
+                self.collect_coverage()
+                tap_app_action(("Open settings", "Abrir configurações"),
+                               "The app did not direct a permanently denied permission to Android settings")
+                self.wait(lambda: re.search(r"(?m)^\s*mCurrentFocus=.*\bcom\.android\.settings/",
+                                            self.adb("shell", "dumpsys", "window")),
+                          "Android settings did not open", 45)
+                self.collect_coverage()
+                self.adb("shell", "pm", "grant", self.package, permission)
+                self.key(4)
+            else:
+                tap_permission_button("permission_allow_button")
             self.wait(lambda: self.debug()["serverState"] == "RUNNING",
                       "Receiver did not auto-start after permission was granted")
         finally:
-            self.adb("shell", "pm", "grant", self.package, permission)
+            failed = sys.exc_info()[0] is not None
+            try:
+                self.adb("shell", "pm", "grant", self.package, permission)
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                if not failed:
+                    raise
+                print(f"Could not restore the emulator's local network permission: {error}", file=sys.stderr, flush=True)
 
     def calibration(self):
         self.start("tools")
@@ -818,15 +845,19 @@ class Suite:
             if self.args.extended or (self.args.case and any(pattern in extended[0] for pattern in self.args.case)):
                 cases.append(extended)
             if api >= 37:
-                cases.append(("local network permission and receiver recovery", self.local_network_service_permission))
-                cases.append(("local network permission dialog retry", self.local_network_permission_dialog))
+                cases.extend(zip(LOCAL_NETWORK_CHECKS, (
+                    self.local_network_service_permission,
+                    self.local_network_permission_dialog,
+                    lambda: self.local_network_permission_dialog(open_settings=True),
+                )))
             selected=[(name,test) for name,test in cases if not self.args.case or any(pattern in name for pattern in self.args.case)]
             assert selected,"No test matches --case"
             for name,test in selected:
                 start=time.monotonic()
                 try:test()
                 except Exception as error:
-                    self.shot("failure");self.results.append({"test":name,"passed":False,"error":str(error)});raise
+                    self.results.append({"test":name,"passed":False,"error":str(error)})
+                    raise
                 self.results.append({"test":name,"passed":True,"seconds":round(time.monotonic()-start,2)})
                 self.collect_coverage()
                 print("PASS "+name,flush=True)
@@ -841,6 +872,14 @@ class Suite:
                 json.dumps(self.results, indent=2, ensure_ascii=False), encoding="utf-8")),
             ("collect logcat", lambda: (self.out / "logcat.txt").write_text(
                 self.adb("logcat", "-d", "-t", "1500"), encoding="utf-8")),
+        )
+        if run_failed:
+            operations += (
+                ("collect Android crash buffer", lambda: (self.out / "logcat-crash.txt").write_text(
+                    self.adb("logcat", "-b", "crash", "-d"), encoding="utf-8")),
+                ("capture failure screenshot", lambda: self.shot("failure")),
+            )
+        operations += (
             ("stop app", lambda: self.adb("shell", "am", "force-stop", self.package)),
             ("reset display size", lambda: self.adb("shell", "wm", "size", "reset")),
             ("reset display density", lambda: self.adb("shell", "wm", "density", "reset")),
