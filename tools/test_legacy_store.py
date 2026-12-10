@@ -13,6 +13,7 @@ import plistlib
 import re
 import shutil
 import socket
+import struct
 import subprocess
 import threading
 import time
@@ -23,7 +24,7 @@ from PIL import Image, ImageStat
 from check_fireos_release import extract_signer_fingerprint
 
 
-def verify_url_playback(port, fixture):
+def verify_url_playback(port, fixture, on_playing=None):
     media = fixture.read_bytes()
     requests = []
 
@@ -102,6 +103,8 @@ def verify_url_playback(port, fixture):
                 time.sleep(.25)
             if not requests or state.get('duration', 0) < state['position']:
                 raise AssertionError('AirPlay did not play the served MP4')
+            if on_playing is not None:
+                on_playing()
             request('POST', '/stop')
             deadline = time.monotonic() + 15
             while playback_info().get('readyToPlay'):
@@ -134,12 +137,16 @@ def main():
     parser.add_argument('--abi', choices=('armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'),
                         help='Select and verify the installed native ABI on a compatible emulator')
     parser.add_argument('--url-fixture', type=Path, help='Serve this local MP4 and verify AirPlay URL playback and stop')
+    parser.add_argument('--relay-fixture', type=Path,
+                        help='Verify the legacy relay-to-AirPlay handoff with a red 160x90 Annex B IDR and a green --url-fixture')
     args=parser.parse_args()
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
     if not local or not 5555<=int(local[1])<=5683 or int(local[1])%2!=1:
         parser.error('Use an isolated emulator TCP serial, never a physical Fire Stick.')
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
     if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
+    if args.relay_fixture and (args.target != 'legacy' or not args.url_fixture):
+        parser.error('--relay-fixture requires the legacy target and a green --url-fixture')
     def adb(*command,timeout=60):
         return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
     min_sdk = {'legacy': 17, 'compat': 22, 'modern': 25}[args.target]
@@ -185,10 +192,11 @@ def main():
             'certificate_sha256':certificate}
     if min_sdk < 24:report['v1_signature']='pass'
     installed=False;forward=None
-    def tree():
+    def tree(save=True):
         adb('shell','uiautomator','dump','/data/local/tmp/legacy-store-ui.xml',timeout=30)
         xml=adb('shell','cat','/data/local/tmp/legacy-store-ui.xml')
-        (args.output/'ui.xml').write_text(xml,encoding='utf-8')
+        if save:
+            (args.output/'ui.xml').write_text(xml,encoding='utf-8')
         return ET.fromstring(xml)
     def click(text):
         for node in tree().iter('node'):
@@ -197,13 +205,14 @@ def main():
                 if len(bounds)==4:
                     adb('shell','input','tap',(bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2);return
         raise AssertionError('Missing visible release control: '+text)
-    def screenshot(name):
+    def screenshot(name, solid_color=False):
         adb('shell','screencap','-p','/data/local/tmp/legacy-store.png')
         adb('pull','/data/local/tmp/legacy-store.png',args.output/name)
         if not (args.output/name).read_bytes().startswith(b'\x89PNG\r\n\x1a\n'):raise AssertionError('Invalid release screenshot')
         def blank():
             with Image.open(args.output/name) as picture:
-                return max(ImageStat.Stat(picture.convert('RGB')).stddev)<4
+                stats=ImageStat.Stat(picture.convert('RGB'))
+                return max(stats.stddev)<4 and (not solid_color or max(stats.mean)<32)
         backend='adb'
         if blank():
             # Some API17 guest framebuffer readers return black even while the
@@ -233,6 +242,77 @@ def main():
             if picture.size!=(1280,720):raise AssertionError('Use a 1280x720 emulator for the release UI check')
         if blank():raise AssertionError('Blank release screenshot; check emulator graphics and unlock state')
         report.setdefault('screenshots',{})[name]=backend
+
+    def assert_video_color(name, channel):
+        deadline=time.monotonic()+15
+        while True:
+            screenshot(name, solid_color=True)
+            with Image.open(args.output/name) as picture:
+                x,y=picture.width//2,picture.height//2
+                rgb=ImageStat.Stat(picture.convert('RGB').crop((x-32,y-32,x+32,y+32))).mean
+            if rgb[channel]>160 and max(value for i,value in enumerate(rgb) if i!=channel)<96:
+                return
+            if time.monotonic()>deadline:
+                raise AssertionError(f'Expected fixture frame in {name}; observed center RGB {rgb}')
+            time.sleep(.2)
+
+    def verify_relay_handoff():
+        from legacy_relay_client import client, closed
+
+        frame=args.relay_fixture.read_bytes()
+        if not frame or len(frame)>4*1024*1024:
+            raise AssertionError('Invalid AVC fixture size')
+        click('Tools')
+        click('Receive on this TV')
+        deadline=time.monotonic()+30
+        pairing=None
+        while pairing is None:
+            for node in tree(save=False).iter('node'):
+                pairing=re.fullmatch(r'Port: (\d+)\s+•\s+Code: ([A-Z0-9]{12})',node.get('text',''))
+                if pairing:
+                    break
+            if pairing is None and time.monotonic()>deadline:
+                raise AssertionError('Relay did not open its pairing listener')
+        relay_port=adb('forward','tcp:0','tcp:'+pairing[1]).strip()
+        try:
+            with socket.create_connection(('127.0.0.1',int(relay_port)),timeout=20) as peer:
+                channel=client(peer,pairing[2])
+                stop=threading.Event()
+
+                def stream():
+                    # Keep this a handoff check. The classic ARM emulator can
+                    # saturate its decoder queue before displaying the first frame.
+                    interval=.5
+                    pts=1_000_000_000
+                    while not stop.is_set():
+                        try:
+                            channel.send(struct.pack('>Bqii?i',1,pts,160,90,False,len(frame))+frame)
+                        except OSError:
+                            return
+                        pts+=int(interval*1_000_000_000)
+                        stop.wait(interval)
+
+                sender=threading.Thread(target=stream,daemon=True)
+                sender.start()
+                try:
+                    assert_video_color('relay-red.png',0)
+                    stop.set()
+                    sender.join()
+
+                    def verify_transition():
+                        closed(peer)
+                        assert_video_color('airplay-green.png',1)
+
+                    playback=verify_url_playback(int(forward),args.url_fixture,verify_transition)
+                    report['relay_handoff']={'status':'pass','relay_disconnected':'pass',
+                                             'decoded_frames':['relay-red.png','airplay-green.png']}
+                    return playback
+                finally:
+                    stop.set()
+                    sender.join()
+        finally:
+            adb('forward','--remove','tcp:'+relay_port)
+
     try:
         if re.search(r'^package:'+re.escape(package)+r'\s*$',adb('shell','pm','list','packages',package),re.M):
             raise AssertionError('Store package already installed in this emulator; do not overwrite it implicitly.')
@@ -320,7 +400,9 @@ def main():
         if not any('AppstoreBilling' in line for line in app_logs):
             raise AssertionError('No evidence of the actual Appstore initializer')
         report['appstore_sdk']='initializer observed; no Appstore client/license grant in this emulator'
-        if args.url_fixture:
+        if args.relay_fixture:
+            report['airplay_url'] = verify_relay_handoff()
+        elif args.url_fixture:
             report['airplay_url'] = verify_url_playback(int(forward), args.url_fixture)
         report['status']='pass'
     except BaseException as error:

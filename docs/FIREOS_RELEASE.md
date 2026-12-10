@@ -380,8 +380,8 @@ interface, vídeo, áudio e alternância de saída. Os relatórios são
 Antes da mudança, os testes ARMv7 atingiram o timeout durante a confirmação
 da conexão. Com a derivação nativa, a edição geral conectou, reproduziu AVC
 e PCM e passou na medição do relógio durante a transmissão. O teste chegou
-à troca da retransmissão para a reprodução por URL, etapa que ainda não
-passou nesse ambiente. O relatório é `api17-armv7-general-relay-app-clock`.
+à troca da retransmissão para a reprodução por URL, etapa que falhou
+naquela execução. O relatório é `api17-armv7-general-relay-app-clock`.
 No DE/AT, o mesmo cenário passou pelo vídeo e pelo áudio e avançou até a
 reconexão com o receptor AirPlay parado. A confirmação dessa reconexão
 excedeu o prazo. O relatório é `api17-armv7-nodownload-relay-app-clock`.
@@ -404,6 +404,32 @@ segundos e exige avanço de reprodução com o vídeo a 160×90. O cenário pass
 no Android 4.2 x86 em `api17-x86-general-relay-app-handoff`. Na repetição em
 ARMv7, a conexão entre os dois papéis no mesmo emulador atingiu o timeout antes
 de chegar à troca. O relatório é `api17-armv7-general-relay-app-handoff`.
+
+O teste `tools/test_legacy_store.py` cobre a mesma transição no APK assinado
+com o cliente da retransmissão no PC. Use `--relay-fixture` com um quadro
+IDR AVC Annex B vermelho de 160×90 e `--url-fixture` com um MP4 verde.
+
+```powershell
+ffmpeg -f lavfi -i "color=c=red:s=160x90:r=15" -frames:v 1 -pix_fmt yuv420p -c:v libx264 -profile:v baseline -f h264 relay-red.h264
+ffmpeg -f lavfi -i "color=c=lime:s=160x90:r=15:d=16" -pix_fmt yuv420p -c:v libx264 -profile:v baseline -movflags +faststart airplay-green.mp4
+```
+
+O teste exige que o emulador renderize a imagem vermelha, que o início do
+AirPlay por URL encerre a conexão da retransmissão e que a imagem mude para
+verde. As duas edições passaram no Android 5.1 x86_64. Os relatórios e as
+capturas ficam nas pastas `legacy.general-relay-handoff-signed-api22` e
+`legacy.nodownload-relay-handoff-signed-api22`. A edição geral passou também
+no Android 4.2 ARMv7 com aceleração gráfica. O relatório e as capturas ficam
+em `legacy.general-relay-handoff-signed-api17`.
+
+No primeiro teste DE/AT no ARMv7, o envio de um IDR a cada 75 ms saturou a
+fila do decodificador antes do primeiro quadro. O relatório é
+`legacy.nodownload-relay-handoff-signed-api17/report.json`. O teste de troca
+passou a enviar um IDR a cada 500 ms para isolar a transição. Com esse ritmo,
+as duas edições voltaram a passar no Android 5.1 x86_64. Os relatórios têm
+o sufixo `-api22-paced`. O DE/AT também passou na repetição em ARMv7 em
+`legacy.nodownload-relay-handoff-signed-api17-paced`. A capacidade de
+acompanhar o fluxo contínuo precisa de validação própria no aparelho físico.
 
 ### Compatibilidade do visualizador de fotos
 
