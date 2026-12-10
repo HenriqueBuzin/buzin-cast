@@ -507,6 +507,11 @@ class Suite:
                 tree = self.wait(self.ui, "Accessibility unavailable while focusing the playback slider")
                 if any(n.get("class") == "android.widget.SeekBar" and n.get("focused") == "true" for n in tree.iter()):
                     break
+                state = self.debug()
+                assert state.get("activeVideo") and not state.get("playing"), (
+                    f"Playback changed while focusing its slider: active={state.get('activeVideo')}, "
+                    f"playing={state.get('playing')}, position={state.get('positionMs')} ms"
+                )
                 self.key(61)
             else:
                 raise AssertionError("The playback slider did not receive remote focus")
