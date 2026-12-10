@@ -89,12 +89,12 @@ struct ScopedPinResult {
     explicit ScopedPinResult(int result) : value{result}, previous(activePinResult) { activePinResult = &value; }
     ~ScopedPinResult() { activePinResult = previous; }
 };
-struct InputBufferContract { int remaining; int64_t minimumWaitUs; int calls = 0; };
+struct InputBufferContract { int remaining; int calls = 0; };
 thread_local InputBufferContract *activeInputBuffer = nullptr;
 struct ScopedInputBuffer {
     InputBufferContract value;
     InputBufferContract *previous = activeInputBuffer;
-    explicit ScopedInputBuffer(int failures, int64_t minimumWaitUs = 0) : value{failures, minimumWaitUs} {
+    explicit ScopedInputBuffer(int failures) : value{failures} {
         activeInputBuffer = &value;
     }
     ~ScopedInputBuffer() { activeInputBuffer = previous; }
@@ -241,16 +241,16 @@ Java_io_github_jqssun_airplay_DebugCoverage_nativeDiscoveryMapWithMissingPart(
 extern "C" ssize_t __wrap_AMediaCodec_dequeueInputBuffer(AMediaCodec *codec, int64_t timeoutUs) {
     if (activeInputBuffer) {
         ++activeInputBuffer->calls;
-        if (activeInputBuffer->minimumWaitUs == 0) {
+        if (activeInputBuffer->remaining > 0) {
             __android_log_print(ANDROID_LOG_DEBUG, "NativeInputContract", "input call=%d timeoutUs=%lld forcedRemaining=%d",
                 activeInputBuffer->calls, static_cast<long long>(timeoutUs), activeInputBuffer->remaining);
-        }
-        if (activeInputBuffer->remaining > 0) {
             --activeInputBuffer->remaining;
             std::this_thread::sleep_for(std::chrono::microseconds(std::clamp<int64_t>(timeoutUs, 0, 100000)));
             return AMEDIACODEC_INFO_TRY_AGAIN_LATER;
         }
-        timeoutUs = std::max(timeoutUs, activeInputBuffer->minimumWaitUs);
+        // Fixture packets use the real codec. After an injected failure, give
+        // a busy emulator the same bounded wait used for ordinary fixture input.
+        timeoutUs = std::max<int64_t>(timeoutUs, 500'000);
     }
     const ssize_t result = __real_AMediaCodec_dequeueInputBuffer(codec, timeoutUs);
     if (result < 0) __android_log_print(ANDROID_LOG_WARN, "NativeInputContract",
@@ -276,7 +276,7 @@ Java_io_github_jqssun_airplay_DebugCoverage_nativeFeedAwaitingCodecInput(
         JNIEnv *env, jobject, jobject bridge, jlong handle, jbyteArray data, jlong ptsNs) {
     // PCM verification feeds an offline fixture. Let the host emulator's
     // decoder drain a busy queue while keeping live input's budget separate.
-    ScopedInputBuffer playbackFixture(0, 500'000);
+    ScopedInputBuffer playbackFixture(0);
     Java_io_github_jqssun_airplay_DebugNativeBridge_nativeFeedAudio(env, bridge, handle, data, ptsNs);
 }
 
