@@ -283,6 +283,17 @@ ficam privados no ELF, sem dependência do `libssl.so`/`libcrypto.so` do sistema
 Não testa um emissor físico, certificação Google, serviços protegidos ou
 espelhamento Chrome. O HTTPS de saída do player é uma camada separada.
 
+Em ARMv7, o teste espera até 60 segundos pela reabertura do listener
+depois de corromper deliberadamente o arquivo de identidade da prévia.
+O prazo cobre a geração de uma nova chave RSA no emulador. A reabertura,
+a troca do certificado e a negociação TLS com a identidade recriada
+continuam obrigatórias para passar. Os nove métodos JNI de TLS foram
+conferidos também nas bibliotecas ARMv7 dos dois APKs legados assinados.
+As prévias geral e DE/AT passaram no Android 4.2 ARMv7. O cliente
+independente negociou TLS 1.2 com `ECDHE-RSA-AES256-GCM-SHA384`.
+Os relatórios e os hashes dos APKs de prévia e instrumentação estão em
+`outputs/fireos/coordinated/legacy-cast-armv7-certificate-retry`.
+
 ## PIN experimental na prévia API17
 
 `tools/test_legacy_gestures.py --pin` usa `cryptography` no Python do host

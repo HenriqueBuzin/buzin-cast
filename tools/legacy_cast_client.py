@@ -122,7 +122,7 @@ def run_instrument(args, adb):
     with (args.output / 'instrumentation.txt').open('wb') as output:
         process = subprocess.Popen(command, stdout=output, stderr=subprocess.STDOUT)
         try:
-            deadline = time.monotonic() + 240
+            deadline = time.monotonic() + max(240, args.adb_timeout)
             while process.poll() is None:
                 if time.monotonic() > deadline:
                     raise TimeoutError('Cast instrumentation exceeded its deadline')

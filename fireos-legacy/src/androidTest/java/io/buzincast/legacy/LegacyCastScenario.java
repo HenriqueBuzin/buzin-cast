@@ -50,19 +50,29 @@ final class LegacyCastScenario {
     }
     private static Object cast(Instrumentation runner,LegacyReceiverService service) {return read(runner,service,"castV2");}
     private static SSLServerSocket ready(Instrumentation runner,LegacyReceiverService service) throws Exception {
-        AtomicReference<SSLServerSocket> listener=new AtomicReference<>();
-        await(()-> {
-            Object current=cast(runner,service);if(current==null)return false;
-            listener.set((SSLServerSocket)read(runner,current,"listener"));
-            return listener.get()!=null && listener.get().isBound() && !listener.get().isClosed();
-        });return listener.get();
+        return ready(runner,service,15000);
+    }
+    private static SSLServerSocket ready(Instrumentation runner,LegacyReceiverService service,long timeoutMs) {
+        long until=SystemClock.elapsedRealtime()+timeoutMs;
+        while(SystemClock.elapsedRealtime()<until) {
+            Object current=cast(runner,service);
+            if(current!=null) {
+                SSLServerSocket listener=(SSLServerSocket)read(runner,current,"listener");
+                if(listener!=null && listener.isBound() && !listener.isClosed())return listener;
+            }
+            SystemClock.sleep(20);
+        }
+        throw new AssertionError("Cast V2 listener did not open within "+timeoutMs+" ms");
     }
     private static void enable(Instrumentation runner,Activity activity,LegacyReceiverService service,boolean enabled) throws Exception {
+        enable(runner,activity,service,enabled,15000);
+    }
+    private static void enable(Instrumentation runner,Activity activity,LegacyReceiverService service,boolean enabled,long timeoutMs) throws Exception {
         ui(runner,()-> {
             View root=activity.findViewById(android.R.id.content);root.findViewWithTag("nav-settings").performClick();
             if(new LegacyPreferences(activity).castV2()!=enabled)root.findViewWithTag("castv2_enabled").performClick();
         });runner.waitForIdleSync();
-        if(enabled)ready(runner,service);else await(()->cast(runner,service)==null && !(Boolean)read(runner,service,"castClosing") &&
+        if(enabled)ready(runner,service,timeoutMs);else await(()->cast(runner,service)==null && !(Boolean)read(runner,service,"castClosing") &&
             io.buzincast.fireos3probe.LegacyNativeTls.liveSockets()==0);
         ui(runner,()->activity.findViewById(android.R.id.content).findViewWithTag("nav-overview").performClick());
     }
@@ -164,8 +174,12 @@ final class LegacyCastScenario {
             try(SSLSocket persisted=connect(activity,ready(runner,service))) {if(!persisted.isConnected())throw new AssertionError("Persisted TLS key did not work");}
             enable(runner,activity,service,false);
             try(DataOutputStream corrupt=new DataOutputStream(activity.openFileOutput("cast-v2-identity.bin",0))) {corrupt.writeInt(0x42435c01);corrupt.writeInt(Integer.MAX_VALUE);}
-            enable(runner,activity,service,true);
+            // The restart generates a fresh RSA key; its duration varies on ARM emulation.
+            long regenerateStarted=SystemClock.elapsedRealtime();
+            enable(runner,activity,service,true,60000);
             if(Arrays.equals(initial,certificate(activity).getEncoded()))throw new AssertionError("Corrupt TLS identity was not replaced");
+            android.util.Log.i("LegacyCastScenario","Cast listener ready after TLS identity regeneration in "+
+                (SystemClock.elapsedRealtime()-regenerateStarted)+" ms");
             try(SSLSocket repaired=connect(activity,ready(runner,service))) {if(!repaired.isConnected())throw new AssertionError("Repaired TLS identity did not work");}
             released(runner,service);
             try(Proxy proxy=new Proxy(ready(runner,service).getLocalPort())) {
