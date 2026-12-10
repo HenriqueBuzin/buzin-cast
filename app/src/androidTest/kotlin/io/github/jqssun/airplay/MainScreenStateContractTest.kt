@@ -305,6 +305,16 @@ class MainScreenStateContractTest {
             }
             click("CC")
             await("Subtitle dialog did not open") { has(title) }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            await("Back did not close the subtitle dialog and return to playback") {
+                snapshot()?.let { nodes ->
+                    nodes.any { it.text == "CC" || it.description == "CC" } && nodes.none { it.text == title }
+                } == true && model.videoPlaybackActive.value
+            }
+            assertTrue("Back opened a document picker", requests.isEmpty())
+
+            click("CC")
+            await("The subtitle dialog did not reopen after Back") { has(title) }
             click(choose)
             await("Missing document picker did not leave a recoverable dialog") {
                 requests.size == 1 && has(title) && has(warning)
