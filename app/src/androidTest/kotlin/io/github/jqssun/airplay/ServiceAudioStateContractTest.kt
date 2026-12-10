@@ -622,7 +622,7 @@ class ServiceAudioStateContractTest {
         }
     }
 
-    @Test fun queuedAirPlayVideoCannotReopenPlaybackAfterTheReceiverStops() = withoutAutoLaunch {
+    @Test fun queuedAirPlayCommandsRespectPlaybackReplacementAndReceiverShutdown() = withoutAutoLaunch {
         val prefs = context.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
         val portKey = Prefs.SERVER_PORT.key
         val usbKey = Prefs.USB_ONLY.key
@@ -641,6 +641,19 @@ class ServiceAudioStateContractTest {
                     service.videoPlaybackActive.value && service.sessionSnapshot()?.token?.protocol == Protocol.AIRPLAY
                 }
                 assertEquals(location, service.videoLocation.value)
+                val first = requireNotNull(service.sessionSnapshot()).token
+
+                main {
+                    // The second load is queued, so Stop still captures the first session.
+                    service.onVideoPlay(location, 6f)
+                    service.onVideoStop()
+                }
+                main {
+                    val replacement = requireNotNull(service.sessionSnapshot()).token
+                    assertEquals(Protocol.AIRPLAY, replacement.protocol)
+                    assertNotEquals(first, replacement)
+                    assertTrue("Stop for the old session ended the replacement", service.videoPlaybackActive.value)
+                }
 
                 main {
                     service.onVideoPlay(location, 8f)
