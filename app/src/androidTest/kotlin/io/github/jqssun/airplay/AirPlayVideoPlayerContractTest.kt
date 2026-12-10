@@ -5,6 +5,7 @@ import android.graphics.SurfaceTexture
 import android.net.Uri
 import android.os.SystemClock
 import android.view.Surface
+import androidx.media3.common.C
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
@@ -29,6 +30,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.net.SocketException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -411,29 +413,42 @@ class AirPlayVideoPlayerContractTest {
         }
     }
 
-    @Test fun pausedVideoReportsBufferingUntilItsHttpBodyArrives() {
+    @Test fun pausedVideoKeepsItsRelativeSeekWhileWaitingForItsHttpBody() {
         val owner = token()
         val headersDelivered = CountDownLatch(1)
         val releaseBody = CountDownLatch(1)
         val executor = Executors.newSingleThreadExecutor()
+        val video = fixture.readBytes()
         try {
             ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
-                server.soTimeout = 10_000
                 val response = executor.submit {
-                    server.accept().use { client ->
-                        client.soTimeout = 5_000
-                        val request = client.getInputStream().bufferedReader(Charsets.US_ASCII)
-                        check(request.readLine()?.startsWith("GET /video.mp4 ") == true)
-                        while (request.readLine()?.isNotEmpty() == true) { }
-                        val output = client.getOutputStream()
-                        val headers = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\n" +
-                            "Content-Length: ${fixture.length()}\r\nConnection: close\r\n\r\n"
-                        output.write(headers.toByteArray(Charsets.US_ASCII))
-                        output.flush()
-                        headersDelivered.countDown()
-                        check(releaseBody.await(15, TimeUnit.SECONDS))
-                        fixture.inputStream().use { it.copyTo(output) }
-                        output.flush()
+                    try {
+                        while (!server.isClosed) server.accept().use { client ->
+                            client.soTimeout = 5_000
+                            val request = client.getInputStream().bufferedReader(Charsets.US_ASCII)
+                            check(request.readLine()?.startsWith("GET /video.mp4 ") == true)
+                            val range = generateSequence { request.readLine()?.takeIf(String::isNotEmpty) }
+                                .toList()
+                                .firstOrNull { it.startsWith("Range: bytes=", ignoreCase = true) }
+                                ?.substringAfter('=')?.substringBefore('-')?.toInt()
+                            val start = range ?: 0
+                            check(start in video.indices)
+                            val headers = buildString {
+                                append(if (range == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\n")
+                                append("Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
+                                if (range != null) append("Content-Range: bytes $start-${video.lastIndex}/${video.size}\r\n")
+                                append("Content-Length: ${video.size - start}\r\nConnection: close\r\n\r\n")
+                            }
+                            val output = client.getOutputStream()
+                            output.write(headers.toByteArray(Charsets.US_ASCII))
+                            output.flush()
+                            headersDelivered.countDown()
+                            check(releaseBody.await(15, TimeUnit.SECONDS))
+                            output.write(video, start, video.size - start)
+                            output.flush()
+                        }
+                    } catch (error: SocketException) {
+                        if (!server.isClosed) throw error
                     }
                 }
                 try {
@@ -444,11 +459,24 @@ class AirPlayVideoPlayerContractTest {
                         val latest = snapshots.lastOrNull() ?: return@await false
                         latest.first == owner && latest.second.let { it.buffering && !it.ready && !it.playWhenReady }
                     }
+                    main { assertEquals(C.TIME_UNSET, player().duration) }
+                    renderer.seekBy(250)
+                    main {
+                        assertEquals(250L, player().currentPosition)
+                        assertFalse(player().playWhenReady)
+                    }
                     releaseBody.countDown()
-                    response.get(10, TimeUnit.SECONDS)
                     await("The paused player did not report readiness after receiving the video") {
+                        if (response.isDone) response.get()
+                        check(failures.isEmpty()) { "Playback failed after the seek: $failures" }
                         val latest = snapshots.lastOrNull() ?: return@await false
                         latest.first == owner && latest.second.let { !it.buffering && it.ready && !it.playWhenReady }
+                    }
+                    main {
+                        val latest = snapshots.last().second
+                        assertEquals("The seek was lost when the timeline became available: $latest",
+                            0.25f, latest.position, 0.001f)
+                        assertEquals(250L, player().currentPosition)
                     }
                     main { assertTrue(failures.isEmpty()) }
                 } finally {
