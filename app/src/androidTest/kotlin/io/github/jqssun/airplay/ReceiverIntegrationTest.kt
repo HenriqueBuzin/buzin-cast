@@ -1200,6 +1200,24 @@ class ReceiverIntegrationTest {
         assertTrue(playback.requests.isEmpty())
     }
 
+    @Test fun castV2IdleAndUnlaunchedClientsOnlyReceiveRequestedReplies() = withCastV2 { playback, socket ->
+        // This outlasts the receiver's one-second idle check in both phases.
+        socket.soTimeout = 1_600
+        assertThrows(SocketTimeoutException::class.java) { CastEnvelope.readFrom(socket.inputStream) }
+
+        val status = castExchange(socket, "receiver", """{"type":"GET_STATUS","requestId":1}""")
+        assertEquals("RECEIVER_STATUS", status.getString("type"))
+        assertEquals(0, status.getJSONObject("status").getJSONArray("applications").length())
+        CastEnvelope("sender-test", "receiver-0", "urn:x-cast:com.google.cast.tp.heartbeat",
+            """{"type":"PONG"}""").writeTo(socket.outputStream)
+        assertThrows(SocketTimeoutException::class.java) { CastEnvelope.readFrom(socket.inputStream) }
+
+        assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+        assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
+        assertTrue(playback.requests.isEmpty())
+        assertFalse(playback.mediaActive)
+    }
+
     @Test fun castV2ReportsPlaybackWhileIdleAndKeepsTheSessionAfterAnInvalidCommand() = withCastV2 { playback, socket ->
         val launch = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":1,"appId":"CC1AD845"}""")
         val transport = launch.getJSONObject("status").getJSONArray("applications").getJSONObject(0).getString("transportId")
