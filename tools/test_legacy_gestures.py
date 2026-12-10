@@ -29,6 +29,8 @@ def main():
     parser.add_argument('--native-url',action='store_true',help='Verify native UxPlay HTTP URL commands, JNI snapshots, playback and shutdown.')
     parser.add_argument('--recording',action='store_true',help='Verify native H.264/PCM recording, real MKV/local playback/export/delete, or DE/AT recording disabled.')
     parser.add_argument('--download',action='store_true',help='Verify API17 MP4/HLS/DASH export, local playback, library, cancellation and restricted gate.')
+    parser.add_argument('--download-case-timeout',type=int, metavar='SECONDS',
+                        help='Set a 90–300 second per-export test deadline and trace progress on slow emulators.')
     parser.add_argument('--approval',action='store_true',help='Verify real native/FCast/DLNA admission, modal focus, denial, protocol grants, timeout, stop and background prompt.')
     parser.add_argument('--pin',action='store_true',help='Verify real native SRP PIN proofs with an independent host client, focused UI, DNS-SD flags, background and lifecycle; requires cryptography.')
     parser.add_argument('--castv2',action='store_true',help='Verify shared Cast V2 over actual API17 TLS1.2, discovery, protobuf, playback, approval and private identity persistence/recovery.')
@@ -55,6 +57,8 @@ def main():
     if not re.fullmatch(r'emulator-\d+',args.serial) and not local_emulator:parser.error('Only an isolated emulator is accepted.')
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
     if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
+    if args.download_case_timeout is not None and (not args.download or not 90<=args.download_case_timeout<=300):
+        parser.error('--download-case-timeout requires --download and a value from 90 to 300 seconds.')
     def adb(*command,timeout=60):
         return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
     if adb('shell','getprop','ro.build.version.sdk').strip()!='17' or adb('shell','getprop','ro.kernel.qemu').strip()!='1':
@@ -70,6 +74,7 @@ def main():
         'device_sdk':17,'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),
         'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
+    if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
     if args.dlna:report['scope']='Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API17; not physical sender interoperability'
@@ -161,6 +166,7 @@ def main():
         adb('shell','pm','clear',args.package)
         adb('logcat','-c')
         options=['-e','checks','download' if args.download else 'recording' if args.recording else 'native_url' if args.native_url else 'dlna' if args.dlna else 'fcast' if args.fcast else 'url' if args.url_service else 'system' if args.system_media else 'metadata' if args.metadata else 'controls'] if args.controls or args.url_service or args.fcast or args.dlna or args.native_url or args.recording or args.download else []
+        if args.download_case_timeout is not None:options+=['-e','download_case_timeout',args.download_case_timeout]
         if args.approval:options=['-e','checks','approval']
         if args.castv2:options=['-e','checks','castv2']
         if args.https:options=['-e','checks','https']

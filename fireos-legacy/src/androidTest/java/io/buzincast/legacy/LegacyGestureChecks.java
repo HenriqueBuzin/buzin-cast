@@ -21,6 +21,7 @@ public final class LegacyGestureChecks extends Instrumentation {
     private Activity activity;
     void activeActivity(Activity current) {activity=current;}
     private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp;
+    private String downloadCaseTimeout;
     @Override public void onCreate(Bundle arguments) {
         androidx.multidex.MultiDex.installInstrumentation(getContext(),getTargetContext());
         systemMedia=arguments!=null && "system".equals(arguments.getString("checks"));
@@ -30,6 +31,7 @@ public final class LegacyGestureChecks extends Instrumentation {
         nativeUrl=arguments!=null && "native_url".equals(arguments.getString("checks"));
         recording=arguments!=null && "recording".equals(arguments.getString("checks"));
         download=arguments!=null && "download".equals(arguments.getString("checks"));
+        downloadCaseTimeout=download?arguments.getString("download_case_timeout"):null;
         downloadWebm=arguments!=null && "download_webm".equals(arguments.getString("checks"));
         approval=arguments!=null && "approval".equals(arguments.getString("checks"));
         pin=arguments!=null && "pin".equals(arguments.getString("checks"));
@@ -79,7 +81,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 LegacyDownloadScenario.checkWebm(this,activity);
                 result.putString("download_webm","vp8_vorbis_to_avc_aac_local_playback");
             } else if(download) {
-                LegacyDownloadScenario.check(this,activity);
+                LegacyDownloadScenario.check(this,activity,downloadCaseTimeout);
                 result.putString("download",BuildConfig.VIDEO_DOWNLOAD_ENABLED?"mp4_hls_dash_multiperiod_bframes_cancel_local_library":"restricted_disabled");
                 if(BuildConfig.VIDEO_DOWNLOAD_ENABLED)result.putString("download_conversion","codec_buffers_cropped_avc_aac_cancel_restart");
                 if(BuildConfig.VIDEO_DOWNLOAD_ENABLED)result.putString("download_pcm","native_filter_channel_masks_chunking_and_bounds");

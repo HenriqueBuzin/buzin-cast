@@ -44,7 +44,7 @@ final class LegacyDownloadScenario {
         await(()-> {
             LegacyUrlDownload.State value=downloads.state();
             if(traceProgress && value!=null && SystemClock.elapsedRealtime()>=nextReport[0]) {
-                android.util.Log.i("LegacyDownloadScenario","WebM export "+value.phase+
+                android.util.Log.i("LegacyDownloadScenario","Export "+value.phase+
                     " at "+value.positionUs+" us and "+value.bytes+" bytes");
                 nextReport[0]=SystemClock.elapsedRealtime()+15000;
             }
@@ -57,14 +57,16 @@ final class LegacyDownloadScenario {
             return true;
         },timeoutMs);
     }
-    static void check(Instrumentation runner,Activity activity) throws Exception {
-        check(runner,activity,false);
+    static void check(Instrumentation runner,Activity activity,String timeoutSeconds) throws Exception {
+        int seconds=timeoutSeconds==null?90:Integer.parseInt(timeoutSeconds);
+        if(seconds<90 || seconds>300)throw new IllegalArgumentException("Download test timeout must be 90–300 seconds");
+        check(runner,activity,false,seconds*1000L,timeoutSeconds!=null);
     }
     static void checkWebm(Instrumentation runner,Activity activity) throws Exception {
         if(!BuildConfig.VIDEO_DOWNLOAD_ENABLED)throw new AssertionError("WebM export requires the general edition");
-        check(runner,activity,true);
+        check(runner,activity,true,240000,true);
     }
-    private static void check(Instrumentation runner,Activity activity,boolean webmOnly) throws Exception {
+    private static void check(Instrumentation runner,Activity activity,boolean webmOnly,long timeoutMs,boolean traceProgress) throws Exception {
         if(BuildConfig.VIDEO_DOWNLOAD_ENABLED && !webmOnly)LegacyPcmScenario.check();
         LegacyReceiverService service=(LegacyReceiverService)field(activity,"service");LegacyDownloads downloads=service.downloads();
         try(Fixture fixture=new Fixture(runner)) {
@@ -90,8 +92,7 @@ final class LegacyDownloadScenario {
                 }
                 LegacyUrlDownload.State previous=downloads.state();
                 if(index>=4)downloads.start(request);else ui(runner,()->click(activity,"url-download"));
-                if(webmOnly)terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous,240000,true);
-                else terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous);
+                terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous,timeoutMs,traceProgress);
                 File saved=downloads.state().file;
                 try(InputStream input=new FileInputStream(saved);ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
                     LegacyRecordingScenario.copy(input,bytes);

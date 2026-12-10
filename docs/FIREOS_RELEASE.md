@@ -309,6 +309,18 @@ suíte retornou `Media loading timed out` no WebM, sem queda do processo
 (`general-api17-armv7-interpreter/report.json`). A causa e o comportamento
 do APK no Fire TV Stick de primeira geração ainda precisam de validação.
 
+Uma execução posterior com o interpretador completou os nove primeiros
+arquivos, incluindo o WebM. O FFmpeg decodificou os nove e confirmou o
+alinhamento do AAC no WebM e no AVC/Vorbis. O teste interrompeu o caso
+AVC/Vorbis de 96 kHz ao atingir seu prazo de 90 segundos. O relatório está em
+`outputs/fireos/coordinated/legacy-download-stall-details/general-api17-armv7-interpreter/report.json`.
+As verificações independentes estão em `verified-recovered-exports.json`
+no mesmo diretório.
+Para repetir a suíte em emuladores ARM mais lentos, use
+`--download --download-case-timeout 240 --adb-timeout 3900` em
+`tools/test_legacy_gestures.py`. A opção amplia o prazo do teste, registra
+o progresso de cada exportação e preserva o prazo de inatividade do app.
+
 Com os dois APKs recompilados em `outputs/fireos/coordinated/refresh-yuv-5afdc19`,
 o teste pela interface no Android 4.2 x86 converteu um WebM de 40 segundos
 em MP4 na edição geral e confirmou que o controle de download fica oculto
