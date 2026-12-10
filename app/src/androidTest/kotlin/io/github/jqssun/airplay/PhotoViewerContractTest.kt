@@ -22,6 +22,7 @@ import java.io.Closeable
 import java.io.IOException
 import java.net.InetAddress
 import java.net.ServerSocket
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicReference
@@ -88,7 +89,11 @@ class PhotoViewerContractTest {
         fail("Photo activity did not close")
     }
 
-    internal class Server(private val red: ByteArray, private val blue: ByteArray) : Closeable {
+    internal class Server(
+        private val red: ByteArray,
+        private val blue: ByteArray,
+        private val beforeResponse: (String) -> Unit = {},
+    ) : Closeable {
         private val socket = ServerSocket(0, 16, InetAddress.getByName("127.0.0.1"))
         private val running = AtomicBoolean(true)
         private val failure = AtomicReference<Throwable?>()
@@ -100,6 +105,7 @@ class PhotoViewerContractTest {
                     val input = client.getInputStream().bufferedReader(Charsets.US_ASCII)
                     val path = requireNotNull(input.readLine()).split(' ')[1]
                     while (input.readLine()?.isNotEmpty() == true) { }
+                    beforeResponse(path)
                     val number = path.substringAfter("i=", "0").toIntOrNull() ?: 0
                     val data = when {
                         path.startsWith("/invalid") -> byteArrayOf(1, 2, 3)
@@ -209,6 +215,39 @@ class PhotoViewerContractTest {
             }
         }
         assertFalse(PhotoActivity.isVisible())
+    }
+
+    @Test fun aSupersededPhotoDoesNotAppearWhileTheNewSelectionLoads() {
+        val firstRequested = CountDownLatch(1)
+        val secondRequested = CountDownLatch(1)
+        val releaseFirst = CountDownLatch(1)
+        val releaseSecond = CountDownLatch(1)
+        val first = "/photo?i=0"
+        val second = "/photo?i=1"
+        Server(png(Color.RED), png(Color.BLUE)) { path ->
+            val (requested, release) = if (path == first) firstRequested to releaseFirst else secondRequested to releaseSecond
+            requested.countDown()
+            check(release.await(7, TimeUnit.SECONDS)) { "The test did not release $path" }
+        }.use { server ->
+            try {
+                ActivityScenario.launch<PhotoActivity>(intent(server.url(first))).use { scenario ->
+                    assertTrue("The first photo was not requested", firstRequested.await(5, TimeUnit.SECONDS))
+                    scenario.onActivity { it.startActivity(intent(server.url(second))) }
+                    await(scenario, "The newer selection did not take ownership") { field<Int>(it, "index") == 1 }
+                    releaseFirst.countDown()
+                    assertTrue("The newer photo was not requested", secondRequested.await(5, TimeUnit.SECONDS))
+                    scenario.onActivity {
+                        assertNull("The superseded photo appeared during the newer load", field<Bitmap?>(it, "bitmap"))
+                        assertEquals(it.getString(R.string.photo_loading), field<TextView>(it, "status").text.toString())
+                    }
+                    releaseSecond.countDown()
+                    photo(scenario, 2, 2, Color.BLUE)
+                }
+            } finally {
+                releaseFirst.countDown()
+                releaseSecond.countDown()
+            }
+        }
     }
 
     @Test fun loadingFailuresShowTheirMessagesAndAValidPhotoRecoversTheViewer() {

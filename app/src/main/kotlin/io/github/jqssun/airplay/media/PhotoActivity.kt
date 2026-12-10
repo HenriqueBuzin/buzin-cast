@@ -24,7 +24,9 @@ class PhotoActivity : ComponentActivity() {
     private val history = mutableListOf<String>()
     private var index = -1
     private var slideShow: Job? = null
-    private val requests = kotlinx.coroutines.channels.Channel<String>(kotlinx.coroutines.channels.Channel.CONFLATED)
+    private class PhotoRequest(val url: String)
+    private var currentRequest: PhotoRequest? = null
+    private val requests = kotlinx.coroutines.channels.Channel<PhotoRequest>(kotlinx.coroutines.channels.Channel.CONFLATED)
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         current = java.lang.ref.WeakReference(this)
@@ -47,20 +49,24 @@ class PhotoActivity : ComponentActivity() {
         androidx.core.view.WindowCompat.getInsetsController(window, window.decorView)
             .hide(androidx.core.view.WindowInsetsCompat.Type.systemBars())
         lifecycleScope.launch {
-          for (url in requests) {
+          for (request in requests) {
             try {
                 status.setText(R.string.photo_loading)
-                val loaded = withContext(Dispatchers.IO) { loadPhoto(url) }
+                val loaded = withContext(Dispatchers.IO) { loadPhoto(request.url) }
                 if (isFinishing || isDestroyed) { loaded.recycle(); return@launch }
+                if (currentRequest !== request) {
+                    loaded.recycle()
+                    continue
+                }
                 image.setImageDrawable(null); bitmap?.recycle(); rotation = 0f; image.rotation = 0f
                 bitmap = loaded; image.setImageBitmap(loaded)
                 status.text = getString(R.string.photo_position, index + 1, history.size)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: PhotoLoadException) {
-                status.setText(e.messageRes)
+                if (currentRequest === request) status.setText(e.messageRes)
             } catch (e: Exception) {
-                status.setText(R.string.photo_error)
+                if (currentRequest === request) status.setText(R.string.photo_error)
             }
           }
         }
@@ -70,12 +76,18 @@ class PhotoActivity : ComponentActivity() {
     private fun enqueue(url: String?) {
         if (url == null) return
         if (history.lastOrNull() != url) { history.add(url); if (history.size > 20) history.removeAt(0) }
-        index = history.lastIndex; requests.trySend(url)
+        index = history.lastIndex
+        requestSelectedPhoto()
     }
     private fun navigate(delta: Int) {
         if (history.isEmpty()) return
         index = (index + delta + history.size) % history.size
-        requests.trySend(history[index])
+        requestSelectedPhoto()
+    }
+    private fun requestSelectedPhoto() {
+        val request = PhotoRequest(history[index])
+        currentRequest = request
+        requests.trySend(request)
     }
     override fun onDestroy() { if (current.get() === this) current.clear(); image.setImageDrawable(null); bitmap?.recycle(); bitmap = null; super.onDestroy() }
     private class PhotoLoadException(@StringRes val messageRes: Int) : IllegalArgumentException()
