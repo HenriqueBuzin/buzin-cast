@@ -118,9 +118,18 @@ final class LegacyCastScenario {
         }
         try(JmDNS observer=JmDNS.create(LegacyNetwork.select().address,"legacy-cast-test-"+UUID.randomUUID().toString().substring(0,8));Fixture fixture=new Fixture(sample)) {
             enable(runner,activity,service,true);SSLServerSocket server=ready(runner,service);
-            ServiceInfo found=null;
-            for(ServiceInfo info:observer.list("_googlecast._tcp.local.",10000))if(new LegacyPreferences(activity).name().equals(info.getPropertyString("fn")))found=info;
-            if(found==null || found.getPort()!=server.getLocalPort() || !"Buzin Cast Experimental".equals(found.getPropertyString("md")))throw new AssertionError("Missing experimental Cast DNS-SD identity");
+            String receiverName=new LegacyPreferences(activity).name();
+            boolean found=false;
+            long discoveryDeadline=SystemClock.elapsedRealtime()+35000;
+            while(!found && SystemClock.elapsedRealtime()<discoveryDeadline) {
+                for(ServiceInfo info:observer.list("_googlecast._tcp.local.",4000)) {
+                    if(!receiverName.equals(info.getPropertyString("fn")) || info.getPort()!=server.getLocalPort())continue;
+                    if(!"Buzin Cast Experimental".equals(info.getPropertyString("md")))throw new AssertionError("Wrong experimental Cast DNS-SD model");
+                    found=true;break;
+                }
+                if(!found)SystemClock.sleep(100);
+            }
+            if(!found)throw new AssertionError("Missing experimental Cast DNS-SD identity on the active port");
             try(SSLSocket socket=connect(activity,server)) {
                 new CastEnvelope("legacy-test-sender","receiver-0",HEARTBEAT,"{\"type\":\"PING\"}",null).writeTo(socket.getOutputStream());
                 CastEnvelope pong=CastEnvelope.Companion.readFrom(socket.getInputStream(),()->Unit.INSTANCE);

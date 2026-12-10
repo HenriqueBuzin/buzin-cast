@@ -368,6 +368,13 @@ testes Android 4.2 x86 de exportação geral e restrição DE/AT.
 4.2 ARMv7 de retomada da retransmissão e troca para AirPlay. O emulador
 executou a ABI `armeabi-v7a` sem ponte de tradução.
 
+Os candidatos posteriores, com a correção de encerramento do Cast,
+estão em `outputs/fireos/coordinated/legacy-cast-shutdown/signed`.
+`verified-x86-candidates.json` registra a exportação na edição geral e a
+restrição DE/AT no Android 4.2. `verified-legacy-api17-armv7-api22.json`
+vincula os mesmos APKs aos testes de retransmissão e AirPlay no Android
+4.2 ARMv7 e no Android 5.1.
+
 Os APKs legados assinados também foram reconstruídos com essa correção.
 `legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
 responderam a RTSP no Android 4.2 ARMv7 e no Android 5.1 x86_64.
