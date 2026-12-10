@@ -11,6 +11,7 @@ final class VideoFrameQueue {
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
     private final boolean recoverRelayOverflow;
     private int bytes;
+    private volatile int relayEpoch;
     private boolean waitingForRelayIdr;
     private AvcConfig relayRecoveryConfig;
     private volatile boolean closed;
@@ -121,11 +122,11 @@ final class VideoFrameQueue {
         final long timeNs;
         final long receivedNs=System.nanoTime();
         final int generation;
-        final boolean restartDecoder;
+        final int relayEpoch;
         final AvcConfig recoveryConfig;
-        Frame(byte[] data,long timeNs,int generation,boolean restartDecoder,AvcConfig recoveryConfig) {
+        Frame(byte[] data,long timeNs,int generation,int relayEpoch,AvcConfig recoveryConfig) {
             this.data=data;this.timeNs=timeNs;this.generation=generation;
-            this.restartDecoder=restartDecoder;this.recoveryConfig=recoveryConfig;
+            this.relayEpoch=relayEpoch;this.recoveryConfig=recoveryConfig;
         }
     }
 
@@ -152,7 +153,7 @@ final class VideoFrameQueue {
                     return;
                 }
                 mirrorMode(true);
-                frames.addLast(new Frame(data,timeNs,generation,waitingForRelayIdr,relayRecoveryConfig));
+                frames.addLast(new Frame(data,timeNs,generation,relayEpoch,relayRecoveryConfig));
                 bytes+=data.length;
                 waitingForRelayIdr=false;
                 relayRecoveryConfig=null;
@@ -174,6 +175,18 @@ final class VideoFrameQueue {
         frames.clear();
         bytes=0;
         waitingForRelayIdr=true;
+        relayEpoch++;
+    }
+
+    int relayEpoch() { return relayEpoch; }
+
+    synchronized boolean recoverRelayStall(int expectedEpoch) {
+        if (!recoverRelayOverflow || failure!=null) return false;
+        if (!closed && expectedEpoch==relayEpoch) {
+            discardRelayBacklog();
+            notifyAll();
+        }
+        return true;
     }
 
     @SuppressWarnings("unused")

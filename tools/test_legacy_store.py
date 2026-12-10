@@ -197,11 +197,20 @@ def main():
     if min_sdk < 24:report['v1_signature']='pass'
     installed=False;forward=None
     def tree(save=True):
-        adb('shell','uiautomator','dump','/data/local/tmp/legacy-store-ui.xml',timeout=30)
-        xml=adb('shell','cat','/data/local/tmp/legacy-store-ui.xml')
+        for attempt in range(3):
+            try:
+                xml=adb('shell','rm -f /data/local/tmp/legacy-store-ui.xml && '
+                        'uiautomator dump /data/local/tmp/legacy-store-ui.xml >/dev/null && '
+                        'cat /data/local/tmp/legacy-store-ui.xml',timeout=30)
+                state=ET.fromstring(xml)
+                break
+            except (subprocess.CalledProcessError,ET.ParseError) as error:
+                if attempt==2:
+                    raise AssertionError('Could not read a fresh release UI hierarchy') from error
+                time.sleep(.8)
         if save:
             (args.output/'ui.xml').write_text(xml,encoding='utf-8')
-        return ET.fromstring(xml)
+        return state
     def click(text, state=None):
         if state is None:
             state=tree()
@@ -330,7 +339,7 @@ def main():
                     sender=threading.Thread(target=stream,daemon=True)
                     sender.start()
                     try:
-                        assert_video_color(name,color,timeout=45 if burst_frame is not None else 15)
+                        assert_video_color(name,color,timeout=45 if burst_frame is not None or args.adb_timeout else 15)
                     finally:
                         stop.set()
                         sender.join()

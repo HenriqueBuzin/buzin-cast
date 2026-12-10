@@ -44,6 +44,8 @@ final class LegacyAvcPlayer {
     private ByteBuffer[] inputs;
     private AvcConfig config;
     private int generation = -1;
+    private int relayEpoch;
+    private int relayStallsWithoutFrame;
 
     LegacyAvcPlayer(Surface surface, VideoFrameQueue queue, Listener listener, AudioPlaybackClock clock) {
         this(surface,queue,listener,clock,false);
@@ -72,6 +74,10 @@ final class LegacyAvcPlayer {
         if(target==null && !targets.changed())acknowledgeDetach();
     }
 
+    private boolean outputChanged() {
+        return targets.changed() || queue.relayEpoch()!=relayEpoch;
+    }
+
     void run(StopSignal stop) throws IOException, InterruptedException {
         try {
             while (!stop.stopped()) {
@@ -80,15 +86,18 @@ final class LegacyAvcPlayer {
                 applyTarget();
                 VideoFrameQueue.Frame frame = queue.take(codec == null ? 50 : 10);
                 applyTarget();
+                int currentRelayEpoch = queue.relayEpoch();
+                if (currentRelayEpoch!=relayEpoch) {
+                    releaseCodec();
+                    relayEpoch=currentRelayEpoch;
+                }
                 if (frame != null) {
+                    if (frame.relayEpoch!=relayEpoch) continue;
                     if (frame.generation != generation) {
                         releaseCodec();config=null;generation = frame.generation;
                     }
                     AvcConfig received = AvcConfig.fromAnnexB(frame.data);
-                    if (frame.restartDecoder) {
-                        releaseCodec();
-                        if (received==null) received=frame.recoveryConfig;
-                    }
+                    if (received==null) received=frame.recoveryConfig;
                     if (received != null && (config == null || !config.matches(received))) {
                         releaseCodec();config=received;
                     }
@@ -125,7 +134,7 @@ final class LegacyAvcPlayer {
     private void enqueue(VideoFrameQueue.Frame frame, StopSignal stop) throws InterruptedException {
         long deadline = SystemClock.elapsedRealtime()+1000;
         while (!stop.stopped()) {
-            if(targets.changed())return;
+            if(outputChanged())return;
             int index = codec.dequeueInputBuffer(10000);
             if (index >= 0) {
                 ByteBuffer buffer = inputs[index]; buffer.clear();
@@ -139,14 +148,22 @@ final class LegacyAvcPlayer {
                 return;
             }
             drain(stop);
-            if (SystemClock.elapsedRealtime() > deadline) throw new IllegalStateException("H.264 decoder input stalled");
+            if (SystemClock.elapsedRealtime() > deadline) {
+                if (outputChanged() || stop.stopped()) return;
+                if (relayStallsWithoutFrame<2 && queue.recoverRelayStall(relayEpoch)) {
+                    relayStallsWithoutFrame++;
+                    android.util.Log.w("LegacyAvcPlayer","Relay decoder input stalled; waiting for a new IDR");
+                    return;
+                }
+                throw new IllegalStateException("H.264 decoder input stalled");
+            }
         }
     }
 
     private void drain(StopSignal stop) throws InterruptedException {
         if (codec == null) return;
         for (int attempt=0; attempt<32; attempt++) {
-            if(targets.changed())return;
+            if(outputChanged())return;
             int index = codec.dequeueOutputBuffer(output, 0);
             if (index >= 0) {
                 boolean frame = output.size > 0 && (output.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0;
@@ -158,12 +175,13 @@ final class LegacyAvcPlayer {
                         Pending pending = timestamps.remove(output.presentationTimeUs);
                         if (pending == null) throw new IllegalStateException("H.264 output has no source timestamp");
                         sourcePts = pending.pts;lastDecodeDelayNs=System.nanoTime()-pending.queuedNs;
-                        render = readyToRender(sourcePts,stop) && !targets.changed();
+                        render = readyToRender(sourcePts,stop) && !outputChanged();
                     }
                 }
                 finally { codec.releaseOutputBuffer(index, render); }
                 if (frame && !render) droppedFrames++;
                 if (render) {
+                    relayStallsWithoutFrame=0;
                     lastRenderDelayNs=lastDelayNs; lastRenderedPtsNs=sourcePts;
                     renderedFrames++; listener.decodedFrame();
                 }
@@ -177,7 +195,7 @@ final class LegacyAvcPlayer {
         long started = System.nanoTime();
         long unknownSince=0;
         boolean waited = false;
-        while (!stop.stopped() && generation == queue.generation() && !targets.changed()) {
+        while (!stop.stopped() && generation == queue.generation() && !outputChanged()) {
             long now = System.nanoTime(), delay = clock.delayNs(ptsNs, now);
             lastDelayNs = delay;
             if (delay == AudioPlaybackClock.UNKNOWN) {

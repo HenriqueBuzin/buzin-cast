@@ -103,19 +103,22 @@ public class VideoFrameQueueTest {
             "000000016742c00ad9047b0110000003001000000300a0f12264800000000168cb83cb20");
         byte[] dependent = {0,0,1,0x61,1};
         byte[] idr = {0,0,1,0x65,1};
+        queue.onVideoData(dependent,0,false);
+        VideoFrameQueue.Frame inFlight = queue.take(0);
         queue.onVideoData(configuration,0,false);
         for (int i=1;i<=VideoFrameQueue.MAX_FRAMES;i++) queue.onVideoData(dependent,i,false);
         assertNull(queue.take(0));
+        assertNotEquals(inFlight.relayEpoch,queue.relayEpoch());
 
         queue.onVideoData(idr,20,false);
         queue.onVideoData(dependent,21,false);
         VideoFrameQueue.Frame restart = queue.take(0);
         assertSame(idr,restart.data);
         assertEquals(20,restart.timeNs);
-        assertTrue(restart.restartDecoder);
+        assertEquals(queue.relayEpoch(),restart.relayEpoch);
         assertEquals(64,restart.recoveryConfig.width);
         assertEquals(48,restart.recoveryConfig.height);
-        assertFalse(queue.take(0).restartDecoder);
+        assertEquals(restart.relayEpoch,queue.take(0).relayEpoch);
         assertNull(queue.take(0));
     }
 
@@ -126,9 +129,28 @@ public class VideoFrameQueueTest {
         queue.onVideoData(idr,1,false);
         VideoFrameQueue.Frame restart = queue.take(0);
         assertSame(idr,restart.data);
-        assertTrue(restart.restartDecoder);
+        assertEquals(1,restart.relayEpoch);
         queue.onVideoData(new byte[VideoFrameQueue.MAX_BYTES+1],2,false);
         assertThrows(IllegalStateException.class, () -> queue.take(0));
+    }
+
+    @Test public void relayStallRetiresOldFramesAndCannotDiscardNewRecovery() throws Exception {
+        VideoFrameQueue queue = new VideoFrameQueue(true);
+        assertFalse(new VideoFrameQueue().recoverRelayStall(0));
+        byte[] dependent = {0,0,1,0x61,1};
+        byte[] idr = {0,0,1,0x65,1};
+        queue.onVideoData(dependent,0,false);
+        VideoFrameQueue.Frame stalled = queue.take(0);
+        queue.onVideoData(dependent,1,false);
+        assertTrue(queue.recoverRelayStall(stalled.relayEpoch));
+        queue.onVideoData(dependent,2,false);
+        assertNull(queue.take(0));
+
+        queue.onVideoData(idr,3,false);
+        assertTrue(queue.recoverRelayStall(stalled.relayEpoch));
+        VideoFrameQueue.Frame resumed = queue.take(0);
+        assertSame(idr,resumed.data);
+        assertEquals(stalled.relayEpoch+1,resumed.relayEpoch);
     }
 
     @Test public void byteBudgetIsIndependentOfFrameCount() {

@@ -463,6 +463,39 @@ quadro. Durante a rajada, o decoder registrou `H.264 decoder input stalled`
 e a saída foi encerrada. O relatório é
 `legacy.general-relay-overflow-signed-api17-ui-retry/report.json`.
 
+A recuperação seguinte invalida também os quadros que já estavam no caminho
+do decoder quando a fila foi descartada. Se a entrada ficar sem aceitar
+quadros por um segundo, a retransmissão pode reiniciar o decoder e aguardar
+um IDR. São até duas tentativas seguidas enquanto nenhum quadro é exibido.
+O teste unitário verifica que um travamento referente à fila anterior
+preserva os quadros de uma recuperação mais recente. Os 92 testes unitários
+do módulo passaram. O APK geral assinado passou no Android 4.2 ARMv7 com
+os mesmos quadros, inclusive o azul após a rajada. O relatório está em
+`legacy.general-relay-stall-recovery-signed-api17/report.json`.
+As duas edições também passaram nesse cenário no Android 5.1 x86_64,
+nos relatórios `legacy.*-relay-stall-recovery-signed-api22/report.json`.
+No Android 4.2 ARMv7, a primeira execução DE/AT excedeu o prazo antes
+do primeiro quadro. A repetição com prazo de visualização maior passou
+com o mesmo APK, registrando a rajada, a retomada e a troca para AirPlay em
+`legacy.nodownload-relay-stall-recovery-signed-api17-retry/report.json`.
+
+### APKs modernos da rodada atualizada
+
+Os APKs modernos da rodada `refresh-0755208` passaram em Android 7.1,
+9 e 11 x86_64 nas duas edições. O teste verificou abertura, seleção no
+menu, interface de Ferramentas, pedido HTTP do vídeo AirPlay e parada.
+Nos primeiros testes Android 9, a abertura excedeu o prazo ou a leitura
+da interface aguardou uma janela estável que não chegou. A repetição usou tela
+1280×720, densidade de 160 dpi e escalas de animação zeradas. Os relatórios
+aprovados dessa repetição têm o sufixo `-api28-density160`.
+
+Os seis APKs assinados 48–53 estão em
+`outputs/fireos/coordinated/refresh-relay-stall`. O relatório
+`verified-matrix-recovery.json` vincula cada SHA-256 à assinatura e aos
+12 testes aprovados nas APIs 17, 22, 25, 28 e 30. A matriz cobre a abertura
+e o AirPlay por URL nas duas edições. Os testes dos APKs legados também
+cobrem a recuperação após a rajada da retransmissão e a troca de fonte.
+
 ### Compatibilidade do visualizador de fotos
 
 O build legado voltou a gerar o visualizador compartilhado depois da mudança
