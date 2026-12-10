@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class LegacyGestureChecks extends Instrumentation {
     private Activity activity;
     void activeActivity(Activity current) {activity=current;}
-    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,approval,pin,castV2,https,relay,relayApp;
+    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp;
     @Override public void onCreate(Bundle arguments) {
         androidx.multidex.MultiDex.installInstrumentation(getContext(),getTargetContext());
         systemMedia=arguments!=null && "system".equals(arguments.getString("checks"));
@@ -30,6 +30,7 @@ public final class LegacyGestureChecks extends Instrumentation {
         nativeUrl=arguments!=null && "native_url".equals(arguments.getString("checks"));
         recording=arguments!=null && "recording".equals(arguments.getString("checks"));
         download=arguments!=null && "download".equals(arguments.getString("checks"));
+        downloadWebm=arguments!=null && "download_webm".equals(arguments.getString("checks"));
         approval=arguments!=null && "approval".equals(arguments.getString("checks"));
         pin=arguments!=null && "pin".equals(arguments.getString("checks"));
         castV2=arguments!=null && "castv2".equals(arguments.getString("checks"));
@@ -74,6 +75,9 @@ public final class LegacyGestureChecks extends Instrumentation {
             } else if(approval) {
                 LegacyApprovalScenario.check(this,activity);
                 result.putString("approval","native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants");
+            } else if(downloadWebm) {
+                LegacyDownloadScenario.checkWebm(this,activity);
+                result.putString("download_webm","vp8_vorbis_to_avc_aac_local_playback");
             } else if(download) {
                 LegacyDownloadScenario.check(this,activity);
                 result.putString("download",BuildConfig.VIDEO_DOWNLOAD_ENABLED?"mp4_hls_dash_multiperiod_bframes_cancel_local_library":"restricted_disabled");

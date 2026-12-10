@@ -22,6 +22,7 @@ final class LegacyDownloadTranscoder implements java.io.Closeable {
     private final boolean video;
     private final Format input;
     private final int codedWidth,codedHeight;
+    private final LegacyYuv420Frame videoFrame;
     private final int audioRate,audioChannels;
     private int primingFrames;
     private MediaCodec decoder,encoder;
@@ -118,6 +119,7 @@ final class LegacyDownloadTranscoder implements java.io.Closeable {
             String encodeName=codec(video?"video/avc":"audio/mp4a-latm",true,video);
             decoderName=decodeName;
             if(!available(input) || decodeName==null || encodeName==null)throw new IOException("No compatible download codec");
+            videoFrame=video?new LegacyYuv420Frame(codedWidth,codedHeight,input.width):null;
             if(!video)primingFrames=AacEncoderPriming.frames(encodeName,audioRate,audioChannels);
             MediaFormat source=video?MediaFormat.createVideoFormat(input.sampleMimeType,input.width,input.height):
                 MediaFormat.createAudioFormat(input.sampleMimeType,input.sampleRate,input.channelCount);
@@ -308,17 +310,8 @@ final class LegacyDownloadTranscoder implements java.io.Closeable {
         if(stride<w || slice<h || stride>4096 || slice>4096 || (stride&1)!=0 || (slice&1)!=0 || left<0 || top<0 ||
             (left&1)!=0 || (top&1)!=0 || right-left+1!=w || bottom-top+1!=h || left+w>stride || top+h>slice || required>source.remaining() ||
             (long)codedWidth*codedHeight*3/2>target.remaining())throw new IOException("Download decoder YUV bounds are invalid");
-        int base=source.position(),targetBase=target.position(),codedLuma=codedWidth*codedHeight;
-        for(int i=0;i<codedLuma;i++)target.put((byte)16);
-        for(int i=0;i<codedLuma/2;i++)target.put((byte)128);
-        for(int row=0;row<h;row++)for(int col=0;col<w;col++)target.put(targetBase+row*codedWidth+col,source.get(base+(top+row)*stride+left+col));
-        int chroma=base+(int)ySize;
         boolean planar=decodedFormat.getInteger(MediaFormat.KEY_COLOR_FORMAT)==MediaCodecInfo.CodecCapabilities.COLOR_FormatYUV420Planar;
-        for(int plane=0;plane<2;plane++)for(int row=0;row<h/2;row++)for(int col=0;col<w/2;col++) {
-            int offset=planar?plane*(int)ySize/4+(top/2+row)*(stride/2)+left/2+col:(top/2+row)*stride+left+col*2+plane;
-            target.put(targetBase+codedLuma+plane*codedLuma/4+row*(codedWidth/2)+col,source.get(chroma+offset));
-        }
-        return codedLuma*3/2;
+        return videoFrame.copy(source,target,w,h,stride,slice,left,top,planar);
     }
     private Format exportFormat(MediaFormat format) throws IOException {
         ArrayList<byte[]> csd=new ArrayList<>();

@@ -357,6 +357,29 @@ filha local, limpeza de `.part` e preservação de arquivos preexistentes.
 Com `--package com.buzincast.tv.deat.legacy.preview`, exige ausência do
 botão e bloqueio de início/listagem/worker na edição restrita.
 
+Na edição DE/AT, esse teste também passou em Android 4.2 ARMv7. O vídeo
+abriu, a ação de download permaneceu ausente e o serviço bloqueou a
+exportação. O relatório com os hashes da prévia e da instrumentação está
+em `outputs/fireos/coordinated/legacy-download-armv7/nodownload-api17-armv7/report.json`.
+Na edição geral, o FFmpeg 9.0.2 decodificou os seis primeiros arquivos
+exportados no ARMv7. A exportação e a reexportação do MP4 com quadros B
+preservaram os 120 quadros da origem. O ensaio parou na conversão do
+WebM VP8/Vorbis. Os arquivos e a conferência independente estão em
+`outputs/fireos/coordinated/legacy-download-armv7/general-api17-armv7`.
+
+Na repetição isolada do WebM, a cópia YUV420 passou a transferir linhas
+em bloco para um buffer planar reutilizável. O preenchimento do encoder
+e o recorte visível foram preservados. A prévia ARMv7 exportou e reproduziu
+o arquivo com AVC/AAC. A conferência por FFmpeg 9.0.2 confirmou os 120
+quadros de 160×90, o tom de áudio de 880 Hz e o início do áudio a cerca de
+3 ms da origem. O relatório e o MP4 estão em
+`outputs/fireos/coordinated/legacy-download-armv7-yuv`.
+Na suíte completa em Android 4.2 x86, o Dalvik abortou na thread
+`OMXCallbackDisp` depois da exportação do DASH com dois períodos de Vorbis.
+O log e os 12 MP4s recuperados dessa tentativa estão no subdiretório
+`general-api17-x86`. O FFmpeg decodificou os 12 arquivos recuperados.
+A passagem da suíte inteira continua pendente.
+
 `--ffprobe <executável>` verifica as faixas e contagens dos quinze MP4s
 sintéticos. `--ffmpeg <executável>` exige decodificação sem mensagens de
 erro, inclusive erros de timestamp que retornam status zero. Os dois

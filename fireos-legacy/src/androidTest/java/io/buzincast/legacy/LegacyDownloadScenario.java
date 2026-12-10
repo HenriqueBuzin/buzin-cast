@@ -19,7 +19,10 @@ import java.util.regex.*;
 final class LegacyDownloadScenario {
     interface Check {boolean ready() throws Exception;}
     static void await(Check check) throws Exception {
-        long end=SystemClock.elapsedRealtime()+30000;
+        await(check,30000);
+    }
+    private static void await(Check check,long timeoutMs) throws Exception {
+        long end=SystemClock.elapsedRealtime()+timeoutMs;
         while(SystemClock.elapsedRealtime()<end) {if(check.ready())return;SystemClock.sleep(20);}
         throw new AssertionError("Download did not settle at "+new Throwable().getStackTrace()[1]);
     }
@@ -33,21 +36,44 @@ final class LegacyDownloadScenario {
         AtomicReference<LegacyUrlPlayer.State> state=new AtomicReference<>();ui(runner,()->state.set(service.urlState()));return state.get();
     }
     static void terminal(LegacyDownloads downloads,LegacyUrlDownload.Phase phase,LegacyUrlDownload.State previous) throws Exception {
+        terminal(downloads,phase,previous,phase==LegacyUrlDownload.Phase.SAVED?90000:30000,false);
+    }
+    private static void terminal(LegacyDownloads downloads,LegacyUrlDownload.Phase phase,LegacyUrlDownload.State previous,
+                                 long timeoutMs,boolean traceProgress) throws Exception {
+        long[] nextReport={SystemClock.elapsedRealtime()+15000};
         await(()-> {
             LegacyUrlDownload.State value=downloads.state();
+            if(traceProgress && value!=null && SystemClock.elapsedRealtime()>=nextReport[0]) {
+                android.util.Log.i("LegacyDownloadScenario","WebM export "+value.phase+
+                    " at "+value.positionUs+" us and "+value.bytes+" bytes");
+                nextReport[0]=SystemClock.elapsedRealtime()+15000;
+            }
             if(value==previous || downloads.busy())return false;
-            if(value.phase!=phase)throw new AssertionError("Download ended as "+value.phase+": "+value.failure);
+            if(value.phase!=phase) {
+                AssertionError mismatch=new AssertionError("Download ended as "+value.phase+": "+value.failure);
+                if(value.failure!=null)mismatch.initCause(value.failure);
+                throw mismatch;
+            }
             return true;
-        });
+        },timeoutMs);
     }
     static void check(Instrumentation runner,Activity activity) throws Exception {
-        if(BuildConfig.VIDEO_DOWNLOAD_ENABLED)LegacyPcmScenario.check();
+        check(runner,activity,false);
+    }
+    static void checkWebm(Instrumentation runner,Activity activity) throws Exception {
+        if(!BuildConfig.VIDEO_DOWNLOAD_ENABLED)throw new AssertionError("WebM export requires the general edition");
+        check(runner,activity,true);
+    }
+    private static void check(Instrumentation runner,Activity activity,boolean webmOnly) throws Exception {
+        if(BuildConfig.VIDEO_DOWNLOAD_ENABLED && !webmOnly)LegacyPcmScenario.check();
         LegacyReceiverService service=(LegacyReceiverService)field(activity,"service");LegacyDownloads downloads=service.downloads();
         try(Fixture fixture=new Fixture(runner)) {
             Map<String,String> headers=Collections.singletonMap("X-Download-Fixture","active");
             String base="http://127.0.0.1:"+fixture.server.getLocalPort();
             String[] names={"movie.mp4","movie.m3u8","movie.mpd","two-periods.mpd","bframes.mp4","repaired-bframes.mp4","vp8-vorbis.webm","avc-vorbis.mkv","vp8-aac.mkv","avc-vorbis-96k.mkv","avc-vorbis-51.mkv","two-periods-vorbis.mpd","avc-vorbis-gap.mkv","bframes-vorbis.mkv","avc-vorbis-offset.mkv"};
-            for(int index=0;index<names.length;index++) {
+            int startIndex=webmOnly?Arrays.asList(names).indexOf("vp8-vorbis.webm"):0;
+            int endIndex=webmOnly?startIndex+1:names.length;
+            for(int index=startIndex;index<endIndex;index++) {
                 String name=names[index];LegacyUrlRequest request=new LegacyUrlRequest(base+"/"+name,2000,headers);
                 android.util.Log.i("LegacyDownloadScenario","Checking "+name);
                 // The API17 x86 OMX decoder only supports AVC Baseline. Export
@@ -64,7 +90,8 @@ final class LegacyDownloadScenario {
                 }
                 LegacyUrlDownload.State previous=downloads.state();
                 if(index>=4)downloads.start(request);else ui(runner,()->click(activity,"url-download"));
-                terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous);
+                if(webmOnly)terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous,240000,true);
+                else terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous);
                 File saved=downloads.state().file;
                 try(InputStream input=new FileInputStream(saved);ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
                     LegacyRecordingScenario.copy(input,bytes);
@@ -90,6 +117,7 @@ final class LegacyDownloadScenario {
                 AtomicReference<Boolean> allowed=new AtomicReference<>();ui(runner,()->allowed.set(service.canDownload()));
                 if(allowed.get())throw new AssertionError("Local files were offered for network download");
             }
+            if(webmOnly)return;
             int complete=downloads.files().length;
             LegacyUrlDownload.State previous=downloads.state();
             downloads.start(new LegacyUrlRequest(base+"/bad.m3u8",0,headers));terminal(downloads,LegacyUrlDownload.Phase.FAILED,previous);
