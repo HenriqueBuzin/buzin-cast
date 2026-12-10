@@ -97,6 +97,40 @@ public class VideoFrameQueueTest {
         assertThrows(IllegalStateException.class, () -> queue.take(1));
     }
 
+    @Test public void relayOverflowResumesAtIdrWithDroppedParameterSets() throws Exception {
+        VideoFrameQueue queue = new VideoFrameQueue(true);
+        byte[] configuration = java.util.HexFormat.of().parseHex(
+            "000000016742c00ad9047b0110000003001000000300a0f12264800000000168cb83cb20");
+        byte[] dependent = {0,0,1,0x61,1};
+        byte[] idr = {0,0,1,0x65,1};
+        queue.onVideoData(configuration,0,false);
+        for (int i=1;i<=VideoFrameQueue.MAX_FRAMES;i++) queue.onVideoData(dependent,i,false);
+        assertNull(queue.take(0));
+
+        queue.onVideoData(idr,20,false);
+        queue.onVideoData(dependent,21,false);
+        VideoFrameQueue.Frame restart = queue.take(0);
+        assertSame(idr,restart.data);
+        assertEquals(20,restart.timeNs);
+        assertTrue(restart.restartDecoder);
+        assertEquals(64,restart.recoveryConfig.width);
+        assertEquals(48,restart.recoveryConfig.height);
+        assertFalse(queue.take(0).restartDecoder);
+        assertNull(queue.take(0));
+    }
+
+    @Test public void relayByteOverflowAdmitsAReplacementIdrAndKeepsHardLimit() throws Exception {
+        VideoFrameQueue queue = new VideoFrameQueue(true);
+        queue.onVideoData(new byte[VideoFrameQueue.MAX_BYTES],0,false);
+        byte[] idr = {0,0,1,0x65,1};
+        queue.onVideoData(idr,1,false);
+        VideoFrameQueue.Frame restart = queue.take(0);
+        assertSame(idr,restart.data);
+        assertTrue(restart.restartDecoder);
+        queue.onVideoData(new byte[VideoFrameQueue.MAX_BYTES+1],2,false);
+        assertThrows(IllegalStateException.class, () -> queue.take(0));
+    }
+
     @Test public void byteBudgetIsIndependentOfFrameCount() {
         VideoFrameQueue queue = new VideoFrameQueue();
         queue.onVideoData(new byte[VideoFrameQueue.MAX_BYTES], 0, false);

@@ -9,7 +9,10 @@ final class VideoFrameQueue {
     // memory remains independently capped at 4 MiB, including large IDRs.
     static final int MAX_FRAMES = 16;
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
+    private final boolean recoverRelayOverflow;
     private int bytes;
+    private boolean waitingForRelayIdr;
+    private AvcConfig relayRecoveryConfig;
     private volatile boolean closed;
     private volatile int activeConnections;
     interface Pin {void display(String code);}
@@ -93,9 +96,13 @@ final class VideoFrameQueue {
     }
 
     VideoFrameQueue() { this(null); }
+    VideoFrameQueue(boolean recoverRelayOverflow) { this(null,null,null,recoverRelayOverflow); }
     VideoFrameQueue(AudioPacketQueue audio) { this(audio,null); }
     VideoFrameQueue(AudioPacketQueue audio, Runnable reset) { this(audio,reset,null); }
-    VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror) {this.audio=audio;this.reset=reset;this.mirror=mirror;}
+    VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror) {this(audio,reset,mirror,false);}
+    private VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror,boolean recoverRelayOverflow) {
+        this.audio=audio;this.reset=reset;this.mirror=mirror;this.recoverRelayOverflow=recoverRelayOverflow;
+    }
     private void mirrorMode(boolean active) {
         if(mirroring==active)return;
         mirroring=active;if(mirror!=null)mirror.changed(active);
@@ -114,7 +121,12 @@ final class VideoFrameQueue {
         final long timeNs;
         final long receivedNs=System.nanoTime();
         final int generation;
-        Frame(byte[] data, long timeNs, int generation) { this.data = data; this.timeNs = timeNs; this.generation = generation; }
+        final boolean restartDecoder;
+        final AvcConfig recoveryConfig;
+        Frame(byte[] data,long timeNs,int generation,boolean restartDecoder,AvcConfig recoveryConfig) {
+            this.data=data;this.timeNs=timeNs;this.generation=generation;
+            this.restartDecoder=restartDecoder;this.recoveryConfig=recoveryConfig;
+        }
     }
 
     // JNI owns a fresh byte[] per invocation. Do not block a network worker.
@@ -123,15 +135,45 @@ final class VideoFrameQueue {
         if (closed || failure != null) return;
         if (h265 || data == null || data.length == 0 || timeNs < 0) {
             failure = "Unsupported or invalid H.264 frame";
-        } else if (frames.size() >= MAX_FRAMES || data.length > MAX_BYTES - bytes) {
+        } else if (data.length > MAX_BYTES) {
             failure = "Receiver video queue exceeded its budget";
         } else {
-            mirrorMode(true);
-            frames.addLast(new Frame(data, timeNs, generation));
-            bytes += data.length;
+            if (frames.size() >= MAX_FRAMES || data.length > MAX_BYTES - bytes) {
+                if (!recoverRelayOverflow) {
+                    failure = "Receiver video queue exceeded its budget";
+                } else {
+                    discardRelayBacklog();
+                }
+            }
+            if (failure==null) {
+                if (waitingForRelayIdr && !AvcConfig.containsIdr(data)) {
+                    AvcConfig config=AvcConfig.fromAnnexB(data);
+                    if (config!=null) relayRecoveryConfig=config;
+                    return;
+                }
+                mirrorMode(true);
+                frames.addLast(new Frame(data,timeNs,generation,waitingForRelayIdr,relayRecoveryConfig));
+                bytes+=data.length;
+                waitingForRelayIdr=false;
+                relayRecoveryConfig=null;
+            }
         }
         if (failure != null) { frames.clear(); bytes = 0; }
         notifyAll();
+    }
+
+    private void discardRelayBacklog() {
+        // Gaps invalidate dependent pictures. Save parameter sets from the
+        // newest queued packet that has them, in case the next IDR omits them.
+        for (java.util.Iterator<Frame> iterator=frames.descendingIterator();iterator.hasNext();) {
+            Frame frame=iterator.next();
+            AvcConfig config=AvcConfig.fromAnnexB(frame.data);
+            if (config==null) config=frame.recoveryConfig;
+            if (config!=null) {relayRecoveryConfig=config;break;}
+        }
+        frames.clear();
+        bytes=0;
+        waitingForRelayIdr=true;
     }
 
     @SuppressWarnings("unused")
@@ -140,6 +182,8 @@ final class VideoFrameQueue {
         frames.clear();
         bytes = 0;
         failure = null;
+        waitingForRelayIdr=false;
+        relayRecoveryConfig=null;
         generation++;
         mirrorMode(false);
         if (reset != null) reset.run();
@@ -171,6 +215,7 @@ final class VideoFrameQueue {
         controls=null;
         media=null;
         frames.clear();
+        relayRecoveryConfig=null;
         bytes = 0;
         notifyAll();
     }

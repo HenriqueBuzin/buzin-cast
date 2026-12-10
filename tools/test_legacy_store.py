@@ -139,6 +139,8 @@ def main():
     parser.add_argument('--url-fixture', type=Path, help='Serve this local MP4 and verify AirPlay URL playback and stop')
     parser.add_argument('--relay-fixture', type=Path,
                         help='Verify the legacy relay-to-AirPlay handoff with a red 160x90 Annex B IDR and a green --url-fixture')
+    parser.add_argument('--relay-burst-fixture', type=Path,
+                        help='Verify recovery with a blue 160x90 Annex B IDR after a burst of red frames')
     args=parser.parse_args()
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
     if not local or not 5555<=int(local[1])<=5683 or int(local[1])%2!=1:
@@ -147,6 +149,8 @@ def main():
     if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
     if args.relay_fixture and (args.target != 'legacy' or not args.url_fixture):
         parser.error('--relay-fixture requires the legacy target and a green --url-fixture')
+    if args.relay_burst_fixture and not args.relay_fixture:
+        parser.error('--relay-burst-fixture requires --relay-fixture')
     def adb(*command,timeout=60):
         return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
     min_sdk = {'legacy': 17, 'compat': 22, 'modern': 25}[args.target]
@@ -243,8 +247,8 @@ def main():
         if blank():raise AssertionError('Blank release screenshot; check emulator graphics and unlock state')
         report.setdefault('screenshots',{})[name]=backend
 
-    def assert_video_color(name, channel):
-        deadline=time.monotonic()+15
+    def assert_video_color(name, channel, timeout=15):
+        deadline=time.monotonic()+timeout
         while True:
             screenshot(name, solid_color=True)
             with Image.open(args.output/name) as picture:
@@ -259,8 +263,9 @@ def main():
     def verify_relay_handoff():
         from legacy_relay_client import client, closed
 
-        frame=args.relay_fixture.read_bytes()
-        if not frame or len(frame)>4*1024*1024:
+        red=args.relay_fixture.read_bytes()
+        blue=args.relay_burst_fixture.read_bytes() if args.relay_burst_fixture else None
+        if not red or len(red)>4*1024*1024 or (blue is not None and not 0<len(blue)<=4*1024*1024):
             raise AssertionError('Invalid AVC fixture size')
         click('Tools')
         click('Receive on this TV')
@@ -277,39 +282,48 @@ def main():
         try:
             with socket.create_connection(('127.0.0.1',int(relay_port)),timeout=20) as peer:
                 channel=client(peer,pairing[2])
-                stop=threading.Event()
+                pts=1_000_000_000
 
-                def stream():
-                    # Keep this a handoff check. The classic ARM emulator can
-                    # saturate its decoder queue before displaying the first frame.
-                    interval=.5
-                    pts=1_000_000_000
-                    while not stop.is_set():
+                def render(frame, name, color, burst_frame=None):
+                    stop=threading.Event()
+
+                    def stream():
+                        nonlocal pts
                         try:
-                            channel.send(struct.pack('>Bqii?i',1,pts,160,90,False,len(frame))+frame)
+                            if burst_frame is not None:
+                                packet=burst_frame
+                                for _ in range(96):
+                                    channel.send(struct.pack('>Bqii?i',1,pts,160,90,False,len(packet))+packet)
+                                    pts+=33_333_333
+                            while not stop.is_set():
+                                channel.send(struct.pack('>Bqii?i',1,pts,160,90,False,len(frame))+frame)
+                                pts+=500_000_000
+                                stop.wait(.5)
                         except OSError:
                             return
-                        pts+=int(interval*1_000_000_000)
-                        stop.wait(interval)
 
-                sender=threading.Thread(target=stream,daemon=True)
-                sender.start()
-                try:
-                    assert_video_color('relay-red.png',0)
-                    stop.set()
-                    sender.join()
+                    sender=threading.Thread(target=stream,daemon=True)
+                    sender.start()
+                    try:
+                        assert_video_color(name,color,timeout=45 if burst_frame is not None else 15)
+                    finally:
+                        stop.set()
+                        sender.join()
 
-                    def verify_transition():
-                        closed(peer)
-                        assert_video_color('airplay-green.png',1)
+                render(red,'relay-red.png',0)
+                frames=['relay-red.png']
+                if blue is not None:
+                    render(blue,'relay-blue.png',2,burst_frame=red)
+                    frames.append('relay-blue.png')
 
-                    playback=verify_url_playback(int(forward),args.url_fixture,verify_transition)
-                    report['relay_handoff']={'status':'pass','relay_disconnected':'pass',
-                                             'decoded_frames':['relay-red.png','airplay-green.png']}
-                    return playback
-                finally:
-                    stop.set()
-                    sender.join()
+                def verify_transition():
+                    closed(peer)
+                    assert_video_color('airplay-green.png',1)
+
+                playback=verify_url_playback(int(forward),args.url_fixture,verify_transition)
+                frames.append('airplay-green.png')
+                report['relay_handoff']={'status':'pass','relay_disconnected':'pass','decoded_frames':frames}
+                return playback
         finally:
             adb('forward','--remove','tcp:'+relay_port)
 

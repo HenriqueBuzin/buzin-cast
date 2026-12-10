@@ -85,6 +85,10 @@ final class LegacyAvcPlayer {
                         releaseCodec();config=null;generation = frame.generation;
                     }
                     AvcConfig received = AvcConfig.fromAnnexB(frame.data);
+                    if (frame.restartDecoder) {
+                        releaseCodec();
+                        if (received==null) received=frame.recoveryConfig;
+                    }
                     if (received != null && (config == null || !config.matches(received))) {
                         releaseCodec();config=received;
                     }

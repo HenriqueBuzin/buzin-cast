@@ -21,7 +21,7 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
     private final AtomicBoolean closing=new AtomicBoolean();
     private final AtomicInteger retired=new AtomicInteger();
     private final AudioPlaybackClock clock=new AudioPlaybackClock();
-    private final VideoFrameQueue queue=new VideoFrameQueue();
+    private final VideoFrameQueue queue=new VideoFrameQueue(true);
     private final ArrayDeque<Pcm> audio=new ArrayDeque<>();
     private int audioBytes;
     private boolean activated;

@@ -431,6 +431,24 @@ o sufixo `-api22-paced`. O DE/AT também passou na repetição em ARMv7 em
 `legacy.nodownload-relay-handoff-signed-api17-paced`. A capacidade de
 acompanhar o fluxo contínuo precisa de validação própria no aparelho físico.
 
+O receptor da retransmissão passou a descartar a fila de vídeo saturada e
+retomar no próximo IDR. A retomada descarta o estado do decodificador e pode
+reaproveitar os parâmetros SPS/PPS dos quadros descartados. A fila continua
+limitada a 16 quadros e 4 MiB. O teste unitário cobre os limites de quadros
+e bytes, a espera pelo IDR e a recuperação desses parâmetros.
+
+Para verificar o APK depois de uma rajada, acrescente
+`--relay-burst-fixture relay-blue.h264`. Use o mesmo comando do quadro
+vermelho, com `color=c=blue` e o arquivo de saída `relay-blue.h264`.
+O teste envia 96 quadros vermelhos em sequência e exige que a mesma conexão
+renderize azul em seguida, antes da troca para o MP4 verde por AirPlay.
+No Android 5.1 x86_64, o APK geral anterior encerrou a saída quando a fila
+saturou. O APK geral corrigido renderizou as três cores e concluiu a troca.
+Os relatórios estão em `legacy.general-relay-overflow-signed-api22-baseline`
+e `legacy.general-relay-overflow-signed-api22-fixed`. O APK DE/AT corrigido
+também passou no Android 4.2 ARMv7 em
+`legacy.nodownload-relay-overflow-signed-api17`.
+
 ### Compatibilidade do visualizador de fotos
 
 O build legado voltou a gerar o visualizador compartilhado depois da mudança
