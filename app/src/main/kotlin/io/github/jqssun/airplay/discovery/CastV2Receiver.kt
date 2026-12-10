@@ -36,6 +36,7 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
     @Volatile private var listener: SSLServerSocket? = null
+    internal val listeningPort: Int get() = listener?.localPort ?: 0
     @Volatile private var client: SSLSocket? = null
     @Volatile private var writingSince = 0L
     private var discovery: NsdServiceManager? = null
@@ -113,14 +114,22 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
                 while (!closed) {
                     val socket = try { server.accept() as SSLSocket } catch (_: Exception) { break }
                     val now = SystemClock.elapsedRealtime()
-                    if (closed || !socket.inetAddress.isSiteLocalAddress || client != null || now - acceptedAt < 500) { socket.close(); continue }
+                    if (!socket.inetAddress.isSiteLocalAddress || now - acceptedAt < 500 || !registerClient(socket)) {
+                        socket.close()
+                        continue
+                    }
                     acceptedAt = now
-                    client = socket
                     Thread({ serve(socket) }, "buzin-castv2-client").apply { isDaemon = true; start() }
                 }
             }, "buzin-castv2-listener").apply { isDaemon = true; start() }
             log("Cast V2 experimental listening on $ip:${server.localPort}; Google device authentication unavailable")
         } catch (e: Exception) { log("Cast V2 start failed: ${e.message}"); close() }
+    }
+
+    @Synchronized private fun registerClient(socket: SSLSocket): Boolean {
+        if (closed || client != null) return false
+        client = socket
+        return true
     }
 
     private fun send(socket: SSLSocket, frame: CastEnvelope) {
@@ -135,7 +144,7 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
     private fun serve(socket: SSLSocket) {
         var sender: String? = null
         try {
-            if (!playback.authorize("Cast V2", socket.inetAddress.hostAddress.orEmpty())) return
+            if (closed || !playback.authorize("Cast V2", socket.inetAddress.hostAddress.orEmpty()) || closed) return
             socket.soTimeout = 5000; socket.startHandshake(); socket.tcpNoDelay = true
             var window = SystemClock.elapsedRealtime(); var count = 0
             while (!closed) {

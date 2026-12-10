@@ -1163,7 +1163,8 @@ class ReceiverIntegrationTest {
         val log = CopyOnWriteArrayList<String>()
         CastV2Receiver(context, playback, "Buzin integration", { log += it }).use { receiver ->
             receiver.start()
-            val port = log.first { it.contains("listening on") }.substringBefore(";").substringAfterLast(":").toInt()
+            val port = receiver.listeningPort
+            assertTrue(log.toString(), port > 0)
             // Test-only trust manager for this receiver's self-signed test identity.
             val trust = object : X509TrustManager {
                 override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
@@ -1189,6 +1190,54 @@ class ReceiverIntegrationTest {
             if (frame.namespace == wireNamespace && reply.optInt("requestId", -1) == request) return reply
         }
         error("Cast V2 reply not received for $namespace request $request")
+    }
+
+    @Test fun castV2DeclinesAnUnapprovedSocketBeforeItsHandshake() {
+        val playback = Playback().apply { allowed = false }
+        CastV2Receiver(context, playback, "Buzin denied Cast approval test", {}).use { receiver ->
+            receiver.start()
+            assertTrue(receiver.listeningPort > 0)
+            Socket(ip, receiver.listeningPort).use { socket ->
+                socket.soTimeout = 5_000
+                assertEquals(-1, socket.getInputStream().read())
+            }
+            assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+        }
+    }
+
+    @Test fun castV2ShutdownReleasesThePortAndClientWhileApprovalIsPending() {
+        val approving = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val playback = Playback {
+            approving.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+        }
+        val previousThreads = Thread.getAllStackTraces().keys
+        CastV2Receiver(context, playback, "Buzin Cast approval shutdown test", {}).use { receiver ->
+            receiver.start()
+            val listeningPort = receiver.listeningPort
+            assertTrue(listeningPort > 0)
+            try {
+                Socket(ip, listeningPort).use { socket ->
+                    socket.soTimeout = 5_000
+                    assertTrue("The Cast client did not reach approval", approving.await(5, TimeUnit.SECONDS))
+                    val worker = Thread.getAllStackTraces().keys.single {
+                        it.name == "buzin-castv2-client" && it !in previousThreads
+                    }
+                    receiver.close()
+                    assertEquals(0, receiver.listeningPort)
+                    assertEquals(-1, socket.getInputStream().read())
+                    assertThrows(ConnectException::class.java) { Socket(ip, listeningPort).close() }
+                    release.countDown()
+                    worker.join(5_000)
+                    assertFalse("The Cast worker survived shutdown after approval returned", worker.isAlive)
+                    assertTrue(playback.requests.isEmpty())
+                }
+            } finally {
+                release.countDown()
+            }
+        }
     }
 
     @Test fun castV2TlsHeartbeatStatusAndUnsupportedApp() = withCastV2 { playback, socket ->
