@@ -178,19 +178,31 @@ class GestureIndicatorContractTest {
     }
 
     private fun tapPlayerControl(scenario: ActivityScenario<DebugTvPreviewActivity>, label: String) {
+        tapPlayerNode(scenario, label, matches = { controlLabel(it, label) })
+    }
+
+    private fun tapPlayerNode(
+        scenario: ActivityScenario<DebugTvPreviewActivity>,
+        label: String,
+        horizontalFraction: Float = 0.5f,
+        matches: (AccessibilityNodeInfo) -> Boolean,
+    ) {
         val bounds = PixelRect()
         await("Could not locate player control $label") {
-            withNode({ controlLabel(it, label) }) { it.getBoundsInScreen(bounds) }
-            !bounds.isEmpty
+            withNode(matches) {
+                it.getBoundsInScreen(bounds)
+                !bounds.isEmpty
+            } == true
         }
         scenario.onActivity { activity ->
             val origin = IntArray(2)
             val decor = activity.window.decorView
             decor.getLocationOnScreen(origin)
             val down = SystemClock.uptimeMillis()
+            val x = bounds.left + bounds.width() * horizontalFraction - origin[0]
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
-                    bounds.exactCenterX() - origin[0], bounds.exactCenterY() - origin[1], 0)
+                    x, bounds.exactCenterY() - origin[1], 0)
                 try {
                     event.source = InputDevice.SOURCE_TOUCHSCREEN
                     assertTrue("Playback window did not consume touch for $label", decor.dispatchTouchEvent(event))
@@ -422,6 +434,16 @@ class GestureIndicatorContractTest {
         await("Playback preset did not reach the player") { changes.toList() == listOf(2.5f) }
         activateControl(context.getString(R.string.cd_reset_speed))
         await("Reset did not restore normal speed") { changes.toList() == listOf(2.5f, 1f) }
+        val slider: (AccessibilityNodeInfo) -> Boolean = { it.className == "android.widget.SeekBar" }
+        tapPlayerNode(scenario, "playback speed slider", horizontalFraction = 0.99f, matches = slider)
+        await("Touch at the end of the slider did not select maximum speed") {
+            changes.lastOrNull()?.let { kotlin.math.abs(it - 4f) < 0.001f } == true
+        }
+        activateControl("0.2")
+        await("Minimum speed preset did not reach the player") {
+            changes.lastOrNull() == 0.2f
+        }
+        val speedsBeforeDismiss = changes.toList()
         if (Build.VERSION.SDK_INT >= 30 && Settings.Secure.getInt(context.contentResolver, "navigation_mode", 0) == 2) {
             // Use the platform Back gesture on gesture-navigation images and the remote key on TV images.
             val window = PixelRect()
@@ -445,7 +467,7 @@ class GestureIndicatorContractTest {
         await("Touch outside did not dismiss the portrait selector exactly once") {
             dismissals.get() == 2 && texts()?.let { ready in it && title !in it } == true
         }
-        assertEquals(listOf(2.5f, 1f), changes.toList())
+        assertEquals(speedsBeforeDismiss, changes.toList())
     }
 
     @Test fun playbackBottomControlsToggleTimeAndExposePictureInPictureWhenSupported() = activity { scenario ->
