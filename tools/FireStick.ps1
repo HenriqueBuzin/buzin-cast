@@ -33,7 +33,7 @@ if ($device -match '^\d{1,3}(\.\d{1,3}){3}$') { $device += ':5555' }
 $package = if ($Edition -eq 'deat') { 'com.buzincast.tv.deat' } else { 'com.buzincast.tv' }
 function Invoke-Device {
     $result = & $AdbPath -s $device @args
-    if ($LASTEXITCODE -ne 0 -or ($result -join "`n") -match '(?m)^(Failure|Error:)') {
+    if ($LASTEXITCODE -ne 0 -or ($result -join "`n") -match '(?m)^(Failure|Error:|Error type \d+)') {
         throw "Operação ADB falhou: $($result -join ' ')"
     }
     $result
@@ -52,7 +52,15 @@ switch ($Action) {
         Invoke-Device shell dumpsys package $package | Select-String 'versionCode=|versionName='
     }
     Install { Invoke-Device install -r (Resolve-Path -LiteralPath $ApkPath).Path }
-    Open { Invoke-Device shell input keyevent 224 | Out-Null; Invoke-Device shell am start -n "$package/io.github.jqssun.airplay.MainActivity" }
+    Open {
+        Invoke-Device shell input keyevent 224 | Out-Null
+        try {
+            Invoke-Device shell am start -n "$package/io.github.jqssun.airplay.MainActivity"
+        } catch {
+            if ($_.Exception.Message -notmatch 'Error type 3|Activity class .* does not exist') { throw }
+            Invoke-Device shell am start -n "$package/io.buzincast.legacy.LegacyActivity"
+        }
+    }
     Stop { Invoke-Device shell am force-stop $package }
     Apps { Invoke-Device shell am start -n com.amazon.venezia/.grid.AppsGridLauncherActivity }
     Uninstall { Invoke-Device uninstall $package }
