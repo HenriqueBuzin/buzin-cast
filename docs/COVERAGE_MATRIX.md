@@ -3838,3 +3838,14 @@ A class-by-class comparison verified that these were the only two classes
 removed from the report and every remaining counter was identical. All 316
 production classes were already covered before the correction. JVM branch
 coverage remains 5,274/5,983 (88.15%) and the six native metrics remain at 100%.
+
+The matching standard Compact `d2af948` replay on API28 passed 453 Android
+tests, 21 native UBSan tests, all 15 runtime checks, and VPN and offline
+diagnostics. The API22/API28 merge used the same frozen APKs, classes, native
+binary, and sources. The combined report covers 83,904/87,226 JVM instructions,
+5,233/5,981 branches (87.49%), 8,374/8,556 lines, 4,537/5,173 complexity
+points (87.71%), 2,299/2,380 methods, and 312/316 production classes. All six
+native metrics reached 100%, including the eight branches missing on API22
+alone. The report is under
+`coverage-d2af948-compat-api28-replay/replay/compat/merged` in the coverage
+workspace.
