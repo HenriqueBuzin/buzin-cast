@@ -104,6 +104,8 @@ class AsyncLogStoreTest {
             assertTrue(log.append("a"));assertTrue(log.append("b"));assertFalse(log.append("overflow"))
             assertEquals(1,log.dropped.get());assertFalse(log.flush(10))
             assertTrue(log.clear());assertTrue(log.append("fresh"))
+            // Close before unblocking the reader so the worker has to drain a closed queue.
+            log.close()
             release.countDown()
         } finally {release.countDown();log.close();assertTrue(log.awaitClosed())}
         assertEquals(listOf("fresh"),log.snapshot())
