@@ -48,7 +48,10 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -85,6 +88,13 @@ fun BoxScope.PlaybackSpeedSelector(
 ) {
     val hapticFeedback = LocalHapticFeedback.current
     val portrait = LocalConfiguration.current.orientation == Configuration.ORIENTATION_PORTRAIT
+    var dismissed by remember(show) { mutableStateOf(false) }
+    val dismiss = {
+        if (show && !dismissed) {
+            dismissed = true
+            onDismiss()
+        }
+    }
 
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(show) {
@@ -92,11 +102,11 @@ fun BoxScope.PlaybackSpeedSelector(
     }
 
     if (show) {
-        BackHandler(onBack = onDismiss)
+        BackHandler(onBack = dismiss)
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .pointerInput(Unit) { detectTapGestures { onDismiss() } }
+                .pointerInput(Unit) { detectTapGestures { dismiss() } }
         )
     }
     AnimatedVisibility(
@@ -121,7 +131,7 @@ fun BoxScope.PlaybackSpeedSelector(
                         // tree. Consume both halves so release cannot reach the
                         // underlying player's stop handler after closing here.
                         if (event.key == Key.Back) {
-                            if (event.type == KeyEventType.KeyUp) onDismiss()
+                            if (event.type == KeyEventType.KeyUp) dismiss()
                             true
                         } else false
                     }

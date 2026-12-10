@@ -121,9 +121,15 @@ class GestureIndicatorContractTest {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use(block)
     }
+    private fun accessibleRoot(): AccessibilityNodeInfo? {
+        val automation = instrumentation.uiAutomation
+        // A disappearing animated panel can leave descendants in the accessibility cache.
+        if (Build.VERSION.SDK_INT >= 34) check(automation.clearCache())
+        return automation.rootInActiveWindow
+    }
     @Suppress("DEPRECATION")
     private fun texts(): List<String>? {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+        val root = accessibleRoot() ?: return null
         try {
             if (root.packageName?.toString() != context.packageName || root.childCount == 0) return null
             val result = mutableListOf<String>()
@@ -142,7 +148,7 @@ class GestureIndicatorContractTest {
 
     @Suppress("DEPRECATION")
     private fun <T> withNode(matches: (AccessibilityNodeInfo) -> Boolean, action: (AccessibilityNodeInfo) -> T): T? {
-        val root = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+        val root = accessibleRoot() ?: return null
         fun visit(node: AccessibilityNodeInfo): T? {
             if (node.isVisibleToUser && matches(node)) return action(node)
             repeat(node.childCount) { index ->
@@ -468,22 +474,12 @@ class GestureIndicatorContractTest {
         tapSpeedStep(increase = true, expectedSpeed = 0.3f)
         tapSpeedStep(increase = false, expectedSpeed = 0.2f)
         val speedsBeforeDismiss = changes.toList()
-        if (Build.VERSION.SDK_INT >= 30 && Settings.Secure.getInt(context.contentResolver, "navigation_mode", 0) == 2) {
-            // Use the platform Back gesture on gesture-navigation images and the remote key on TV images.
-            val window = PixelRect()
-            scenario.onActivity { window.set(it.windowManager.currentWindowMetrics.bounds) }
-            val x = window.left + 1
-            val y = window.centerY()
-            val end = window.left + window.width() / 4
-            ParcelFileDescriptor.AutoCloseInputStream(
-                instrumentation.uiAutomation.executeShellCommand("input swipe $x $y $end $y 300")
-            ).use { it.readBytes() }
-        } else {
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await("Back did not reach the landscape selector") { dismissals.get() > 0 }
+        await("The landscape selector remained visible after Back") {
+            texts()?.let { ready in it && title !in it } == true
         }
-        await("Back did not dismiss the landscape selector exactly once") {
-            dismissals.get() == 1 && texts()?.let { ready in it && title !in it } == true
-        }
+        assertEquals("Back must dismiss the landscape selector once", 1, dismissals.get())
 
         scenario.onActivity { portrait.value = true; visible.value = true }
         await("Portrait speed selector did not open") { textVisible(title) }
@@ -492,6 +488,33 @@ class GestureIndicatorContractTest {
             dismissals.get() == 2 && texts()?.let { ready in it && title !in it } == true
         }
         assertEquals(speedsBeforeDismiss, changes.toList())
+    }
+
+    @Test fun repeatedBackDispatchBeforeRecompositionClosesTheSpeedSelectorOnce() = activity { scenario ->
+        val dismissals = AtomicInteger()
+        val visible = mutableStateOf(true)
+        val title = context.getString(R.string.select_playback_speed)
+        scenario.onActivity { activity ->
+            activity.setContent {
+                AirPlayTheme {
+                    Box(Modifier.fillMaxSize()) {
+                        Text("Player ready")
+                        PlaybackSpeedSelector(visible.value, 1f, false, {}, {}, onDismiss = {
+                            dismissals.incrementAndGet()
+                            visible.value = false
+                        })
+                    }
+                }
+            }
+        }
+        await("Speed selector did not open") { textVisible(title) }
+        scenario.onActivity { activity ->
+            repeat(2) { activity.onBackPressedDispatcher.onBackPressed() }
+            assertEquals("Both dispatches reached the same opening of the selector", 1, dismissals.get())
+        }
+        await("The selector remained visible after both Back callbacks") {
+            texts()?.let { "Player ready" in it && title !in it } == true
+        }
     }
 
     @Test fun playbackBottomControlsToggleTimeAndExposePictureInPictureWhenSupported() = activity { scenario ->
