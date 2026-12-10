@@ -3783,3 +3783,13 @@ both combined reports.
 
 The combined reports are under `build/coverage-4016cbd-deat-api28/replay/deat/merged`
 and `build/coverage-4016cbd-compat-deat-api28/replay/compat-deat/merged`.
+
+The standard Normal API28 replay of the sealed `4016cbd` build passed 450
+Android tests, 21 native UBSan tests, 15 runtime checks, and VPN and offline
+diagnostics. Its API28-only report under
+`build/coverage-4016cbd-normal-api28/replay/normal/merged` covers
+83,649/87,138 JVM instructions, 5,204/5,983 branches (86.98%),
+8,351/8,554 lines, 4,507/5,171 complexity points (87.16%), 2,291/2,377
+methods, and 311/317 classes. All six native metrics reached 100%.
+The original API36 run was interrupted by an emulator System UI ANR
+and contributes no execution data to this report.
