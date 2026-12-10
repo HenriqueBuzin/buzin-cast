@@ -98,10 +98,19 @@ class ReceiverIntegrationTest {
             }
         }
     }
-    @Test fun fcastHandshakePingAndUnknownOpcode() = withFcast { _, socket ->
-        FCastFrame(12).writeTo(socket.getOutputStream()); assertEquals(13, frame(socket, 13).opcode)
-        FCastFrame(99).writeTo(socket.getOutputStream()); assertTrue(frame(socket, 9).body.contains("Unsupported"))
-        FCastFrame(11, """{"version":1}""").writeTo(socket.getOutputStream())
+    @Test fun fcastHandshakePingAndUnknownOpcode() = withFcast { playback, socket ->
+        val output = socket.getOutputStream()
+        FCastFrame(11, """{"version":2}""").writeTo(output)
+        FCastFrame(13).writeTo(output)
+        FCastFrame(12).writeTo(output)
+        assertEquals(13, frame(socket, 13).opcode)
+        assertEquals(listOf("authorize:FCast"), playback.events.toList())
+        assertTrue(playback.requests.isEmpty())
+        assertNull(playback.mediaOwner)
+
+        FCastFrame(99).writeTo(output)
+        assertTrue(frame(socket, 9).body.contains("Unsupported"))
+        FCastFrame(11, """{"version":1}""").writeTo(output)
         // Periodic status updates already in flight can precede EOF.
         repeat(6) { if (FCastFrame.readFrom(socket.getInputStream()) == null) return@withFcast }
         fail("FCast kept the connection open after an unsupported version")
