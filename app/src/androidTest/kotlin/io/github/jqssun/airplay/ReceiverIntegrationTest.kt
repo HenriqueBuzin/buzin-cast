@@ -682,6 +682,32 @@ class ReceiverIntegrationTest {
         assertTrue(invalid, invalid.startsWith("HTTP/1.1 400"))
     }
 
+    @Test fun dlnaPublishesDescriptionsWhileRequiringApprovalForControlAndSubscriptions() = withDlna { playback, control ->
+        playback.allowed = false
+        val description = control.request("GET", "/desc.xml")
+        val metadata = control.request("HEAD", "/scpd/avt.xml")
+        assertTrue(description, description.startsWith("HTTP/1.1 200"))
+        assertTrue(metadata, metadata.startsWith("HTTP/1.1 200"))
+        assertTrue("Reading public descriptions requested approval", playback.events.isEmpty())
+
+        val movie = "https://example.test/movie.mp4"
+        val deniedLoad = control.media(movie)
+        val deniedSubscription = control.request("SUBSCRIBE", "/evt/avt")
+        assertTrue(deniedLoad, deniedLoad.startsWith("HTTP/1.1 403"))
+        assertTrue(deniedSubscription, deniedSubscription.startsWith("HTTP/1.1 403"))
+        assertEquals(listOf("authorize:DLNA", "authorize:DLNA"), playback.events.toList())
+        assertTrue("Denied commands reached playback", playback.requests.isEmpty())
+        assertNull(playback.mediaOwner)
+
+        playback.allowed = true
+        val missingCallback = control.request("SUBSCRIBE", "/evt/avt")
+        assertTrue(missingCallback, missingCallback.startsWith("HTTP/1.1 412"))
+        val acceptedLoad = control.media(movie)
+        assertTrue(acceptedLoad, acceptedLoad.startsWith("HTTP/1.1 200"))
+        eventually { playback.requests.size == 1 && playback.mediaOwner == Protocol.DLNA }
+        assertEquals(movie, playback.requests.single().location)
+    }
+
     @Test fun dlnaRoutesBodyOnlySoapAndRejectsControlMethodsOnDescriptionUrls() = withDlna { playback, control ->
         val service = "urn:schemas-upnp-org:service:AVTransport:1"
         val body = """<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">""" +
