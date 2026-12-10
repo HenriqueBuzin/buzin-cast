@@ -3888,3 +3888,14 @@ Native functions, instantiations, and MC/DC reached 100%, with 909/912
 branches, 1,748/1,751 lines, and 1,496/1,500 regions. The verified report is
 under `coverage-ad9174b-compat-api36-replay-calibrated/replay/compat/merged`
 in the coverage workspace. The API22 replay uses the same archived inputs.
+
+The standard Compact `ad9174b` replay on API22 passed the same 473 Android
+tests, 21 native UBSan tests, and 15 required runtime checks. The combined
+API22/API36 report verified the same archived APKs, classes, sources, native
+library, and compiled test inputs. Its JVM counters are 84,908/87,678
+instructions, 5,336/6,011 branches (88.77%), 8,477/8,612 lines,
+4,621/5,197 complexity points (88.92%), 2,323/2,389 methods, and 317/317
+classes. All six native metrics reached 100%, including 912/912 branches
+and 171/171 MC/DC conditions. The combined report is under
+`coverage-ad9174b-compat-api22-replay-known-image/replay/compat/merged`
+in the coverage workspace.
