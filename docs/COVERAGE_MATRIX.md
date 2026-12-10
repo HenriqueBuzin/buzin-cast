@@ -3920,3 +3920,14 @@ reached 100%. The sealed report is under
 `coverage-0008740-deat-api28-same-volume/run/deat` in the coverage workspace.
 The previous API36 result used a different APK. A replay of this archive is
 needed for a combined report.
+
+The Normal Geral API25 run passed 488 Android tests, 21 native UBSan tests,
+all 15 required runtime checks, and the VPN and offline diagnostics. Its
+verified archive is under
+`coverage-normal-api25-current-relay-closure/run/normal` in the coverage
+workspace. The JVM counters are 84,345/87,946 instructions, 5,264/6,039
+branches (87.17%), 8,397/8,634 lines, 4,569/5,220 complexity points
+(87.53%), 2,316/2,398 methods, and 313/317 classes. Native branches reached
+907/908 and MC/DC reached 170/171. Native functions, instantiations, lines,
+and regions reached 100%. The matching API36 replay uses this archive to
+measure paths available on newer Android versions.
