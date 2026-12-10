@@ -510,6 +510,31 @@ class SettingsScreenStateContractTest {
         }
     }
 
+    @Test fun reselectingTheActivePresetDiscardsAnUnsavedCustomResolution() {
+        assertTrue(Prefs.RESOLUTION.write(prefs, "1920x1080"))
+        screen {
+            val custom = label(R.string.chip_custom)
+            val width = label(R.string.setting_resolution_width)
+            val height = label(R.string.setting_resolution_height)
+            click(custom)
+            edit(width, "1600")
+            click("1920x1080")
+            await("Selecting the active preset did not close the custom editor") {
+                texts() != null && !withEditor(width) { true }
+            }
+            assertEquals("1920x1080", Prefs.RESOLUTION.read(prefs))
+
+            click(custom)
+            edit(height, "900")
+            done()
+            assertEquals("The discarded width must not complete the new draft", "1920x1080", Prefs.RESOLUTION.read(prefs))
+            edit(width, "1440")
+            edit(height, "900")
+            done()
+            await("The replacement dimensions did not persist") { Prefs.RESOLUTION.read(prefs) == "1440x900" }
+        }
+    }
+
     @Test fun audioDelayTouchSavesTheReleasedValueAndDisablingClearsIt() {
         assertTrue(Prefs.DEVELOPER_OPTIONS.write(prefs, true))
         assertTrue(Prefs.AUDIO_LATENCY_MS.write(prefs, 250))
