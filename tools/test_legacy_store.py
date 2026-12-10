@@ -24,16 +24,19 @@ from PIL import Image, ImageStat
 from check_fireos_release import extract_signer_fingerprint
 
 
-def verify_url_playback(port, fixture, on_playing=None):
+def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_remaining_seconds=0):
     media = fixture.read_bytes()
     requests = []
+    webm = fixture.suffix.lower() == '.webm'
+    media_path = '/sample.webm' if webm else '/sample.mp4'
+    media_type = 'video/webm' if webm else 'video/mp4'
 
     class MediaHandler(BaseHTTPRequestHandler):
         def log_message(self, *_):
             pass
 
         def do_GET(self):
-            if self.path != '/sample.mp4':
+            if self.path != media_path:
                 self.send_error(404)
                 return
             byte_range = self.headers.get('Range')
@@ -49,7 +52,7 @@ def verify_url_playback(port, fixture, on_playing=None):
                     self.send_error(416)
                     return
             self.send_response(206 if byte_range else 200)
-            self.send_header('Content-Type', 'video/mp4')
+            self.send_header('Content-Type', media_type)
             self.send_header('Content-Length', str(end - start + 1))
             self.send_header('Accept-Ranges', 'bytes')
             if byte_range:
@@ -89,7 +92,7 @@ def verify_url_playback(port, fixture, on_playing=None):
         try:
             payload = plistlib.dumps({
                 'uuid': session_id,
-                'Content-Location': f'http://10.0.2.2:{server.server_port}/sample.mp4',
+                'Content-Location': f'http://10.0.2.2:{server.server_port}{media_path}',
                 'Start-Position-Seconds': 0.0,
             }, fmt=plistlib.FMT_BINARY)
             request('POST', '/play', payload, 'application/x-apple-binary-plist')
@@ -99,10 +102,13 @@ def verify_url_playback(port, fixture, on_playing=None):
                 if state.get('readyToPlay') and state.get('position', 0) > 1 and state.get('rate', 0) > 0:
                     break
                 if time.monotonic() > deadline:
-                    raise AssertionError(f'AirPlay MP4 did not advance: {state}')
+                    raise AssertionError(f'AirPlay video did not advance: {state}')
                 time.sleep(.25)
             if not requests or state.get('duration', 0) < state['position']:
-                raise AssertionError('AirPlay did not play the served MP4')
+                raise AssertionError('AirPlay did not play the served video')
+            if state['duration']-state['position'] < min_remaining_seconds:
+                raise AssertionError(f'Use a fixture with at least {min_remaining_seconds} seconds '
+                                     'of playback remaining for the UI check')
             if on_playing is not None:
                 on_playing()
             request('POST', '/stop')
@@ -111,6 +117,8 @@ def verify_url_playback(port, fixture, on_playing=None):
                 if time.monotonic() > deadline:
                     raise AssertionError('AirPlay player remained ready after /stop')
                 time.sleep(.25)
+            if on_stopped is not None:
+                on_stopped()
             return {'status': 'pass', 'http_requests': len(requests),
                     'position_seconds': state['position'], 'duration_seconds': state['duration'],
                     'stop': 'pass'}
@@ -141,6 +149,8 @@ def main():
                         help='Verify the legacy relay-to-AirPlay handoff with a red 160x90 Annex B IDR and a green --url-fixture')
     parser.add_argument('--relay-burst-fixture', type=Path,
                         help='Verify recovery with a blue 160x90 Annex B IDR after a burst of red frames')
+    parser.add_argument('--download-smoke', action='store_true',
+                        help='Verify legacy download UI with a local WebM --url-fixture of about 40 seconds')
     args=parser.parse_args()
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
     if not local or not 5555<=int(local[1])<=5683 or int(local[1])%2!=1:
@@ -151,6 +161,9 @@ def main():
         parser.error('--relay-fixture requires the legacy target and a green --url-fixture')
     if args.relay_burst_fixture and not args.relay_fixture:
         parser.error('--relay-burst-fixture requires --relay-fixture')
+    if args.download_smoke and (args.target != 'legacy' or args.relay_fixture
+                                or not args.url_fixture or args.url_fixture.suffix.lower() != '.webm'):
+        parser.error('--download-smoke requires the legacy target and a WebM --url-fixture')
     def adb(*command,timeout=60):
         return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
     min_sdk = {'legacy': 17, 'compat': 22, 'modern': 25}[args.target]
@@ -211,23 +224,23 @@ def main():
         if save:
             (args.output/'ui.xml').write_text(xml,encoding='utf-8')
         return state
-    def click(text, state=None):
+    def click(text, state=None, attribute='text', require_enabled=False):
         if state is None:
             state=tree()
         for node in state.iter('node'):
-            if node.get('text')==text:
+            if node.get(attribute)==text and (not require_enabled or node.get('enabled')=='true'):
                 bounds=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
                 if len(bounds)==4:
                     adb('shell','input','tap',(bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2);return
         raise AssertionError('Missing visible release control: '+text)
 
-    def activate(label, active, error):
+    def activate(label, active, error, attribute='text'):
         state=tree()
         for _ in range(3):
             if active(state):
                 return state
-            if any(node.get('text')==label for node in state.iter('node')):
-                click(label,state)
+            if any(node.get(attribute)==label and node.get('enabled')=='true' for node in state.iter('node')):
+                click(label,state,attribute,require_enabled=True)
             time.sleep(.8)
             state=tree()
         if not active(state):
@@ -293,6 +306,57 @@ def main():
             if time.monotonic()>deadline:
                 raise AssertionError(f'Expected fixture frame in {name}; observed center RGB {rgb}')
             time.sleep(.2)
+
+    def verify_download():
+        regional=package.endswith('.deat')
+
+        def visible(state,label):
+            return any(node.get('content-desc')==label for node in state.iter('node'))
+
+        def on_playing():
+            if regional:
+                state=tree()
+                if not visible(state,'Play/Pause'):
+                    raise AssertionError('Release playback controls are absent')
+                if visible(state,'Download video') or visible(state,'Cancel download'):
+                    raise AssertionError('DE/AT exposed its download control during playback')
+                screenshot('download-restricted.png')
+            else:
+                activate('Download video',lambda state:visible(state,'Cancel download'),
+                         'Release download did not start','content-desc')
+
+        def on_stopped():
+            if regional:
+                report['download_smoke']='control hidden during playback'
+                return
+
+            select_tab('Tools')
+            deadline=time.monotonic()+300
+            remaining_swipes=5
+            while time.monotonic()<deadline:
+                state=tree()
+                for node in state.iter('node'):
+                    label=node.get('text','')
+                    if re.fullmatch(r'Saved to Buzin-[A-Za-z0-9-]+\.mp4',label):
+                        screenshot('download-saved.png')
+                        report['download_smoke']='WebM converted and published as MP4'
+                        return
+                    if label=='Download failed':
+                        raise AssertionError('Release WebM download failed')
+                if remaining_swipes:
+                    scroll=next((node for node in state.iter('node')
+                                 if node.get('class')=='android.widget.ScrollView'),None)
+                    if scroll is None:
+                        raise AssertionError('Release Tools scroll area is missing')
+                    left,top,right,bottom=map(int,re.findall(r'\d+',scroll.get('bounds','')))
+                    x=(left+right)//2
+                    height=bottom-top
+                    adb('shell','input','swipe',x,top+height*4//5,x,top+height//5)
+                    remaining_swipes-=1
+                time.sleep(1)
+            raise AssertionError('Release WebM export did not appear in Tools')
+
+        return verify_url_playback(int(forward),args.url_fixture,on_playing,on_stopped,min_remaining_seconds=20)
 
     def verify_relay_handoff():
         from legacy_relay_client import client, closed
@@ -448,6 +512,8 @@ def main():
         report['appstore_sdk']='initializer observed; no Appstore client/license grant in this emulator'
         if args.relay_fixture:
             report['airplay_url'] = verify_relay_handoff()
+        elif args.download_smoke:
+            report['airplay_url'] = verify_download()
         elif args.url_fixture:
             report['airplay_url'] = verify_url_playback(int(forward), args.url_fixture)
         report['status']='pass'

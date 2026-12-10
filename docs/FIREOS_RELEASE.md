@@ -304,8 +304,19 @@ No Android 4.2 ARMv7, o teste isolado exportou o WebM e o FFmpeg verificou
 os quadros e o áudio (`verified-webm-export.json`, no mesmo diretório).
 A suíte completa em ARMv7 encerrou com SIGSEGV no Dalvik ao chegar ao WebM,
 logo após o registro de reinício do cache JIT. O relatório está em
-`general-api17-armv7/report.json`. A causa da queda e o comportamento do
-APK no Fire TV Stick de primeira geração ainda precisam de validação.
+`general-api17-armv7/report.json`. Com o interpretador do Dalvik, a mesma
+suíte retornou `Media loading timed out` no WebM, sem queda do processo
+(`general-api17-armv7-interpreter/report.json`). A causa e o comportamento
+do APK no Fire TV Stick de primeira geração ainda precisam de validação.
+
+Com os dois APKs recompilados em `outputs/fireos/coordinated/refresh-yuv-5afdc19`,
+o teste pela interface no Android 4.2 x86 converteu um WebM de 40 segundos
+em MP4 na edição geral e confirmou que o controle de download fica oculto
+durante a reprodução no DE/AT. Os relatórios são `*-webm-api17-x86-longer/report.json`.
+Use `--download-smoke --url-fixture /caminho/amostra.webm` em `tools/test_legacy_store.py`
+com um WebM de cerca de 40 segundos. Os mesmos APKs passaram no teste de
+retomada do relay e troca para AirPlay no Android 5.1, nos relatórios
+`legacy.*-relay-handoff-signed-api22/report.json` desse diretório.
 
 Os APKs legados assinados também foram reconstruídos com essa correção.
 `legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
