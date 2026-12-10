@@ -16,6 +16,7 @@ import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.media.AudioManager
 import android.net.nsd.NsdServiceInfo
+import android.os.Binder
 import android.os.Build
 import android.os.Handler
 import android.os.IBinder
@@ -818,6 +819,28 @@ class MainActivityLifecycleContractTest {
         main { service.onConnectionDestroy() }
         keepsScreenOn(activity, false)
         stopped(activity, AirPlayService.ServerState.STOPPED, "backgrounding after reconnecting to an idle receiver")
+        finishActivities()
+    }
+
+    @Test fun invalidServiceConnectionLeavesTheActivityBoundToTheRunningReceiver() {
+        val activity = launch()
+        start(activity)
+        val binding = MainActivity::class.java.getDeclaredField("connection").apply { isAccessible = true }
+            .get(activity) as ServiceConnection
+        val component = ComponentName(context, AirPlayService::class.java)
+        main {
+            val logger = requireNotNull(service.logCallback)
+            val pin = requireNotNull(service.pinCallback)
+            binding.onServiceConnected(component, Binder())
+            binding.onServiceConnected(component, null)
+            assertSame(logger, service.logCallback)
+            assertSame(pin, service.pinCallback)
+            model(activity).stopServer()
+        }
+        await("The activity lost control of the receiver after an invalid binding") {
+            service.serverState.value == AirPlayService.ServerState.STOPPED &&
+                model(activity).serverState.value == AirPlayService.ServerState.STOPPED
+        }
         finishActivities()
     }
 
