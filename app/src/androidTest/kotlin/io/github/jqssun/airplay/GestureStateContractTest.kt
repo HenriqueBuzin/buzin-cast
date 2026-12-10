@@ -250,6 +250,10 @@ class GestureStateContractTest {
             assertEquals(VideoContentScale.BEST_FIT, zoom.contentScale)
             assertEquals(1f, zoom.zoom, 0f)
             assertFalse(zoom.isZooming)
+            assertFalse("A new session must clear the previous scale indicator immediately", zoom.showContentScaleIndicator)
+            zoom.switchToNextContentScale()
+            assertEquals(VideoContentScale.STRETCH, zoom.contentScale)
+            assertTrue(zoom.showContentScaleIndicator)
         }
         await("Content scale indicator did not expire") { !zoom.showContentScaleIndicator }
     }

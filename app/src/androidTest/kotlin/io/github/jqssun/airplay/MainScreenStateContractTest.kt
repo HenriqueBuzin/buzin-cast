@@ -428,6 +428,37 @@ class MainScreenStateContractTest {
         assertTrue(model.videoPlaybackActive.value)
     }
 
+    @Test fun newPlaybackClearsThePreviousPictureScaleIndicator() = screen(allowVideo = true) {
+        val bestFit = text(R.string.scale_best_fit)
+        val stretch = text(R.string.scale_stretch)
+        val status = text(R.string.network_waiting)
+        main {
+            state("_videoPlaybackActive", true)
+            state("_videoDurationMs", 120_000L)
+            state("_videoPlaying", false)
+            model.playbackMessage.value = status
+            model.showVideoOverlay()
+        }
+        click(bestFit)
+        await("The new picture scale did not appear as an indicator and a control") {
+            val nodes = snapshot() ?: return@await false
+            nodes.any { it.text == stretch } && nodes.any { it.description == stretch }
+        }
+
+        // The ViewModel resets this tick when a new playback sequence arrives.
+        main { state("_videoOverlayTick", 0L) }
+        await("The next playback sequence kept the old scale indicator or controls") {
+            val nodes = snapshot() ?: return@await false
+            nodes.any { it.text == status } && nodes.none {
+                it.text == stretch || it.text == bestFit || it.description == stretch || it.description == bestFit
+            }
+        }
+        main { model.showVideoOverlay() }
+        await("The next video did not return to the default scale") {
+            snapshot()?.any { it.description == bestFit } == true
+        }
+    }
+
     @Test fun externalSubtitleMenuRecoversWhenTheDocumentPickerIsUnavailable() {
         val unavailable = AtomicBoolean(true)
         val requests = CopyOnWriteArrayList<Intent>()

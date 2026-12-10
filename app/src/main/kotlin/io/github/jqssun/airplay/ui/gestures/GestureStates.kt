@@ -315,6 +315,9 @@ class ZoomState(
     }
 
     fun reset() {
+        indicatorJob?.cancel()
+        indicatorJob = null
+        showContentScaleIndicator = false
         zoom = 1f
         isZooming = false
         contentScale = VideoContentScale.BEST_FIT
