@@ -14,6 +14,7 @@ import android.graphics.Rect
 import android.os.Build
 import android.os.SystemClock
 import android.util.Log
+import android.view.InputDevice
 import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.SurfaceView
@@ -25,9 +26,16 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.ActivityResultRegistry
 import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.app.ActivityOptionsCompat
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
@@ -37,6 +45,7 @@ import io.buzincast.core.AsyncLogStore
 import io.github.jqssun.airplay.audio.TrackInfo
 import io.github.jqssun.airplay.service.AirPlayService.ServerState
 import io.github.jqssun.airplay.ui.MainScreen
+import io.github.jqssun.airplay.ui.VolumeSlider
 import io.github.jqssun.airplay.ui.BuzinAbout
 import io.github.jqssun.airplay.ui.isTvDevice
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
@@ -57,6 +66,7 @@ import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** Real main-screen dialogs/navigation and rendering, with an unbound ViewModel. */
 @RunWith(AndroidJUnit4::class)
@@ -649,6 +659,54 @@ class MainScreenStateContractTest {
             await("Disabled debug overlay remained visible") {
                 val nodes = snapshot() ?: return@await false
                 nodes.any { it.text == text(R.string.waiting_for_playback) } && nodes.none { it.text == text(R.string.debug_clients, 1) }
+            }
+        }
+    }
+
+    @Test fun receiverVolumeFollowsHorizontalTouchInRightToLeftLayout() {
+        val requested = AtomicReference(0.5f)
+        val volume = mutableStateOf(0.5f)
+        val label = text(R.string.volume_server)
+        ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java)
+            .putExtra("screen", "contract_host")).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    AirPlayTheme {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Rtl) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                VolumeSlider(painterResource(R.drawable.ic_download), label, volume.value, onValueChange = {
+                                    volume.value = it
+                                    requested.set(it)
+                                }, onStep = {})
+                            }
+                        }
+                    }
+                }
+            }
+            var bounds: Rect? = null
+            await("The receiver volume slider did not appear") {
+                bounds = snapshot()?.firstOrNull { it.description == label && !it.bounds.isEmpty }?.bounds
+                bounds != null
+            }
+            val slider = requireNotNull(bounds)
+            val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+            val coordinates = MotionEvent.PointerCoords().apply { y = slider.exactCenterY(); pressure = 1f; size = 1f }
+            val down = SystemClock.uptimeMillis()
+            val start = 0.5f
+            val end = 0.82f
+            for (step in 0..6) {
+                coordinates.x = slider.left + slider.width() * (start + (end - start) * step / 6)
+                val action = when (step) {
+                    0 -> MotionEvent.ACTION_DOWN
+                    6 -> MotionEvent.ACTION_UP
+                    else -> MotionEvent.ACTION_MOVE
+                }
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(finger),
+                    arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+            }
+            await("Dragging right in a right-to-left layout did not reduce receiver volume") {
+                requested.get() in 0.1f..0.3f
             }
         }
     }

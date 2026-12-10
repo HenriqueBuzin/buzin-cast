@@ -1109,7 +1109,7 @@ private fun NowPlayingPanel(viewModel: MainViewModel, coverSize: Dp) {
 }
 
 @Composable
-private fun VolumeSlider(
+internal fun VolumeSlider(
     icon: Painter,
     label: String,
     value: Float,
