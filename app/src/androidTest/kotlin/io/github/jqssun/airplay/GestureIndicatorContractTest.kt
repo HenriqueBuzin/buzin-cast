@@ -1,5 +1,6 @@
 package io.github.jqssun.airplay
 
+import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.content.Context
 import android.content.ContextWrapper
@@ -86,12 +87,18 @@ class GestureIndicatorContractTest {
     private val context get() = instrumentation.targetContext
     private var lastTexts = emptyList<String>()
     private var originalScale = 1f
+    private var originalAccessibilityFlags: Int? = null
     private var store: ViewModelStore? = null
     private var scope: CoroutineScope? = null
     private var files: File? = null
     private var preferences: String? = null
 
     @Before fun setup() {
+        val automation = instrumentation.uiAutomation
+        val serviceInfo = requireNotNull(automation.serviceInfo)
+        originalAccessibilityFlags = serviceInfo.flags
+        serviceInfo.flags = serviceInfo.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        automation.serviceInfo = serviceInfo
         originalScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         scale(1f)
     }
@@ -107,6 +114,10 @@ class GestureIndicatorContractTest {
         preferences?.let { context.getSharedPreferences(it, Context.MODE_PRIVATE).edit().clear().commit() }
         files?.deleteRecursively()
         scale(originalScale)
+        originalAccessibilityFlags?.let { flags ->
+            val automation = instrumentation.uiAutomation
+            automation.serviceInfo = requireNotNull(automation.serviceInfo).apply { this.flags = flags }
+        }
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
     }
     private fun await(message: String, condition: () -> Boolean) {
@@ -121,11 +132,30 @@ class GestureIndicatorContractTest {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use(block)
     }
+    @Suppress("DEPRECATION")
     private fun accessibleRoot(): AccessibilityNodeInfo? {
         val automation = instrumentation.uiAutomation
         // A disappearing animated panel can leave descendants in the accessibility cache.
         if (Build.VERSION.SDK_INT >= 34) check(automation.clearCache())
-        return automation.rootInActiveWindow
+        fun isAppRoot(root: AccessibilityNodeInfo): Boolean =
+            root.refresh() && root.packageName?.toString() == context.packageName && root.childCount > 0
+
+        // During rotation, the active-window query can return the system's transition window.
+        val windows = automation.windows
+        try {
+            for (window in windows.sortedByDescending { it.isFocused }) {
+                if (!window.isFocused && !window.isActive) continue
+                val root = window.root ?: continue
+                if (isAppRoot(root)) return root
+                root.recycle()
+            }
+        } finally {
+            windows.forEach { it.recycle() }
+        }
+        val root = automation.rootInActiveWindow ?: return null
+        if (isAppRoot(root)) return root
+        root.recycle()
+        return null
     }
     @Suppress("DEPRECATION")
     private fun texts(): List<String>? {

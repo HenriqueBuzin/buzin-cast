@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.MonotonicFrameClock
 import androidx.compose.runtime.remember
@@ -21,6 +22,7 @@ import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
@@ -131,7 +133,12 @@ class TvFocusContractTest {
         }
     }
 
-    @Test fun tvFormKeyboardNextMovesFocusAndDoneSubmits() {
+    @Test fun tvFormKeyboardNextMovesFocusAndDoneSubmits() = verifyTvFormEditorActions(useSoftwareKeyboard = true)
+
+    @Test fun tvFormAcceptsPhysicalEnterWithoutASoftwareKeyboardController() =
+        verifyTvFormEditorActions(useSoftwareKeyboard = false)
+
+    private fun verifyTvFormEditorActions(useSoftwareKeyboard: Boolean) {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val firstFocused = CompletableDeferred<Unit>()
         val secondFocused = CompletableDeferred<Unit>()
@@ -142,39 +149,53 @@ class TvFocusContractTest {
             scenario.onActivity { activity ->
                 activity.setContent {
                     AirPlayTheme {
-                        editorHost = LocalView.current
-                        val first = remember { FocusRequester() }
-                        val second = remember { FocusRequester() }
-                        Column {
-                            TvFormTextField("Address", "receiver.local", {},
-                                modifier = Modifier.focusRequester(first).onFocusChanged {
-                                    if (it.isFocused) firstFocused.complete(Unit)
-                                }, onNext = { second.requestFocus() })
-                            TvFormTextField("Code", "ABCD-EFGH-IJKL", {},
-                                modifier = Modifier.focusRequester(second).onFocusChanged {
-                                    if (it.isFocused) secondFocused.complete(Unit)
-                                }, imeAction = ImeAction.Done, onDone = { submitted.complete(Unit) })
+                        val keyboard = LocalSoftwareKeyboardController.current.takeIf { useSoftwareKeyboard }
+                        CompositionLocalProvider(LocalSoftwareKeyboardController provides keyboard) {
+                            editorHost = LocalView.current
+                            val first = remember { FocusRequester() }
+                            val second = remember { FocusRequester() }
+                            Column {
+                                TvFormTextField("Address", "receiver.local", {},
+                                    modifier = Modifier.focusRequester(first).onFocusChanged {
+                                        if (it.isFocused) firstFocused.complete(Unit)
+                                    }, onNext = { second.requestFocus() })
+                                TvFormTextField("Code", "ABCD-EFGH-IJKL", {},
+                                    modifier = Modifier.focusRequester(second).onFocusChanged {
+                                        if (it.isFocused) secondFocused.complete(Unit)
+                                    }, imeAction = ImeAction.Done, onDone = { submitted.complete(Unit) })
+                            }
+                            LaunchedEffect(first) { first.requestFocusUntilLanded() }
                         }
-                        LaunchedEffect(first) { first.requestFocusUntilLanded() }
                     }
                 }
             }
-            fun openFocusedEditor() {
+            fun openFocusedEditor(keyCode: Int) {
                 scenario.onActivity {
                     // The previous IME can still own input while its hide animation runs.
                     // Deliver the key to the focused Compose host, then verify the real editor.
-                    editorHost.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER))
-                    editorHost.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER))
+                    editorHost.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, keyCode))
+                    editorHost.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, keyCode))
                 }
             }
             runBlocking { withTimeout(10_000) { firstFocused.await() } }
             instrumentation.waitForIdleSync()
-            openFocusedEditor()
+            if (!useSoftwareKeyboard) {
+                scenario.onActivity {
+                    val time = SystemClock.uptimeMillis()
+                    editorHost.dispatchKeyEvent(KeyEvent(time, time, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_ENTER, 1))
+                    editorHost.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_ENTER))
+                }
+                instrumentation.waitForIdleSync()
+                scenario.onActivity {
+                    assertFalse("A repeated press must leave the field read-only", editorHost.onCheckIsTextEditor())
+                }
+            }
+            openFocusedEditor(if (useSoftwareKeyboard) KeyEvent.KEYCODE_DPAD_CENTER else KeyEvent.KEYCODE_ENTER)
             deliverEditorAction(scenario, editorHost, EditorInfo.IME_ACTION_NEXT)
             runBlocking { withTimeout(10_000) { secondFocused.await() } }
             assertFalse(submitted.isCompleted)
             instrumentation.waitForIdleSync()
-            openFocusedEditor()
+            openFocusedEditor(if (useSoftwareKeyboard) KeyEvent.KEYCODE_DPAD_CENTER else KeyEvent.KEYCODE_NUMPAD_ENTER)
             deliverEditorAction(scenario, editorHost, EditorInfo.IME_ACTION_DONE)
             runBlocking { withTimeout(10_000) { submitted.await() } }
         }
