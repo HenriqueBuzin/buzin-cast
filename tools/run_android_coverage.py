@@ -31,6 +31,24 @@ COMPILED_MANIFEST = "compiled-inputs.json"
 COMPILED_AUXILIARY_FILES = ("core.exec", "domain.exec", "inputs/native_core_tests")
 
 
+def coverage_subprocess_environment():
+    env = os.environ.copy()
+    count = env.get("GIT_CONFIG_COUNT")
+    if count is not None:
+        try:
+            entries = int(count)
+        except ValueError:
+            entries = -1
+        # A launching shell can pass a count but omit the indexed values.
+        # Git rejects all commands with that incomplete configuration.
+        if not 0 <= entries <= len(env) // 2 or any(
+            not env.get(f"GIT_CONFIG_KEY_{index}") or f"GIT_CONFIG_VALUE_{index}" not in env
+            for index in range(entries)
+        ):
+            del env["GIT_CONFIG_COUNT"]
+    return env
+
+
 def compiled_auxiliary_hashes(snapshot):
     """Fingerprint the unit coverage and native test executable stored with a build."""
     return {name: hashlib.sha256(filesystem_path(snapshot / name).read_bytes()).hexdigest()
@@ -204,7 +222,7 @@ def main():
     minimum = max(22 if VARIANTS[name][0] else 25 for name in variants)
     if api < minimum:
         parser.error(f"Selected variants require emulator API {minimum} or newer; got {api}")
-    env = os.environ.copy()
+    env = coverage_subprocess_environment()
     env["ANDROID_HOME"] = str(sdk)
     ndk = re.search(r'^ndk = "([^"]+)"', (root / "gradle/libs.versions.toml").read_text(), re.M).group(1)
     env["ANDROID_NDK_ROOT"] = str(sdk / "ndk" / ndk)

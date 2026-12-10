@@ -14,7 +14,9 @@ import sys
 import uuid
 from pathlib import Path
 
-from run_android_coverage import VARIANTS, compiled_auxiliary_hashes, coverage_identity, source_identity
+from run_android_coverage import (
+    VARIANTS, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment, source_identity,
+)
 from test_emulator import COVERAGE_REQUIRED_RESULTS, validate_instrumentation_output
 
 
@@ -95,7 +97,7 @@ def main():
         for pattern in ("*.ec","*.profraw","*.exec"):
             for file in snapshot.glob(pattern):
                 shutil.copyfile(file,target/file.name)
-    env=os.environ.copy()
+    env=coverage_subprocess_environment()
     if args.sdk_root:
         env["ANDROID_HOME"]=str(args.sdk_root.resolve())
     for name in ("buzinLegacy","buzinNoDownload","buzinRegionalAppstoreAssets"):

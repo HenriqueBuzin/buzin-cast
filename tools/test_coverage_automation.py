@@ -2,6 +2,7 @@
 import argparse
 import io
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -15,8 +16,8 @@ from zipfile import ZipFile
 
 from test_emulator import COVERAGE_REQUIRED_RESULTS, Suite, UiUnavailable, validate_instrumentation_output
 from run_android_coverage import (
-    COMPILED_MANIFEST, archive_compiled_inputs, coverage_identity, filesystem_path, seal_compiled_snapshot,
-    source_identity, verify_packaged_native_library,
+    COMPILED_MANIFEST, archive_compiled_inputs, coverage_identity, coverage_subprocess_environment,
+    filesystem_path, seal_compiled_snapshot, source_identity, verify_packaged_native_library,
 )
 from merge_android_coverage import IDENTITY_KEYS, validate_snapshots
 from report_coverage import coverage_target_met
@@ -24,6 +25,19 @@ from replay_android_coverage import copy_compiled_snapshot, replay_source
 
 
 class CoverageAutomationTest(unittest.TestCase):
+
+    def test_coverage_subprocesses_ignore_an_incomplete_git_configuration_batch(self):
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email", "ANDROID_HOME": "sdk"}
+        with patch.dict(os.environ, env, clear=True):
+            child = coverage_subprocess_environment()
+            self.assertNotIn("GIT_CONFIG_COUNT", child)
+            self.assertEqual("sdk", child["ANDROID_HOME"])
+            self.assertEqual("1", os.environ["GIT_CONFIG_COUNT"])
+
+    def test_coverage_subprocesses_preserve_complete_git_configuration(self):
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "user.email", "GIT_CONFIG_VALUE_0": ""}
+        with patch.dict(os.environ, env, clear=True):
+            self.assertEqual(env, coverage_subprocess_environment())
 
     def test_coverage_requires_the_apk_to_match_its_native_mapping(self):
         with TemporaryDirectory() as directory:
