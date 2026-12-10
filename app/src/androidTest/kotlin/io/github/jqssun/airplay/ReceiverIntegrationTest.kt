@@ -53,7 +53,7 @@ class ReceiverIntegrationTest {
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
     }
     private val ip get() = requireNotNull(Net.lanIpv4())
-    private class Playback : ReceiverPlaybackPort {
+    private class Playback(private val onAuthorize: () -> Unit = {}) : ReceiverPlaybackPort {
         @Volatile override var activeConnections = 0
         @Volatile override var relayReceiving = false
         @Volatile override var mediaOwner: Protocol? = null
@@ -63,7 +63,11 @@ class ReceiverIntegrationTest {
         @Volatile var failLoad = false
         val requests = CopyOnWriteArrayList<MediaRequest>()
         val events = CopyOnWriteArrayList<String>()
-        override fun authorize(protocol: String, peer: String) = allowed.also { events += "authorize:$protocol" }
+        override fun authorize(protocol: String, peer: String): Boolean {
+            events += "authorize:$protocol"
+            onAuthorize()
+            return allowed
+        }
         override fun load(request: MediaRequest) {
             check(!failLoad) { "Fixture player refused the request" }
             requests += request
@@ -452,6 +456,32 @@ class ReceiverIntegrationTest {
                 }
                 assertTrue(playback.requests.isEmpty())
                 assertNull(playback.mediaOwner)
+            }
+        }
+    }
+
+    @Test fun fcastShutdownClosesTheSocketDuringPendingApproval() {
+        val approving = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val playback = Playback {
+            approving.countDown()
+            release.await(15, TimeUnit.SECONDS)
+        }
+        val diagnostics = CopyOnWriteArrayList<String>()
+        FCastReceiver(context, playback, "Buzin approval shutdown test", { diagnostics += it }, requestedPort = 0).use { receiver ->
+            receiver.start()
+            try {
+                Socket(ip, receiver.listeningPort).use { socket ->
+                    socket.soTimeout = 5000
+                    assertTrue("The client did not reach approval", approving.await(5, TimeUnit.SECONDS))
+                    receiver.close()
+                    assertEquals(0, receiver.listeningPort)
+                    assertEquals(-1, socket.getInputStream().read())
+                    assertTrue(diagnostics.toString(), diagnostics.any { it == "FCast worker shutdown timed out: buzin-fcast-client" })
+                    assertTrue(playback.requests.isEmpty())
+                }
+            } finally {
+                release.countDown()
             }
         }
     }
