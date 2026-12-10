@@ -273,3 +273,19 @@ Os mesmos APKs também passaram nesse teste no Android 4.2 ARMv7, sem
 ponte de tradução. Os relatórios `legacy.*-api17-armv7-playback-verified.json`
 confirmam o SHA-256, a abertura e o avanço da reprodução nas duas edições.
 Os pacotes foram desinstalados após o teste.
+
+### Exportação no Android 4.2
+
+O APK de teste com a seleção de formato suportado pelo decodificador
+(`a6da35d`) passou nos 89 testes unitários de `:fireos3-runtime` e na
+exportação em Android 4.2 x86. A instrumentação cobriu MP4, HLS, DASH,
+reprodução local, cancelamento e reinício da conversão. O FFmpeg e o
+FFprobe 9.0.2 conferiram os 15 arquivos exportados. O relatório
+`outputs/fireos/coordinated/legacy-decoder-colors/api17-download-ffmpeg902/report.json`
+registra os SHA-256 dos APKs de teste e a desinstalação ao final.
+
+Para reproduzir a comparação de AAC com múltiplos períodos DASH, passe
+`--ffmpeg` e `--ffprobe` da versão 9.0.2 para `tools/test_legacy_gestures.py`.
+A versão 9.1 mediu 789 amostras a menos tanto na exportação atual quanto
+na amostra de referência anterior. Com 9.0.2, as duas tiveram a mesma
+medição de início, duração e nível de áudio no fim.
