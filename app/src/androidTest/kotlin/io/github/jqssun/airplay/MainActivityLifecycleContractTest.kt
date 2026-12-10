@@ -224,7 +224,11 @@ class MainActivityLifecycleContractTest {
                 .flatMap(activityMonitor::getActivitiesInStage)
                 .filter { it is MainActivity || it.intent?.getStringExtra("lifecycle_contract_owner") == activityToken }
             observed.addAll(open)
-            open.filterNot(Activity::isFinishing).forEach(Activity::finish)
+            // Android 5.1 can keep the last activity in a finishing task bound to
+            // the receiver while the launcher is visible. Remove owned task roots.
+            open.filterNot(Activity::isFinishing).forEach { activity ->
+                if (activity.isTaskRoot) activity.finishAndRemoveTask() else activity.finish()
+            }
             observed.all(Activity::isDestroyed)
         }
         cover = null
@@ -272,7 +276,6 @@ class MainActivityLifecycleContractTest {
             activityMonitor.getLifecycleStageOf(activity) == Stage.STOPPED &&
                 service.serverState.value == AirPlayService.ServerState.RUNNING
         }
-        var shown: MainActivity? = null
         try {
             fun assertBackgroundedWithSenders(count: Int) {
                 instrumentation.waitForIdleSync()
@@ -297,18 +300,14 @@ class MainActivityLifecycleContractTest {
                 service.onConnectionInit()
             }
             await("The next first sender did not show the receiver app") {
-                shown = activityMonitor.getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().singleOrNull()
-                shown != null
+                activityMonitor.getActivitiesInStage(Stage.RESUMED).filterIsInstance<MainActivity>().size == 1
             }
             main {
                 assertEquals(1, service.connectionCount.value)
                 assertEquals(AirPlayService.ServerState.RUNNING, service.serverState.value)
             }
         } finally {
-            main {
-                repeat(service.connectionCount.value) { service.onConnectionDestroy() }
-                if (shown !== activity) shown?.finish()
-            }
+            main { repeat(service.connectionCount.value) { service.onConnectionDestroy() } }
             finishActivities()
         }
     }
