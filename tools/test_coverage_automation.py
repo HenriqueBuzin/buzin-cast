@@ -115,6 +115,48 @@ class CoverageAutomationTest(unittest.TestCase):
                 call("shell", "wm", "density", "reset"),
             ], suite.adb.call_args_list[-2:])
 
+    def test_api28_shell_checks_use_zero_animator_scale_and_restore_it_on_failure(self):
+        for original in ("null", "1.5"):
+            with self.subTest(original=original), TemporaryDirectory() as directory:
+                suite = self.instrumentation_fixture(directory)
+                suite.args.apk = suite.args.native_tests = None
+                suite.args.extended = False
+                suite.args.case = ["about version"]
+                suite.setting = Mock()
+                suite.shot = Mock()
+                suite.check_system_ui = Mock()
+                current_scale = original
+                scale_setting = ("global", "animator_duration_scale")
+
+                def adb(*args):
+                    nonlocal current_scale
+                    if args == ("shell", "getprop", "sys.boot_completed"):
+                        return "1"
+                    if args == ("shell", "getprop", "ro.build.version.sdk"):
+                        return "28"
+                    if args == ("shell", "settings", "get", *scale_setting):
+                        return current_scale
+                    if args[:5] == ("shell", "settings", "put", *scale_setting):
+                        current_scale = args[5]
+                    if args == ("shell", "settings", "delete", *scale_setting):
+                        current_scale = "null"
+                    return ""
+
+                def verify_instrumentation():
+                    self.assertEqual(original, current_scale)
+
+                def fail_after_inspecting_scale():
+                    self.assertEqual("0", current_scale)
+                    raise RuntimeError("shell check failed")
+
+                suite.adb = Mock(side_effect=adb)
+                suite.instrumentation = Mock(side_effect=verify_instrumentation)
+                suite.about_version = Mock(side_effect=fail_after_inspecting_scale)
+                with self.assertRaisesRegex(RuntimeError, "shell check failed"):
+                    suite.run()
+                suite.instrumentation.assert_called_once()
+                self.assertEqual(original, current_scale)
+
     def test_cleanup_error_still_fails_an_otherwise_passing_suite(self):
         with TemporaryDirectory() as directory:
             suite = self.instrumentation_fixture(directory)

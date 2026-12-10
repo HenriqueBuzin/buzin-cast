@@ -762,12 +762,21 @@ class Suite:
         self.adb("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
         self.setting("approve_connections","false"); self.setting("require_pin","false"); self.setting("launch_on_connect","false")
         self.adb("shell","wm","size","1920x1080");self.adb("shell","wm","density","320")
+        previous_animator_scale = None
         try:
             if self.args.native_tests:
                 self.native_unit_tests()
             self.check_system_ui()
             if self.args.test_apk:
                 self.instrumentation()
+            if api == 28:
+                # On API 28, uiautomator's idle wait can time out while the
+                # home screen's decorative orbit is active. Keep Android tests
+                # on the usual scale and stabilize only the shell UI checks.
+                previous_animator_scale = self.adb(
+                    "shell", "settings", "get", "global", "animator_duration_scale"
+                ).strip()
+                self.adb("shell", "settings", "put", "global", "animator_duration_scale", "0")
             cases=[("edition recording policy",self.edition_policy),("normal settings",lambda:self.scan_settings(False)),("advanced/custom settings",lambda:self.scan_settings(True)),
                    ("cancel and restore focus",self.edit_cancel),("single relay form",self.relay_form),
                    ("device-aware profiles",self.profiles),("about version",self.about_version),("shared audio controls",self.audio_controls),("native/player recovery and ownership",self.media_recovery),("native codecs and recording smoke",self.native_capture),("launcher entry and resume",self.launcher_entry),("guided calibration save/cancel and bounds",self.calibration)]
@@ -790,9 +799,9 @@ class Suite:
             if getattr(self.args, "diagnostic_networks", False):
                 self.diagnostic_networks()
         finally:
-            self.finish_run(run_failed=sys.exc_info()[0] is not None)
+            self.finish_run(run_failed=sys.exc_info()[0] is not None, previous_animator_scale=previous_animator_scale)
 
-    def finish_run(self, run_failed):
+    def finish_run(self, run_failed, previous_animator_scale=None):
         operations = (
             ("write results", lambda: (self.out / "results.json").write_text(
                 json.dumps(self.results, indent=2, ensure_ascii=False), encoding="utf-8")),
@@ -802,6 +811,12 @@ class Suite:
             ("reset display size", lambda: self.adb("shell", "wm", "size", "reset")),
             ("reset display density", lambda: self.adb("shell", "wm", "density", "reset")),
         )
+        if previous_animator_scale is not None:
+            scale_setting = ("global", "animator_duration_scale")
+            restore_scale = ("delete", *scale_setting) if previous_animator_scale == "null" else (
+                "put", *scale_setting, previous_animator_scale
+            )
+            operations += (("restore animator duration scale", lambda: self.adb("shell", "settings", *restore_scale)),)
         failures = []
         for name, operation in operations:
             try:
