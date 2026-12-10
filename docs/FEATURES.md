@@ -13,8 +13,7 @@ Inventário das funções divulgadas nas fontes abaixo, consultadas em 31/10/202
 
 ## Disponível no código
 
-Esta seção descreve os alvos de produção atuais. A prévia `fireos-legacy`
-para API17 ainda não tem paridade: já integra o receptor H.264/ALAC/AAC,
+O alvo nativo `fireos-legacy` para API 17 integra o receptor H.264/ALAC/AAC,
 controle de início/parada, nome/porta, início automático ao abrir, manter a
 tela ligada durante vídeo, calibração dos quatro cantos, diagnóstico e Sobre.
 Também integra os perfis Padrão/Cinema/Apresentação/Jogos ao anúncio de
@@ -28,10 +27,11 @@ de mídia do Android, com teclas em segundo plano e foco de áudio durante
 música/espelhamento. Já recebe URLs nativas, inclusive HLS via canal reverso
 FCUP, FCast v2 e DLNA com fotos, usando os transportes compartilhados. Oferece
 legendas externas SRT/VTT e gravação MKV de H.264/PCM, biblioteca, reprodução
-local, URI de exportação e exclusão. Inclui download de URLs para MP4 sem
-transcodificação, com progresso, cancelamento e biblioteca local, validado
-com AVC/AAC em MP4, HLS e DASH. Download e gravação ficam indisponíveis na
-edição DE/AT. Essa prévia também oferece aprovação opcional de conexões por controle,
+local, URI de exportação e exclusão. O download de URLs para MP4 preserva as
+faixas compatíveis e converte as demais quando os codecs do aparelho
+permitem. Inclui progresso, cancelamento e biblioteca local. Download e
+gravação ficam indisponíveis na edição DE/AT. A edição nativa também oferece
+aprovação opcional de conexões por controle,
 com autorização temporária por protocolo/IP e recusa por tempo limite.
 Oferece o mesmo PIN experimental de quatro dígitos do receptor nativo,
 com janela, notificação e registro temporário de dispositivos na sessão.
@@ -41,10 +41,9 @@ URLs. Não oferece identidade certificada Google nem conteúdo protegido.
 O cliente HTTP da prévia ativa TLS 1.2/AES no Android antigo, preservando
 as raízes e a verificação de domínio do sistema para player, downloads e fotos.
 Os testes usam emulador, mídia sintética e amostras HTTPS públicas, como detalhado em
-[TESTING.md](TESTING.md). Ainda faltam transcodificação de formatos não
-compatíveis com os codecs/layouts de conversão disponíveis,
-validação da licença pela Appstore e demais itens do plano,
-além da validação com emissores e Sticks antigos reais.
+[TESTING.md](TESTING.md). A compatibilidade depende dos codecs e layouts do
+aparelho. A validação com emissores e Sticks antigos e o teste de licença
+pela Appstore ainda estão pendentes.
 
 O alvo API17 também pode gerar candidatos assinados para as duas fichas,
 com R8 e o mesmo SDK Appstore da edição moderna. O pacote, a chave pública
@@ -108,13 +107,17 @@ entre duas TVs.
 
 Nenhuma versão atual reúne todas as funções dessas referências. As próximas etapas são escopo de desenvolvimento, sem garantia de compatibilidade universal. Fire OS 6+ (API 25) tem a edição principal; Fire OS 5 (API 22) tem uma edição compatível com código compartilhado e dependências próprias. O inventário de recursos acima descreve essas edições Fire OS, com as limitações de validação física registradas em [testes](TESTING.md). O [port Vega](VEGA_HANDOFF.md) oferece reprodução local, FCast v2, AirPlay experimental por URL, áudio e vídeo, DLNA, Cast V2 experimental, perfis de espelhamento, legendas externas, gravação, biblioteca e retransmissão Buzin. A descoberta e a mídia com emissores em uma rede física ainda aguardam validação em Fire TV Vega. Conteúdo protegido segue as permissões do serviço de origem. Sem anúncios, cobrança ou temporizador comercial em todas as funções do Buzin.
 
-**Fire OS 5 (API 22) é o piso dos APKs atuais.** A meta do projeto é cobrir todos os Fire TV Sticks, inclusive em firmwares antigos quando houver um modelo identificável e um caminho de distribuição e teste. A [Amazon lista o primeiro Stick, de 2014, com Fire OS 5](https://developer.amazon.com/docs/fire-tv/fire-os-overview.html). Para firmwares anteriores ao Android 5.0 (API 21), uma edição separada precisaria de interface sem Compose, ferramentas nativas compatíveis e validação das dependências de mídia e dos codecs. O suporte a esses firmwares segue em investigação.
+Os candidatos locais assinados começam na **API 17**, com a edição nativa
+para o primeiro Stick. A edição compatível começa na API 22 e a principal
+na API 25. A [matriz de Fire OS](FIREOS_RELEASE.md) documenta os modelos, os
+APKs e os testes de cada edição.
 
-O alvo anterior a investigar é o firmware original do Stick de primeira geração
-(`AFTM`). [Relatos da época documentam a atualização direta de Fire OS 3
-para Fire OS 5](https://www.golem.de/news/fire-os-5-fire-tv-geraete-erhalten-grosses-update-1602-119089.html).
-O Fire OS 3 era baseado no Android 4.2 (API 17). Ainda falta confirmar um
-aparelho com esse firmware e a disponibilidade de distribuição pela loja.
+O primeiro Stick (`AFTM`) saiu com Fire OS 3, baseado em Android 4.2
+(API 17), e recebeu Fire OS 5. O catálogo atual lista o firmware atualizado
+para esse modelo. O APK nativo já foi executado em emuladores Android 4.2
+ARMv7 e x86 e Android 5.1. A validação física do AFTM segue pendente.
+[Catálogo da Amazon](https://developer.amazon.com/docs/fire-tv/fire-os-overview.html) ·
+[Registro da atualização](https://www.golem.de/news/fire-os-5-fire-tv-geraete-erhalten-grosses-update-1602-119089.html).
 
 O protótipo em `fireos3-probe` usa Android Views e o NDK r23, a última série
 com suporte à API 17 segundo o [histórico do NDK](https://developer.android.com/ndk/downloads/revision_history).
@@ -125,9 +128,8 @@ e a decodificação de um quadro H.264 via `MediaCodec` Java. Compile com
 O protótipo tem um ID de pacote próprio e serve para teste local.
 O emulador Android 4.2 x86 passou na navegação, na decodificação H.264 e no
 teste do parser. Também exibiu um quadro H.264 recebido via HTTP do host.
-A biblioteca ARM foi compilada para API 17. O emulador
-instalado no Windows rejeitou a imagem ARM da API 17; a execução ARM
-continua pendente em um ambiente compatível ou no Stick físico.
+A biblioteca ARM também usa API 17. Os testes posteriores da edição nativa
+rodaram no emulador ARMv7 clássico e estão na matriz de Fire OS.
 
 O protótipo 0.2 já tem uma ponte de vídeo persistente: callback nativo,
 fila limitada, SPS/PPS Annex-B e `MediaCodec` Java com Surface. Acrescenta
@@ -136,16 +138,15 @@ IPv4 privada. Áudio, HLS, fotos e H.265 ainda não são anunciados.
 Dois ciclos de autoteste passaram na API 17, incluindo consulta multicast,
 RTSP e vídeo sintético. Isso não é uma sessão real com um emissor Apple.
 
-O build de produção atual vincula `libmediandk`, que começa na API 21;
-o protótipo não vincula essa biblioteca. Na prova 0.5, o receptor encaminha
+O build principal vincula `libmediandk`, disponível desde a API 21.
+O protótipo usa as APIs Java de mídia. Na prova 0.5, o receptor encaminha
 ALAC/AAC a uma fila limitada e a um worker com os decodificadores FFmpeg,
 buffer temporal e AudioTrack. Formato, volume e flush têm callbacks reais;
 o teste sintético percorre essa ponte com o áudio silenciado. A sessão já
 anuncia áudio comprimido e `_raop`. O relógio A/V usa os intervalos PCM
 efetivamente lidos e o playback head de AudioTrack, com espera/descarte de
 vídeo e reset por formato/flush. Negociação/RTP com emissor real e sincronismo
-físico ainda precisam de validação.
-Ainda faltam demais protocolos,
-telas completas e paridade funcional, além de validação com emissor real e
-Stick antigo. A meta permanece a mesma aplicação por geração, com variantes
-regionais de download e gravação. Consulte o progresso em [TESTING.md](TESTING.md).
+físico ainda precisam de validação. A edição nativa posterior integra os
+protocolos e telas listados no início desta página. A meta é oferecer os
+mesmos recursos por geração, com as variantes regionais de download e
+gravação. O progresso está em [TESTING.md](TESTING.md).
