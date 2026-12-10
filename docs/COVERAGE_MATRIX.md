@@ -3801,8 +3801,16 @@ diagnostics. Its API36-only report covers 84,229/87,258 JVM instructions,
 points (87.75%), 2,308/2,383 methods, and 316/318 classes. All six native
 metrics reached 100%. The sealed report is under
 `coverage-d2af948-normals-api36/run/normal` in the coverage workspace.
-An API28 replay of the same archived inputs is required for a combined
-comparison with the previously recorded two-API checkpoints.
+
+The matching standard Normal `d2af948` replay on API28 passed 453 Android
+tests, 21 native UBSan tests, all 15 runtime checks, and VPN and offline
+diagnostics. The merge of API28 and API36 verified the frozen APKs, classes,
+native binary, and source inputs. The combined report covers 84,315/87,258
+JVM instructions, 5,274/5,983 branches (88.15%), 8,409/8,559 lines,
+4,568/5,177 complexity points (88.24%), 2,309/2,383 methods, and 316/318
+classes. All six native metrics reached 100%. The report is under
+`coverage-d2af948-normal-api28-stable-ui-rerun/replay/normal/merged` in the
+coverage workspace.
 
 The standard Compact `d2af948` build on API22 passed all 453 Android tests,
 21 native UBSan tests, and all 15 required runtime checks. Its API22-only
@@ -3814,3 +3822,9 @@ regions. The sealed report is under
 `coverage-d2af948-compacts-api22-clean-git/run/compat` in the coverage
 workspace. The API28 replay must use the same archived inputs before its
 results can be combined with this checkpoint.
+
+The eight Compact API22 native branch gaps are in the platform audio decoder
+factory and the AAudio output MMAP check. Both files reached full native
+coverage in the earlier `96d3de0` report combining Compact API22 and API28,
+and the native source tree is identical across those revisions. The compiled
+inputs are tracked separately for each revision.
