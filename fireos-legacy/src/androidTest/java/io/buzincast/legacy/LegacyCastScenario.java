@@ -72,9 +72,12 @@ final class LegacyCastScenario {
             View root=activity.findViewById(android.R.id.content);root.findViewWithTag("nav-settings").performClick();
             if(new LegacyPreferences(activity).castV2()!=enabled)root.findViewWithTag("castv2_enabled").performClick();
         });runner.waitForIdleSync();
-        if(enabled)ready(runner,service,timeoutMs);else await(()->cast(runner,service)==null && !(Boolean)read(runner,service,"castClosing") &&
-            io.buzincast.fireos3probe.LegacyNativeTls.liveSockets()==0);
+        if(enabled)ready(runner,service,timeoutMs);else awaitStopped(runner,service);
         ui(runner,()->activity.findViewById(android.R.id.content).findViewWithTag("nav-overview").performClick());
+    }
+    private static void awaitStopped(Instrumentation runner,LegacyReceiverService service) throws Exception {
+        await(()->cast(runner,service)==null && !(Boolean)read(runner,service,"castClosing") &&
+            io.buzincast.fireos3probe.LegacyNativeTls.liveSockets()==0);
     }
     private static SSLSocket connect(Activity activity,SSLServerSocket server) throws Exception {
         SSLSocket socket=(SSLSocket)client(activity).getSocketFactory().createSocket(LegacyNetwork.select().address,server.getLocalPort());
@@ -168,8 +171,17 @@ final class LegacyCastScenario {
             released(runner,service);
             try(Socket stalled=new Socket(LegacyNetwork.select().address,server.getLocalPort())) {
                 await(()->read(runner,cast(runner,service),"client")!=null);SystemClock.sleep(200);
-                long start=SystemClock.elapsedRealtime();enable(runner,activity,service,false);
-                if(SystemClock.elapsedRealtime()-start>3000)throw new AssertionError("Closing an incomplete TLS handshake blocked shutdown");
+                View root=activity.findViewById(android.R.id.content);
+                ui(runner,()->root.findViewWithTag("nav-settings").performClick());
+                stalled.setSoTimeout(3000);
+                FutureTask<Void> disable=background(()-> {
+                    ui(runner,()->root.findViewWithTag("castv2_enabled").performClick());
+                    return null;
+                });
+                // Check the peer socket without charging mDNS shutdown or later UI navigation to the handshake.
+                if(stalled.getInputStream().read()!=-1)throw new AssertionError("Incomplete TLS connection remained open on shutdown");
+                disable.get(3,TimeUnit.SECONDS);
+                awaitStopped(runner,service);
             }
             enable(runner,activity,service,true);server=ready(runner,service);
             configure(runner,service,true);SSLServerSocket protectedServer=ready(runner,service);
