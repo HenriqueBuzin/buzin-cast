@@ -27,6 +27,7 @@ import android.view.inputmethod.EditorInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.ScrollState
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
@@ -481,7 +482,12 @@ class SettingsScreenStateContractTest {
         await("Remote OK did not open the editor for $value") { withEditor(value) { it.isFocused } }
     }
 
-    private fun screen(tv: Boolean = false, wrapContext: (Context) -> Context = { it }, block: () -> Unit) {
+    private fun screen(
+        tv: Boolean = false,
+        wrapContext: (Context) -> Context = { it },
+        viewModel: () -> MainViewModel = { model },
+        block: () -> Unit,
+    ) {
         val baseContext = if (tv) isolated.createConfigurationContext(Configuration(isolated.resources.configuration).apply {
             uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_TELEVISION
         }) else isolated
@@ -503,7 +509,7 @@ class SettingsScreenStateContractTest {
                     }
                 }
                 target.setContent { CompositionLocalProvider(LocalContext provides uiContext) {
-                    AirPlayTheme { SettingsScreen(model, scrollState) }
+                    AirPlayTheme { SettingsScreen(viewModel(), scrollState) }
                 } }
             }
             await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
@@ -511,6 +517,58 @@ class SettingsScreenStateContractTest {
                 scenario.onActivity { it.window.callback = it }
                 activity = null
             }
+        }
+    }
+
+    @Test fun rebindingSettingsUpdatesDisplayedValuesAndRoutesEditsToTheCurrentModel() {
+        val replacementRoot = File(root, "replacement").apply { check(mkdir()) }
+        val replacementPrefs = context.getSharedPreferences("$preferenceName-replacement", Context.MODE_PRIVATE)
+        val replacementContext = object : ContextWrapper(isolated) {
+            override fun getFilesDir() = replacementRoot
+            override fun getCacheDir() = replacementRoot
+            override fun getSharedPreferences(name: String, mode: Int) = replacementPrefs
+        }
+        assertTrue(Prefs.SERVER_NAME.write(prefs, "First receiver"))
+        assertTrue(Prefs.SERVER_NAME.write(replacementPrefs, "Second receiver"))
+        assertTrue(Prefs.DEVELOPER_OPTIONS.write(prefs, false))
+        assertTrue(Prefs.DEVELOPER_OPTIONS.write(replacementPrefs, false))
+        val current = mutableStateOf(model)
+        val replacements = ViewModelStore()
+        lateinit var replacement: MainViewModel
+        lateinit var replacementLogs: AsyncLogStore
+        instrumentation.runOnMainSync {
+            replacement = MainViewModel(TestApplication(replacementContext))
+            replacements.put("rebound-settings", replacement)
+            replacementLogs = MainViewModel::class.java.getDeclaredField("logStore")
+                .apply { isAccessible = true }.get(replacement) as AsyncLogStore
+        }
+        try {
+            screen(viewModel = { current.value }) {
+                reveal("First receiver")
+                instrumentation.runOnMainSync { current.value = replacement }
+                reveal("Second receiver")
+                edit("Second receiver", "Renamed receiver")
+                done()
+                await("The receiver edit did not reach the replacement model") {
+                    Prefs.SERVER_NAME.read(replacementPrefs) == "Renamed receiver"
+                }
+                val developerOptions = label(R.string.setting_developer_options)
+                click(developerOptions)
+                await("The switch did not update the replacement model") {
+                    Prefs.DEVELOPER_OPTIONS.read(replacementPrefs) && checked(developerOptions) == true
+                }
+                assertEquals("First receiver", Prefs.SERVER_NAME.read(prefs))
+                assertFalse(Prefs.DEVELOPER_OPTIONS.read(prefs))
+
+                instrumentation.runOnMainSync { current.value = model }
+                reveal("First receiver")
+                reveal(developerOptions)
+                await("Rebinding did not restore the original switch state") { checked(developerOptions) == false }
+            }
+        } finally {
+            instrumentation.runOnMainSync { replacements.clear() }
+            assertTrue("The replacement settings log worker survived clearing", replacementLogs.awaitClosed())
+            assertTrue(replacementPrefs.edit().clear().commit())
         }
     }
 
