@@ -49,6 +49,10 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.net.ConnectException
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
@@ -551,6 +555,56 @@ class ToolsScreenStateContractTest {
         }
     }
 
+    @Test fun relayReceiveAndStopControlTheBoundReceiver() {
+        val connected = CountDownLatch(1)
+        var bound: AirPlayService? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName?, binder: IBinder?) {
+                bound = requireNotNull((binder as? AirPlayService.LocalBinder)?.service)
+                connected.countDown()
+            }
+            override fun onServiceDisconnected(name: ComponentName?) = Unit
+        }
+        assertTrue(context.bindService(Intent(context, AirPlayService::class.java), connection, Context.BIND_AUTO_CREATE))
+        try {
+            assertTrue("The relay service did not bind", connected.await(15, TimeUnit.SECONDS))
+            val service = requireNotNull(bound)
+            main { model.bindService(service) }
+            screen {
+                val receive = text(R.string.tools_relay_receive)
+                val stop = text(R.string.tools_relay_stop)
+                revealToolsItem(receive)
+                click(receive)
+                await("Receive did not open a relay listener") { service.relay.state.value.listening }
+                val ready = service.relay.state.value
+                main { model.updateFromService() }
+                await("The relay listener did not expose its pairing details") {
+                    has(text(R.string.tools_relay_details, ready.port, ready.code.chunked(4).joinToString("-"))) &&
+                        buttonEnabled(stop) == true
+                }
+                click(stop)
+                await("Stop did not clear the relay listener") { service.relay.state.value == MirrorRelay.State() }
+                main { model.updateFromService() }
+                await("A stopped relay still offers the Stop action") { absent(stop) && buttonEnabled(receive) == true }
+                val peer = InetSocketAddress(InetAddress.getByName("127.0.0.1"), ready.port)
+                assertThrows(ConnectException::class.java) { Socket().use { it.connect(peer, 1_000) } }
+            }
+        } finally {
+            main {
+                bound?.relay?.stop()
+                model.unbindService()
+            }
+            context.unbindService(connection)
+            bound?.let { service ->
+                await("The relay service did not stop") {
+                    var destroyed = false
+                    main { destroyed = service.lifecycle.currentState == Lifecycle.State.DESTROYED }
+                    destroyed
+                }
+            }
+        }
+    }
+
     @Test fun diagnosticDialogScrollsInBothDirectionsWithTheRemote() = screen(fontScale = 2.5f) {
         val automation = instrumentation.uiAutomation
         val originalFlags = automation.serviceInfo.flags
@@ -658,7 +712,7 @@ class ToolsScreenStateContractTest {
                 }
                 if (back) {
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                } else tap(text(R.string.buzin_close))
+                } else click(text(R.string.buzin_close))
                 val action = if (back) "Back" else "Close"
                 await("Diagnostic dialog did not dismiss with $action") {
                     val nodes = snapshot() ?: return@await false
