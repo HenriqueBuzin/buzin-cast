@@ -124,6 +124,14 @@ class VideoSurfaceViewContractTest {
             assertSame(surface, awaitSurface(scenario, widthDp = 80, heightDp = 160))
             scenario.onActivity { videoSize.value = 137 to 93 }
             assertSame(surface, awaitSurfacePx(scenario, widthPx = 137, heightPx = 93))
+            scenario.onActivity {
+                aspect.value = 2f
+                videoSize.value = null
+            }
+            assertSame("Changing sources must use the new aspect while dimensions are unknown",
+                surface, awaitSurface(scenario, widthDp = 240, heightDp = 120))
+            scenario.onActivity { videoSize.value = 151 to 75 }
+            assertSame(surface, awaitSurfacePx(scenario, widthPx = 151, heightPx = 75))
             assertTrue("Changing the scale released the renderer surface", destroyed.isEmpty())
         }
     }
