@@ -3858,3 +3858,14 @@ workspace. It covers 82,037/86,708 JVM instructions, 5,084/5,921 branches
 2,274/2,386 methods, and 312/317 classes. Native functions and instantiations
 reached 100%, with 904/912 branches, 1,748/1,751 lines, 170/171 MC/DC conditions,
 and 1,496/1,500 regions. The API28 replay uses the same compiled inputs.
+
+The Compact DE/AT API28 replay passed the same 464 Android tests and 21 native
+UBSan tests, all 15 required checks, and VPN and offline diagnostics. The
+snapshot verifier accepted both API22 and API28 with matching compiled inputs.
+The merged report covers 82,719/86,708 JVM instructions, 5,163/5,921 branches
+(87.20%), 8,362/8,562 lines, 4,491/5,153 complexity points (87.15%),
+2,285/2,386 methods, and 312/317 classes. All six native metrics reached 100%,
+including the eight branches and one MC/DC condition missing on API22 alone.
+The combined report is under
+`coverage-85d297d-compat-deat-api28-replay/replay/compat-deat/merged` in the
+coverage workspace.
