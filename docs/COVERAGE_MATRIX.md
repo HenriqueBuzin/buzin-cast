@@ -3899,3 +3899,14 @@ classes. All six native metrics reached 100%, including 912/912 branches
 and 171/171 MC/DC conditions. The combined report is under
 `coverage-ad9174b-compat-api22-replay-known-image/replay/compat/merged`
 in the coverage workspace.
+
+The Normal DE/AT `7894941` replay on API36 passed all 475 Android tests,
+21 native UBSan tests, all 15 required runtime checks, and VPN and offline
+diagnostics. The JVM report covers 83,181/86,872 instructions,
+5,200/5,935 branches (87.62%), 8,408/8,577 lines, 4,520/5,164 complexity
+points (87.53%), 2,299/2,390 methods, and 316/317 classes. The only JVM
+class not run was `MainViewModel.Recording`, which is still compiled into
+the edition with recording disabled. All six native metrics reached 100%.
+The verified report is under
+`coverage-7894941-deat-api36-replay-clean/replay/deat/merged` in the coverage
+workspace. A matching API28 replay uses the same archived inputs.
