@@ -65,7 +65,6 @@ import kotlinx.coroutines.withTimeout
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.*
-import org.junit.Assume.assumeTrue
 import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -991,40 +990,51 @@ class ServiceAudioStateContractTest {
         }
     }
 
-    @Test fun airPlayMirrorRecordsAudioAndVideoWithoutARelayPeer() = withoutAutoLaunch {
-        assumeTrue(BuildConfig.RECORDING_ENABLED)
-        val h264 = context.assets.open("mirror/sample.h264").use { it.readBytes() }
-        val pcm = ByteArray(64) { (it * 29 + 11).toByte() }
-        val capture = service.capture
-        val previousFiles = capture.directory.listFiles().orEmpty().toSet()
-        try {
-            main {
+    @Test fun airPlayMirrorWithoutARelayPeerFollowsEditionRecordingPolicy() = withoutAutoLaunch {
+        withIsolatedModel { model ->
+            val h264 = context.assets.open("mirror/sample.h264").use { it.readBytes() }
+            val pcm = ByteArray(64) { (it * 29 + 11).toByte() }
+            val capture = service.capture
+            val previousFiles = capture.directory.listFiles().orEmpty().toSet()
+            try {
+                main {
+                    model.bindService(service)
+                    assertFalse(service.relay.state.value.sending)
+                    service.onConnectionInit()
+                    service.onMirrorRunning(true)
+                    model.toggleRecording()
+                    assertEquals(BuildConfig.RECORDING_ENABLED, capture.state.value.armed)
+                    service.onVideoSize(64f, 48f, 64f, 48f)
+                    service.onVideoData(h264, 1_000_000_000L, false)
+                    assertTrue(service.mirroringActive.value)
+                }
+                if (BuildConfig.RECORDING_ENABLED) {
+                    await("AirPlay keyframe did not start recording") { capture.state.value.recording }
+                }
+                main {
+                    service.onAudioPcm(pcm, 1_060_000_000L, 44_100, 2)
+                    service.onMirrorRunning(false)
+                    service.onConnectionDestroy()
+                }
+                await("AirPlay mirror did not finalize the recording") { !capture.state.value.armed }
                 assertFalse(service.relay.state.value.sending)
-                service.onConnectionInit()
-                service.onMirrorRunning(true)
-                capture.start()
-                assertTrue(capture.state.value.armed)
-                service.onVideoSize(64f, 48f, 64f, 48f)
-                service.onVideoData(h264, 1_000_000_000L, false)
+                val newFiles = capture.directory.listFiles().orEmpty().filter { it !in previousFiles }
+                if (!BuildConfig.RECORDING_ENABLED) {
+                    assertFalse(capture.state.value.recording)
+                    assertTrue("A recording was saved in the restricted edition", newFiles.isEmpty())
+                    return@withIsolatedModel
+                }
+                val recording = newFiles.single()
+                assertEquals(context.getString(R.string.capture_saved_file, recording.name), capture.state.value.message)
+                val bytes = recording.readBytes()
+                assertTrue("The AirPlay PCM callback did not reach the saved recording",
+                    (0..bytes.size - pcm.size).any { offset ->
+                        pcm.indices.all { index -> bytes[offset + index] == pcm[index] }
+                    })
+            } finally {
+                capture.close()
+                capture.directory.listFiles().orEmpty().filter { it !in previousFiles }.forEach { it.delete() }
             }
-            await("AirPlay keyframe did not start recording") { capture.state.value.recording }
-            main {
-                service.onAudioPcm(pcm, 1_060_000_000L, 44_100, 2)
-                service.onMirrorRunning(false)
-                service.onConnectionDestroy()
-            }
-            await("AirPlay mirror did not finalize the recording") { !capture.state.value.armed }
-            val recording = capture.directory.listFiles().orEmpty().single { it !in previousFiles }
-            assertEquals(context.getString(R.string.capture_saved_file, recording.name), capture.state.value.message)
-            val bytes = recording.readBytes()
-            assertTrue("The AirPlay PCM callback did not reach the saved recording",
-                (0..bytes.size - pcm.size).any { offset ->
-                    pcm.indices.all { index -> bytes[offset + index] == pcm[index] }
-                })
-            assertFalse(service.relay.state.value.sending)
-        } finally {
-            capture.close()
-            capture.directory.listFiles().orEmpty().filter { it !in previousFiles }.forEach { it.delete() }
         }
     }
 
