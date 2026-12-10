@@ -3878,3 +3878,13 @@ The snapshot verifier accepted the archive under
 4,486/5,163 complexity points (86.89%), 2,287/2,389 methods, and 312/317
 classes. All six measured native counters reached 100%. The API36 replay uses
 the same compiled inputs to measure platform paths added after API28.
+
+The standard Compact `ad9174b` replay on API36 passed 473 Android tests,
+21 native UBSan tests, all 15 required runtime checks, and VPN and offline
+diagnostics. All 317 measured JVM classes ran. The API36 report covers
+84,679/87,678 JVM instructions, 5,292/6,011 branches (88.04%),
+8,455/8,612 lines, 4,584/5,197 complexity points, and 2,322/2,389 methods.
+Native functions, instantiations, and MC/DC reached 100%, with 909/912
+branches, 1,748/1,751 lines, and 1,496/1,500 regions. The verified report is
+under `coverage-ad9174b-compat-api36-replay-calibrated/replay/compat/merged`
+in the coverage workspace. The API22 replay uses the same archived inputs.
