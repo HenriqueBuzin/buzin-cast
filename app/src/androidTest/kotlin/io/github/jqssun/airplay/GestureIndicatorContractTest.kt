@@ -534,7 +534,7 @@ class GestureIndicatorContractTest {
         assertEquals(1, picture.get())
     }
 
-    @Test fun playbackSeekBarReportsRemotePositionInAnRtlLayout() = activity { scenario ->
+    @Test fun playbackSeekBarSupportsRemoteAndTouchInAnRtlLayout() = activity { scenario ->
         val label = "Playback position"
         val duration = mutableStateOf(0L)
         val position = mutableStateOf(0L)
@@ -584,6 +584,12 @@ class GestureIndicatorContractTest {
             var rewound = 0L
             instrumentation.runOnMainSync { rewound = position.value }
             rewound in 0L until advanced && completed.get() == 2
+        }
+        tapPlayerNode(scenario, label, horizontalFraction = 0.75f) { controlLabel(it, label) }
+        await("Touch did not seek to the right-hand quarter of the duration") {
+            var touched = 0L
+            instrumentation.runOnMainSync { touched = position.value }
+            touched in 87_000L..93_000L && completed.get() == 3
         }
     }
 
