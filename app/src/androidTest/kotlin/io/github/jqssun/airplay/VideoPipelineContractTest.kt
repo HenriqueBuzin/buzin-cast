@@ -9,6 +9,8 @@ import android.media.ImageReader
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -21,6 +23,8 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 
 @RunWith(AndroidJUnit4::class)
 class VideoPipelineContractTest {
@@ -109,6 +113,43 @@ class VideoPipelineContractTest {
         }
     }
 
+    @Test fun restartingThePipelineDoesNotRenderUntilTheNewSessionHasAFrame() {
+        val size = 64
+        val format = windowPixelFormat()
+        fun drawColor(color: Int) {
+            val input = requireNotNull(pipeline.inputSurface)
+            val canvas = input.lockCanvas(null)
+            try {
+                canvas.drawColor(color)
+            } finally {
+                input.unlockCanvasAndPost(canvas)
+            }
+        }
+        ImageReader.newInstance(size, size, format, 3).use { first ->
+            ImageReader.newInstance(size, size, format, 3).use { second ->
+                try {
+                    pipeline.setVideoSize(size, size)
+                    pipeline.start()
+                    pipeline.setDisplaySurface(first.surface)
+                    drawColor(Color.MAGENTA)
+                    awaitPixels(first, Color.MAGENTA, Color.MAGENTA)
+                    pipeline.release()
+
+                    val presented = CountDownLatch(1)
+                    second.setOnImageAvailableListener({ presented.countDown() }, Handler(Looper.getMainLooper()))
+                    pipeline.start()
+                    pipeline.setDisplaySurface(second.surface)
+                    assertFalse("A new session presented an image before it received a frame",
+                        presented.await(1, TimeUnit.SECONDS))
+                    drawColor(Color.CYAN)
+                    awaitPixels(second, Color.CYAN, Color.CYAN)
+                } finally {
+                    pipeline.release()
+                }
+            }
+        }
+    }
+
     @Test fun aDisplayAttachedBeforeItsFirstFrameRendersTheSameOrientation() {
         val size = 64
         val format = windowPixelFormat()
@@ -189,6 +230,39 @@ class VideoPipelineContractTest {
                 assertSame(input, pipeline.inputSurface)
             } finally {
                 pipeline.release()
+            }
+        }
+    }
+
+    @Test fun aDisplayAlreadyOwnedByAnotherProducerDoesNotLoseTheVideoFrame() {
+        val size = 64
+        val format = windowPixelFormat()
+        ImageReader.newInstance(size, size, format, 3).use { busy ->
+            ImageReader.newInstance(size, size, format, 3).use { replacement ->
+                EglCore().use { owner ->
+                    val occupied = owner.windowSurface(busy.surface)
+                    assertNotEquals(EGL14.EGL_NO_SURFACE, occupied)
+                    try {
+                        pipeline.setVideoSize(size, size)
+                        pipeline.start()
+                        pipeline.setDisplaySurface(busy.surface)
+                        val input = requireNotNull(pipeline.inputSurface)
+                        val canvas = input.lockCanvas(null)
+                        try {
+                            canvas.drawColor(Color.CYAN)
+                        } finally {
+                            input.unlockCanvasAndPost(canvas)
+                        }
+                        awaitFirstConsumedFrame()
+
+                        pipeline.setDisplaySurface(replacement.surface)
+                        awaitPixels(replacement, Color.CYAN, Color.CYAN)
+                        assertSame(input, pipeline.inputSurface)
+                    } finally {
+                        pipeline.release()
+                        owner.destroySurface(occupied)
+                    }
+                }
             }
         }
     }

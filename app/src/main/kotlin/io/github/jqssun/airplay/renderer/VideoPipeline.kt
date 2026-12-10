@@ -187,8 +187,13 @@ class VideoPipeline {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
         surfaceTexture = SurfaceTexture(oesTex).also {
             if (videoW > 0 && videoH > 0) it.setDefaultBufferSize(videoW, videoH)
-            it.setOnFrameAvailableListener {
-                synchronized(lock) { frameAvailable = true; lock.notifyAll() }
+            it.setOnFrameAvailableListener { source ->
+                synchronized(lock) {
+                    if (surfaceTexture === source) {
+                        frameAvailable = true
+                        lock.notifyAll()
+                    }
+                }
             }
         }
     }
@@ -216,8 +221,14 @@ class VideoPipeline {
     }
 
     private fun _releaseGl() {
-        surfaceTexture?.release()
-        surfaceTexture = null
+        // The renderer reuses this pipeline with a new texture for the next session.
+        val retiredTexture = synchronized(lock) {
+            frameAvailable = false
+            surfaceTexture.also { surfaceTexture = null }
+        }
+        hasFrame = false
+        retiredTexture?.setOnFrameAvailableListener(null)
+        retiredTexture?.release()
         inputSurface?.release()
         inputSurface = null
         egl?.let {
