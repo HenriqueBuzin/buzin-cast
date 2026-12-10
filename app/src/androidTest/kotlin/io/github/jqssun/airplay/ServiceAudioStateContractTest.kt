@@ -2263,6 +2263,39 @@ class ServiceAudioStateContractTest {
         }
     }
 
+    @Test fun independentSenderMuteAndGainLeaveAndroidMediaVolumeUnchanged() {
+        val prefs = context.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
+        val key = Prefs.SYNC_CLIENT_VOLUME.key
+        val previous = prefs.all[key] as? Boolean
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val systemVolume = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
+
+        try {
+            main { assertTrue(prefs.edit().putBoolean(key, false).commit()) }
+            instrumentation.waitForIdleSync()
+
+            for ((reportedDb, expectedFraction, expectedGain) in listOf(
+                Triple(-144f, 0f, 0f),
+                Triple(-20f, 1f / 3f, 0.1f),
+                Triple(0f, 1f, 1f),
+            )) {
+                main { service.onClientVolume(reportedDb) }
+                instrumentation.waitForIdleSync()
+                assertEquals(expectedFraction, service.clientVolume(), 0.001f)
+                assertEquals(reportedDb, service.onClientVolumeQuery(), 0.001f)
+                assertEquals(expectedGain, service.audioRenderer.clientGain, 0.001f)
+                assertEquals(systemVolume, audio.getStreamVolume(AudioManager.STREAM_MUSIC))
+            }
+        } finally {
+            main {
+                val restore = prefs.edit()
+                if (previous == null) restore.remove(key) else restore.putBoolean(key, previous)
+                assertTrue(restore.commit())
+            }
+            instrumentation.waitForIdleSync()
+        }
+    }
+
     @Test fun synchronizedMuteRestoresReceiverVolumeWhenTheSenderDisconnects() {
         val prefs = context.getSharedPreferences(Prefs.NAME, 0)
         val syncKey = Prefs.SYNC_CLIENT_VOLUME.key
