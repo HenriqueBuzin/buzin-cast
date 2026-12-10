@@ -321,6 +321,18 @@ Para repetir a suíte em emuladores ARM mais lentos, use
 `tools/test_legacy_gestures.py`. A opção amplia o prazo do teste, registra
 o progresso de cada exportação e preserva o prazo de inatividade do app.
 
+Uma repetição com esse prazo mostrou outra falha no WebM. A calibração AAC
+levou cerca de 55 segundos, e o limite de inatividade disparou logo depois
+que o codec ficou pronto, antes da primeira amostra de saída. O reparo
+reinicia a contagem depois de inicializar o transcodificador. O limite de
+45 segundos continua valendo quando a inicialização terminou e a exportação
+fica sem produzir amostras. O log está em
+`outputs/fireos/coordinated/legacy-download-arm-extended/arm-download-timeline.log`.
+Com a correção, a suíte Android 4.2 x86 validou 15 arquivos com FFmpeg 9.0.2,
+além da falha de origem, do cancelamento e do reinício da exportação.
+O relatório está em
+`outputs/fireos/coordinated/legacy-download-codec-init/general-api17-x86/report.json`.
+
 Com os dois APKs recompilados em `outputs/fireos/coordinated/refresh-yuv-5afdc19`,
 o teste pela interface no Android 4.2 x86 converteu um WebM de 40 segundos
 em MP4 na edição geral e confirmou que o controle de download fica oculto

@@ -290,7 +290,12 @@ public final class LegacyUrlDownload implements java.io.Closeable {
                         if(next==null || next.drmInitData!=null)throw new IOException("Unsupported or protected media format");
                         if(transcoder!=null) {if(!compatible(format,next))throw new IOException("Media format changed during conversion");continue;}
                         format=next;
-                        if(!supported(format)) {transcoder=new LegacyDownloadTranscoder(format);continue;}
+                        if(!supported(format)) {
+                            transcoder=new LegacyDownloadTranscoder(format);
+                            // First-use codec setup can include AAC calibration before any sample reaches the muxer.
+                            lastDataMs=SystemClock.elapsedRealtime();
+                            continue;
+                        }
                         format=format.buildUpon().setLanguage(IsoMediaLanguage.normalize(format.language)).setColorInfo(LegacyExportColor.complete(format.colorInfo)).build();
                         if(nalVideo(format)) {
                             List<byte[]> data=new ArrayList<>();
