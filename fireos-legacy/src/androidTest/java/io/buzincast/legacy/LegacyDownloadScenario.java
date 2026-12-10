@@ -133,7 +133,7 @@ final class LegacyDownloadScenario {
             ui(runner,()-> {click(activity,"download-refresh");click(activity,"download-delete:"+first.getName());click(activity,"download-delete-confirm");});
             if(downloads.files().length!=complete-1)throw new AssertionError("Confirmed download deletion failed");
             preserveExisting(runner,activity,new LegacyUrlRequest(base+"/movie.mp4",0,headers));
-            conversionCancellation(activity,new LegacyUrlRequest(base+"/vp8-vorbis.webm",0,headers));
+            conversionCancellation(activity,new LegacyUrlRequest(base+"/vp8-vorbis.webm",0,headers),timeoutMs);
         }
     }
     static int parts(LegacyDownloads downloads) {String[] parts=downloads.directory().list((dir,name)->name.endsWith(".part"));return parts==null?0:parts.length;}
@@ -164,7 +164,7 @@ final class LegacyDownloadScenario {
         }finally {engine.close();existing.delete();part.delete();}
         Thread worker=(Thread)field(engine,"thread");await(()->!worker.isAlive());
     }
-    static void conversionCancellation(Activity activity,LegacyUrlRequest request) throws Exception {
+    static void conversionCancellation(Activity activity,LegacyUrlRequest request,long timeoutMs) throws Exception {
         AtomicReference<LegacyUrlDownload.State> state=new AtomicReference<>();LegacyUrlDownload engine=new LegacyUrlDownload(activity,state::set);
         android.os.Handler worker=(android.os.Handler)field(engine,"worker");
         List<android.media.MediaCodec> codecs=new ArrayList<>();AtomicReference<Throwable> failure=new AtomicReference<>();
@@ -191,7 +191,7 @@ final class LegacyDownloadScenario {
                 try {codec.getInputBuffers();throw new AssertionError("Cancelled conversion retained a usable codec");}catch(IllegalStateException released) { }
             }
             LegacyUrlDownload.State previous=state.get();engine.start(request,output);
-            await(()-> {LegacyUrlDownload.State current=state.get();if(current==previous || current.busy())return false;if(current.phase!=LegacyUrlDownload.Phase.SAVED)throw new AssertionError("Conversion did not restart: "+current.phase+" "+current.failure);return true;});
+            await(()-> {LegacyUrlDownload.State current=state.get();if(current==previous || current.busy())return false;if(current.phase!=LegacyUrlDownload.Phase.SAVED)throw new AssertionError("Conversion did not restart: "+current.phase+" "+current.failure);return true;},timeoutMs);
             verify(output,7800);
         }finally {worker.removeCallbacks(probe);engine.close();}
         await(()->!((Thread)field(engine,"thread")).isAlive());output.delete();part.delete();

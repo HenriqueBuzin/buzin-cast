@@ -12,7 +12,7 @@ import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.atomic.AtomicBoolean
 
 /** One authenticated peer per session, opt-in. Packet transport is Buzin-specific. */
-class MirrorRelay(
+class MirrorRelay @JvmOverloads constructor(
     private val context: Context,
     private val changed: () -> Unit,
     private val incoming: (MirrorPacket) -> Unit,

@@ -333,6 +333,16 @@ além da falha de origem, do cancelamento e do reinício da exportação.
 O relatório está em
 `outputs/fireos/coordinated/legacy-download-codec-init/general-api17-x86/report.json`.
 
+No Android 4.2 ARMv7, a execução com o interpretador rápido concluiu os 15
+arquivos, incluindo o AVC/Vorbis de 96 kHz e o áudio 5.1. O FFmpeg verificou
+os 15 arquivos recuperados, comparou os quadros e conferiu a sincronização
+do AAC. A verificação posterior ao cancelamento atingiu o prazo de 30 segundos para
+uma nova conversão WebM. O teste de reinício agora usa o mesmo prazo de
+exportação configurado para os outros arquivos. O relatório da rodada está
+em `outputs/fireos/coordinated/legacy-download-codec-init/general-api17-armv7-fast/report.json`.
+As verificações dos arquivos estão em `verified-recovered-exports.json`
+no mesmo diretório.
+
 Com os dois APKs recompilados em `outputs/fireos/coordinated/refresh-yuv-5afdc19`,
 o teste pela interface no Android 4.2 x86 converteu um WebM de 40 segundos
 em MP4 na edição geral e confirmou que o controle de download fica oculto
