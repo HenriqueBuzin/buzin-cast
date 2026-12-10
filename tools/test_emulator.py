@@ -92,6 +92,15 @@ class Suite:
     def key(self, code):
         self.adb("shell", "input", "keyevent", code)
 
+    def install_apk(self, path):
+        apk = str(Path(path).resolve())
+        if self.args.adb.lower().endswith(".exe") and os.name != "nt":
+            apk = subprocess.check_output(["wslpath", "-w", apk], text=True).strip()
+        output = self.adb("install", "--no-streaming", "-r", apk)
+        # Some old PackageManager versions print Failure while ADB exits with zero.
+        if not any(line.strip() == "Success" for line in output.splitlines()):
+            raise RuntimeError(f"APK installation failed for {Path(path).name}: {output.strip()}")
+
     def check_system_ui(self):
         windows = self.adb("shell", "dumpsys", "window")
         if re.search(r"^\s*mCurrentFocus=[^\r\n]*Application Not Responding: com\.android\.systemui(?:[}\s]|$)",
@@ -724,10 +733,7 @@ class Suite:
             target.write_bytes(self.adb("exec-out","run-as",self.package,"cat","files/coverage/"+filename,binary=True))
 
     def instrumentation(self):
-        apk=str(Path(self.args.test_apk).resolve())
-        if self.args.adb.lower().endswith(".exe") and os.name!="nt":
-            apk=subprocess.check_output(["wslpath","-w",apk],text=True).strip()
-        self.adb("install", "--no-streaming", "-r", apk)
+        self.install_apk(self.args.test_apk)
         output = self.run_instrumentation(self.out/"instrumentation.txt", self.args.test_class)
         result = {"test":"Android socket integration", "passed":True, "runner":output}
         if self.args.test_class:
@@ -772,10 +778,7 @@ class Suite:
         self.adb("wait-for-device")
         self.wait(lambda:self.adb("shell","getprop","sys.boot_completed").strip()=="1","Emulator did not boot",120)
         if self.args.apk:
-            apk=str(Path(self.args.apk).resolve())
-            if self.args.adb.lower().endswith(".exe") and os.name!="nt":
-                apk=subprocess.check_output(["wslpath","-w",apk],text=True).strip()
-            self.adb("install","--no-streaming","-r",apk)
+            self.install_apk(self.args.apk)
         api=int(self.adb("shell","getprop","ro.build.version.sdk").strip())
         if api>=33: self.adb("shell","pm","grant",self.package,"android.permission.POST_NOTIFICATIONS")
         if api>=37: self.adb("shell","pm","grant",self.package,LOCAL_NETWORK_PERMISSION)

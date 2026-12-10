@@ -184,6 +184,19 @@ class CoverageAutomationTest(unittest.TestCase):
                 self.assertEqual("Android socket integration",suite.results[0]["test"])
                 self.assertTrue(suite.results[0]["passed"])
 
+    def test_package_manager_failure_stops_before_executing_tests(self):
+        for entry in ("run", "instrumentation"):
+            with self.subTest(entry=entry), TemporaryDirectory() as directory:
+                suite = self.instrumentation_fixture(directory)
+                suite.args.apk = "app.apk"
+                failure = "Performing Push Install\nFailure [INSTALL_FAILED_DEXOPT]\n"
+                suite.adb.side_effect = ["", "1", failure] if entry == "run" else [failure]
+                with patch.object(suite, "run_instrumentation") as run:
+                    with self.assertRaisesRegex(RuntimeError, "INSTALL_FAILED_DEXOPT"):
+                        getattr(suite, entry)()
+                run.assert_not_called()
+                self.assertEqual([], suite.results)
+
     def test_instrumentation_timeout_retains_partial_progress_without_pass_or_profiles(self):
         with TemporaryDirectory() as directory:
             suite=self.instrumentation_fixture(directory,123,coverage=True)
