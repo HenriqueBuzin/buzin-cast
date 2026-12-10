@@ -439,10 +439,34 @@ class GestureIndicatorContractTest {
         await("Touch at the end of the slider did not select maximum speed") {
             changes.lastOrNull()?.let { kotlin.math.abs(it - 4f) < 0.001f } == true
         }
+        fun tapSpeedStep(increase: Boolean, expectedSpeed: Float) {
+            val sliderBounds = PixelRect()
+            await("The speed selector slider bounds were unavailable") {
+                withNode(slider) {
+                    it.getBoundsInScreen(sliderBounds)
+                    !sliderBounds.isEmpty
+                } == true
+            }
+            val changesBeforeTap = changes.size
+            tapPlayerNode(scenario, if (increase) "increase playback speed" else "decrease playback speed") { node ->
+                if (node.className != "android.widget.Button" || !node.isClickable) return@tapPlayerNode false
+                val buttonBounds = PixelRect().also(node::getBoundsInScreen)
+                val sameSide = (buttonBounds.centerX() > sliderBounds.centerX()) == increase
+                sameSide && buttonBounds.bottom <= sliderBounds.top
+            }
+            await("The speed step did not select $expectedSpeed") {
+                changes.size > changesBeforeTap &&
+                    changes.lastOrNull()?.let { kotlin.math.abs(it - expectedSpeed) < 0.001f } == true
+            }
+        }
+        tapSpeedStep(increase = true, expectedSpeed = 4f)
         activateControl("0.2")
         await("Minimum speed preset did not reach the player") {
             changes.lastOrNull() == 0.2f
         }
+        tapSpeedStep(increase = false, expectedSpeed = 0.2f)
+        tapSpeedStep(increase = true, expectedSpeed = 0.3f)
+        tapSpeedStep(increase = false, expectedSpeed = 0.2f)
         val speedsBeforeDismiss = changes.toList()
         if (Build.VERSION.SDK_INT >= 30 && Settings.Secure.getInt(context.contentResolver, "navigation_mode", 0) == 2) {
             // Use the platform Back gesture on gesture-navigation images and the remote key on TV images.
