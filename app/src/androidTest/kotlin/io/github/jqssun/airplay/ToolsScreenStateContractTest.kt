@@ -312,6 +312,16 @@ class ToolsScreenStateContractTest {
 
     private fun relayFieldFocused(index: Int) = withRelayFields { it[index].isFocused }
 
+    @Suppress("DEPRECATION")
+    private fun relayKeyboardShown(): Boolean {
+        val windows = instrumentation.uiAutomation.windows
+        return try {
+            windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+        } finally {
+            windows.forEach { it.recycle() }
+        }
+    }
+
     private fun editRelayField(index: Int, key: Int, value: String, normalized: String) {
         await("Relay field $index did not receive focus") { relayFieldFocused(index) }
         relayKey(key)
@@ -381,7 +391,9 @@ class ToolsScreenStateContractTest {
 
             editRelayField(0, KeyEvent.KEYCODE_DPAD_CENTER, "192.0.2.10", "192.0.2.10")
             relayKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            await("The remote did not leave the address editor") { relayFieldFocused(1) }
+            await("The remote did not leave the address editor and hide the keyboard") {
+                relayFieldFocused(1) && !relayKeyboardShown()
+            }
             relayKey(KeyEvent.KEYCODE_BACK)
             await("Back did not dismiss the relay form and restore focus") { relayControlFocused(open) }
             relayKey(KeyEvent.KEYCODE_DPAD_CENTER)
@@ -423,12 +435,7 @@ class ToolsScreenStateContractTest {
                     await("The touch relay form did not open") { withRelayFields { true } }
                     var dismissed = false
                     await(message) {
-                        val windows = automation.windows
-                        val keyboardShown = try {
-                            windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                        } finally {
-                            windows.forEach { it.recycle() }
-                        }
+                        val keyboardShown = relayKeyboardShown()
                         if (keyboardShown && !dismissed) {
                             relayKey(KeyEvent.KEYCODE_BACK)
                             dismissed = true
