@@ -689,6 +689,9 @@ class MainScreenStateContractTest {
                 bounds != null
             }
             val slider = requireNotNull(bounds)
+            val origin = IntArray(2)
+            scenario.onActivity { it.window.decorView.getLocationOnScreen(origin) }
+            slider.offset(-origin[0], -origin[1])
             val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
             val coordinates = MotionEvent.PointerCoords().apply { y = slider.exactCenterY(); pressure = 1f; size = 1f }
             val down = SystemClock.uptimeMillis()
@@ -703,7 +706,11 @@ class MainScreenStateContractTest {
                 }
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(finger),
                     arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
-                try { instrumentation.sendPointerSync(event) } finally { event.recycle() }
+                try {
+                    scenario.onActivity { activity -> activity.window.decorView.dispatchTouchEvent(event) }
+                } finally {
+                    event.recycle()
+                }
             }
             await("Dragging right in a right-to-left layout did not reduce receiver volume") {
                 requested.get() in 0.1f..0.3f
