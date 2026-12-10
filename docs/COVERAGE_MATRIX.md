@@ -3849,3 +3849,12 @@ native metrics reached 100%, including the eight branches missing on API22
 alone. The report is under
 `coverage-d2af948-compat-api28-replay/replay/compat/merged` in the coverage
 workspace.
+
+The Compact DE/AT `85d297d` build passed all 464 Android tests, 21 native
+UBSan tests, and all 15 required runtime checks on API22. Its sealed report is
+under `coverage-85d297d-compat-deat-api22/run/compat-deat` in the coverage
+workspace. It covers 82,037/86,708 JVM instructions, 5,084/5,921 branches
+(85.86%), 8,300/8,562 lines, 4,427/5,153 complexity points (85.91%),
+2,274/2,386 methods, and 312/317 classes. Native functions and instantiations
+reached 100%, with 904/912 branches, 1,748/1,751 lines, 170/171 MC/DC conditions,
+and 1,496/1,500 regions. The API28 replay uses the same compiled inputs.
