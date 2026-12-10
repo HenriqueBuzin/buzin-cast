@@ -919,6 +919,10 @@ class ServiceAudioStateContractTest {
             main { service.relay.listen() }
             val listening = service.relay.state.value
             assertTrue(listening.listening)
+            val listener = MirrorRelay::class.java.getDeclaredField("server").apply { isAccessible = true }
+                .get(service.relay) as ServerSocket
+            assertEquals(listening.port, listener.localPort)
+            assertFalse(listener.isClosed)
             assertThrows(IllegalStateException::class.java) { service.playLocalVideo(location) }
             assertEquals(listening, service.relay.state.value)
             assertNull(service.sessionSnapshot())
@@ -926,9 +930,9 @@ class ServiceAudioStateContractTest {
             await("Local playback did not close the relay listener") {
                 !service.relay.state.value.listening && service.networkPlaybackOwner == Protocol.LOCAL
             }
-            assertThrows(java.net.ConnectException::class.java) {
-                Socket("127.0.0.1", listening.port).close()
-            }
+            // The OS can reuse the advertised port. Verify the original listener was closed.
+            assertTrue("Local playback left the original relay socket open", listener.isClosed)
+            assertThrows(SocketException::class.java) { listener.accept().close() }
             service.stopVideoPlayback()
             await("Initial local playback did not end") { service.sessionSnapshot() == null }
 
