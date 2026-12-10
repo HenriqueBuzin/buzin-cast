@@ -139,8 +139,8 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
                 line == "import androidx.lifecycle.lifecycleScope" || line == "import androidx.activity.ComponentActivity" -> ""
                 line == "import io.github.jqssun.airplay.R" -> "import io.buzincast.legacy.R\nimport io.buzincast.legacy.LegacyPhotoActivityBase\nimport io.buzincast.legacy.LegacyPhotoLoader"
                 line == "class PhotoActivity : ComponentActivity() {" -> "class PhotoActivity : LegacyPhotoActivityBase() {"
-                line.contains("val loaded = withContext(Dispatchers.IO) { loadPhoto(url) }") ->
-                    line.replace("loadPhoto(url)", "LegacyPhotoLoader.load(this@PhotoActivity, url)")
+                line.contains("val loaded = withContext(Dispatchers.IO) { loadPhoto(") ->
+                    line.replace("loadPhoto(", "LegacyPhotoLoader.load(this@PhotoActivity, ")
                 line.contains("private class PhotoLoadException") -> line.replace("private class PhotoLoadException", "class PhotoLoadException")
                 else -> line
             } }
@@ -165,7 +165,7 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         }
         val source = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/media/PhotoActivity.kt").readText()
         listOf("import androidx.lifecycle.lifecycleScope", "class PhotoActivity : ComponentActivity() {",
-            "val loaded = withContext(Dispatchers.IO) { loadPhoto(url) }", "private class PhotoLoadException").forEach {
+            "val loaded = withContext(Dispatchers.IO) { loadPhoto(", "private class PhotoLoadException").forEach {
             check(source.split(it).size == 2) { "Review the API17 photo platform binding: upstream source changed" }
         }
     }

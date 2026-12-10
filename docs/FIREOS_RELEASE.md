@@ -391,3 +391,28 @@ e `legacy.nodownload-native-kdf.apk`. As duas edições passaram na verificaçã
 de assinatura, abertura, navegação e reprodução AirPlay por URL no Android
 5.1. `legacy-native-kdf-signed.json` registra os SHA-256 dos APKs. Os arquivos
 e relatórios ficam em `outputs/fireos/coordinated/legacy-decoder-colors`.
+
+Na edição geral em ARMv7, o cliente independente no PC confirmou o
+pareamento e a troca de pacotes de vídeo e áudio nas duas direções. O
+relatório é `api17-armv7-general-relay-independent/report.json`. O DE/AT
+avançou além da etapa de recepção, mas uma conexão posterior do mesmo
+cenário excedeu o prazo de confirmação. A execução ficou registrada em
+`api17-armv7-nodownload-relay-independent/report.json`.
+
+O teste da troca para reprodução por URL passou a usar um clipe de oito
+segundos e exige avanço de reprodução com o vídeo a 160×90. O cenário passou
+no Android 4.2 x86 em `api17-x86-general-relay-app-handoff`. Na repetição em
+ARMv7, a conexão entre os dois papéis no mesmo emulador atingiu o timeout antes
+de chegar à troca. O relatório é `api17-armv7-general-relay-app-handoff`.
+
+### Compatibilidade do visualizador de fotos
+
+O build legado voltou a gerar o visualizador compartilhado depois da mudança
+que descarta imagens baixadas para seleções anteriores. No código gerado,
+o carregador legado recebe a URL da requisição selecionada e preserva a
+checagem que impede a exibição de uma foto da seleção anterior. As duas prévias
+compilaram. O teste DLNA de abertura, exibição e controles da foto passou
+no Android 4.2 x86 em `api17-x86-general-dlna-photo-refresh/report.json`.
+Os APKs `legacy.general-photo-refresh.apk` e `legacy.nodownload-photo-refresh.apk`
+passaram na verificação de assinatura, abertura, navegação e reprodução AirPlay
+por URL no Android 5.1. Os SHA-256 constam em `legacy-photo-refresh-signed.json`.

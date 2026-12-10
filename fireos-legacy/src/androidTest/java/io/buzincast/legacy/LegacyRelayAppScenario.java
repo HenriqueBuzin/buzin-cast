@@ -22,6 +22,23 @@ final class LegacyRelayAppScenario {
     static LegacyReceiverSession nativeSession(Instrumentation runner,LegacyReceiverService service) {return (LegacyReceiverSession)read(runner,service,"session");}
     static LegacyRelayPlayback playback(Instrumentation runner,LegacyReceiverService service) {AtomicReference<LegacyRelayPlayback> p=new AtomicReference<>();ui(runner,()->p.set(service.relay().playback()));return p.get();}
     static boolean available(Instrumentation runner,LegacyReceiverService service) {AtomicBoolean b=new AtomicBoolean();ui(runner,()->b.set(service.canListenRelay()));return b.get();}
+    static void awaitUrlHandoff(Instrumentation runner, LegacyReceiverService service, LegacyRelayPlayback relay) {
+        long deadline=SystemClock.elapsedRealtime()+60000;
+        LegacyUrlPlayer.State observed=null;
+        while(SystemClock.elapsedRealtime()<deadline) {
+            LegacyUrlPlayer.State state=LegacyDownloadScenario.player(runner,service);
+            if(state!=null) {
+                observed=state;
+                if(state.failure!=null)throw new AssertionError("URL player failed after relay",state.failure);
+                if(relay.closed && state.phase==LegacyUrlPlayer.Phase.READY && state.width==160 && state.height==90
+                        && state.playing && state.positionMs>=250)return;
+            }
+            SystemClock.sleep(20);
+        }
+        String last=observed==null?"no player state":observed.phase+" at "+observed.positionMs
+                +" ms, "+observed.width+"x"+observed.height;
+        throw new AssertionError("Relay to URL handoff did not render: relay closed="+relay.closed+", "+last);
+    }
     static void leases(Instrumentation runner,Activity activity,int expected) {
         TextureTarget target=(TextureTarget)read(runner,activity,"textureTarget");
         if(target==null || ((Number)read(runner,target,"leases")).intValue()!=expected)throw new AssertionError("Display lease count is not "+expected);
@@ -104,12 +121,12 @@ final class LegacyRelayAppScenario {
                 if(nativeSession(runner,service)!=nativeOwner || nativeOwner.isClosed())throw new AssertionError("Relay replaced native receiver");
             }
             await(()->available(runner,service));
-            byte[] sample;try(InputStream input=runner.getContext().getAssets().open("url_sample.mp4");ByteArrayOutputStream output=new ByteArrayOutputStream()) {LegacyRecordingScenario.copy(input,output);sample=output.toByteArray();}
+            byte[] sample;try(InputStream input=runner.getContext().getAssets().open("url_formats/sample.mp4");ByteArrayOutputStream output=new ByteArrayOutputStream()) {LegacyRecordingScenario.copy(input,output);sample=output.toByteArray();}
             try(LegacyUrlScenario.Fixture fixture=new LegacyUrlScenario.Fixture(sample);Peer peer=new Peer(runner,current.get(),service)) {
                 LegacyRelayPlayback p=playback(runner,service);peer.stream(frame,6,3_500_000_000L);await(()->p.decodedFrames>0);
                 LegacyUrlRequest request=new LegacyUrlRequest("http://127.0.0.1:"+fixture.socket.getLocalPort()+"/sample.mp4",0,java.util.Collections.singletonMap("X-Legacy-Fixture","fixture"));
                 ui(runner,()->service.loadUrl(request));
-                await(()-> {LegacyUrlPlayer.State state=LegacyDownloadScenario.player(runner,service);if(state!=null && state.failure!=null)throw new AssertionError(state.failure);return p.closed && state!=null && state.phase==LegacyUrlPlayer.Phase.READY && state.width==160;});
+                awaitUrlHandoff(runner,service,p);
                 leases(runner,current.get(),1);ui(runner,service::stopUrl);
                 await(()->read(runner,service,"urlPlayer")==null && !(Boolean)read(runner,service,"urlRequested"));leases(runner,current.get(),1);
             }
