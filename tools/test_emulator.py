@@ -570,7 +570,11 @@ class Suite:
                 state = self.debug()
                 return state.get("activeVideo") and not state.get("playing") and not state.get("caption")
             self.wait(paused_without_caption, "Removing captions did not preserve paused playback")
-            self.key(127)
+            self.wait(lambda: not any(text in ("No subtitles", "Sem legenda") for text in self.texts(self.ui())),
+                      "The subtitles dialog did not close after disabling captions")
+            # Media keys can reach the session before dialog focus returns to the player.
+            # Down shows its controls without changing paused playback or the current scale.
+            self.key(20)
             scales = [
                 ("Best fit", "Ajustar à tela", "Optimale Anpassung"),
                 ("Stretch", "Esticar", "Strecken"),
