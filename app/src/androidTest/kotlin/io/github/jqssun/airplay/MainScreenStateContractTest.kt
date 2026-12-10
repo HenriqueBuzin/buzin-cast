@@ -277,6 +277,44 @@ class MainScreenStateContractTest {
         }.also { assertFalse("This contract requires the ordinary Android emulator mode", it.isTvDevice()) }
     }
 
+    @Test fun captionsStayAboveVisiblePlaybackControlsAndClearWithStatusMessages() = screen(allowVideo = true) {
+        val caption = "External caption during playback"
+        val status = text(R.string.network_waiting)
+        main {
+            state("_videoPlaybackActive", true)
+            state("_videoDurationMs", 120_000L)
+            state("_videoPlaying", false)
+            model.subtitleText.value = caption
+            model.playbackMessage.value = status
+        }
+        var captionBottomWithoutControls = 0
+        await("Playback did not display the caption and network status with controls hidden") {
+            val nodes = snapshot() ?: return@await false
+            val captionNode = nodes.firstOrNull { it.text == caption } ?: return@await false
+            val statusNode = nodes.firstOrNull { it.text == status } ?: return@await false
+            if (nodes.any { it.text == "CC" || it.description == "CC" }) return@await false
+            captionBottomWithoutControls = captionNode.bounds.bottom
+            !captionNode.bounds.isEmpty && !statusNode.bounds.isEmpty &&
+                statusNode.bounds.bottom < captionNode.bounds.top
+        }
+        main { model.showVideoOverlay() }
+        await("The caption did not move up to make room for playback controls") {
+            val nodes = snapshot() ?: return@await false
+            nodes.any { it.text == "CC" || it.description == "CC" } &&
+                nodes.any { it.text == caption && it.bounds.bottom < captionBottomWithoutControls }
+        }
+        main {
+            model.subtitleText.value = ""
+            model.playbackMessage.value = ""
+        }
+        await("Clearing the caption and status did not remove them from playback") {
+            val nodes = snapshot() ?: return@await false
+            nodes.any { it.text == "CC" || it.description == "CC" } &&
+                nodes.none { it.text == caption || it.text == status }
+        }
+        assertTrue(model.videoPlaybackActive.value)
+    }
+
     @Test fun externalSubtitleMenuRecoversWhenTheDocumentPickerIsUnavailable() {
         val unavailable = AtomicBoolean(true)
         val requests = CopyOnWriteArrayList<Intent>()
