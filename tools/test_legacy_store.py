@@ -202,13 +202,38 @@ def main():
         if save:
             (args.output/'ui.xml').write_text(xml,encoding='utf-8')
         return ET.fromstring(xml)
-    def click(text):
-        for node in tree().iter('node'):
+    def click(text, state=None):
+        if state is None:
+            state=tree()
+        for node in state.iter('node'):
             if node.get('text')==text:
                 bounds=list(map(int,re.findall(r'\d+',node.get('bounds',''))))
                 if len(bounds)==4:
                     adb('shell','input','tap',(bounds[0]+bounds[2])//2,(bounds[1]+bounds[3])//2);return
         raise AssertionError('Missing visible release control: '+text)
+
+    def activate(label, active, error):
+        state=tree()
+        for _ in range(3):
+            if active(state):
+                return state
+            if any(node.get('text')==label for node in state.iter('node')):
+                click(label,state)
+            time.sleep(.8)
+            state=tree()
+        if not active(state):
+            raise AssertionError(error)
+        return state
+
+    def select_tab(label):
+        # Compose puts selection on the tab and its label on a child.
+        def selected(state):
+            return any(node.get('selected')=='true' and
+                       any(child.get('text')==label for child in node.iter('node'))
+                       for node in state.iter('node'))
+
+        return activate(label,selected,'Active menu selection missing in release: '+label)
+
     def screenshot(name, solid_color=False):
         adb('shell','screencap','-p','/data/local/tmp/legacy-store.png')
         adb('pull','/data/local/tmp/legacy-store.png',args.output/name)
@@ -267,7 +292,7 @@ def main():
         blue=args.relay_burst_fixture.read_bytes() if args.relay_burst_fixture else None
         if not red or len(red)>4*1024*1024 or (blue is not None and not 0<len(blue)<=4*1024*1024):
             raise AssertionError('Invalid AVC fixture size')
-        click('Tools')
+        select_tab('Tools')
         click('Receive on this TV')
         deadline=time.monotonic()+30
         pairing=None
@@ -371,11 +396,7 @@ def main():
         report['native_rtsp']='pass';time.sleep(2)
         screenshot('home.png')
         for label,filename in (('Tools','tools.png'),('Settings','settings.png'),('Overview','overview.png')):
-            click(label);time.sleep(.4);state=tree()
-            # Compose exposes selection on the tab and its label on a child.
-            if not any(node.get('selected') == 'true' and any(child.get('text') == label for child in node.iter('node'))
-                       for node in state.iter('node')):
-                raise AssertionError('Active menu selection missing in release: '+label)
+            state=select_tab(label)
             if label == 'Tools':
                 labels = {node.get('text') for node in state.iter('node')}
                 recording_controls = {'Record mirroring', 'Prepare recording', 'Local recordings'}
@@ -386,11 +407,13 @@ def main():
                     raise AssertionError('General release is missing the recording action in Tools')
                 report['tools_edition_ui'] = 'regional controls hidden' if regional else 'recording action shown'
             screenshot(filename)
-        click('About BuzinCast');time.sleep(.4)
-        state=tree()
-        if not any(node.get('text')=='Close' for node in state.iter('node')):raise AssertionError('Release About dialog did not open')
+        def about_visible(state):
+            return any(node.get('text')=='Close' for node in state.iter('node'))
+
+        state=activate('About BuzinCast',about_visible,'Release About dialog did not open')
         if not any('Buzin Solutions LTDA' in node.get('text','') for node in state.iter('node')):raise AssertionError('Release About footer missing')
-        screenshot('about.png');click('Close')
+        screenshot('about.png')
+        activate('Close',lambda state:not about_visible(state),'Release About dialog did not close')
         report['release_ui']='home, tools, settings, persistent menu and About pass'
         ps_args = ('ps', '-A') if int(device_sdk) >= 26 else ('ps',)
         app_pids = set()

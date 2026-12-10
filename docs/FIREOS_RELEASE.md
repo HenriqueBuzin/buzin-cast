@@ -132,8 +132,15 @@ O relatório local `outputs/fireos/coordinated/signed-48-51.json` confirma
 pacote, versão, API mínima e certificado para os quatro APKs disponíveis
 neste ensaio. Os relatórios de abertura estão nas pastas
 `compat.general-density160` e `compat.nodownload-smoke` no mesmo diretório.
-Esses APKs foram gerados com as mudanças compartilhadas de UxPlay até o
-patch 0019. A compilação e validação com o patch 0020 permanecem pendentes.
+Esses primeiros APKs foram gerados com as mudanças compartilhadas de UxPlay
+até o patch 0019. A rodada com o patch 0020 está registrada abaixo.
+
+Nos candidatos reconstruídos após a recuperação da fila de retransmissão
+legada, os APKs compatíveis 50 e 51 abriram no Android 5.1 x86_64, preservaram
+a seleção no menu e mostraram a interface de Ferramentas da edição correta.
+Ambos buscaram o MP4 de teste via AirPlay por URL, avançaram a posição e
+pararam por comando. Os relatórios vinculam essas execuções aos SHA-256 em
+`outputs/fireos/coordinated/refresh-0755208/compat.*-api22/report.json`.
 
 ## Execução do APK moderno geral
 
@@ -436,6 +443,8 @@ retomar no próximo IDR. A retomada descarta o estado do decodificador e pode
 reaproveitar os parâmetros SPS/PPS dos quadros descartados. A fila continua
 limitada a 16 quadros e 4 MiB. O teste unitário cobre os limites de quadros
 e bytes, a espera pelo IDR e a recuperação desses parâmetros.
+`:fireos3-runtime:testDebugUnitTest` passou com 91 testes. O `lintDebug`
+do módulo terminou com 0 erros e 17 avisos.
 
 Para verificar o APK depois de uma rajada, acrescente
 `--relay-burst-fixture relay-blue.h264`. Use o mesmo comando do quadro
@@ -448,6 +457,11 @@ Os relatórios estão em `legacy.general-relay-overflow-signed-api22-baseline`
 e `legacy.general-relay-overflow-signed-api22-fixed`. O APK DE/AT corrigido
 também passou no Android 4.2 ARMv7 em
 `legacy.nodownload-relay-overflow-signed-api17`.
+
+O APK geral corrigido abriu no Android 4.2 ARMv7 e renderizou o primeiro
+quadro. Durante a rajada, o decoder registrou `H.264 decoder input stalled`
+e a saída foi encerrada. O relatório é
+`legacy.general-relay-overflow-signed-api17-ui-retry/report.json`.
 
 ### Compatibilidade do visualizador de fotos
 
