@@ -25,6 +25,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 @RunWith(AndroidJUnit4::class)
 class VideoPipelineContractTest {
@@ -34,6 +35,34 @@ class VideoPipelineContractTest {
         pipeline.release()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
+    }
+
+    @Test fun aFailedEglStartupCanBeRetriedWithoutKeepingAnInputSurface() {
+        val attempts = AtomicInteger()
+        val recovering = VideoPipeline {
+            check(attempts.incrementAndGet() > 1) { "Initial EGL configuration unavailable" }
+            EglCore()
+        }
+        try {
+            recovering.start()
+            assertEquals(1, attempts.get())
+            assertNull("A failed startup left an input surface", recovering.inputSurface)
+            recovering.release()
+
+            recovering.start()
+            val input = requireNotNull(recovering.inputSurface)
+            assertTrue(input.isValid)
+
+            recovering.start()
+            assertEquals("Starting a running pipeline should not create more GL state", 2, attempts.get())
+            assertSame(input, recovering.inputSurface)
+
+            recovering.release()
+            assertNull(recovering.inputSurface)
+            assertFalse("The recovered surface survived release", input.isValid)
+        } finally {
+            recovering.release()
+        }
     }
 
     @Test fun retainedVideoFrameRepaintsOnDisplayReplacementAndMarginChanges() {

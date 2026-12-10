@@ -14,7 +14,9 @@ import java.nio.FloatBuffer
 
 // decodes into an app-owned SurfaceTexture that outlives display surface
 // gl thread blits it to any surface attached, so fullscreen toggles re-point display without restarting codec
-class VideoPipeline {
+class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
+
+    constructor() : this(::EglCore)
 
     private val lock = Object()
     private var thread: Thread? = null
@@ -78,7 +80,7 @@ class VideoPipeline {
 
     private fun _loop() {
         try {
-            egl = EglCore()
+            egl = createEgl()
             _initGl()
         } catch (e: Exception) {
             Log.e(TAG, "GL init failed", e)
