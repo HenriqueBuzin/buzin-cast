@@ -16,6 +16,9 @@ import androidx.lifecycle.ViewModelStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.buzincast.core.AsyncLogStore
+import io.github.jqssun.airplay.discovery.CastV2Receiver
+import io.github.jqssun.airplay.discovery.DlnaReceiver
+import io.github.jqssun.airplay.discovery.FCastReceiver
 import io.github.jqssun.airplay.media.NetworkDiagnostics
 import io.github.jqssun.airplay.media.NetworkRecovery
 import io.github.jqssun.airplay.media.connectedLegacyNetwork
@@ -96,10 +99,34 @@ class NetworkDiagnosticsContractTest {
                 assertNull("Legacy selection returned a network with no default", manager.connectedLegacyNetwork())
                 assertReport(false)
                 assertModelReportsNoLanAddress()
+                assertLanReceiversRemainStoppedWithoutIpv4()
                 verifyVpnRecovery(::hasVpn, initiallyOffline = true) { assertReport(true) }
             }
             else -> assertReport(hasVpn())
         }
+    }
+
+    private fun assertLanReceiversRemainStoppedWithoutIpv4() {
+        val messages = mutableListOf<String>()
+        val playback = ReceiverIntegrationTest.Playback()
+        val fcast = FCastReceiver(target, playback, "Offline receiver", { messages += it }, requestedPort = 0)
+        val cast = CastV2Receiver(target, playback, "Offline receiver") { messages += it }
+        val dlna = DlnaReceiver(target, playback, "Offline receiver") { messages += it }
+
+        for (receiver in listOf(fcast, cast, dlna)) {
+            receiver.use {
+                it.start()
+                it.start()
+            }
+        }
+
+        assertEquals(0, fcast.listeningPort)
+        assertEquals(0, cast.listeningPort)
+        assertEquals(listOf(
+            "FCast start failed: No LAN IPv4",
+            "Cast V2 start failed: No LAN IPv4",
+            "DLNA start failed: No local IPv4 network for DLNA; restart the receiver after connecting",
+        ), messages)
     }
 
     private fun assertModelReportsNoLanAddress() {

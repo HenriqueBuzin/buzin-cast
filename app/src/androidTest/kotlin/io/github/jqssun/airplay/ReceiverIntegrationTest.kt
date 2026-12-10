@@ -53,7 +53,7 @@ class ReceiverIntegrationTest {
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
     }
     private val ip get() = requireNotNull(Net.lanIpv4())
-    private class Playback(private val onAuthorize: () -> Unit = {}) : ReceiverPlaybackPort {
+    internal class Playback(private val onAuthorize: () -> Unit = {}) : ReceiverPlaybackPort {
         @Volatile override var activeConnections = 0
         @Volatile override var relayReceiving = false
         @Volatile override var mediaOwner: Protocol? = null
