@@ -3910,3 +3910,13 @@ the edition with recording disabled. All six native metrics reached 100%.
 The verified report is under
 `coverage-7894941-deat-api36-replay-clean/replay/deat/merged` in the coverage
 workspace. A matching API28 replay uses the same archived inputs.
+
+The Normal DE/AT `0008740` build passed 487 Android tests, 21 native UBSan
+tests, all 15 required runtime checks, and the VPN and offline diagnostics
+on API28. Its JVM counters are 83,126/87,109 instructions, 5,200/5,961
+branches (87.23%), 8,386/8,598 lines, 4,521/5,185 complexity points
+(87.19%), 2,298/2,398 methods, and 312/317 classes. All six native metrics
+reached 100%. The sealed report is under
+`coverage-0008740-deat-api28-same-volume/run/deat` in the coverage workspace.
+The previous API36 result used a different APK. A replay of this archive is
+needed for a combined report.
