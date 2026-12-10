@@ -272,6 +272,31 @@ class SettingsScreenStateContractTest {
         instrumentation.sendKeyDownUpSync(key)
     }
 
+    private fun tapSliderMidpoint(maximum: Float, displayedValue: String) {
+        reveal(displayedValue)
+        val slider = requireNotNull(withSlider(maximum, displayedValue) { node ->
+            Rect().apply { node.getBoundsInScreen(this) }
+        })
+        assertFalse("The slider has no visible touch bounds", slider.isEmpty)
+        instrumentation.runOnMainSync {
+            val decor = requireNotNull(activity).window.decorView
+            val origin = IntArray(2).also(decor::getLocationOnScreen)
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(
+                    down, SystemClock.uptimeMillis(), action,
+                    slider.exactCenterX() - origin[0], slider.exactCenterY() - origin[1], 0,
+                )
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    assertTrue("The settings window did not consume the touch", decor.dispatchTouchEvent(event))
+                } finally {
+                    event.recycle()
+                }
+            }
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun withEditor(value: String, action: (AccessibilityNodeInfo) -> Boolean): Boolean =
         tree { root ->
@@ -561,26 +586,7 @@ class SettingsScreenStateContractTest {
         assertTrue(Prefs.AUDIO_LATENCY_MS.write(prefs, 250))
         fun delayLabel(value: Int) = isolated.getString(R.string.audio_delay_value, value)
         screen {
-            reveal(delayLabel(250))
-            val slider = requireNotNull(withSlider(1000f, delayLabel(250)) { node ->
-                Rect().apply { node.getBoundsInScreen(this) }
-            })
-            assertFalse("The delay slider has no visible touch bounds", slider.isEmpty)
-            instrumentation.runOnMainSync {
-                val decor = requireNotNull(activity).window.decorView
-                val origin = IntArray(2).also(decor::getLocationOnScreen)
-                val down = SystemClock.uptimeMillis()
-                for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                    val event = MotionEvent.obtain(
-                        down, SystemClock.uptimeMillis(), action,
-                        slider.exactCenterX() - origin[0], slider.exactCenterY() - origin[1], 0,
-                    )
-                    try {
-                        event.source = InputDevice.SOURCE_TOUCHSCREEN
-                        assertTrue("The settings window did not consume the touch", decor.dispatchTouchEvent(event))
-                    } finally { event.recycle() }
-                }
-            }
+            tapSliderMidpoint(1000f, delayLabel(250))
             await("Releasing the slider did not save the midpoint") {
                 Prefs.AUDIO_LATENCY_MS.read(prefs) == 500 && sliderShows(1000f, 500, delayLabel(500))
             }
@@ -594,6 +600,31 @@ class SettingsScreenStateContractTest {
             reveal(delayLabel(250))
             await("Re-enabling delay did not restore its default value") {
                 Prefs.AUDIO_LATENCY_MS.read(prefs) == 250 && sliderShows(1000f, 250, delayLabel(250))
+            }
+        }
+    }
+
+    @Test fun adaptiveAudioBufferTouchPersistsTheSelectedStep() {
+        assertTrue(Prefs.DEVELOPER_OPTIONS.write(prefs, true))
+        assertTrue(Prefs.AUDIO_AUTO_BUFFER.write(prefs, true))
+        val range = Prefs.AUDIO_ADAPTIVE_STEP.range
+        val initial = range.first
+        val midpoint = initial + (range.last - initial) / 2
+        assertTrue(Prefs.AUDIO_ADAPTIVE_STEP.write(prefs, initial))
+        fun adaptiveLabel(step: Int) = isolated.getString(
+            R.string.audio_adaptive_value,
+            Prefs.ADAPTIVE_PERCENTILES[step],
+            isolated.resources.getStringArray(R.array.audio_adaptive_step_names)[step],
+        )
+        screen {
+            tapSliderMidpoint(range.last.toFloat(), adaptiveLabel(initial))
+            await("Releasing the adaptive slider did not save the midpoint") {
+                Prefs.AUDIO_ADAPTIVE_STEP.read(prefs) == midpoint
+            }
+            val selected = adaptiveLabel(midpoint)
+            reveal(selected)
+            await("The adaptive slider did not display the saved midpoint") {
+                sliderShows(range.last.toFloat(), midpoint, selected)
             }
         }
     }
