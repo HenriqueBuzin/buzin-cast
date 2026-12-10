@@ -268,7 +268,7 @@ class ToolsScreenStateContractTest {
     }
 
     private fun readRelayNode(node: AccessibilityNodeInfo): Boolean =
-        Build.VERSION.SDK_INT !in 30..33 || node.refresh()
+        Build.VERSION.SDK_INT !in 29..33 || node.refresh()
 
     @Suppress("DEPRECATION")
     private fun withRelayNodes(action: (AccessibilityNodeInfo) -> Boolean): Boolean {
@@ -459,7 +459,7 @@ class ToolsScreenStateContractTest {
                             try {
                                 if (node.className?.toString() == "android.widget.EditText" &&
                                     child.text?.toString() == label
-                                ) return action(node)
+                                ) return readRelayNode(node) && action(node)
                                 if (find(child)) return true
                             } finally { child.recycle() }
                         }
