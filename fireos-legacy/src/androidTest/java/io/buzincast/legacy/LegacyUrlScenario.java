@@ -100,6 +100,25 @@ final class LegacyUrlScenario {
                 toggle.performClick();
             });
             await(()->state(runner,service).playing && state(runner,service).positionMs>=200);
+            ui(runner,()-> {
+                View subtitles=activity.findViewById(android.R.id.content).findViewWithTag("url-subtitles");
+                if(!subtitles.requestFocus())throw new AssertionError("Subtitle control cannot receive remote focus");
+            });
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+            runner.waitForIdleSync();
+            ui(runner,()-> {
+                View choose=activity.findViewById(android.R.id.content).findViewWithTag("subtitle-choose");
+                if(choose==null || !choose.hasFocus())throw new AssertionError("Subtitle dialog did not take remote focus");
+            });
+            long beforeSubtitleBack=state(runner,service).positionMs;
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            runner.waitForIdleSync();
+            ui(runner,()-> {
+                View root=activity.findViewById(android.R.id.content);
+                if(root.findViewWithTag("subtitle-choose")!=null || !root.findViewWithTag("url-subtitles").hasFocus())
+                    throw new AssertionError("Back did not close the subtitle dialog and restore remote focus");
+            });
+            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.playing && value.positionMs>beforeSubtitleBack;});
             runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PAUSE);
             await(()->!state(runner,service).playing);
             long paused=pausedPosition(runner,service);SystemClock.sleep(350);
