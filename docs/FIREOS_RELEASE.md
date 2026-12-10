@@ -299,3 +299,18 @@ geral e ficou oculta no DE/AT. Os pacotes foram desinstalados ao final.
 `outputs/fireos/coordinated/legacy-decoder-colors/legacy-verified-api17-api22.json`
 vincula os quatro testes aos SHA-256 e às assinaturas dos dois APKs.
 O teste no Stick físico de 2014 (`AFTM`) continua pendente.
+
+Para testar também a reprodução AirPlay por URL no APK assinado, acrescente
+`--url-fixture fireos3-probe/src/main/assets/url_formats/sample.mp4` ao comando
+de `tools/test_legacy_store.py`. O script serve o MP4 localmente, confirma a
+requisição de mídia e o avanço da reprodução, envia `/stop` e confirma que
+o receptor deixa de reportar o player como pronto. O relatório registra
+esses resultados em `airplay_url` junto ao SHA-256 do APK.
+
+As duas edições assinadas passaram nesse teste no Android 4.2 ARMv7 e no
+Android 5.1 x86_64. Cada execução buscou o MP4 de oito segundos, avançou
+mais de um segundo, encerrou a reprodução por comando e desinstalou o app.
+Os quatro relatórios `legacy.*-api17-armv7-url-retry/report.json` e
+`legacy.*-api22-url/report.json` ficam no mesmo diretório dos APKs. Na
+edição geral em ARMv7, o Android relatou timeout de abertura. O teste
+confirmou a atividade retomada antes de verificar o receptor e a reprodução.

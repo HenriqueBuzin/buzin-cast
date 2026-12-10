@@ -5,17 +5,116 @@ The SDK is real; no license response is forged or treated as an authorization.
 """
 import argparse
 import hashlib
+import http.client
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from pathlib import Path
+import plistlib
 import re
 import shutil
 import socket
 import subprocess
+import threading
 import time
+import uuid
 import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 from PIL import Image, ImageStat
 from check_fireos_release import extract_signer_fingerprint
+
+
+def verify_url_playback(port, fixture):
+    media = fixture.read_bytes()
+    requests = []
+
+    class MediaHandler(BaseHTTPRequestHandler):
+        def log_message(self, *_):
+            pass
+
+        def do_GET(self):
+            if self.path != '/sample.mp4':
+                self.send_error(404)
+                return
+            byte_range = self.headers.get('Range')
+            start, end = 0, len(media) - 1
+            if byte_range:
+                match = re.fullmatch(r'bytes=(\d+)-(\d*)', byte_range)
+                if not match:
+                    self.send_error(416)
+                    return
+                start = int(match[1])
+                end = min(int(match[2]), end) if match[2] else end
+                if start > end:
+                    self.send_error(416)
+                    return
+            self.send_response(206 if byte_range else 200)
+            self.send_header('Content-Type', 'video/mp4')
+            self.send_header('Content-Length', str(end - start + 1))
+            self.send_header('Accept-Ranges', 'bytes')
+            if byte_range:
+                self.send_header('Content-Range', f'bytes {start}-{end}/{len(media)}')
+            self.end_headers()
+            requests.append(self.path)
+            self.wfile.write(media[start:end + 1])
+
+    class AirPlayResponse(http.client.HTTPResponse):
+        def begin(self):
+            super().begin()
+            if self._method == 'POST' and self.status == 200 and self.length is None:
+                self.length = 0
+                self.will_close = self.headers.get('Connection', '').lower() == 'close'
+
+    session_id = str(uuid.uuid4())
+    with ThreadingHTTPServer(('127.0.0.1', 0), MediaHandler) as server:
+        worker = threading.Thread(target=server.serve_forever, daemon=True)
+        worker.start()
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+        connection.response_class = AirPlayResponse
+
+        def request(method, path, body=b'', content_type='text/parameters'):
+            connection.request(method, path, body, {
+                'X-Apple-Session-ID': session_id,
+                'Content-Type': content_type,
+            })
+            response = connection.getresponse()
+            if response.status != 200:
+                raise AssertionError(f'AirPlay {path} returned HTTP {response.status}')
+            return response.read()
+
+        def playback_info():
+            response = request('GET', '/playback-info')
+            return plistlib.loads(response) if response else {}
+
+        try:
+            payload = plistlib.dumps({
+                'uuid': session_id,
+                'Content-Location': f'http://10.0.2.2:{server.server_port}/sample.mp4',
+                'Start-Position-Seconds': 0.0,
+            }, fmt=plistlib.FMT_BINARY)
+            request('POST', '/play', payload, 'application/x-apple-binary-plist')
+            deadline = time.monotonic() + 60
+            while True:
+                state = playback_info()
+                if state.get('readyToPlay') and state.get('position', 0) > 1 and state.get('rate', 0) > 0:
+                    break
+                if time.monotonic() > deadline:
+                    raise AssertionError(f'AirPlay MP4 did not advance: {state}')
+                time.sleep(.25)
+            if not requests or state.get('duration', 0) < state['position']:
+                raise AssertionError('AirPlay did not play the served MP4')
+            request('POST', '/stop')
+            deadline = time.monotonic() + 15
+            while playback_info().get('readyToPlay'):
+                if time.monotonic() > deadline:
+                    raise AssertionError('AirPlay player remained ready after /stop')
+                time.sleep(.25)
+            return {'status': 'pass', 'http_requests': len(requests),
+                    'position_seconds': state['position'], 'duration_seconds': state['duration'],
+                    'stop': 'pass'}
+        finally:
+            connection.close()
+            server.shutdown()
+            worker.join()
 
 
 def main():
@@ -34,6 +133,7 @@ def main():
     parser.add_argument('--device-sdk', type=int, help='Require this emulator API explicitly (e.g. 22 for the legacy APK on updated firmware)')
     parser.add_argument('--abi', choices=('armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'),
                         help='Select and verify the installed native ABI on a compatible emulator')
+    parser.add_argument('--url-fixture', type=Path, help='Serve this local MP4 and verify AirPlay URL playback and stop')
     args=parser.parse_args()
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
     if not local or not 5555<=int(local[1])<=5683 or int(local[1])%2!=1:
@@ -148,7 +248,17 @@ def main():
             report['native_bridge'] = adb('shell','getprop','ro.dalvik.vm.native.bridge').strip()
         adb('shell','input','keyevent','82');adb('logcat','-c')
         launch=adb('shell','am','start','-W',*launch_args)
-        if 'Error:' in launch or 'Status: ok' not in launch:raise AssertionError('Release launch failed: '+launch)
+        slow_launch = bool(args.adb_timeout and 'Status: timeout' in launch)
+        if 'Error:' in launch or ('Status: ok' not in launch and not slow_launch):
+            raise AssertionError('Release launch failed: '+launch)
+        if slow_launch:
+            deadline = time.monotonic() + 90
+            while not re.search(r'(?m)(?:mResumedActivity|mFocusedActivity)[^\n]*' +
+                                re.escape(launch_args[-1]), adb('shell', 'dumpsys', 'activity', 'activities')):
+                if time.monotonic() > deadline:
+                    raise AssertionError('Timed-out launch never resumed the release activity')
+                time.sleep(1)
+            report['launch'] = 'activity resumed after Android launch timeout'
         forward=adb('forward','tcp:0','tcp:7000').strip();deadline=time.monotonic()+30
         while True:
             try:
@@ -210,6 +320,8 @@ def main():
         if not any('AppstoreBilling' in line for line in app_logs):
             raise AssertionError('No evidence of the actual Appstore initializer')
         report['appstore_sdk']='initializer observed; no Appstore client/license grant in this emulator'
+        if args.url_fixture:
+            report['airplay_url'] = verify_url_playback(int(forward), args.url_fixture)
         report['status']='pass'
     except BaseException as error:
         report.update(status='failed',error=str(error));raise
