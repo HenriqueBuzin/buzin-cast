@@ -321,16 +321,20 @@ Em Android 4.2 x86, a prévia geral passou na captura de H.264 e ALAC por
 callbacks sintéticos, gravação em MKV com PCM, abertura pelo link de
 exportação, reprodução local e exclusão do arquivo. A prévia DE/AT passou
 nos testes que verificam a ausência dos controles e o bloqueio interno de
-gravação e download. Os relatórios ficam em `api17-x86-recording-progress`,
+gravação e download. Os relatórios ficam em `api17-x86-recording-paced`,
 `api17-regional-recording` e `api17-regional-download`, no diretório
 `outputs/fireos/coordinated/legacy-decoder-colors`.
 
-No Android 4.2 ARMv7, o teste gerou um MKV com 60 quadros H.264 e áudio PCM
-estéreo de 44,1 kHz. O FFmpeg decodificou as duas faixas. A reprodução local
-desse vídeo pelo app ainda precisa ser confirmada no ARMv7. Em
-`api17-armv7-recording-progress/instrumentation.txt`, o player chegou ao fim
-de um arquivo de 1.966 ms sem reportar dimensões de vídeo. Outras tentativas
-pararam enquanto esperavam o primeiro quadro gravado ou o fechamento da
-gravação. O teste distingue essas etapas e mostra o último estado observado
-do player. Para repetir em emuladores lentos, use `--adb-timeout 600` com
-`tools/test_legacy_gestures.py`, mantendo o limite padrão nas outras execuções.
+No Android 4.2 ARMv7, o mesmo fluxo passou no emulador clássico com `-gpu on`
+e `ro.kernel.qemu.gles=1`. O app gravou, reproduziu e excluiu o MKV. O FFmpeg
+decodificou as duas faixas, com 60 quadros H.264 e 193 pacotes de áudio PCM
+estéreo de 44,1 kHz. O relatório `api17-armv7-recording-gpu-paced/report.json`
+registra os SHA-256 dos APKs de teste e a desinstalação ao final.
+
+Na execução anterior com `-gpu off`, o Android registrou que a `TextureView`
+precisava de aceleração gráfica. O player avançou até o fim do arquivo sem
+reportar dimensões de vídeo. Para repetir o teste de gravação no emulador
+clássico, habilite a GPU e use `--adb-timeout 600` com
+`tools/test_legacy_gestures.py`. A entrada sintética mantém os timestamps
+do vídeo e espaça o envio dos quadros para o decodificador acompanhar na
+emulação ARM. A validação física no Stick de 2014 segue pendente.

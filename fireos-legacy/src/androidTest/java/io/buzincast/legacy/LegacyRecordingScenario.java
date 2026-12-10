@@ -53,9 +53,17 @@ final class LegacyRecordingScenario {
         }
         long base=System.currentTimeMillis()*1000000L,audioPts=base,step=352L*1000000000L/44100;
         for(int index=0;index<60;index++) {
-            video.invoke(session,frame,base+index*33333333L);
+            try {
+                video.invoke(session,frame,base+index*33333333L);
+            } catch (java.lang.reflect.InvocationTargetException error) {
+                throw new AssertionError("Recording input stopped at frame " + index + ", receiver error: "
+                        + field(service, "failure") + ", capture status: " + capture.state().message,
+                        error.getCause());
+            }
             for(int n=0;n<4;n++) {audio.invoke(session,packet,2,index==0 && n==0?352:0,audioPts,-12f,index==0 && n==0,false);audioPts+=step;}
-            SystemClock.sleep(33);
+            // Preserve the fixture timestamps while leaving room for native ARM emulation
+            // to drain the decoder during this functional check.
+            SystemClock.sleep(75);
         }
         if(!await(60000, () -> capture.state().recording || !capture.active()) || !capture.state().recording) {
             throw new AssertionError("Recording did not receive a writable keyframe: " + capture.state().message);
