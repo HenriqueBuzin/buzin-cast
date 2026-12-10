@@ -258,6 +258,11 @@ maior que 64 KiB, persistência de certificado entre reinícios e regeneração
 após arquivo privado inválido. Encerrar uma conexão sem handshake deve
 interromper a operação e liberar todos os objetos/socket nativos.
 
+A correção de concorrência no desligamento do receptor (`dd1572b`) passou
+nessa suíte no Android 4.2 x86, incluindo o desligamento durante o
+handshake incompleto e a reconexão. O relatório está em
+`outputs/fireos/coordinated/legacy-cast-shutdown/cast-api17-x86/report.json`.
+
 `tools/legacy_cast_client.py` conecta um cliente OpenSSL moderno do host,
 sem reduzir a política de cifras padrão. Um proxy do teste Android só
 encaminha os bytes até a interface LAN do emulador. O cliente confere o

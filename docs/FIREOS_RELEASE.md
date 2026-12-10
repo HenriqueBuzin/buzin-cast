@@ -364,6 +364,9 @@ compatibilidade do construtor Java do relay, fica em
 `outputs/fireos/coordinated/legacy-relay-constructor/signed`. O relatório
 `verified-local-candidates.json` confere a assinatura e vincula os APKs aos
 testes Android 4.2 x86 de exportação geral e restrição DE/AT.
+`verified-armv7-candidates.json` vincula os mesmos APKs aos testes Android
+4.2 ARMv7 de retomada da retransmissão e troca para AirPlay. O emulador
+executou a ABI `armeabi-v7a` sem ponte de tradução.
 
 Os APKs legados assinados também foram reconstruídos com essa correção.
 `legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
