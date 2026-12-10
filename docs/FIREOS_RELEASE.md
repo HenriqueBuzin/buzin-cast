@@ -297,6 +297,16 @@ A versão 9.1 mediu 789 amostras a menos tanto na exportação atual quanto
 na amostra de referência anterior. Com 9.0.2, as duas tiveram a mesma
 medição de início, duração e nível de áudio no fim.
 
+A repetição com a cópia otimizada de vídeo YUV420 (`5afdc19`) concluiu as
+15 exportações no Android 4.2 x86. O relatório está em
+`outputs/fireos/coordinated/legacy-download-armv7-yuv/general-api17-x86-retry/report.json`.
+No Android 4.2 ARMv7, o teste isolado exportou o WebM e o FFmpeg verificou
+os quadros e o áudio (`verified-webm-export.json`, no mesmo diretório).
+A suíte completa em ARMv7 encerrou com SIGSEGV no Dalvik ao chegar ao WebM,
+logo após o registro de reinício do cache JIT. O relatório está em
+`general-api17-armv7/report.json`. A causa da queda e o comportamento do
+APK no Fire TV Stick de primeira geração ainda precisam de validação.
+
 Os APKs legados assinados também foram reconstruídos com essa correção.
 `legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
 responderam a RTSP no Android 4.2 ARMv7 e no Android 5.1 x86_64.
