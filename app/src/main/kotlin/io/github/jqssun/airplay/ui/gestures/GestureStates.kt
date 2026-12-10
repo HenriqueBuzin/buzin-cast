@@ -175,10 +175,19 @@ class ServerVolumeState(private val context: Context) {
     }
 
     @Suppress("DEPRECATION")
-    private fun _isHeadsetOn(): Boolean =
-        if (android.os.Build.VERSION.SDK_INT < 23) audioManager.isWiredHeadsetOn || audioManager.isBluetoothA2dpOn || audioManager.isBluetoothScoOn
-        else audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isHeadsetOutput(it.type) }
+    private fun _isHeadsetOn(): Boolean = if (android.os.Build.VERSION.SDK_INT < 23) {
+        isLegacyHeadsetConnected(
+            wired = { audioManager.isWiredHeadsetOn },
+            a2dp = { audioManager.isBluetoothA2dpOn },
+            sco = { audioManager.isBluetoothScoOn },
+        )
+    } else {
+        audioManager.getDevices(AudioManager.GET_DEVICES_OUTPUTS).any { isHeadsetOutput(it.type) }
+    }
 }
+
+internal fun isLegacyHeadsetConnected(wired: () -> Boolean, a2dp: () -> Boolean, sco: () -> Boolean): Boolean =
+    wired() || a2dp() || sco()
 
 internal fun isHeadsetOutput(type: Int): Boolean =
     type == AudioDeviceInfo.TYPE_WIRED_HEADSET ||

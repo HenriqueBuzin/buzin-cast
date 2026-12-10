@@ -106,6 +106,22 @@ class GestureStateContractTest {
         }
     }
 
+    @Test fun legacyHeadsetRoutingStopsAtTheFirstConnectedOutput() {
+        val routes = listOf("wired", "A2DP", "SCO")
+        for (connected in routes + listOf(null)) {
+            val queried = mutableListOf<String>()
+            fun read(route: String): Boolean {
+                queried += route
+                return route == connected
+            }
+            assertEquals(connected != null, isLegacyHeadsetConnected(
+                wired = { read("wired") }, a2dp = { read("A2DP") }, sco = { read("SCO") },
+            ))
+            val expected = if (connected == null) routes else routes.take(routes.indexOf(connected) + 1)
+            assertEquals(expected, queried)
+        }
+    }
+
     @Test fun unavailableTimelineRejectsTapSeekDragAndZoom() {
         instrumentation.runOnMainSync {
             val tap = TapGestureState(model, scope)
