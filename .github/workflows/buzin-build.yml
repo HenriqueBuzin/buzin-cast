@@ -110,7 +110,13 @@ jobs:
           profile: tv_1080p
           disable-animations: true
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: python3 tools/test_emulator.py --serial emulator-5554 --apk app/$APP_BUILD/outputs/apk/debug/app-debug.apk --test-apk app/$APP_BUILD/outputs/apk/androidTest/debug/app-debug-androidTest.apk --native-tests app/$APP_BUILD/native-tests/native_core_tests --coverage --extended --package $APP_PACKAGE ${{ matrix.edition == 'deat' && '--no-download' || '' }} --output build/$CHECKS_DIR
+          script: >-
+            python3 tools/test_emulator.py --serial emulator-5554
+            --apk app/$APP_BUILD/outputs/apk/debug/app-debug.apk
+            --test-apk app/$APP_BUILD/outputs/apk/androidTest/debug/app-debug-androidTest.apk
+            --native-tests app/$APP_BUILD/native-tests/native_core_tests
+            --coverage --extended --instrumentation-timeout 1800 --package $APP_PACKAGE
+            ${{ matrix.edition == 'deat' && '--no-download' || '' }} --output build/$CHECKS_DIR
       - name: Android/JVM coverage report
         run: bash ./gradlew -PbuzinLegacy=$BUZIN_LEGACY -PbuzinCoverage=true -PbuzinAbis=x86_64 :app:fullCoverageReport --console=plain
       - name: Native coverage and consolidated metrics
