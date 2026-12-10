@@ -289,3 +289,13 @@ Para reproduzir a comparação de AAC com múltiplos períodos DASH, passe
 A versão 9.1 mediu 789 amostras a menos tanto na exportação atual quanto
 na amostra de referência anterior. Com 9.0.2, as duas tiveram a mesma
 medição de início, duração e nível de áudio no fim.
+
+Os APKs legados assinados também foram reconstruídos com essa correção.
+`legacy.general.apk` (48) e `legacy.nodownload.apk` (49) abriram e
+responderam a RTSP no Android 4.2 ARMv7 e no Android 5.1 x86_64.
+Nos quatro testes passaram a navegação, o menu lateral com seleção
+persistente e a tela Sobre. A ferramenta de gravação apareceu na edição
+geral e ficou oculta no DE/AT. Os pacotes foram desinstalados ao final.
+`outputs/fireos/coordinated/legacy-decoder-colors/legacy-verified-api17-api22.json`
+vincula os quatro testes aos SHA-256 e às assinaturas dos dois APKs.
+O teste no Stick físico de 2014 (`AFTM`) continua pendente.
