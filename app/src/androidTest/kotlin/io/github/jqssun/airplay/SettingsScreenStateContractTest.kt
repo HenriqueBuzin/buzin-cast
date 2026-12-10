@@ -396,29 +396,30 @@ class SettingsScreenStateContractTest {
     }
 
     @Suppress("DEPRECATION")
+    private fun revealTvDialogAction(value: String) {
+        var backSent = false
+        await("Dialog action not visible: $value") {
+            if (withTvButton(value) { _, _ -> true } == true) return@await true
+            if (!backSent) {
+                val windows = instrumentation.uiAutomation.windows
+                val keyboardVisible = try {
+                    windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
+                } finally {
+                    windows.forEach { it.recycle() }
+                }
+                if (keyboardVisible) {
+                    // The landscape keyboard can leave the dialog's action row outside the viewport.
+                    instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+                    backSent = true
+                }
+            }
+            false
+        }
+    }
+
     private fun focusTvControl(value: String, dialogAction: Boolean = false) {
         if (dialogAction) {
-            // The settings list is behind the dialog. Scrolling it while the
-            // action appears can move the field that must regain focus.
-            var backSent = false
-            await("Dialog action not visible: $value") {
-                if (withTvButton(value) { _, _ -> true } == true) return@await true
-                if (!backSent) {
-                    val windows = instrumentation.uiAutomation.windows
-                    val keyboardVisible = try {
-                        windows.any { it.type == AccessibilityWindowInfo.TYPE_INPUT_METHOD }
-                    } finally {
-                        windows.forEach { it.recycle() }
-                    }
-                    if (keyboardVisible) {
-                        // On some landscape keyboards the action row is outside the visible area.
-                        // Dismiss the keyboard with the same remote key a user would press.
-                        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                        backSent = true
-                    }
-                }
-                false
-            }
+            revealTvDialogAction(value)
         } else {
             reveal(value)
             // Position the remote before testing directional navigation within
@@ -751,6 +752,7 @@ class SettingsScreenStateContractTest {
 
             click(fps)
             edit(fps, "")
+            revealTvDialogAction(save)
             await("Save was enabled for an empty frame rate") {
                 withTvButton(save) { button, row -> !button.isEnabled || !row.isEnabled } == true
             }
