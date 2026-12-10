@@ -18,6 +18,9 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
@@ -586,15 +589,27 @@ private fun SettingResolution(
                     devicePresets.forEach { (key, label) -> presetChip(key, label) }
                 }
                 if (editing || !isPreset) {
+                    val widthFocus = remember { FocusRequester() }
+                    val heightFocus = remember { FocusRequester() }
+                    val saveFocus = remember { FocusRequester() }
+                    val customWidth = width.toIntOrNull() ?: 0
+                    val customHeight = height.toIntOrNull() ?: 0
+                    val canSave = customWidth > 0 && customHeight > 0
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (isTv()) {
                             TvEditField(stringResource(R.string.setting_resolution_width), width,
-                                { width = it }, Modifier.weight(1f), keyboardType = KeyboardType.Number,
+                                { width = it }, Modifier.weight(1f).focusRequester(widthFocus).focusProperties {
+                                    end = heightFocus
+                                    if (canSave) down = saveFocus
+                                }, keyboardType = KeyboardType.Number,
                                 normalize = { it.filter(Char::isDigit).take(5) },
                                 validate = { (it.toIntOrNull() ?: 0) > 0 })
                             TvEditField(stringResource(R.string.setting_resolution_height), height,
-                                { height = it }, Modifier.weight(1f), keyboardType = KeyboardType.Number,
+                                { height = it }, Modifier.weight(1f).focusRequester(heightFocus).focusProperties {
+                                    start = widthFocus
+                                    if (canSave) down = saveFocus
+                                }, keyboardType = KeyboardType.Number,
                                 normalize = { it.filter(Char::isDigit).take(5) },
                                 validate = { (it.toIntOrNull() ?: 0) > 0 })
                         } else {
@@ -631,12 +646,10 @@ private fun SettingResolution(
                         }
                     }
                     if (isTv()) {
-                        val customWidth = width.toIntOrNull() ?: 0
-                        val customHeight = height.toIntOrNull() ?: 0
                         TextButton(onClick = {
                             onValueChange("${customWidth}x${customHeight}"); editing = false
-                        }, enabled = customWidth > 0 && customHeight > 0,
-                            modifier = Modifier.dpadFocus()) { Text(stringResource(R.string.tv_edit_save)) }
+                        }, enabled = canSave,
+                            modifier = Modifier.focusRequester(saveFocus).dpadFocus()) { Text(stringResource(R.string.tv_edit_save)) }
                     }
                 }
             }

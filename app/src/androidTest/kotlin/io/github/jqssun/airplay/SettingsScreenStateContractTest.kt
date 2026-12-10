@@ -381,13 +381,26 @@ class SettingsScreenStateContractTest {
         } == true
     }
 
-    private fun focusTvControl(value: String) {
-        reveal(value)
+    private fun focusTvControl(value: String, dialogAction: Boolean = false) {
+        if (dialogAction) {
+            // The settings list is behind the dialog. Scrolling it while the
+            // action appears can move the field that must regain focus.
+            await("Dialog action not visible: $value") { withTvButton(value) { _, _ -> true } == true }
+        } else {
+            reveal(value)
+            // Position the remote before testing directional navigation within
+            // the section. Tabbing through the whole list can scroll past it.
+            withTvButton(value) { button, row ->
+                button.performAction(AccessibilityNodeInfo.ACTION_FOCUS) ||
+                    row.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+            }
+        }
         repeat(45) {
             if (tvControlHasFocus(value)) return
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
             instrumentation.waitForIdleSync()
         }
+        if (!dialogAction) reveal(value)
         await("Remote could not focus $value") {
             tvControlHasFocus(value) ||
                 withTvButton(value) { button, row ->
@@ -398,8 +411,8 @@ class SettingsScreenStateContractTest {
         await("Focus did not land on $value") { tvControlHasFocus(value) }
     }
 
-    private fun pressTvControl(value: String) {
-        focusTvControl(value)
+    private fun pressTvDialogAction(value: String) {
+        focusTvControl(value, dialogAction = true)
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
     }
 
@@ -572,20 +585,20 @@ class SettingsScreenStateContractTest {
         val cancel = label(R.string.tv_edit_cancel)
         openTvEditor(port)
         edit(port, "x0?", expectedText = "0")
-        focusTvControl(cancel)
+        focusTvControl(cancel, dialogAction = true)
         repeat(3) {
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
             instrumentation.waitForIdleSync()
             assertFalse("Save became focusable for an invalid port", tvControlHasFocus(save))
         }
-        pressTvControl(cancel)
+        pressTvDialogAction(cancel)
         await("Cancel did not return focus to the port button") { tvControlHasFocus(port) }
         assertFalse(prefs.contains(Prefs.SERVER_PORT.key))
 
         openTvEditor(port)
         await("The canceled draft was kept") { withEditor(port) { it.text?.toString() == "7000" } }
         edit(port, "A70?01b", expectedText = "7001")
-        pressTvControl(save)
+        pressTvDialogAction(save)
         await("Valid port was not saved") { Prefs.SERVER_PORT.read(prefs) == 7001 }
         await("Save did not return focus to the port button") { tvControlHasFocus(port) }
     }
@@ -594,7 +607,7 @@ class SettingsScreenStateContractTest {
         val name = label(R.string.setting_server_name)
         click(name)
         edit(name, "  Sala da TV 2  ")
-        pressTvControl(label(R.string.tv_edit_save))
+        pressTvDialogAction(label(R.string.tv_edit_save))
         await("TV receiver name was not trimmed and persisted") {
             Prefs.SERVER_NAME.read(prefs) == "Sala da TV 2" && !withEditor(name) { true }
         }
@@ -609,9 +622,13 @@ class SettingsScreenStateContractTest {
             val save = label(R.string.tv_edit_save)
             fun saveDimension(field: String, input: String, normalized: String) {
                 edit(field, input, expectedText = normalized)
-                pressTvControl(save)
+                pressTvDialogAction(save)
                 await("Dimension editor stayed open: $field") { texts() != null && !withEditor(field) { true } }
                 reveal(normalized)
+                await("Focus did not return to $field after its editor closed") {
+                    val parentFocused = runBlocking(Dispatchers.Main) { activity?.window?.decorView?.hasWindowFocus() == true }
+                    parentFocused && tvControlHasFocus(field)
+                }
                 assertEquals("1920x1080", Prefs.RESOLUTION.read(prefs))
             }
             fun awaitDisabledSave() {
@@ -631,7 +648,9 @@ class SettingsScreenStateContractTest {
                 await("Right did not focus the adjacent height field") { tvControlHasFocus(height) }
             }
             saveDimension(height, "0x0720", "00720")
-            pressTvControl(save)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
+            await("Down from the height field did not focus Save") { tvControlHasFocus(save) }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
             await("Custom dimensions were not applied together") { Prefs.RESOLUTION.read(prefs) == "1280x720" }
         }
     }
@@ -678,20 +697,20 @@ class SettingsScreenStateContractTest {
                 withTvButton(save) { button, row -> !button.isEnabled || !row.isEnabled } == true
             }
             edit(fps, "71")
-            pressTvControl(cancel)
+            pressTvDialogAction(cancel)
             await("Cancel did not dismiss the frame rate editor") { texts() != null && !withEditor(fps) { true } }
             assertEquals(48, Prefs.MAX_FPS.read(prefs))
 
             click(fps)
             await("Cancel left a draft in the frame rate editor") { withEditor(fps) { it.text?.toString() == "48" } }
             edit(fps, "2147483648")
-            pressTvControl(save)
+            pressTvDialogAction(save)
             await("Save did not dismiss the frame rate editor") { texts() != null && !withEditor(fps) { true } }
             assertEquals(48, Prefs.MAX_FPS.read(prefs))
 
             click(fps)
             edit(fps, "72")
-            pressTvControl(save)
+            pressTvDialogAction(save)
             await("The valid custom frame rate was not saved") { Prefs.MAX_FPS.read(prefs) == 72 }
             click("60")
             await("The selected preset did not replace the custom frame rate") { Prefs.MAX_FPS.read(prefs) == 60 }
