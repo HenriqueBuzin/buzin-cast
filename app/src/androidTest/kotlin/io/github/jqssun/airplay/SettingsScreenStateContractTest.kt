@@ -586,9 +586,8 @@ class SettingsScreenStateContractTest {
         await("The canceled draft was kept") { withEditor(port) { it.text?.toString() == "7000" } }
         edit(port, "A70?01b", expectedText = "7001")
         pressTvControl(save)
-        await("Valid port was not saved and refocused") {
-            Prefs.SERVER_PORT.read(prefs) == 7001 && tvControlHasFocus(port)
-        }
+        await("Valid port was not saved") { Prefs.SERVER_PORT.read(prefs) == 7001 }
+        await("Save did not return focus to the port button") { tvControlHasFocus(port) }
     }
 
     @Test fun tvReceiverNameAcceptsTextAndSavesTrimmedValue() = screen(tv = true) {

@@ -23,6 +23,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import io.github.jqssun.airplay.R
+import kotlinx.coroutines.flow.first
 
 /** TV navigation lands on a button; only an explicit click starts text input. */
 @Composable
@@ -40,12 +41,16 @@ internal fun TvEditField(
     var draft by remember { mutableStateOf(value) }
     var restoreFocus by remember { mutableStateOf(false) }
     var inputFocused by remember { mutableStateOf(false) }
+    var buttonFocused by remember { mutableStateOf(false) }
     val buttonFocus = remember { FocusRequester() }
     val inputFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
-    LaunchedEffect(editing) {
+    val parentWindow = LocalWindowInfo.current
+    LaunchedEffect(editing, restoreFocus) {
         if (!editing && restoreFocus) {
-            buttonFocus.requestFocusUntilLanded()
+            // The dialog and IME can still own the window after recomposition.
+            snapshotFlow { parentWindow.isWindowFocused }.first { it }
+            buttonFocus.requestFocusUntilLanded { buttonFocused }
             restoreFocus = false
         }
     }
@@ -56,7 +61,9 @@ internal fun TvEditField(
     OutlinedButton(
         onClick = { draft = value; editing = true },
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier.focusRequester(buttonFocus).dpadFocus(RoundedCornerShape(12.dp)),
+        modifier = modifier.focusRequester(buttonFocus)
+            .onFocusChanged { buttonFocused = it.isFocused }
+            .dpadFocus(RoundedCornerShape(12.dp)),
         contentPadding = PaddingValues(16.dp),
     ) {
         Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.Start, verticalArrangement = Arrangement.spacedBy(4.dp)) {
