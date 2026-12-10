@@ -3803,3 +3803,14 @@ metrics reached 100%. The sealed report is under
 `coverage-d2af948-normals-api36/run/normal` in the coverage workspace.
 An API28 replay of the same archived inputs is required for a combined
 comparison with the previously recorded two-API checkpoints.
+
+The standard Compact `d2af948` build on API22 passed all 453 Android tests,
+21 native UBSan tests, and all 15 required runtime checks. Its API22-only
+report covers 83,309/87,236 JVM instructions, 5,153/5,981 branches (86.16%),
+8,316/8,559 lines, 4,472/5,176 complexity points, 2,289/2,383 methods, and
+312/318 classes. Native functions and instantiations reached 100%, with
+904/912 branches, 1,748/1,751 lines, 170/171 MC/DC conditions, and 1,496/1,500
+regions. The sealed report is under
+`coverage-d2af948-compacts-api22-clean-git/run/compat` in the coverage
+workspace. The API28 replay must use the same archived inputs before its
+results can be combined with this checkpoint.
