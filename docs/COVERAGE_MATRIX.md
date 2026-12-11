@@ -3943,3 +3943,14 @@ All six combined native metrics reached 100%, including 908/908 branches
 and 171/171 MC/DC conditions. The report is under
 `coverage-normal-api36-current-relay-closure-replay/replay/normal/merged`
 in the coverage workspace.
+
+The matching Normal DE/AT `0008740` replay on API36 passed the same 487
+Android tests, 21 native UBSan tests, and 15 required runtime checks, plus
+the VPN and offline diagnostics. The combined API28/API36 report validated
+the archived APKs, classes, source fingerprints, and native inputs. Its JVM
+counters are 83,660/87,109 instructions, 5,267/5,961 branches (88.36%),
+8,438/8,598 lines, 4,573/5,185 complexity points (88.20%), 2,309/2,398
+methods, and 316/317 classes. All six native metrics reached 100%, including
+908/908 branches and 171/171 MC/DC conditions. The combined report is under
+`coverage-0008740-deat-api36-replay-stable-window/replay/deat/merged` in the
+coverage workspace.
