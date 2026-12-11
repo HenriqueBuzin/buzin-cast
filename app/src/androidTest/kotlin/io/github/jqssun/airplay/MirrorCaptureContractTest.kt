@@ -19,6 +19,7 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.io.ByteArrayOutputStream
 import java.io.EOFException
+import java.io.IOException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -176,6 +177,30 @@ class MirrorCaptureContractTest {
 
         assertFalse(recorder.active())
         assertEquals(context.getString(R.string.capture_space_exhausted), recorder.state.value.message)
+        val saved = recorder.directory.listFiles().orEmpty().single()
+        val videoTrack = readTracks(saved).single { it.format.sampleMimeType == "video/avc" }
+        assertEquals(1, videoTrack.samples.size)
+    }
+
+    @Test fun storageProbeFailureUsesTheFallbackMessageAndPreservesTheRecordedFrame() {
+        val probes = AtomicInteger()
+        val recorder = MirrorCapture(
+            isolatedContext(externalStorageAvailable = true),
+            {
+                if (probes.incrementAndGet() == 1) 128L * 1024 * 1024
+                else throw IOException()
+            }
+        ) {}.also { captures += it }
+
+        recorder.start()
+        assertTrue(recorder.state.value.armed)
+        recorder.offer(video())
+        await("A storage probe failure did not finish the worker") { !recorder.state.value.armed }
+
+        assertEquals(2, probes.get())
+        assertFalse(recorder.active())
+        assertFalse(recorder.state.value.recording)
+        assertEquals(context.getString(R.string.capture_failed), recorder.state.value.message)
         val saved = recorder.directory.listFiles().orEmpty().single()
         val videoTrack = readTracks(saved).single { it.format.sampleMimeType == "video/avc" }
         assertEquals(1, videoTrack.samples.size)

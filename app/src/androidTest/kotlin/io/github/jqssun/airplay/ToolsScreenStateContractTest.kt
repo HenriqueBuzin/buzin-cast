@@ -377,6 +377,12 @@ class ToolsScreenStateContractTest {
                 putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, "Draft before OK")
             }
             assertTrue(withRelayFields { !it[0].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) })
+            val now = SystemClock.uptimeMillis()
+            instrumentation.sendKeySync(KeyEvent(now, now, KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_CENTER, 1))
+            instrumentation.sendKeySync(KeyEvent(now, SystemClock.uptimeMillis(), KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_CENTER, 0))
+            instrumentation.waitForIdleSync()
+            assertTrue("Repeating OK while opening the form must leave the address read-only",
+                withRelayFields { it[0].isFocused && !it[0].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) })
             relayKey(KeyEvent.KEYCODE_DPAD_DOWN)
             await("Remote Down did not focus the port") { relayFieldFocused(1) }
             relayKey(KeyEvent.KEYCODE_DPAD_UP)
@@ -395,7 +401,7 @@ class ToolsScreenStateContractTest {
                 withRelayFields { fields -> fields.map { it.text?.toString() } == listOf("127.0.0.1", "7123", "ABCD-EFGH-IJKL") }
             }
 
-            editRelayField(0, KeyEvent.KEYCODE_DPAD_CENTER, "192.0.2.10", "192.0.2.10")
+            editRelayField(0, KeyEvent.KEYCODE_NUMPAD_ENTER, "192.0.2.10", "192.0.2.10")
             for (field in listOf(1, 2)) {
                 relayKey(KeyEvent.KEYCODE_DPAD_DOWN)
                 await("The remote did not reach relay field $field") { relayFieldFocused(field) }
