@@ -212,7 +212,8 @@ class MainScreenStateContractTest {
     }
     private fun has(value: String) = snapshot()?.any { it.text == value || it.description == value } == true
     @Suppress("DEPRECATION")
-    private fun control(label: String, selected: Boolean = false, click: Boolean = false): Boolean {
+    private fun control(label: String, selected: Boolean = false, click: Boolean = false,
+        checked: Boolean? = null): Boolean {
         val tree = appRoot() ?: return false
         try {
             if (!tree.refresh()) return false
@@ -229,6 +230,7 @@ class MainScreenStateContractTest {
                             // Selected tabs expose selection on a non-clickable ancestor.
                             if (selected && parent.isSelected) return true
                             if (!selected && parent.isClickable && parent.isEnabled &&
+                                (checked == null || (parent.isCheckable && parent.isChecked == checked)) &&
                                 parent.actionList.any { it.id == AccessibilityNodeInfo.ACTION_CLICK }) {
                                 if (!click) return true
                                 val before = model.pinCode.value
@@ -325,6 +327,35 @@ class MainScreenStateContractTest {
                 nodes.none { it.text == caption || it.text == status }
         }
         assertTrue(model.videoPlaybackActive.value)
+    }
+
+    @Test fun playbackSpeedPanelUpdatesAndResetsPlaybackPreferences() = screen {
+        val speedTitle = text(R.string.select_playback_speed)
+        val skipSilence = text(R.string.skip_silence)
+        main {
+            state("_videoPlaybackActive", true)
+            model.setVideoPlaying(false)
+        }
+        click(speedTitle)
+        await("The speed panel did not open") { has(skipSilence) }
+        click("2.0")
+        await("The speed preset did not reach playback") { model.videoSpeed.value == 2f }
+        await("The disabled silence switch was not actionable") { control(skipSilence, click = true, checked = false) }
+        await("Playback did not enable silence skipping") {
+            model.videoSkipSilence.value && control(skipSilence, checked = true)
+        }
+        await("The enabled silence switch was not actionable") { control(skipSilence, click = true, checked = true) }
+        await("Playback did not disable silence skipping") {
+            !model.videoSkipSilence.value && control(skipSilence, checked = false)
+        }
+        click(text(R.string.cd_reset_speed))
+        await("Reset did not restore normal speed") { model.videoSpeed.value == 1f }
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await("The speed panel did not close while preserving playback") {
+            snapshot(requireText = false)?.none { it.text == skipSilence } == true && model.videoPlaybackActive.value
+        }
+        main { model.showVideoOverlay() }
+        await("Playback controls did not return after closing the speed panel") { has("CC") }
     }
 
     @Test fun pictureInPictureKeepsOnlyTheSurfaceAndRestoresPlaybackAndMirrorControls() {
