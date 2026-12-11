@@ -4,14 +4,18 @@ import android.app.Activity
 import android.app.Application
 import android.accessibilityservice.AccessibilityServiceInfo
 import android.content.ActivityNotFoundException
+import android.content.ComponentName
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.ServiceConnection
 import android.content.res.Configuration
 import android.content.res.Resources
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.net.Uri
 import android.os.Build
+import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
 import android.view.InputDevice
@@ -38,12 +42,14 @@ import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.app.ActivityOptionsCompat
+import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.buzincast.core.AsyncLogStore
 import io.github.jqssun.airplay.audio.TrackInfo
+import io.github.jqssun.airplay.service.AirPlayService
 import io.github.jqssun.airplay.service.AirPlayService.ServerState
 import io.github.jqssun.airplay.ui.MainScreen
 import io.github.jqssun.airplay.ui.VolumeSlider
@@ -66,6 +72,8 @@ import java.io.File
 import java.util.Calendar
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
@@ -514,6 +522,7 @@ class MainScreenStateContractTest {
     @Test fun externalSubtitleMenuRecoversWhenTheDocumentPickerIsUnavailable() {
         val unavailable = AtomicBoolean(true)
         val requests = CopyOnWriteArrayList<Intent>()
+        val selectedDocument = AtomicReference<Uri?>()
         val picker = object : ActivityResultRegistry() {
             override fun <I, O> onLaunch(
                 requestCode: Int,
@@ -523,7 +532,9 @@ class MainScreenStateContractTest {
             ) {
                 requests += contract.createIntent(context, input)
                 if (unavailable.get()) throw ActivityNotFoundException("Document picker unavailable in this fixture")
-                dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+                val uri = selectedDocument.get()
+                if (uri == null) dispatchResult(requestCode, Activity.RESULT_CANCELED, null)
+                else dispatchResult(requestCode, Activity.RESULT_OK, Intent().setData(uri))
             }
         }
         val owner = object : ActivityResultRegistryOwner {
@@ -566,8 +577,42 @@ class MainScreenStateContractTest {
 
             click("CC")
             await("The previous picker warning survived a successful launch") { has(title) && !has(warning) }
-            click(text(R.string.subtitle_disable))
-            await("Disabling subtitles did not close the dialog") { has("CC") && !has(title) }
+            val content = "WEBVTT\n\n00:00:00.000 --> 00:00:03.000\nSelected in the subtitle picker\n"
+            val input = File(root, "picked.vtt").apply { writeText("\uFEFF$content") }
+            val imported = File(root, "external-subtitle.vtt")
+            selectedDocument.set(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", input))
+
+            val ready = CountDownLatch(1)
+            var receiver: AirPlayService? = null
+            val serviceConnection = object : ServiceConnection {
+                override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                    receiver = (binder as AirPlayService.LocalBinder).service
+                    ready.countDown()
+                }
+
+                override fun onServiceDisconnected(name: ComponentName) = Unit
+            }
+            assertTrue(context.bindService(Intent(context, AirPlayService::class.java), serviceConnection,
+                Context.BIND_AUTO_CREATE))
+            try {
+                assertTrue("Receiver did not bind for the subtitle import", ready.await(15, TimeUnit.SECONDS))
+                main {
+                    model.bindService(requireNotNull(receiver))
+                    state("_videoPlaybackActive", true)
+                    model.setVideoPlaying(false)
+                }
+                click(choose)
+                await("The selected document did not reach the subtitle importer") {
+                    requests.size == 3 && imported.isFile && imported.readText() == content
+                }
+                click("CC")
+                await("Subtitle dialog did not reopen after selecting a document") { has(title) }
+                click(text(R.string.subtitle_disable))
+                await("Disabling subtitles did not close the dialog") { has("CC") && !has(title) }
+            } finally {
+                main { model.unbindService() }
+                context.unbindService(serviceConnection)
+            }
         }
     }
 
