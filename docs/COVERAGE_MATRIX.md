@@ -4084,3 +4084,18 @@ branches in the TV welcome Start and Stop action (`MainScreen.kt:677`) and
 three in USB discovery record-type selection (`UsbMdnsAdvertiser.kt:299`,
 `:301`, and `:310`). The test APKs differ, so this diagnostic comparison is
 outside the validated full-suite merge.
+
+The combined Compact Geral report uses validated snapshots from APIs 22
+and 37 with identical app and test APKs. Each replay passed 497 Android tests
+and 21 native UBSan tests. API22 passed all 15 result groups. API37 passed
+all 18, including the local network permission checks, and passed the
+VPN and offline diagnostics.
+
+Combined JVM coverage is 85,615/87,947 instructions (97.35%),
+5,408/6,037 branches (89.58%), 8,546/8,642 lines (98.89%),
+4,695/5,221 complexity points (89.93%), 2,351/2,400 methods (97.96%),
+and 317/317 classes (100%). All six native counters reached 100% with
+203 functions, 205 instantiations, 1,751 lines, 1,500 regions,
+912 branches, and 171 MC/DC conditions. The verified report is under
+`coverage-compat-geral-api37-serialized/merged`. Its test APK predates the
+focused TV and USB tests.
