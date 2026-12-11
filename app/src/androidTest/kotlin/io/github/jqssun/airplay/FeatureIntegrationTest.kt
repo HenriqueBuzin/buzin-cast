@@ -1,6 +1,14 @@
 package io.github.jqssun.airplay
 
+import android.content.ContentProvider
+import android.content.ContentResolver
+import android.content.ContentValues
+import android.content.ContextWrapper
+import android.content.pm.ProviderInfo
+import android.content.res.AssetFileDescriptor
+import android.database.Cursor
 import android.net.Uri
+import android.os.Build
 import androidx.core.content.FileProvider
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -11,6 +19,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.io.FileNotFoundException
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
@@ -73,6 +82,54 @@ class FeatureIntegrationTest {
         assertThrows(java.nio.charset.CharacterCodingException::class.java) { subtitle(byteArrayOf(-61,40)) }
         assertThrows(IllegalArgumentException::class.java) { subtitle(ByteArray(2*1024*1024+1)) }
     }
+
+    @Test fun unavailableSubtitleStreamPreservesThePreviouslyImportedCaptions() {
+        val app = context
+        val cache = File(app.cacheDir, "unavailable-subtitle-${System.nanoTime()}").apply { check(mkdir()) }
+        val oldCaptions = "WEBVTT\n\n00:00.000 --> 00:05.000\nPreviously imported\n"
+        val imported = File(cache, "external-subtitle.vtt")
+        try {
+            imported.writeText(oldCaptions)
+            var opened: Uri? = null
+            val providerAuthority = "${app.packageName}.subtitle-contract"
+            val provider = if (Build.VERSION.SDK_INT >= 29) object : ContentProvider() {
+                override fun onCreate() = true
+                override fun getType(uri: Uri) = "text/vtt"
+                override fun query(uri: Uri, projection: Array<out String>?, selection: String?,
+                                   selectionArgs: Array<out String>?, sortOrder: String?): Cursor? = null
+                override fun insert(uri: Uri, values: ContentValues?): Uri? = null
+                override fun update(uri: Uri, values: ContentValues?, selection: String?, selectionArgs: Array<out String>?) = 0
+                override fun delete(uri: Uri, selection: String?, selectionArgs: Array<out String>?) = 0
+                override fun openAssetFile(uri: Uri, mode: String): AssetFileDescriptor? {
+                    assertEquals("r", mode)
+                    opened = uri
+                    return null
+                }
+            }.apply {
+                attachInfo(app, ProviderInfo().apply { authority = providerAuthority; applicationInfo = app.applicationInfo })
+            } else null
+            val isolated = object : ContextWrapper(app) {
+                override fun getCacheDir() = cache
+                override fun getContentResolver(): ContentResolver =
+                    if (Build.VERSION.SDK_INT >= 29) ContentResolver.wrap(requireNotNull(provider)) else super.getContentResolver()
+            }
+
+            if (Build.VERSION.SDK_INT >= 29) {
+                val input = Uri.parse("content://$providerAuthority/captions.vtt")
+                val error = assertThrows(IllegalStateException::class.java) { ExternalSubtitles.import(isolated, input) }
+                assertEquals(input, opened)
+                assertEquals("Não foi possível ler a legenda", error.message)
+            } else {
+                val input = FileProvider.getUriForFile(app, "${app.packageName}.fileprovider", File(cache, "missing.vtt"))
+                assertThrows(FileNotFoundException::class.java) { ExternalSubtitles.import(isolated, input) }
+            }
+            assertEquals(oldCaptions, imported.readText())
+            assertEquals(listOf(imported.name), cache.list().orEmpty().toList())
+        } finally {
+            cache.deleteRecursively()
+        }
+    }
+
     @Test fun securityAndReceiverNameDefaultsAreStable() {
         val name = "integration-defaults"
         val prefs = context.getSharedPreferences(name,0)

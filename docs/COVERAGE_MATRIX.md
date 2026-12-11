@@ -4128,3 +4128,11 @@ policy check. The JaCoCo class counters for `AirPlayService` and
 `SettingsScreenKt` were already covered by the archived full API22 profile at
 the points exercised by these two contracts. The assertions now verify both
 volume commands and the preference writes after changing the settings model.
+
+The subtitle import contract passed on API25 when the document was missing
+and on API37 when the document provider returned no stream. In both cases
+the previously imported caption file was preserved. The focused API37 APK
+matched the archived Compact Geral app APK. Comparing its JaCoCo data against
+the full API22 baseline raised `ExternalSubtitles` from 20/22 to 22/22
+branches, from 157/164 to 164/164 instructions, and from 16/17 to 17/17 lines.
+These counters describe the class-level comparison of the two profiles.
