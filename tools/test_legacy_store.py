@@ -172,6 +172,9 @@ def main():
     if (adb('shell','getprop','ro.kernel.qemu').strip()!='1' or not device_sdk.isdecimal()
             or int(device_sdk) < min_sdk or (expected_sdk is not None and int(device_sdk) != expected_sdk)):
         parser.error('Use an emulator matching the selected release target API.')
+    if (args.relay_fixture and device_sdk == '17'
+            and adb('shell', 'getprop', 'ro.kernel.qemu.gles').strip() == '0'):
+        parser.error('The API17 relay video check needs GPU emulation. Start the classic ARM emulator with -gpu on.')
     if (adb('shell','getprop','persist.sys.language').strip() not in ('','en')
             or adb('shell','getprop','persist.sys.locale').strip().split('-')[0] not in ('','en')):
         parser.error('Use an English emulator for the black-box text assertions.')
