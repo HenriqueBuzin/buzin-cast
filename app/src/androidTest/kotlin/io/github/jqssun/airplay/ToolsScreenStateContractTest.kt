@@ -396,9 +396,15 @@ class ToolsScreenStateContractTest {
             }
 
             editRelayField(0, KeyEvent.KEYCODE_DPAD_CENTER, "192.0.2.10", "192.0.2.10")
+            for (field in listOf(1, 2)) {
+                relayKey(KeyEvent.KEYCODE_DPAD_DOWN)
+                await("The remote did not reach relay field $field") { relayFieldFocused(field) }
+            }
             relayKey(KeyEvent.KEYCODE_DPAD_DOWN)
-            await("The remote did not leave the address editor and hide the keyboard") {
-                relayFieldFocused(1) && !relayKeyboardShown()
+            // Leave the editor before testing dialog Back. The IME can still
+            // consume Back while a text field owns the input session.
+            await("The remote did not focus Connect with the keyboard hidden") {
+                relayControlFocused(connect) && !relayKeyboardShown()
             }
             relayKey(KeyEvent.KEYCODE_BACK)
             await("Back did not dismiss the relay form and restore focus") { relayControlFocused(open) }
