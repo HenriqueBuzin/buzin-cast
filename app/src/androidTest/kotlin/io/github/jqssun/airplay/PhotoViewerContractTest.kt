@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.widget.Button
 import android.widget.ImageView
 import android.widget.TextView
+import androidx.core.widget.doAfterTextChanged
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -217,35 +218,44 @@ class PhotoViewerContractTest {
         assertFalse(PhotoActivity.isVisible())
     }
 
-    @Test fun aSupersededPhotoDoesNotAppearWhileTheNewSelectionLoads() {
-        val firstRequested = CountDownLatch(1)
-        val secondRequested = CountDownLatch(1)
-        val releaseFirst = CountDownLatch(1)
-        val releaseSecond = CountDownLatch(1)
-        val first = "/photo?i=0"
+    @Test fun supersededPhotosAndErrorsStayHiddenWhileTheNewSelectionLoads() {
+        val red = png(Color.RED)
+        val blue = png(Color.BLUE)
         val second = "/photo?i=1"
-        Server(png(Color.RED), png(Color.BLUE)) { path ->
-            val (requested, release) = if (path == first) firstRequested to releaseFirst else secondRequested to releaseSecond
-            requested.countDown()
-            check(release.await(7, TimeUnit.SECONDS)) { "The test did not release $path" }
-        }.use { server ->
-            try {
-                ActivityScenario.launch<PhotoActivity>(intent(server.url(first))).use { scenario ->
-                    assertTrue("The first photo was not requested", firstRequested.await(5, TimeUnit.SECONDS))
-                    scenario.onActivity { it.startActivity(intent(server.url(second))) }
-                    await(scenario, "The newer selection did not take ownership") { field<Int>(it, "index") == 1 }
-                    releaseFirst.countDown()
-                    assertTrue("The newer photo was not requested", secondRequested.await(5, TimeUnit.SECONDS))
-                    scenario.onActivity {
-                        assertNull("The superseded photo appeared during the newer load", field<Bitmap?>(it, "bitmap"))
-                        assertEquals(it.getString(R.string.photo_loading), field<TextView>(it, "status").text.toString())
+        for (first in listOf("/photo?i=0", "/invalid", "/missing")) {
+            val firstRequested = CountDownLatch(1)
+            val secondRequested = CountDownLatch(1)
+            val releaseFirst = CountDownLatch(1)
+            val releaseSecond = CountDownLatch(1)
+            val updates = mutableListOf<String>()
+            Server(red, blue) { path ->
+                val (requested, release) = if (path == first) firstRequested to releaseFirst else secondRequested to releaseSecond
+                requested.countDown()
+                check(release.await(7, TimeUnit.SECONDS)) { "The test did not release $path" }
+            }.use { server ->
+                try {
+                    ActivityScenario.launch<PhotoActivity>(intent(server.url(first))).use { scenario ->
+                        assertTrue("The first photo was not requested", firstRequested.await(5, TimeUnit.SECONDS))
+                        scenario.onActivity {
+                            field<TextView>(it, "status").doAfterTextChanged { value -> updates += value.toString() }
+                            it.startActivity(intent(server.url(second)))
+                        }
+                        await(scenario, "The newer selection did not take ownership") { field<Int>(it, "index") == 1 }
+                        releaseFirst.countDown()
+                        assertTrue("The newer photo was not requested", secondRequested.await(5, TimeUnit.SECONDS))
+                        scenario.onActivity {
+                            val loading = it.getString(R.string.photo_loading)
+                            assertNull("The superseded photo appeared during the newer load", field<Bitmap?>(it, "bitmap"))
+                            assertEquals(loading, field<TextView>(it, "status").text.toString())
+                            assertTrue("Superseded request $first changed the status: $updates", updates.all { it == loading })
+                        }
+                        releaseSecond.countDown()
+                        photo(scenario, 2, 2, Color.BLUE)
                     }
+                } finally {
+                    releaseFirst.countDown()
                     releaseSecond.countDown()
-                    photo(scenario, 2, 2, Color.BLUE)
                 }
-            } finally {
-                releaseFirst.countDown()
-                releaseSecond.countDown()
             }
         }
     }
