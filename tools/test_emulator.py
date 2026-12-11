@@ -23,6 +23,9 @@ from pathlib import Path
 PKG = "com.buzincast.tv"
 BASE = "io.github.jqssun.airplay."
 RELAY_CONTRACT = BASE + "MirrorRelayContractTest"
+SYSTEM_UI_ANR = re.compile(
+    r"^\s*mCurrentFocus=[^\r\n]*Application Not Responding: com\.android\.systemui(?:[}\s]|$)", re.MULTILINE,
+)
 LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 LOCAL_NETWORK_CHECKS = (
     "local network permission and receiver recovery",
@@ -139,12 +142,32 @@ class Suite:
         if not any(line.strip() == "Success" for line in output.splitlines()):
             raise RuntimeError(f"APK installation failed for {Path(path).name}: {output.strip()}")
 
-    def check_system_ui(self):
+    def check_system_ui(self, *, recover_startup=False):
         windows = self.adb("shell", "dumpsys", "window")
-        if re.search(r"^\s*mCurrentFocus=[^\r\n]*Application Not Responding: com\.android\.systemui(?:[}\s]|$)",
-                     windows, re.MULTILINE):
-            (self.out / "emulator-window-failure.txt").write_text(windows, encoding="utf-8")
-            raise RuntimeError("Emulator System UI is not responding and is blocking the test window")
+        blocked = SYSTEM_UI_ANR.search(windows)
+        if blocked is None:
+            return
+        if recover_startup:
+            try:
+                controls = self.ui().findall(".//node[@resource-id='android:id/aerr_wait']")
+            except UiUnavailable:
+                controls = []
+            if len(controls) == 1:
+                bounds = re.fullmatch(r"\[(\d+),(\d+)\]\[(\d+),(\d+)\]", controls[0].get("bounds", ""))
+                current = SYSTEM_UI_ANR.search(self.adb("shell", "dumpsys", "window"))
+                if current is None:
+                    return
+                if bounds and current.group(0).strip() == blocked.group(0).strip():
+                    left, top, right, bottom = map(int, bounds.groups())
+                    if left < right and top < bottom:
+                        (self.out / "emulator-system-ui-startup.txt").write_text(windows, encoding="utf-8")
+                        self.adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+                        self.wait(lambda: not SYSTEM_UI_ANR.search(self.adb("shell", "dumpsys", "window")),
+                                  "Emulator System UI is still blocked after selecting Wait", timeout=30)
+                        print("Recovered the emulator System UI before app tests", flush=True)
+                        return
+        (self.out / "emulator-window-failure.txt").write_text(windows, encoding="utf-8")
+        raise RuntimeError("Emulator System UI is not responding and is blocking the test window")
 
     def ui(self):
         # An empty dump during a transition must not count as proof that a
@@ -893,7 +916,7 @@ class Suite:
             self.adb("shell","wm","density","320")
             if self.args.native_tests:
                 self.native_unit_tests()
-            self.check_system_ui()
+            self.check_system_ui(recover_startup=api >= 37)
             if self.args.test_apk:
                 self.instrumentation(api)
             if api == 28:

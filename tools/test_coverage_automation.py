@@ -385,6 +385,29 @@ class CoverageAutomationTest(unittest.TestCase):
             self.assertEqual(suite.adb.return_value, failure_log.read_text(encoding="utf-8"))
             self.assertEqual([], suite.results)
 
+    def test_startup_wait_only_acts_on_the_focused_emulator_system_dialog(self):
+        with TemporaryDirectory() as directory:
+            suite = self.instrumentation_fixture(directory)
+            blocked = "  mCurrentFocus=Window{123 u0 Application Not Responding: com.android.systemui}\n"
+            ready = "  mCurrentFocus=Window{abc u0 com.android.launcher3/.Launcher}\n"
+            suite.ui = Mock(return_value=ET.fromstring(
+                '<hierarchy><node resource-id="android:id/aerr_wait" bounds="[50,100][250,200]"/></hierarchy>'))
+            suite.adb.side_effect = [blocked, blocked, "", ready]
+            with patch("sys.stdout", new=io.StringIO()):
+                suite.check_system_ui(recover_startup=True)
+            self.assertEqual([
+                call("shell", "dumpsys", "window"), call("shell", "dumpsys", "window"),
+                call("shell", "input", "tap", 150, 150), call("shell", "dumpsys", "window"),
+            ], suite.adb.call_args_list)
+            self.assertEqual(blocked, (suite.out / "emulator-system-ui-startup.txt").read_text(encoding="utf-8"))
+
+            suite.adb.reset_mock()
+            suite.ui.reset_mock()
+            suite.adb.side_effect = [blocked.replace("com.android.systemui", suite.package)]
+            suite.check_system_ui(recover_startup=True)
+            suite.adb.assert_called_once_with("shell", "dumpsys", "window")
+            suite.ui.assert_not_called()
+
     def test_streaming_does_not_allow_skipped_tests_to_create_a_coverage_pass(self):
         with TemporaryDirectory() as directory:
             suite=self.instrumentation_fixture(directory,coverage=True)
