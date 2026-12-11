@@ -533,9 +533,10 @@ class ReceiverIntegrationTest {
         }
     }
     private inner class DlnaControl(private val port: Int, val receiver: DlnaReceiver) {
+        fun openConnection(): Socket = Socket(ip, port).apply { soTimeout = 5_000 }
+
         fun request(method: String, path: String, headers: String = "", body: String = ""): String =
-            Socket(ip, port).use { socket ->
-                socket.soTimeout = 5000
+            openConnection().use { socket ->
                 val request = "$method $path HTTP/1.1\r\nHost: $ip\r\nConnection: close\r\n" +
                     "Content-Length: ${body.toByteArray().size}\r\n$headers\r\n$body"
                 socket.getOutputStream().write(request.toByteArray())
@@ -734,6 +735,24 @@ class ReceiverIntegrationTest {
         assertTrue(unsupported, unsupported.startsWith("HTTP/1.1 405"))
         val invalid = control.request("POST", "/ctl/avt", "SOAPAction: urn:schemas-upnp-org:service:AVTransport:1#GetTransportInfo\r\n", "<broken>")
         assertTrue(invalid, invalid.startsWith("HTTP/1.1 400"))
+    }
+
+    @Test fun dlnaClosesAbandonedRequestsAndServesTheNextClient() = withDlna { playback, control ->
+        control.openConnection().use { socket ->
+            socket.shutdownOutput()
+            assertEquals("An empty connection should close without a response", -1, socket.getInputStream().read())
+        }
+        val incomplete = control.openConnection().use { socket ->
+            socket.getOutputStream().write("GET".toByteArray(Charsets.US_ASCII))
+            socket.shutdownOutput()
+            socket.getInputStream().bufferedReader().readText()
+        }
+        assertTrue(incomplete, incomplete.startsWith("HTTP/1.1 400 Bad Request"))
+
+        val description = control.request("GET", "/desc.xml")
+        assertTrue(description, description.startsWith("HTTP/1.1 200") && description.contains("Buzin integration"))
+        assertTrue("Abandoned requests should not ask for playback approval", playback.events.isEmpty())
+        assertTrue(playback.requests.isEmpty())
     }
 
     @Test fun dlnaPublishesDescriptionsWhileRequiringApprovalForControlAndSubscriptions() = withDlna { playback, control ->
