@@ -406,6 +406,13 @@ DE/AT reproduziu o mesmo WebM com o controle de download oculto.
 Os relatórios `legacy.*-download-api17-x86/report.json` vinculam os
 resultados aos SHA-256 dos APKs.
 
+O relatório `verified-emulator-matrix.json`, nesse mesmo diretório,
+vincula os seis APKs com essa correção a doze testes aprovados. As duas
+edições nativas passaram na API 17 ARMv7 com GPU habilitada, incluindo
+abertura, RTSP, progressão do vídeo e troca da retransmissão para AirPlay.
+As APIs 22, 25, 28 e 30 foram testadas em x86_64. O primeiro Stick físico
+continua pendente.
+
 Para testar também a reprodução AirPlay por URL no APK assinado, acrescente
 `--url-fixture fireos3-probe/src/main/assets/url_formats/sample.mp4` ao comando
 de `tools/test_legacy_store.py`. O script serve o MP4 localmente, confirma a
