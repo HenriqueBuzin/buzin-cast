@@ -400,6 +400,47 @@ class CoverageAutomationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "unit coverage or native test executable changed"):
                 replay_source(source)
 
+    def test_compile_only_seals_a_replayable_build_without_contacting_a_device(self):
+        from run_android_coverage import main
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            gradle = root / "gradle"
+            gradle.mkdir()
+            (gradle / "libs.versions.toml").write_text('ndk = "29.0"\n', encoding="utf-8")
+            native = root / "app/build-legacy-coverage/native-tests"
+            native.mkdir(parents=True)
+            (native / "native_core_tests").write_bytes(b"native unit executable")
+            output = root / "compiled"
+
+            def archive(_root, _build, _apk, _test_apk, snapshot, _identity, *, expected_sources):
+                self.assertEqual("mapped sources", expected_sources)
+                (snapshot / "inputs").mkdir()
+                for name in ("core.exec", "domain.exec"):
+                    (snapshot / name).write_bytes(b"JVM unit coverage")
+
+            with patch("run_android_coverage.__file__", str(root / "tools/run_android_coverage.py")), \
+                 patch("run_android_coverage.subprocess.check_output") as adb, \
+                 patch("run_android_coverage.subprocess.run") as run, \
+                 patch("run_android_coverage.source_identity", return_value="mapped sources"), \
+                 patch("run_android_coverage.coverage_identity", return_value={}), \
+                 patch("run_android_coverage.archive_compiled_inputs", side_effect=archive), \
+                 patch("run_android_coverage.verify_packaged_native_library"), \
+                 patch.object(sys, "argv", ["coverage", "--compile-only", "--variant", "compat",
+                     "--sdk-root", str(root / "sdk"), "--output", str(output)]):
+                main()
+            adb.assert_not_called()
+            self.assertEqual(2, run.call_count)
+            summary = json.loads((output / "matrix.json").read_text(encoding="utf-8"))
+            self.assertIsNone(summary["emulator_api"])
+            self.assertFalse(summary["all_four_target_met"])
+            entry = summary["variants"]["compat"]
+            snapshot = output / entry["compiled_snapshot"]
+            self.assertNotIn("raw_snapshot", entry)
+            self.assertNotIn("target_met", entry)
+            self.assertTrue((snapshot / COMPILED_MANIFEST).is_file())
+            self.assertFalse((snapshot / "manifest.json").exists())
+
     def test_replay_rejects_missing_or_empty_native_library_before_installing(self):
         from replay_android_coverage import main
 

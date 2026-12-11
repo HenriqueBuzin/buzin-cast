@@ -418,6 +418,15 @@ Prior Android profiles and success metadata are never copied into the new
 runtime evidence.
 The report and manifests remain bound to the original compiled fingerprints.
 
+Use `--compile-only` to build and seal the replay inputs before an emulator is
+available. Find each selected variant's `compiled_snapshot` in `matrix.json`
+and pass that directory to `replay_android_coverage.py --snapshot` when the
+emulator is ready.
+
+```powershell
+python tools/run_android_coverage.py --compile-only --variant deat --bash-dir C:/msys64/usr/bin --output build/coverage-compiled
+```
+
 If the original runtime was interrupted, its `raw` directory can be replayed
 once compilation recorded `compiled-inputs.json`. This file fingerprints the
 archived APKs, class mappings, sources, JVM unit profiles and native test

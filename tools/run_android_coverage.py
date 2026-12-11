@@ -1,6 +1,7 @@
 """Build, install, test and measure the four current Android APK variants.
 
-Uses an already running, explicitly named emulator. Never connects to physical
+Runtime checks use an already running, explicitly named emulator. Compile-only
+mode archives the same build inputs for a later replay. Never connects to physical
 TVs, signs a release, or uses regional production credentials. A copied public
 key provides the DE/AT debug package identity, not an Appstore license test.
 """
@@ -213,7 +214,9 @@ def archive_compiled_inputs(root,build,apk,test_apk,snapshot,expected,expected_s
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--serial", required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--serial", help="Emulator serial for a complete build and coverage run")
+    mode.add_argument("--compile-only", action="store_true", help="Archive build inputs for replay without starting or using an emulator")
     parser.add_argument("--variant", action="append", choices=list(VARIANTS), help="Repeat to select variants; default: all four")
     parser.add_argument("--sdk-root", type=Path)
     parser.add_argument("--bash-dir", type=Path, help="Windows POSIX tool directory used by native Gradle tasks")
@@ -222,8 +225,10 @@ def main():
                         help="Override the Android test runner's instrumentation timeout in seconds")
     parser.add_argument("--require-100", action="store_true", help="Fail unless every selected variant reaches all metrics")
     args = parser.parse_args()
-    if not re.fullmatch(r"emulator-\d+", args.serial):
+    if args.serial and not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("Only an explicit emulator-<port> serial is permitted")
+    if args.compile_only and (args.require_100 or args.instrumentation_timeout is not None):
+        parser.error("--require-100 and --instrumentation-timeout require an emulator coverage run")
     variants = list(dict.fromkeys(args.variant or VARIANTS))
     root = Path(__file__).resolve().parents[1]
     sdk_value = args.sdk_root or os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
@@ -233,11 +238,13 @@ def main():
         parser.error("Pass --sdk-root or set ANDROID_HOME")
     sdk = Path(sdk_value).resolve()
     adb = sdk / "platform-tools" / ("adb.exe" if os.name == "nt" else "adb")
-    # Validate the entire selection before installing or changing emulator data.
-    api = int(subprocess.check_output([str(adb), "-s", args.serial, "shell", "getprop", "ro.build.version.sdk"], text=True).strip())
-    minimum = max(22 if VARIANTS[name][0] else 25 for name in variants)
-    if api < minimum:
-        parser.error(f"Selected variants require emulator API {minimum} or newer; got {api}")
+    api = None
+    if args.serial:
+        # Validate the entire selection before installing or changing emulator data.
+        api = int(subprocess.check_output([str(adb), "-s", args.serial, "shell", "getprop", "ro.build.version.sdk"], text=True).strip())
+        minimum = max(22 if VARIANTS[name][0] else 25 for name in variants)
+        if api < minimum:
+            parser.error(f"Selected variants require emulator API {minimum} or newer; got {api}")
     env = coverage_subprocess_environment()
     env["ANDROID_HOME"] = str(sdk)
     ndk = re.search(r'^ndk = "([^"]+)"', (root / "gradle/libs.versions.toml").read_text(), re.M).group(1)
@@ -253,7 +260,8 @@ def main():
     # a previous regional/compat build. Never inherit an external signing asset.
     for name in ("buzinLegacy", "buzinNoDownload", "buzinRegionalAppstoreAssets"):
         env.pop("ORG_GRADLE_PROJECT_" + name, None)
-    output = (args.output or root / "build/android-coverage-matrix").resolve()
+    default_output = "android-coverage-compiled" if args.compile_only else "android-coverage-matrix"
+    output = (args.output or root / "build" / default_output).resolve()
     output.mkdir(parents=True, exist_ok=True)
     fixture = regional_debug_assets(root) if any(VARIANTS[name][1] for name in variants) else None
     gradle = [str(root / "gradlew.bat")] if os.name == "nt" else ["bash", str(root / "gradlew")]
@@ -273,7 +281,7 @@ def main():
             legacy, regional = VARIANTS[name]
             suffix = ("-legacy" if legacy else "") + ("-nodownload" if regional else "")
             build = root / ("app/build" + suffix + "-coverage")
-            profiles = output/"execution"/name if args.output else root / ("build/emulator-checks" + suffix)
+            profiles = output/"execution"/name if args.output or args.compile_only else root / ("build/emulator-checks" + suffix)
             report = output / name
             report.mkdir(exist_ok=True)
             flags = ["-PbuzinCoverage=true", "-PbuzinAbis=x86_64", "-PbuzinLegacy=" + str(legacy).lower(), "-PbuzinNoDownload=" + str(regional).lower(), "-PbuzinCoverageData="+str(profiles)]
@@ -293,6 +301,15 @@ def main():
             shutil.copyfile(native/"native_core_tests",snapshot/"inputs/native_core_tests")
             compiled = seal_compiled_snapshot(snapshot, name, identity, sources_before_build)
             package = "com.buzincast.tv.deat" if regional else "com.buzincast.tv"
+            if args.compile_only:
+                results["variants"][name] = {
+                    "compiled_snapshot": snapshot.relative_to(output).as_posix(),
+                    "package": package,
+                    **identity,
+                }
+                save()
+                print(name + ": compiled snapshot ready for replay", flush=True)
+                continue
             # Modern and compat share a package but have different version codes.
             # Use clean emulator installs instead of relying on downgrade flags or
             # carrying settings/database state from a different APK variant.
