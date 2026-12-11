@@ -4072,6 +4072,10 @@ instantiations, lines, and regions. The remaining counters are 907/908
 branches (99.89%) and 170/171 MC/DC conditions (99.42%). The verified report
 is under `coverage-normal-current-api25/replay/normal/merged`. A newer API
 replay of these same archived inputs is required for the combined report.
+Both missing native outcomes on API25 come from `audio_output.h:168`.
+The run exercised AAudio with a memory-mapped stream, but never returned
+false from the AAudio memory-map check. The Compact DE/AT combined report
+exercised both results at that location with its own archived app binary.
 
 The focused Compact Geral API22 run passed three Android tests and the edition
 policy check. Its app APK matches the archived full API22 replay byte for byte.
