@@ -3969,3 +3969,23 @@ counters are 83,760/87,109 instructions, 5,291/5,961 branches (88.76%),
 methods, and 316/317 classes. All six native metrics reached 100%. The report
 is under `coverage-0008740-deat-api28-api36-api37-combined/report` in the
 coverage workspace.
+
+The Compact DE/AT APK with SHA-256
+`1254220cd5ece1c4c5bc27864ea7a1ae73ce47f30e3f9e02c006cc4ff9ff00f8`
+passed 493 Android tests, 21 native UBSan tests, and all 15 required result
+groups on API22. The snapshot passed validation for APKs, source and class
+fingerprints, compiled native inputs, and runtime results.
+
+The API22 JVM report covers 82,809/87,110 instructions (95.06%),
+5,158/5,959 branches (86.56%), 8,371/8,606 lines (97.27%),
+4,497/5,186 complexity points (86.71%), 2,299/2,400 methods (95.79%),
+and 312/317 classes (98.42%). Compared with the earlier API22
+`85d297d` report, branch coverage rose from 85.86% to 86.56% and
+complexity coverage rose from 85.91% to 86.71%.
+
+The API22 native report covers 203/203 functions, 205/205 instantiations,
+1,748/1,751 lines, 1,496/1,500 regions, 904/912 branches, and 170/171 MC/DC
+conditions. The verified report is under
+`coverage-compat-deat-api22-media-contracts/run/compat-deat` in the coverage
+workspace. Replays on APIs 25 and 37 use the same archived inputs to
+exercise additional platform paths.
