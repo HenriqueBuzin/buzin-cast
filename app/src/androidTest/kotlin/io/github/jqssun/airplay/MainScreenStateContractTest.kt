@@ -245,6 +245,7 @@ class MainScreenStateContractTest {
         resultOwner: ActivityResultRegistryOwner? = null,
         allowVideo: Boolean = false,
         ordinaryScreen: Boolean = false,
+        inPip: () -> Boolean = { false },
         block: (ActivityScenario<DebugTvPreviewActivity>) -> Unit,
     ) {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
@@ -257,7 +258,8 @@ class MainScreenStateContractTest {
                             LocalContext provides (ordinary ?: LocalContext.current),
                             LocalActivityResultRegistryOwner provides (resultOwner ?: target),
                         ) {
-                            MainScreen(model, onSurfaceAvailable = { surfaces.incrementAndGet() }, onSurfaceDestroyed = {},
+                            MainScreen(model, isInPip = inPip(),
+                                onSurfaceAvailable = { surfaces.incrementAndGet() }, onSurfaceDestroyed = {},
                                 onLocalNetwork = { networkRequests.incrementAndGet() })
                         }
                     }
@@ -315,6 +317,56 @@ class MainScreenStateContractTest {
                 nodes.none { it.text == caption || it.text == status }
         }
         assertTrue(model.videoPlaybackActive.value)
+    }
+
+    @Test fun pictureInPictureKeepsOnlyTheSurfaceAndRestoresPlaybackAndMirrorControls() {
+        val pip = mutableStateOf(false)
+        val caption = "Caption visible before PiP"
+        val overview = text(R.string.tab_overview)
+        val connected = text(R.string.connected_count, 1)
+
+        screen(allowVideo = true, inPip = { pip.value }) { scenario ->
+            main {
+                state("_videoPlaybackActive", true)
+                state("_videoDurationMs", 120_000L)
+                model.subtitleText.value = caption
+                model.showVideoOverlay()
+            }
+            await("Playback did not display the surface, caption and controls") {
+                previewMounted(scenario) && has(caption) && has("CC")
+            }
+            main { pip.value = true }
+            await("Playback kept its controls or lost the surface in PiP") {
+                previewMounted(scenario) && snapshot(requireText = false)?.none {
+                    it.text == caption || it.text == "CC" || it.description == "CC"
+                } == true
+            }
+            main { pip.value = false }
+            await("Leaving PiP did not restore the playback controls and caption") {
+                previewMounted(scenario) && has(caption) && has("CC")
+            }
+
+            main {
+                state("_videoPlaybackActive", false)
+                model.set(Prefs.AUTO_FULLSCREEN, false)
+                state("_serverState", ServerState.RUNNING)
+                state("_connectionCount", 1)
+                state("_mirroringActive", true)
+            }
+            await("The mirroring overview did not display the surface") {
+                previewMounted(scenario) && has(overview) && has(connected)
+            }
+            main { pip.value = true }
+            await("Mirroring kept its overview or lost the surface in PiP") {
+                previewMounted(scenario) && snapshot(requireText = false)?.none {
+                    it.text == overview || it.text == connected || it.description == overview
+                } == true
+            }
+            main { pip.value = false }
+            await("Leaving PiP did not restore the mirroring overview") {
+                previewMounted(scenario) && has(overview) && has(connected)
+            }
+        }
     }
 
     @Test fun horizontalScrubbingDisplaysSignedOffsetAndRemovesItOnRelease() = screen(allowVideo = true) { scenario ->
@@ -655,28 +707,31 @@ class MainScreenStateContractTest {
         }
     }
 
-    @Test fun mirroringEntersFullscreenOnlyOnAFreshStartWithoutAPin() = screen(allowVideo = true) { scenario ->
-        val overview = text(R.string.tab_overview)
-        val waiting = text(R.string.waiting_for_playback)
-        val connected = text(R.string.connected_count, 1)
-        fun overviewSelected() = control(overview, selected = true)
+    private fun previewMounted(scenario: ActivityScenario<DebugTvPreviewActivity>): Boolean {
         fun hasPreview(view: View): Boolean = when (view) {
             is SurfaceView -> view.isAttachedToWindow && view.width > 0 && view.height > 0
             is ViewGroup -> (0 until view.childCount).any { hasPreview(view.getChildAt(it)) }
             else -> false
         }
-        fun previewMounted(): Boolean {
-            var mounted = false
-            scenario.onActivity { mounted = hasPreview(it.window.decorView) }
-            return mounted
-        }
+        var mounted = false
+        scenario.onActivity { mounted = hasPreview(it.window.decorView) }
+        return mounted
+    }
+
+    @Test fun mirroringEntersFullscreenOnlyOnAFreshStartWithoutAPin() = screen(allowVideo = true) { scenario ->
+        val overview = text(R.string.tab_overview)
+        val waiting = text(R.string.waiting_for_playback)
+        val connected = text(R.string.connected_count, 1)
+        fun overviewSelected() = control(overview, selected = true)
         fun startMirroring() {
             main { state("_mirroringActive", true) }
-            await("Mirroring did not mount its preview", ::previewMounted)
+            await("Mirroring did not mount its preview") { previewMounted(scenario) }
         }
         fun resetMirroring() {
             main { state("_mirroringActive", false) }
-            await("Overview did not return to waiting") { has(waiting) && overviewSelected() && !previewMounted() }
+            await("Overview did not return to waiting") {
+                has(waiting) && overviewSelected() && !previewMounted(scenario)
+            }
         }
 
         main {
