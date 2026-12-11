@@ -1,4 +1,4 @@
-"""Check Fire OS release identities, signing certificates and emulator smoke evidence."""
+"""Check Fire OS release identities, receiver ABIs, signatures and emulator smoke evidence."""
 import argparse
 import hashlib
 import json
@@ -6,6 +6,7 @@ from pathlib import Path
 import re
 import subprocess
 import xml.etree.ElementTree as ET
+from zipfile import BadZipFile, ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
 ANDROID = '{http://schemas.android.com/apk/res/android}'
@@ -13,6 +14,11 @@ TARGETS = ('legacy', 'compat', 'modern')
 REGIONS = ('general', 'nodownload')
 EDITIONS = {f'{target}.{region}' for target in TARGETS for region in REGIONS}
 SMOKE_APIS = {'legacy': (17, 22), 'compat': (22,), 'modern': (25, 28, 30)}
+DEVICE_ABIS = {
+    'legacy': {'armeabi-v7a'},
+    'compat': {'armeabi-v7a', 'arm64-v8a'},
+    'modern': {'armeabi-v7a', 'arm64-v8a'},
+}
 
 
 def load_plan(path):
@@ -67,6 +73,13 @@ def read_apk(path, aapt):
         raise ValueError('Missing APK identity/SDK or an unexpected maximum SDK filter')
     return {'package': package[1], 'versionCode': int(package[2]), 'versionName': package[3],
             'minSdk': int(sdk[1]), 'debuggable': 'application-debuggable' in output}
+
+
+def receiver_abis(path, target):
+    library = 'libfireos3_probe.so' if target == 'legacy' else 'libairplay_native.so'
+    pattern = re.compile(r'lib/([^/]+)/' + re.escape(library))
+    with ZipFile(path) as archive:
+        return {match[1] for name in archive.namelist() if (match := pattern.fullmatch(name))}
 
 
 def extract_signer_fingerprint(output):
@@ -126,13 +139,13 @@ def main():
     parser.add_argument('--apk', action='append', default=[], metavar='EDITION=PATH')
     parser.add_argument('--aapt', help='Required with --apk')
     parser.add_argument('--apksigner-jar', type=Path, help='Verify APK signatures and require the same signer within each listing')
-    parser.add_argument('--require-all', action='store_true', help='Fail unless all six editions are provided')
+    parser.add_argument('--require-all', action='store_true', help='Require all six editions and ARM receiver libraries in APK inputs')
     parser.add_argument('--smoke', action='append', default=[], metavar='EDITION=REPORT_JSON', help='Match passing emulator evidence to the signed APK')
     parser.add_argument('--require-smoke', action='store_true', help='Require the full six-APK emulator smoke matrix')
     parser.add_argument('--output', type=Path)
     args = parser.parse_args()
     report = {'status': 'failed', 'verified': [], 'completeSet': False, 'deviceTargetingVerified': False,
-              'signaturesVerified': False, 'scope': 'Version/package/API identity, with optional signing checks'}
+              'signaturesVerified': False, 'scope': 'Version/package/API identity, APK receiver ABIs and optional signing checks'}
     try:
         if args.apksigner_jar and (not args.apk or args.manifest):
             raise ValueError('Signature verification requires APK inputs only')
@@ -156,6 +169,13 @@ def main():
                     raise ValueError(f'{edition}: identity differs; expected {wanted}, found {actual}')
                 item_report = {'edition': edition, 'kind': kind, **actual,
                                'sha256': hashlib.sha256(path.read_bytes()).hexdigest()}
+                if kind == 'apk':
+                    target = edition.split('.')[0]
+                    abis = receiver_abis(path, target)
+                    missing_abis = DEVICE_ABIS[target] - abis
+                    if missing_abis and (args.require_all or args.require_smoke):
+                        raise ValueError(f'{edition}: missing native receiver libraries for ' + ', '.join(sorted(missing_abis)))
+                    item_report['nativeReceiverAbis'] = sorted(abis)
                 if args.apksigner_jar:
                     try:
                         fingerprint = signer_fingerprint(path, args.apksigner_jar, actual['minSdk'])
@@ -175,7 +195,7 @@ def main():
             apks = {item['edition']: item for item in report['verified']}
             report['emulatorSmoke'] = verify_smoke(args.smoke, apks, args.require_smoke)
         report['status'] = 'pass'
-    except (ValueError, KeyError, TypeError, OSError, ET.ParseError, subprocess.SubprocessError) as error:
+    except (ValueError, KeyError, TypeError, OSError, BadZipFile, ET.ParseError, subprocess.SubprocessError) as error:
         report['error'] = str(error)
     serialized = json.dumps(report, indent=2) + '\n'
     if args.output:

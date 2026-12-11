@@ -91,8 +91,11 @@ status 1. Sem artefatos, a chamada só verifica o plano e informa
 `completeSet=false`.
 
 A conferência padrão cobre pacote, API mínima, ausência de filtro de API
-máxima, versão e ausência de depuração. Para verificar as assinaturas dos
-APKs, passe também `--apksigner-jar` com o caminho de `lib/apksigner.jar` do
+máxima, versão e ausência de depuração. O JSON lista as arquiteturas com
+a biblioteca nativa do receptor em cada APK. A matriz completa exige
+ARMv7 nos APKs nativos e ARMv7 e ARM64 nos compatíveis e modernos.
+Para verificar as assinaturas, passe também `--apksigner-jar` com o caminho
+de `lib/apksigner.jar` do
 Android SDK Build Tools. A conferência valida a assinatura a partir da API
 mínima de cada APK e exige o mesmo certificado nos arquivos da mesma
 ficha. O JSON registra `signaturesVerified` e a impressão digital do
