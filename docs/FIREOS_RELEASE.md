@@ -124,6 +124,21 @@ controles de gravação ficaram ocultos na edição DE/AT. A API 17 foi
 testada em ARMv7, e as APIs 22, 25, 28 e 30 em x86_64. Os testes físicos
 anteriores no AFTMM usaram APKs com outros SHA-256.
 
+## APKs atualizados em 11 de dezembro de 2026
+
+Os APKs compatíveis e modernos 50 a 53 foram recompilados e assinados com
+os fontes do commit `2a4bfdf`. Os APKs nativos 48 e 49 foram reutilizados
+com os mesmos SHA-256 porque seus fontes de produção permaneceram iguais.
+Todas as bibliotecas nativas incluídas nos APKs recompilados são idênticas
+às da rodada anterior.
+
+Os quatro APKs recompilados passaram nas duas edições em suas respectivas
+APIs 22, 25, 28 e 30 no emulador x86_64. Os testes confirmaram abertura,
+RTSP, navegação, reprodução AirPlay por URL e parada. O relatório
+`outputs/fireos/coordinated/release-after-download-testability/verified-matrix.json`
+vincula os resultados aos seis APKs assinados, incluindo as execuções
+legadas com SHA-256 iguais. A validação no Stick físico de 2014 está pendente.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.
