@@ -3931,3 +3931,15 @@ branches (87.17%), 8,397/8,634 lines, 4,569/5,220 complexity points
 907/908 and MC/DC reached 170/171. Native functions, instantiations, lines,
 and regions reached 100%. The matching API36 replay uses this archive to
 measure paths available on newer Android versions.
+
+The matching Normal Geral API36 replay passed the same 488 Android tests,
+21 native UBSan tests, 15 required runtime checks, and VPN and offline
+diagnostics. The combined API25/API36 report validated identical archived
+APKs, classes, sources, and native inputs. It covers 85,243/87,946 JVM
+instructions, 5,370/6,039 branches (88.92%), 8,497/8,634 lines,
+4,651/5,220 complexity points (89.10%), 2,333/2,398 methods, and 317/317
+classes. API36 exercised the AAudio MMAP condition missing from API25.
+All six combined native metrics reached 100%, including 908/908 branches
+and 171/171 MC/DC conditions. The report is under
+`coverage-normal-api36-current-relay-closure-replay/replay/normal/merged`
+in the coverage workspace.
