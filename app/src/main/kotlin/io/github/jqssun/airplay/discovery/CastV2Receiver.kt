@@ -25,6 +25,7 @@ import java.util.Date
 import java.util.UUID
 import java.util.concurrent.FutureTask
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
 import javax.net.ssl.*
 import javax.security.auth.x500.X500Principal
 
@@ -153,7 +154,14 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
                 val frame = try { CastEnvelope.readFrom(socket.inputStream) { partial = true; socket.soTimeout = 5000 } }
                 catch (e: SocketTimeoutException) {
                     if (partial) throw e
-                    if (sender != null) onMain { if (launched) mediaReply(sender!!, null) else null }?.let { send(socket, it) }
+                    val destination = sender ?: continue
+                    val update = try {
+                        onMain { if (launched) mediaReply(destination, null) else null }
+                    } catch (_: TimeoutException) {
+                        // Skip a periodic status update when the UI is busy.
+                        continue
+                    }
+                    update?.let { send(socket, it) }
                     continue
                 } ?: break
                 if (SystemClock.elapsedRealtime() - window > 1000) { window = SystemClock.elapsedRealtime(); count = 0 }

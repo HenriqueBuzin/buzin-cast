@@ -2,6 +2,7 @@ package io.buzincast.legacy;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.os.Handler;
 import android.os.SystemClock;
 import android.view.View;
 import io.buzincast.fireos3probe.LegacyNetwork;
@@ -13,6 +14,7 @@ import java.net.*;
 import java.security.cert.*;
 import java.util.Arrays;
 import java.util.UUID;
+import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.FutureTask;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -93,6 +95,29 @@ final class LegacyCastScenario {
     private static void send(SSLSocket socket,String destination,String namespace,JSONObject body) throws Exception {
         new CastEnvelope("legacy-test-sender",destination,namespace,body.toString(),null).writeTo(socket.getOutputStream());
     }
+    private static void heartbeat(SSLSocket socket) throws Exception {
+        send(socket,"receiver-0",HEARTBEAT,new JSONObject().put("type","PING"));
+        for(int i=0;i<8;i++) {
+            CastEnvelope response=CastEnvelope.Companion.readFrom(socket.getInputStream(),()->Unit.INSTANCE);
+            if(response==null)break;
+            if(HEARTBEAT.equals(response.getNamespace()) && "PONG".equals(new JSONObject(response.getText()).getString("type")))return;
+        }
+        throw new AssertionError("Cast heartbeat failed");
+    }
+    private static void heartbeatAfterSlowUi(Activity activity,SSLSocket socket) throws Exception {
+        CountDownLatch blocked=new CountDownLatch(1), resume=new CountDownLatch(1);
+        new Handler(activity.getMainLooper()).post(()-> {
+            blocked.countDown();
+            try {resume.await(12,TimeUnit.SECONDS);}
+            catch(InterruptedException error) {Thread.currentThread().interrupt();}
+        });
+        try {
+            if(!blocked.await(5,TimeUnit.SECONDS))throw new AssertionError("Unable to stall the main thread for the Cast test");
+            // The status poll has a one-second read deadline and five seconds to ask the UI for state.
+            SystemClock.sleep(6500);
+        } finally {resume.countDown();}
+        heartbeat(socket);
+    }
     private static JSONObject reply(SSLSocket socket,int request) throws Exception {
         long until=SystemClock.elapsedRealtime()+10000;
         while(SystemClock.elapsedRealtime()<until) {
@@ -135,9 +160,7 @@ final class LegacyCastScenario {
             }
             if(!found)throw new AssertionError("Missing experimental Cast DNS-SD identity on the active port");
             try(SSLSocket socket=connect(activity,server)) {
-                new CastEnvelope("legacy-test-sender","receiver-0",HEARTBEAT,"{\"type\":\"PING\"}",null).writeTo(socket.getOutputStream());
-                CastEnvelope pong=CastEnvelope.Companion.readFrom(socket.getInputStream(),()->Unit.INSTANCE);
-                if(pong==null || !HEARTBEAT.equals(pong.getNamespace()) || !"PONG".equals(new JSONObject(pong.getText()).getString("type")))throw new AssertionError("Cast heartbeat failed");
+                heartbeat(socket);
                 new CastEnvelope("legacy-test-sender","receiver-0",AUTH,null,new byte[]{10,0}).writeTo(socket.getOutputStream());
                 CastEnvelope auth=CastEnvelope.Companion.readFrom(socket.getInputStream(),()->Unit.INSTANCE);
                 if(auth==null || !Arrays.equals(auth.getBinary(),new byte[]{26,2,8,0}))throw new AssertionError("Experimental receiver claimed device certification");
@@ -155,6 +178,7 @@ final class LegacyCastScenario {
                     LegacyUrlPlayer.State current=state(runner,service);
                     return current!=null && current.phase==LegacyUrlPlayer.Phase.READY && !current.playing;
                 });
+                heartbeatAfterSlowUi(activity,socket);
                 for(String type:new String[]{"PLAY","PAUSE"}) {
                     int id=type.equals("PLAY")?6:7;send(socket,transport,MEDIA,new JSONObject().put("type",type).put("requestId",id).put("mediaSessionId",media));reply(socket,id);
                     boolean playing=type.equals("PLAY");
