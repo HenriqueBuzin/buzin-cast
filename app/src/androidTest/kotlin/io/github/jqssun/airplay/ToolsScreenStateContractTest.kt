@@ -1047,10 +1047,24 @@ class ToolsScreenStateContractTest {
                 buttonEnabled(text(R.string.tools_relay_receive)) == true &&
                     absent(prepare) && absent(stop) && absent(text(R.string.tools_record_title))
             }
+            val staleRecording = MainViewModel.Recording("stale-session.mkv", 4096)
+            main {
+                state("_recordings", listOf(staleRecording))
+                val listed = model.recordings.value.single()
+                assertEquals("stale-session.mkv", listed.name)
+                assertEquals(4096L, listed.bytes)
+            }
+            await("Restricted edition displayed a stale recording") {
+                buttonEnabled(text(R.string.tools_relay_receive)) == true &&
+                    snapshot()?.none { it.text.startsWith(staleRecording.name) } == true
+            }
             main { state("_captureState", MirrorCapture.State(armed = true, message = "Saving test session")) }
             await("Restricted edition exposed injected capture state") {
                 buttonEnabled(text(R.string.tools_relay_receive)) == false &&
                     absent(prepare) && absent(stop) && absent("Saving test session")
+            }
+            await("Refreshing the restricted Tools screen retained a stale recording") {
+                model.recordings.value.isEmpty()
             }
         }
     }

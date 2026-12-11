@@ -1017,24 +1017,33 @@ class MainScreenStateContractTest {
             slider.offset(-origin[0], -origin[1])
             val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
             val coordinates = MotionEvent.PointerCoords().apply { y = slider.exactCenterY(); pressure = 1f; size = 1f }
-            val down = SystemClock.uptimeMillis()
-            val start = 0.5f
-            val end = 0.82f
-            for (step in 0..6) {
-                coordinates.x = slider.left + slider.width() * (start + (end - start) * step / 6)
-                val action = when (step) {
-                    0 -> MotionEvent.ACTION_DOWN
-                    6 -> MotionEvent.ACTION_UP
-                    else -> MotionEvent.ACTION_MOVE
-                }
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(finger),
-                    arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
-                try {
-                    scenario.onActivity { activity -> activity.window.decorView.dispatchTouchEvent(event) }
-                } finally {
-                    event.recycle()
+            fun drag(startFraction: Float, horizontalFraction: Float, verticalPixels: Float) {
+                val down = SystemClock.uptimeMillis()
+                for (step in 0..6) {
+                    val progress = step / 6f
+                    coordinates.x = slider.left + slider.width() * (startFraction + horizontalFraction * progress)
+                    coordinates.y = slider.exactCenterY() + verticalPixels * progress
+                    val action = when (step) {
+                        0 -> MotionEvent.ACTION_DOWN
+                        6 -> MotionEvent.ACTION_UP
+                        else -> MotionEvent.ACTION_MOVE
+                    }
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1, arrayOf(finger),
+                        arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                    try {
+                        scenario.onActivity { activity -> activity.window.decorView.dispatchTouchEvent(event) }
+                    } finally {
+                        event.recycle()
+                    }
                 }
             }
+            var touchSlop = 0
+            scenario.onActivity { touchSlop = android.view.ViewConfiguration.get(it).scaledTouchSlop }
+            drag(startFraction = 0.68f, horizontalFraction = 0f, verticalPixels = 6f * touchSlop)
+            instrumentation.waitForIdleSync()
+            assertEquals("Vertical scrolling changed receiver volume", 0.5f, requested.get(), 0.001f)
+
+            drag(startFraction = 0.5f, horizontalFraction = 0.32f, verticalPixels = 0f)
             await("Dragging right in a right-to-left layout did not reduce receiver volume") {
                 requested.get() in 0.1f..0.3f
             }
