@@ -4072,3 +4072,11 @@ instantiations, lines, and regions. The remaining counters are 907/908
 branches (99.89%) and 170/171 MC/DC conditions (99.42%). The verified report
 is under `coverage-normal-current-api25/replay/normal/merged`. A newer API
 replay of these same archived inputs is required for the combined report.
+
+The focused Compact Geral API22 run passed three Android tests and the edition
+policy check. Its app APK matches the archived full API22 replay byte for byte.
+Comparing the JaCoCo probes against that replay found two newly exercised
+branches in the TV welcome Start and Stop action (`MainScreen.kt:677`) and
+three in USB discovery record-type selection (`UsbMdnsAdvertiser.kt:299`,
+`:301`, and `:310`). The test APKs differ, so this diagnostic comparison is
+outside the validated full-suite merge.
