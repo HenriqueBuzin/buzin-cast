@@ -26,6 +26,8 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
 import java.io.FileNotFoundException
+import java.net.InetAddress
+import java.net.ServerSocket
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -348,6 +350,38 @@ class DownloadPublicationContractTest {
         assertNull(fixture.downloader.progress.value)
         assertTrue("Cancelled export left its temporary file", temporaryExports(fixture).isEmpty())
         assertTrue("Cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+    }
+
+    @Test fun waitingForRemoteMediaKeepsProgressIndeterminateUntilCancellation() {
+        val fixture = fixture()
+        val handler = Handler(Looper.getMainLooper())
+        ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+            server.soTimeout = 10_000
+            fixture.downloader.start("http://127.0.0.1:${server.localPort}/waiting.mp4")
+            try {
+                server.accept().use { source ->
+                    source.soTimeout = 10_000
+                    val request = source.getInputStream().bufferedReader(Charsets.US_ASCII).readLine()
+                    assertTrue("The exporter did not request the media", request.startsWith("GET /waiting.mp4 "))
+
+                    // Let the progress poll run while the server withholds its response.
+                    val polled = CountDownLatch(1)
+                    handler.postDelayed({ polled.countDown() }, 1_100)
+                    assertTrue("The main looper did not process the progress interval",
+                        polled.await(10, TimeUnit.SECONDS))
+                    assertEquals(-1, fixture.downloader.progress.value)
+                    assertEquals(1, temporaryExports(fixture).size)
+                    fixture.downloader.cancel()
+                    instrumentation.waitForIdleSync()
+                    assertNull(fixture.downloader.progress.value)
+                    assertTrue("Cancellation left a temporary file", temporaryExports(fixture).isEmpty())
+                    assertTrue("Cancellation published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+                }
+            } finally {
+                fixture.downloader.cancel()
+                instrumentation.waitForIdleSync()
+            }
+        }
     }
 
     @Test fun cancellingAnotherExportPreservesTheVideoBeingPublished() {
