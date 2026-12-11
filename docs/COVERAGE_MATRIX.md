@@ -4142,3 +4142,16 @@ contracts on API25. The Cast V2 shutdown probe reserved its own local port
 before closing the listener, then verified connection refusal. The settings
 contract brought the advanced switch back into view after each model change.
 Both selected tests passed along with the edition policy check.
+
+The refreshed Normal DE/AT replay passed all 503 Android tests and 21 native
+UBSan tests on API25. All 15 required result groups and both network
+diagnostics passed. The full run also passed the updated Cast V2 shutdown,
+advanced settings rebinding, and TV resolution controls contracts.
+
+The API25 JVM report covers 83,227/87,132 instructions (95.52%),
+5,202/5,961 branches (87.27%), 8,396/8,606 lines (97.56%),
+4,538/5,187 complexity points (87.49%), 2,308/2,400 methods (96.17%),
+and 313/317 classes (98.74%). Native functions, instantiations, lines, and
+regions reached 100%. Native branches reached 907/908 (99.89%), and MC/DC
+reached 170/171 (99.42%). The verified report is under
+`coverage-normal-deat-api25-rebinding-retry/replay/deat/merged`.
