@@ -41,6 +41,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.testTagsAsResourceId
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -97,7 +98,8 @@ class GestureIndicatorContractTest {
         val automation = instrumentation.uiAutomation
         val serviceInfo = requireNotNull(automation.serviceInfo)
         originalAccessibilityFlags = serviceInfo.flags
-        serviceInfo.flags = serviceInfo.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        serviceInfo.flags = serviceInfo.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS or
+            AccessibilityServiceInfo.FLAG_REPORT_VIEW_IDS
         automation.serviceInfo = serviceInfo
         originalScale = Settings.Global.getFloat(context.contentResolver, Settings.Global.ANIMATOR_DURATION_SCALE, 1f)
         scale(1f)
@@ -453,7 +455,7 @@ class GestureIndicatorContractTest {
                         else Configuration.ORIENTATION_LANDSCAPE
                 }
                 CompositionLocalProvider(LocalConfiguration provides configuration) {
-                    Box(Modifier.fillMaxSize()) {
+                    Box(Modifier.fillMaxSize().semantics { testTagsAsResourceId = true }) {
                         Text(ready, Modifier.align(Alignment.TopStart))
                         PlaybackSpeedSelector(
                             show = visible.value, speed = speed.value, skipSilence = false,
@@ -475,34 +477,32 @@ class GestureIndicatorContractTest {
         await("Touch at the end of the slider did not select maximum speed") {
             changes.lastOrNull()?.let { kotlin.math.abs(it - 4f) < 0.001f } == true
         }
-        fun tapSpeedStep(increase: Boolean, expectedSpeed: Float) {
-            val sliderBounds = PixelRect()
-            await("The speed selector slider bounds were unavailable") {
-                withNode(slider) {
-                    it.getBoundsInScreen(sliderBounds)
-                    !sliderBounds.isEmpty
+        fun activateSpeedStep(increase: Boolean, currentSpeed: Float, expectedSpeed: Float) {
+            val changesBeforeTap = changes.size
+            val button = if (increase) "increase-playback-speed" else "decrease-playback-speed"
+            await("The selector did not render $currentSpeed before activating $button") {
+                withNode({ it.viewIdResourceName == "current-playback-speed" }) { node ->
+                    node.text?.toString() == currentSpeed.toString()
                 } == true
             }
-            val changesBeforeTap = changes.size
-            tapPlayerNode(scenario, if (increase) "increase playback speed" else "decrease playback speed") { node ->
-                if (node.className != "android.widget.Button" || !node.isClickable) return@tapPlayerNode false
-                val buttonBounds = PixelRect().also(node::getBoundsInScreen)
-                val sameSide = (buttonBounds.centerX() > sliderBounds.centerX()) == increase
-                sameSide && buttonBounds.bottom <= sliderBounds.top
+            await("Could not activate $button") {
+                withNode({ it.viewIdResourceName == button && it.isVisibleToUser && it.isClickable }) { node ->
+                    node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
+                } == true
             }
             await("The speed step did not select $expectedSpeed") {
                 changes.size > changesBeforeTap &&
                     changes.lastOrNull()?.let { kotlin.math.abs(it - expectedSpeed) < 0.001f } == true
             }
         }
-        tapSpeedStep(increase = true, expectedSpeed = 4f)
+        activateSpeedStep(increase = true, currentSpeed = 4f, expectedSpeed = 4f)
         activateControl("0.2")
         await("Minimum speed preset did not reach the player") {
             changes.lastOrNull() == 0.2f
         }
-        tapSpeedStep(increase = false, expectedSpeed = 0.2f)
-        tapSpeedStep(increase = true, expectedSpeed = 0.3f)
-        tapSpeedStep(increase = false, expectedSpeed = 0.2f)
+        activateSpeedStep(increase = false, currentSpeed = 0.2f, expectedSpeed = 0.2f)
+        activateSpeedStep(increase = true, currentSpeed = 0.2f, expectedSpeed = 0.3f)
+        activateSpeedStep(increase = false, currentSpeed = 0.3f, expectedSpeed = 0.2f)
         val speedsBeforeDismiss = changes.toList()
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("Back did not reach the landscape selector") { dismissals.get() > 0 }

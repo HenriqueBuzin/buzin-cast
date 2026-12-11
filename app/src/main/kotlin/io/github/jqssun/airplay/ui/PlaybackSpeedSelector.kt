@@ -67,6 +67,7 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -156,7 +157,7 @@ fun BoxScope.PlaybackSpeedSelector(
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         FilledTonalIconButton(
                             onClick = { onSpeedChange((speed - STEP).coerceAtLeast(MIN_SPEED)) },
-                            modifier = Modifier.focusRing()
+                            modifier = Modifier.focusRing().testTag("decrease-playback-speed")
                         ) {
                             Icon(Icons.Rounded.Remove, contentDescription = null)
                         }
@@ -164,11 +165,11 @@ fun BoxScope.PlaybackSpeedSelector(
                             text = (round(speed * 100) / 100).toString(),
                             style = MaterialTheme.typography.titleMedium,
                             textAlign = TextAlign.Center,
-                            modifier = Modifier.weight(1f),
+                            modifier = Modifier.weight(1f).testTag("current-playback-speed"),
                         )
                         FilledTonalIconButton(
                             onClick = { onSpeedChange((speed + STEP).coerceAtMost(MAX_SPEED)) },
-                            modifier = Modifier.focusRing()
+                            modifier = Modifier.focusRing().testTag("increase-playback-speed")
                         ) {
                             Icon(Icons.Rounded.Add, contentDescription = null)
                         }
