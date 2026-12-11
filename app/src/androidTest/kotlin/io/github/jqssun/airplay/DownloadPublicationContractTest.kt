@@ -336,6 +336,47 @@ class DownloadPublicationContractTest {
         assertTrue("Failed export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
     }
 
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun synchronousTransformerFailureCleansTheExportAndAllowsARetry() {
+        val attempts = AtomicInteger()
+        val fixture = fixture(createDownloader = { wrapped ->
+            VideoDownloader(wrapped) {
+                check(attempts.incrementAndGet() > 1) { "Transformer unavailable on first attempt" }
+                Transformer.Builder(wrapped)
+            }
+        })
+        val download = fixture.downloader
+        val input = Uri.fromFile(File(fixture.root, "missing-input.mp4")).toString()
+
+        try {
+            download.start(input)
+            instrumentation.waitForIdleSync()
+            assertEquals(1, attempts.get())
+            assertNull("Synchronous failure left the downloader active", download.progress.value)
+            assertTrue("Synchronous failure left a temporary file", temporaryExports(fixture).isEmpty())
+
+            val inspected = CountDownLatch(1)
+            val retryProgress = AtomicReference<Int?>()
+            instrumentation.runOnMainSync {
+                download.start(input)
+                Handler(Looper.getMainLooper()).post {
+                    retryProgress.set(download.progress.value)
+                    inspected.countDown()
+                }
+                download.cancel()
+            }
+            assertTrue("The main looper did not inspect the retry", inspected.await(10, TimeUnit.SECONDS))
+            assertEquals(2, attempts.get())
+            assertEquals("Retry did not start a fresh export", -1, retryProgress.get())
+        } finally {
+            download.cancel()
+            instrumentation.waitForIdleSync()
+        }
+        assertNull(download.progress.value)
+        assertTrue("Retry cancellation left a temporary file", temporaryExports(fixture).isEmpty())
+        assertTrue("A failed or cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+    }
+
     @Test fun repeatedStartKeepsTheActiveTransformerAndCancellationCleansItsFile() {
         val fixture = fixture()
         val transformer = VideoDownloader::class.java.getDeclaredField("transformer").apply { isAccessible = true }
