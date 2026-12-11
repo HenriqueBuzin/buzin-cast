@@ -3989,3 +3989,18 @@ conditions. The verified report is under
 `coverage-compat-deat-api22-media-contracts/run/compat-deat` in the coverage
 workspace. Replays on APIs 25 and 37 use the same archived inputs to
 exercise additional platform paths.
+
+The API37 replay of the same Compact DE/AT inputs passed 493 Android tests,
+21 native UBSan tests, all 18 required result groups, and the VPN and offline
+diagnostics. It used the API37 emulator with `HardwareDecoder` disabled,
+as in the Normal DE/AT replay. The merged report confirms both API22 and
+API37 in its input manifest.
+
+The combined JVM report covers 84,049/87,110 instructions (96.49%),
+5,312/5,959 branches (89.14%), 8,499/8,606 lines (98.76%),
+4,620/5,186 complexity points (89.09%), 2,323/2,400 methods (96.79%), and
+316/317 classes (99.68%). All six native metrics reached 100%, including
+912/912 branches and 171/171 MC/DC conditions. The verified combined report
+is under `coverage-compat-deat-api37-media-contracts/replay/compat-deat/merged`
+in the coverage workspace. The API25 replay supplies a separate check for
+legacy default-network and VPN callbacks.
