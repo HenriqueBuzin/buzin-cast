@@ -22,6 +22,7 @@ from pathlib import Path
 
 PKG = "com.buzincast.tv"
 BASE = "io.github.jqssun.airplay."
+RELAY_CONTRACT = BASE + "MirrorRelayContractTest"
 LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 LOCAL_NETWORK_CHECKS = (
     "local network permission and receiver recovery",
@@ -52,6 +53,37 @@ def validate_instrumentation_output(output, require_all=False):
         count=int(completed.group(1))
         assert set(statuses)<= {0,1} and statuses.count(0)==count and statuses.count(1)==count, (
             "Coverage runs must execute every selected instrumentation test without skips or assumptions:\n"+output)
+
+
+def instrumentation_cases(output):
+    validate_instrumentation_output(output, require_all=True)
+    cases = set()
+    fields = {}
+    for line in output.splitlines():
+        for field in ("class", "test"):
+            prefix = "INSTRUMENTATION_STATUS: " + field + "="
+            if line.startswith(prefix):
+                fields[field] = line.removeprefix(prefix)
+        if line.strip() == "INSTRUMENTATION_STATUS_CODE: 0":
+            case = (fields.get("class"), fields.get("test"))
+            assert all(case) and case not in cases, "Missing or duplicate Android instrumentation test identity"
+            cases.add(case)
+        if line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+            fields.clear()
+    return cases
+
+
+def validate_full_instrumentation(result):
+    runner = result.get("runner", "")
+    if "runner_discovery" not in result and "runner_relay" not in result:
+        validate_instrumentation_output(runner, require_all=True)
+        return
+    discovered = instrumentation_cases(result.get("runner_discovery", ""))
+    relay = instrumentation_cases(result.get("runner_relay", ""))
+    remaining = instrumentation_cases(runner)
+    expected_relay = {case for case in discovered if case[0] == RELAY_CONTRACT}
+    assert relay == expected_relay and remaining == discovered - expected_relay, (
+        "The separate relay and remaining Android runs must match the complete discovered test suite")
 
 
 def positive_seconds(value):
@@ -732,8 +764,9 @@ class Suite:
         self.results.append({"test":"C++ unit concurrency and timing", "passed":True,"cases":cases})
         print(f"PASS C++ unit tests ({cases} cases, UBSan)", flush=True)
 
-    def run_instrumentation(self, transcript, test_class=None, network=None):
-        if self.args.coverage:
+    def run_instrumentation(self, transcript, test_class=None, network=None, *, exclude_class=None, discover_only=False):
+        checkpoint = self.args.coverage and not discover_only
+        if checkpoint:
             self.adb("shell", "run-as", self.package, "rm", "-f", "files/coverage/android.ec", "files/coverage/native.profraw")
         # adb command timeout is intentionally higher for the complete test runner.
         command=[self.args.adb,"-s",self.args.serial,"shell","am","instrument","-w", "-r"]
@@ -741,6 +774,10 @@ class Suite:
             # adb shell parses the remote command; quote a possible Class#method selector.
             import shlex
             command.extend(["-e", "class", shlex.quote(test_class)])
+        if exclude_class:
+            command.extend(["-e", "notClass", exclude_class])
+        if discover_only:
+            command.extend(["-e", "log", "true"])
         if network:
             command.extend(["-e", "networkDiagnosticState", network])
         command.append(self.package+".test/androidx.test.runner.AndroidJUnitRunner")
@@ -753,7 +790,7 @@ class Suite:
             subprocess.run(command, stdout=progress, stderr=subprocess.STDOUT, timeout=timeout, check=True)
         output=transcript.read_text(encoding="utf-8",errors="replace")
         validate_instrumentation_output(output,require_all=self.args.coverage)
-        if self.args.coverage:
+        if checkpoint:
             self.instrumentation_checkpoint()
         return output
 
@@ -764,10 +801,26 @@ class Suite:
             target.parent.mkdir(parents=True,exist_ok=True)
             target.write_bytes(self.adb("exec-out","run-as",self.package,"cat","files/coverage/"+filename,binary=True))
 
-    def instrumentation(self):
+    def instrumentation(self, api=None):
         self.install_apk(self.args.test_apk)
-        output = self.run_instrumentation(self.out/"instrumentation.txt", self.args.test_class)
-        result = {"test":"Android socket integration", "passed":True, "runner":output}
+        result = {"test":"Android socket integration", "passed":True}
+        discovery = None
+        if api == 22 and self.args.coverage and not self.args.test_class:
+            # Isolate the old Android provider's crypto finalizers from the long UI run.
+            discovered_output = self.run_instrumentation(
+                self.out/"instrumentation-discovery.txt", discover_only=True)
+            if any(cls == RELAY_CONTRACT for cls, _ in instrumentation_cases(discovered_output)):
+                discovery = discovered_output
+        if discovery is not None:
+            result["runner_discovery"] = discovery
+            result["runner_relay"] = self.run_instrumentation(
+                self.out/"instrumentation-relay.txt", RELAY_CONTRACT)
+            self.adb("shell", "am", "force-stop", self.package)
+            result["runner"] = self.run_instrumentation(
+                self.out/"instrumentation.txt", exclude_class=RELAY_CONTRACT)
+            validate_full_instrumentation(result)
+        else:
+            result["runner"] = self.run_instrumentation(self.out/"instrumentation.txt", self.args.test_class)
         if self.args.test_class:
             result["test_class"] = self.args.test_class
         self.results.append(result)
@@ -842,7 +895,7 @@ class Suite:
                 self.native_unit_tests()
             self.check_system_ui()
             if self.args.test_apk:
-                self.instrumentation()
+                self.instrumentation(api)
             if api == 28:
                 # On API 28, uiautomator's idle wait can time out while the
                 # home screen's decorative orbit is active. Keep Android tests

@@ -14,7 +14,10 @@ from pathlib import Path
 from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
-from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, Suite, UiUnavailable, validate_instrumentation_output
+from test_emulator import (
+    COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, RELAY_CONTRACT, Suite, UiUnavailable,
+    validate_full_instrumentation, validate_instrumentation_output,
+)
 from run_android_coverage import (
     COMPILED_MANIFEST, archive_compiled_inputs, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment,
     filesystem_path, regional_debug_assets, seal_compiled_snapshot, source_identity, verify_packaged_native_library,
@@ -233,7 +236,8 @@ class CoverageAutomationTest(unittest.TestCase):
                         current_scale = "null"
                     return ""
 
-                def verify_instrumentation():
+                def verify_instrumentation(api):
+                    self.assertEqual(28, api)
                     self.assertEqual(original, current_scale)
 
                 def fail_after_inspecting_scale():
@@ -325,6 +329,46 @@ class CoverageAutomationTest(unittest.TestCase):
                 suite.instrumentation()
             run.assert_called_once_with(suite.out / "instrumentation.txt", selection)
             self.assertEqual(selection, suite.results[0]["test_class"])
+
+    def test_api22_relay_and_remaining_runs_match_discovery_without_counting_discovery_as_execution(self):
+        relay = (RELAY_CONTRACT, "rejectsPairing")
+        remaining = ("example.ReceiverContract", "startsReceiver")
+
+        def transcript(*cases):
+            output = []
+            for cls, test in cases:
+                for status in (1, 0):
+                    output.extend((f"INSTRUMENTATION_STATUS: class={cls}", f"INSTRUMENTATION_STATUS: test={test}",
+                                   f"INSTRUMENTATION_STATUS_CODE: {status}"))
+            return "\n".join([*output, f"OK ({len(cases)} tests)"])
+
+        with TemporaryDirectory() as directory:
+            suite = self.instrumentation_fixture(directory, coverage=True)
+            replies = [transcript(relay, remaining), transcript(relay), transcript(remaining)]
+            with patch.object(suite, "run_instrumentation", side_effect=replies) as run:
+                suite.instrumentation(22)
+            self.assertEqual([
+                call(suite.out/"instrumentation-discovery.txt", discover_only=True),
+                call(suite.out/"instrumentation-relay.txt", RELAY_CONTRACT),
+                call(suite.out/"instrumentation.txt", exclude_class=RELAY_CONTRACT),
+            ], run.call_args_list)
+            suite.adb.assert_any_call("shell", "am", "force-stop", suite.package)
+            result, = suite.results
+            self.assertEqual(replies, [result[key] for key in ("runner_discovery", "runner_relay", "runner")])
+            with self.assertRaisesRegex(AssertionError, "complete discovered test suite"):
+                validate_full_instrumentation({**result, "runner": transcript((remaining[0], "differentTest"))})
+            with self.assertRaisesRegex(AssertionError, "duplicate"):
+                validate_full_instrumentation({**result, "runner_discovery": transcript(relay, remaining, remaining)})
+
+        with TemporaryDirectory() as directory:
+            older = self.instrumentation_fixture(directory, coverage=True)
+            with patch.object(older, "run_instrumentation", return_value=transcript(remaining)) as run:
+                older.instrumentation(22)
+            self.assertEqual([
+                call(older.out/"instrumentation-discovery.txt", discover_only=True),
+                call(older.out/"instrumentation.txt", None),
+            ], run.call_args_list)
+            self.assertNotIn("runner_relay", older.results[0])
 
     def test_system_ui_popup_is_reported_as_an_emulator_failure_only_when_focused(self):
         with TemporaryDirectory() as directory:
@@ -445,8 +489,10 @@ class CoverageAutomationTest(unittest.TestCase):
                 replay_source(source)
 
     def test_compile_only_seals_a_replayable_build_without_contacting_a_device(self):
+        import platform
         from run_android_coverage import main
 
+        host_system = platform.system()
         with TemporaryDirectory() as directory:
             root = Path(directory)
             gradle = root / "gradle"
@@ -464,6 +510,7 @@ class CoverageAutomationTest(unittest.TestCase):
                     (snapshot / name).write_bytes(b"JVM unit coverage")
 
             with patch("run_android_coverage.__file__", str(root / "tools/run_android_coverage.py")), \
+                 patch("run_android_coverage.platform.system", return_value=host_system), \
                  patch("run_android_coverage.subprocess.check_output") as adb, \
                  patch("run_android_coverage.subprocess.run") as run, \
                  patch("run_android_coverage.source_identity", return_value="mapped sources"), \

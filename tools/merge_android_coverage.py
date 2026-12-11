@@ -18,7 +18,7 @@ from run_android_coverage import (
     VARIANTS, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment, regional_debug_assets,
     source_identity,
 )
-from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, validate_instrumentation_output
+from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, validate_full_instrumentation
 
 
 IDENTITY_KEYS=("apk_sha256","test_apk_sha256","class_files_sha256","class_counts","native_library_sha256")
@@ -46,7 +46,7 @@ def validate_snapshots(snapshots):
         if runner.get("test_class") is not None:
             raise ValueError("Snapshot must contain the full Android instrumentation suite, without --test-class")
         try:
-            validate_instrumentation_output(runner.get("runner",""),require_all=True)
+            validate_full_instrumentation(runner)
         except AssertionError as error:
             raise ValueError("Snapshot instrumentation contains missing, failed or skipped tests") from error
         if not list(snapshot.glob("*.ec")) or not list(snapshot.glob("*.profraw")):
