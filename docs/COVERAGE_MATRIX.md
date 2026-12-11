@@ -4077,6 +4077,19 @@ The run exercised AAudio with a memory-mapped stream, but never returned
 false from the AAudio memory-map check. The Compact DE/AT combined report
 exercised both results at that location with its own archived app binary.
 
+The combined Normal Geral report uses validated snapshots from APIs 25 and 37
+with identical app and test APKs. Both replays passed 498 Android tests,
+21 native UBSan tests, and the VPN and offline diagnostics. APIs 25 and 37
+passed all 15 and 18 required result groups, respectively.
+
+Combined JVM coverage is 85,565/87,969 instructions (97.27%),
+5,398/6,039 branches (89.39%), 8,539/8,642 lines (98.81%),
+4,683/5,222 complexity points (89.68%), 2,348/2,400 methods (97.83%),
+and 317/317 classes (100%). All six native counters reached 100% with
+908 branches, 203 functions, 205 instantiations, 1,745 lines, 171 MC/DC
+conditions, and 1,494 regions. The report is under
+`coverage-normal-api25-api37-serialized/merged`.
+
 The focused Compact Geral API22 run passed three Android tests and the edition
 policy check. Its app APK matches the archived full API22 replay byte for byte.
 Comparing the JaCoCo probes against that replay found two newly exercised
