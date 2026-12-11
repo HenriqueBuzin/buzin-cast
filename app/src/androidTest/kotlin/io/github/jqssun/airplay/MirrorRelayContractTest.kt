@@ -113,7 +113,20 @@ class MirrorRelayContractTest {
         }
         withRelayHandshake(listening) { socket, channel ->
             channel.send("unexpected".toByteArray())
-            assertEquals("A pairing message other than hello received a response", -1, socket.getInputStream().read())
+            val reply = try {
+                socket.getInputStream().read()
+            } catch (timeout: SocketTimeoutException) {
+                val listeners = Thread.getAllStackTraces().filterKeys { it.name == "buzin-relay-listen" }
+                val stacks = listeners.entries.joinToString("\n") { (thread, stack) ->
+                    "$thread (${thread.state})\n${stack.joinToString("\n") { "    at $it" }}"
+                }
+                throw AssertionError(
+                    "The relay did not close the rejected pairing. State: ${receiver.state.value.message}\n" +
+                        (stacks.ifEmpty { "No relay listener thread was running." }),
+                    timeout,
+                )
+            }
+            assertEquals("A pairing message other than hello received a response", -1, reply)
         }
         assertEquals(listening, receiver.state.value)
         assertEquals(0, endings.get())
