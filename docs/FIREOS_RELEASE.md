@@ -146,6 +146,13 @@ reprodução respondeu em 10,34 s no teste aprovado. Os dois APKs modernos
 passaram na API 30 com `armeabi-v7a` e `arm64-v8a` pela ponte
 `libndk_translation.so`. A validação no Stick físico de 2014 está pendente.
 
+Os três APKs DE/AT desta rodada, códigos 49, 51 e 53, passaram também em
+um Fire TV Stick 4K de 1ª geração (`AFTMM`, Fire OS 6, ARMv7). Cada APK
+abriu pelo componente de TV, respondeu por RTSP, buscou um MP4 pela rede
+local, avançou a reprodução e parou por comando. Os APKs de teste foram
+removidos ao final. O relatório `aftmm-physical.json`, no mesmo diretório
+da matriz, vincula cada execução ao SHA-256 do APK.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.
