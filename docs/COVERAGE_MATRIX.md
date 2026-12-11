@@ -4020,3 +4020,18 @@ and 313/317 classes (98.74%). The native report covers 203/203 functions,
 904/912 branches, and 170/171 MC/DC conditions. These counters describe
 API22 alone. A combined report requires a replay of the same sealed APKs
 and mappings on a newer API.
+
+The refreshed Compact DE/AT replay on API25 passed 498 Android tests,
+21 native UBSan tests, all 15 required result groups, and the VPN and
+offline diagnostics. The disposable API25 image required restarting
+ADB with root privileges for the shell's Wi-Fi controls.
+
+The API25 JVM report covers 83,200/87,110 instructions (95.51%),
+5,196/5,959 branches (87.20%), 8,396/8,606 lines (97.56%),
+4,533/5,186 complexity points (87.41%), 2,307/2,400 methods (96.13%),
+and 313/317 classes (98.74%). Native coverage is 203/203 functions,
+205/205 instantiations, 1,748/1,751 lines, 1,496/1,500 regions,
+908/912 branches, and 170/171 MC/DC conditions. The verified report is
+under `coverage-compat-deat-api25-current-media/report`. The revised test
+APK is being replayed on APIs 22 and 37 with the same archived inputs
+for a combined report.
