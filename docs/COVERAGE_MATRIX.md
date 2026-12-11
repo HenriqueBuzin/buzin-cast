@@ -4210,3 +4210,23 @@ branches (89.81%), 8,550/8,642 lines (98.94%), 4,710/5,221 complexity points
 previous validated Compact Geral pair covered 5,408 JVM branches. All six
 native counters remain at 100% with 912 branches, 203 functions, 205
 instantiations, 1,751 lines, 171 MC/DC conditions, and 1,500 regions.
+
+## Updated Normal DE/AT report
+
+The paired replay under `coverage-normal-deat-observer-api37-recovery/merged`
+combines the saved API25 run and the completed API37 retry. Both used the same
+app APK, test APK, and compiled mappings. Each passed the same 510 Android
+tests without failures or skips and all 21 native UBSan tests. API25 passed 15
+required result groups and API37 passed 18. Both passed the VPN and offline
+diagnostics.
+
+Combined JVM coverage is 84,162/87,132 instructions (96.59%), 5,331/5,961
+branches (89.43%), 8,502/8,606 lines (98.79%), 4,642/5,187 complexity points
+(89.49%), 2,328/2,400 methods (97.00%), and 317/317 classes (100%). The
+previous validated pair covered 5,316 branches. The new report records seven
+additional covered branches in `AirPlayVideoPlayer.kt`, three in `Tv.kt`,
+two in `VideoPipeline.kt`, and one each in `CastV2Receiver.kt`,
+`FCastReceiver.kt`, and `VideoDownloader.kt`.
+
+All six native counters reached 100% with 908 branches, 203 functions, 205
+instantiations, 1,745 lines, 171 MC/DC conditions, and 1,494 regions.
