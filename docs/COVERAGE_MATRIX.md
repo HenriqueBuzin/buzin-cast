@@ -4168,3 +4168,28 @@ and 317/317 classes (100%). All six native counters reached 100% with
 908 branches, 203 functions, 205 instantiations, 1,745 lines, 171 MC/DC
 conditions, and 1,494 regions. The report is under
 `coverage-normal-deat-api25-api37-serialized/merged`.
+
+## Compact replay and focused contracts
+
+The full API22 replay under `coverage-compat-pipeline-and-publication-api22-api37`
+ran all 505 Android tests. It recorded 504 passes and one failure, with zero
+skips. The receiver did not close a rejected pairing within the test's socket
+deadline. All 21 native UBSan tests passed. The Android failure prevented a
+combined report. The subsequent run of all 13 relay contracts on API22 passed
+under `focused-relay-rejected-pairing-api22`. The timeout assertion now captures
+listener thread stacks if the failure recurs.
+
+Both video-rendering and publication contracts passed on APIs 22 and 37. The
+four receiver-reply contracts passed on API37. Diagnostic probe comparisons
+against the matching Compact app and class files recorded two additional
+covered branches in `VideoPipeline`, one in `CastV2Receiver`, and one in
+`FCastReceiver`. These focused runs used a different test APK from the previous
+paired Compact report, so the published coverage totals still come from the
+previous validated pair.
+
+The API22 offline diagnostic passed under `focused-legacy-offline-ethernet-api22`.
+The harness disabled the emulator's retained virtual Ethernet link during the
+check and restored it, the original radio states, and connectivity afterward.
+On API22, pass `--legacy-offline` to `tools/replay_android_coverage.py` with a
+test APK built from revision `332ef04` or later. Newer APIs retain the VPN and
+offline diagnostics.
