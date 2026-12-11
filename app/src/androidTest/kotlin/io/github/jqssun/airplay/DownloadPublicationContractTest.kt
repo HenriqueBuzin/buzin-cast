@@ -579,4 +579,30 @@ class DownloadPublicationContractTest {
             assertEquals(0, store.updates.single().getAsInteger(MediaStore.MediaColumns.IS_PENDING).toInt())
         }
     }
+
+    @Test fun aCompletedExportToAnUnwritableDestinationLeavesNoPendingDownload() {
+        val publishing = CountDownLatch(1)
+        val fixture = fixture(destination = Destination.UNWRITABLE, beforePublication = publishing::countDown)
+        val input = File(fixture.root, "input.mp4")
+        instrumentation.context.assets.open("download/sample.mp4").use { source ->
+            input.outputStream().use(source::copyTo)
+        }
+
+        fixture.downloader.start(Uri.fromFile(input).toString())
+        assertTrue("The completed export did not attempt publication", publishing.await(25, TimeUnit.SECONDS))
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(10)
+        while (temporaryExports(fixture).isNotEmpty() && System.nanoTime() < deadline) Thread.sleep(20)
+        instrumentation.waitForIdleSync()
+
+        assertNull("The failed publication left the export active", fixture.downloader.progress.value)
+        assertTrue("The failed publication left its temporary export", temporaryExports(fixture).isEmpty())
+        assertTrue("The failed publication removed its input", input.isFile)
+        assertFalse("The failed publication created a legacy download directory", File(fixture.root, "downloads").isDirectory)
+        fixture.store?.let { store ->
+            assertEquals(1, store.inserts.size)
+            assertTrue("An unwritable copy was finalized", store.updates.isEmpty())
+            assertEquals(1, store.deletes.size)
+            assertFalse("A partial download was left behind", store.output.exists())
+        }
+    }
 }

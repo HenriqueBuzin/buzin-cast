@@ -200,6 +200,15 @@ class VideoPipelineContractTest {
     }
 
     @Test fun aFrameReceivedBeforeVideoSizeIsKnownIsRepaintedOnceLayoutIsReady() {
+        verifyFrameRetainedUntilSizeIsKnown()
+    }
+
+    @Test fun aKnownWidthDoesNotRenderUntilTheHeightIsKnown() {
+        pipeline.setVideoSize(64, 0)
+        verifyFrameRetainedUntilSizeIsKnown()
+    }
+
+    private fun verifyFrameRetainedUntilSizeIsKnown() {
         val size = 64
         val format = windowPixelFormat()
         pipeline.start()
