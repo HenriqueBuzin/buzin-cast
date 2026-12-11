@@ -431,6 +431,10 @@ A primeira repetição da edição compatível geral parou na navegação,
 quando o Android mostrou o aviso de que o processo do sistema não
 respondia. O relatório e a hierarquia de UI ficam em
 `outputs/fireos/coordinated/fireos5-native-armv7-compat-retest/compat.general`.
+Em um perfil limpo do mesmo emulador ARMv7 com 1 GiB, o mesmo APK geral
+passou em abertura, RTSP, navegação, reprodução e parada. Nessa execução,
+`POST /play` respondeu em 3,56 segundos. O relatório está em
+`outputs/fireos/coordinated/fireos5-native-armv7-compat-clean/compat.general/report.json`.
 
 No Android 11 x86_64, as duas edições modernas também passaram com
 `armeabi-v7a` e `arm64-v8a` selecionadas na instalação. A ponte
@@ -439,7 +443,8 @@ confirmaram abertura, RTSP, reprodução AirPlay por URL e parada. Os
 relatórios vinculam a ABI instalada e o SHA-256 de cada APK em
 `outputs/fireos/coordinated/fireos8-translated-arm-clean`.
 O arquivo `verified-api-and-abi-matrix.json`, no mesmo diretório, consolida
-as execuções por API e arquitetura com os SHA-256 dos seis APKs assinados.
+22 execuções aprovadas por API e arquitetura com os SHA-256 dos seis APKs
+assinados, incluindo as quatro execuções aprovadas em ARMv7 na API 22.
 
 O teste instrumentado do Cast também passou na API 17 em ARMv7 e x86 com a
 mesma prévia de depuração. Ele verificou a resposta após uma pausa de 6,5 s
