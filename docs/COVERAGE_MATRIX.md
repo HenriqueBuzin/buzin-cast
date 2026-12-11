@@ -4035,3 +4035,17 @@ and 313/317 classes (98.74%). Native coverage is 203/203 functions,
 under `coverage-compat-deat-api25-current-media/report`. The revised test
 APK is being replayed on APIs 22 and 37 with the same archived inputs
 for a combined report.
+
+The combined Compact DE/AT report uses three validated snapshots from
+APIs 22, 25, and 37 with identical app and test APKs. Each replay passed
+498 Android tests and 21 native UBSan tests. APIs 22 and 25 passed all 15
+required result groups, and API37 passed all 18. VPN and offline diagnostics
+passed on APIs 25 and 37.
+
+Combined JVM coverage is 84,165/87,110 instructions (96.62%),
+5,324/5,959 branches (89.34%), 8,509/8,606 lines (98.87%),
+4,639/5,186 complexity points (89.45%), 2,330/2,400 methods (97.08%),
+and 317/317 classes (100%). All six native counters reached 100%:
+203 functions, 205 instantiations, 1,751 lines, 1,500 regions,
+912 branches, and 171 MC/DC conditions. The verified report is under
+`coverage-compat-deat-current-media-matrix/merged`.
