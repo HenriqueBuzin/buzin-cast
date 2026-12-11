@@ -72,6 +72,7 @@ import org.junit.runner.RunWith
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.nio.ByteBuffer
+import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
@@ -261,6 +262,22 @@ class ServiceAudioStateContractTest {
                 assertEquals(listOf("_airplay._tcp" to replacementPort),
                     published.filterIsInstance<MdnsService>().map { it.type to it.port })
                 assertEquals(Prefs.SERVER_NAME.def, published.filterIsInstance<MdnsService>().single().name)
+
+                @Suppress("UNCHECKED_CAST")
+                val linkChanged = advertiser.javaClass.getDeclaredField("onLink").apply { isAccessible = true }
+                    .get(advertiser) as (String?, Inet4Address?) -> Unit
+                val originalLogCallback = service.logCallback
+                val linkMessages = mutableListOf<String>()
+                try {
+                    service.logCallback = { message ->
+                        if (message.startsWith("USB link ")) linkMessages += message
+                    }
+                    linkChanged("usb0", InetAddress.getByName("192.0.2.4") as Inet4Address)
+                    linkChanged(null, null)
+                    assertEquals(listOf("USB link up on usb0 (192.0.2.4)", "USB link down"), linkMessages)
+                } finally {
+                    service.logCallback = originalLogCallback
+                }
             }
         } finally {
             main { service.stopServer() }
