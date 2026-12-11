@@ -260,6 +260,37 @@ class PhotoViewerContractTest {
         }
     }
 
+    @Test fun closingDuringAPhotoRequestKeepsItsResponseOutOfTheReopenedViewer() {
+        val firstPath = "/photo?i=0"
+        val requested = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        Server(png(Color.RED), png(Color.BLUE)) { path ->
+            if (path == firstPath) {
+                requested.countDown()
+                check(release.await(7, TimeUnit.SECONDS)) { "The test did not release the first photo" }
+            }
+        }.use { server ->
+            lateinit var closedImage: ImageView
+            try {
+                ActivityScenario.launch<PhotoActivity>(intent(server.url(firstPath))).use { scenario ->
+                    assertTrue("The first photo was not requested", requested.await(5, TimeUnit.SECONDS))
+                    scenario.onActivity { activity ->
+                        closedImage = field(activity, "image")
+                        assertNull(closedImage.drawable)
+                        click(activity, R.string.buzin_close)
+                    }
+                    awaitClosed()
+                }
+            } finally {
+                release.countDown()
+            }
+            ActivityScenario.launch<PhotoActivity>(intent(server.url("/photo?i=1"))).use { reopened ->
+                photo(reopened, 1, 1, Color.BLUE)
+                reopened.onActivity { assertNull("The closed viewer received the old photo", closedImage.drawable) }
+            }
+        }
+    }
+
     @Test fun loadingFailuresShowTheirMessagesAndAValidPhotoRecoversTheViewer() {
         Server(png(Color.RED), png(Color.BLUE)).use { server ->
             ActivityScenario.launch<PhotoActivity>(intent(server.url("/invalid"))).use { scenario ->
