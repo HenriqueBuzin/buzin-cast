@@ -19,6 +19,7 @@ import android.view.accessibility.AccessibilityNodeInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
@@ -49,9 +50,15 @@ import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.ViewModelStore
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.SilenceMediaSource
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.jqssun.airplay.ui.AudioDurationText
+import io.github.jqssun.airplay.ui.AudioPositionText
+import io.github.jqssun.airplay.ui.AudioProgressSlider
 import io.github.jqssun.airplay.ui.DpadSeekIndicator
 import io.github.jqssun.airplay.ui.PlaybackSpeedSelector
 import io.github.jqssun.airplay.ui.PlayerButton
@@ -544,6 +551,50 @@ class GestureIndicatorContractTest {
         }
         await("The selector remained visible after both Back callbacks") {
             texts()?.let { "Player ready" in it && title !in it } == true
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun audioProgressUpdatesThePlayerOnlyWhenThereIsSeekableMedia() = activity { scenario ->
+        lateinit var player: ExoPlayer
+        val slider: (AccessibilityNodeInfo) -> Boolean = { it.className == "android.widget.SeekBar" }
+        scenario.onActivity { target ->
+            player = ExoPlayer.Builder(target).build()
+            target.setContent {
+                AirPlayTheme {
+                    Column {
+                        AudioPositionText(player)
+                        AudioProgressSlider(player)
+                        AudioDurationText(player)
+                    }
+                }
+            }
+        }
+        try {
+            await("Audio progress was enabled without a known duration") {
+                textVisible("--:--") && withNode(slider) { !it.isEnabled } == true
+            }
+            scenario.onActivity {
+                player.setMediaSource(SilenceMediaSource.Factory().setDurationUs(120_000_000L).createMediaSource())
+                player.prepare()
+            }
+            await("Audio progress did not enable for seekable media") {
+                textVisible("02:00") && withNode(slider) { it.isEnabled } == true
+            }
+            tapPlayerNode(scenario, "audio progress slider", matches = slider)
+            await("The selected audio position was not rendered") {
+                texts()?.any { text -> text == "01:00" || text == "00:59" } == true
+            }
+            scenario.onActivity {
+                assertTrue(player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+                assertTrue("Unexpected position ${player.currentPosition}",
+                    player.currentPosition in 59_000L..61_000L)
+            }
+        } finally {
+            scenario.onActivity {
+                it.setContent { }
+                player.release()
+            }
         }
     }
 
