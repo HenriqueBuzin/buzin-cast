@@ -417,12 +417,29 @@ abertura, RTSP, progressão do vídeo e troca da retransmissão para AirPlay.
 As APIs 22, 25, 28 e 30 foram testadas em x86_64. O primeiro Stick físico
 continua pendente.
 
+Na API 22, um emulador ARMv7 com 1 GiB de RAM executou os APKs legados e
+compatíveis com a ABI `armeabi-v7a` instalada e sem ponte de tradução.
+As duas edições legadas e a compatível DE/AT passaram em abertura, RTSP,
+navegação, reprodução AirPlay por URL e parada. Na primeira execução, a
+edição compatível geral abriu e aceitou a conexão RTSP. O teste de
+reprodução atingiu seu prazo de 10 segundos aguardando a resposta a
+`POST /play`. O receptor pode esperar até 10 segundos dentro da própria
+requisição pela preparação do player. O teste passou a dar 15 segundos
+por padrão e a medir o tempo da resposta. Os relatórios da primeira
+execução ficam em `outputs/fireos/coordinated/fireos5-native-armv7`.
+A primeira repetição da edição compatível geral parou na navegação,
+quando o Android mostrou o aviso de que o processo do sistema não
+respondia. O relatório e a hierarquia de UI ficam em
+`outputs/fireos/coordinated/fireos5-native-armv7-compat-retest/compat.general`.
+
 No Android 11 x86_64, as duas edições modernas também passaram com
 `armeabi-v7a` e `arm64-v8a` selecionadas na instalação. A ponte
 `libndk_translation.so` executou as bibliotecas ARM. As quatro execuções
 confirmaram abertura, RTSP, reprodução AirPlay por URL e parada. Os
 relatórios vinculam a ABI instalada e o SHA-256 de cada APK em
 `outputs/fireos/coordinated/fireos8-translated-arm-clean`.
+O arquivo `verified-api-and-abi-matrix.json`, no mesmo diretório, consolida
+as execuções por API e arquitetura com os SHA-256 dos seis APKs assinados.
 
 O teste instrumentado do Cast também passou na API 17 em ARMv7 e x86 com a
 mesma prévia de depuração. Ele verificou a resposta após uma pausa de 6,5 s
