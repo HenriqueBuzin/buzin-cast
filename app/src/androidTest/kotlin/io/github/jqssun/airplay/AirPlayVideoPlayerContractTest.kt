@@ -673,4 +673,44 @@ class AirPlayVideoPlayerContractTest {
             texture.release()
         }
     }
+
+    @Test fun playbackCanFinishAndReleaseWithoutObservers() {
+        val owner = token()
+        val texture = SurfaceTexture(false)
+        val surface = Surface(texture)
+        try {
+            main {
+                renderer.onPlaybackInfo = null
+                renderer.onRecovery = null
+                renderer.onError = null
+                renderer.onEnded = null
+            }
+            renderer.setSurface(surface)
+            renderer.play(Uri.fromFile(fixture).toString(), 0f, token = owner)
+            await("The video did not reach its end without callbacks") { player().playbackState == Player.STATE_ENDED }
+
+            renderer.stop(owner)
+            main {
+                assertNull("The unobserved player was not released", playerField("player"))
+                assertNull(playerField("currentToken"))
+            }
+
+            val failedOwner = token()
+            val unavailable = File(fixture.parentFile, "${fixture.name}.missing")
+            renderer.play(Uri.fromFile(unavailable).toString(), 0f, token = failedOwner)
+            await("The unobserved player did not reach an error state") {
+                player().playerError != null && player().playbackState == Player.STATE_IDLE
+            }
+            renderer.stop(failedOwner)
+            main {
+                assertNull("The failed player was not released", playerField("player"))
+                assertNull(playerField("currentToken"))
+            }
+        } finally {
+            renderer.stop()
+            main { renderer.clearSurface(surface) }
+            surface.release()
+            texture.release()
+        }
+    }
 }
