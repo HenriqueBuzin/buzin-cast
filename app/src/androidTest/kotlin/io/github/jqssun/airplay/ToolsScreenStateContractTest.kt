@@ -21,6 +21,8 @@ import android.view.KeyEvent
 import android.view.MotionEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import android.view.accessibility.AccessibilityWindowInfo
+import android.view.inputmethod.EditorInfo
+import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
 import androidx.compose.runtime.CompositionLocalProvider
@@ -500,6 +502,74 @@ class ToolsScreenStateContractTest {
                 showDialogActions("A valid relay target could not connect") { buttonEnabled(connect) == true }
                 clickDialogAction(connect)
                 await("The submitted touch form did not close") { relayControlFocused(open) }
+            }
+        } finally {
+            automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+        }
+    }
+
+    @Test fun relayTouchKeyboardMovesThroughFieldsAndOnlySubmitsAValidTarget() {
+        if (Build.VERSION.SDK_INT < 29) return
+
+        val automation = instrumentation.uiAutomation
+        val flags = automation.serviceInfo.flags
+        automation.serviceInfo = automation.serviceInfo.apply {
+            this.flags = flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
+        }
+        try {
+            screen(wrapContext = { target ->
+                val config = Configuration(target.resources.configuration).apply {
+                    uiMode = (uiMode and Configuration.UI_MODE_TYPE_MASK.inv()) or Configuration.UI_MODE_TYPE_NORMAL
+                }
+                target.createConfigurationContext(config)
+            }) {
+                val open = text(R.string.tools_relay_connect)
+                revealToolsItem(open)
+                click(open)
+
+                fun editorAction(index: Int, action: Int) {
+                    await("Relay field $index did not receive focus") { relayFieldFocused(index) }
+                    await("Relay field $index did not accept IME action $action") {
+                        var delivered = false
+                        instrumentation.runOnMainSync {
+                            val editor = WindowInspector.getGlobalWindowViews().asSequence()
+                                .mapNotNull { it.findFocus() }
+                                .firstOrNull { it.hasWindowFocus() && it.onCheckIsTextEditor() }
+                                ?: return@runOnMainSync
+                            val info = EditorInfo()
+                            val connection = editor.onCreateInputConnection(info) ?: return@runOnMainSync
+                            if ((info.imeOptions and EditorInfo.IME_MASK_ACTION) == action) {
+                                delivered = connection.performEditorAction(action)
+                            }
+                        }
+                        delivered
+                    }
+                    instrumentation.waitForIdleSync()
+                }
+                fun setField(index: Int, value: String) {
+                    val args = Bundle().apply {
+                        putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
+                    }
+                    await("Relay field $index did not accept $value") {
+                        withRelayFields { it[index].isFocused &&
+                            it[index].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+                    }
+                    await("Relay field $index did not show $value") {
+                        withRelayFields { it[index].text?.toString() == value }
+                    }
+                }
+
+                await("The address field did not receive initial focus") { relayFieldFocused(0) }
+                setField(0, "127.0.0.1")
+                editorAction(0, EditorInfo.IME_ACTION_NEXT)
+                await("Next did not move the keyboard to the port") { relayFieldFocused(1) }
+                setField(1, "7123")
+                editorAction(1, EditorInfo.IME_ACTION_NEXT)
+                editorAction(2, EditorInfo.IME_ACTION_DONE)
+                await("Done closed the form with an empty pairing code") { relayFieldFocused(2) }
+                setField(2, "ABCD-EFGH-IJKL")
+                editorAction(2, EditorInfo.IME_ACTION_DONE)
+                await("Done did not close the form after a valid relay target") { relayControlFocused(open) }
             }
         } finally {
             automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }

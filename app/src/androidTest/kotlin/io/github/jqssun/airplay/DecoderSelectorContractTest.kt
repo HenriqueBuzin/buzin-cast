@@ -159,6 +159,27 @@ class DecoderSelectorContractTest {
         assertNull(selector.software(DecoderSelector.AVC, 64, 48))
     }
 
+    @Test fun nativeAvcSelectionRejectsCodecAliasesWithoutLosingTheirCanonicalDecoder() {
+        if (Build.VERSION.SDK_INT < 29) {
+            val legacyDecoder = avc()
+            val selector = DecoderSelector(context, emulator = true) { arrayOf(legacyDecoder) }
+            assertSame(legacyDecoder, selector.avc())
+            return
+        }
+
+        val inventory = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+        val avcDecoders = inventory.filter { codec ->
+            !codec.isEncoder && codec.supportedTypes.any { it.equals(DecoderSelector.AVC, ignoreCase = true) }
+        }
+        val canonical = avcDecoders.first { !it.isAlias }
+        val aliases = avcDecoders.filter { it.isAlias }
+        val aliasesOnly = DecoderSelector(context, emulator = true) { aliases.toTypedArray() }
+        val withCanonical = DecoderSelector(context, emulator = true) { (aliases + canonical).toTypedArray() }
+
+        assertNull(aliasesOnly.avc())
+        assertSame(canonical, withCanonical.avc())
+    }
+
     @Test fun nativeLowLatencyUsesThePlatformCapabilityAndRejectsUnknownMime() {
         val selector = DecoderSelector(context)
         val info = avc()
