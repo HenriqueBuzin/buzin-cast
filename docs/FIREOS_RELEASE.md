@@ -34,6 +34,8 @@ o plano local e ainda precisa ser conferida no console da Amazon.
 - **Nativa (48/49)** — Fire TV Stick de 1ª geração (2014, `AFTM`).
   Atribuir esse modelo à edição nativa mantém o mesmo APK para o firmware
   original Fire OS 3/API17 e para aparelhos atualizados ao Fire OS 5/API22.
+  A atualização do primeiro Stick passou diretamente do Fire OS 3 para
+  o 5. [Histórico da atualização](https://www.golem.de/news/amazon-umfangreiches-update-fuer-fire-tv-und-fire-tv-stick-geplant-1508-115828.html).
 - **Compatível (50/51)** — Fire TV Stick de 2ª geração e Basic Edition
   (`AFTT`), Fire OS 5/API22. Selecionar ambos se aparecerem separadamente.
 - **Moderna (52/53)** — Stick 4K de 1ª geração (`AFTMM`), Fire OS 6/API25.
