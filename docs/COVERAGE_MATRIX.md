@@ -4049,3 +4049,11 @@ and 317/317 classes (100%). All six native counters reached 100%:
 203 functions, 205 instantiations, 1,751 lines, 1,500 regions,
 912 branches, and 171 MC/DC conditions. The verified report is under
 `coverage-compat-deat-current-media-matrix/merged`.
+
+The Compact DE/AT JVM mapping still includes Compose-generated methods for
+the recording controls. In the archived classes, `javap -v` reports
+`BuildConfig.RECORDING_ENABLED` and `VIDEO_DOWNLOAD_ENABLED` as false, and
+`javap -p -c` shows a `ToolsScreenKt` method that loads the recording button
+labels. JaCoCo counts both branches of that method on `ToolsScreen.kt:63`.
+The restricted-edition UI test confirms the controls remain hidden, so the
+Tools screen cannot exercise these branches in the regional edition.
