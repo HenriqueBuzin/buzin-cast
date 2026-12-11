@@ -129,13 +129,15 @@ class GestureIndicatorContractTest {
         }
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
     }
-    private fun await(message: String, condition: () -> Boolean) {
+    private fun await(message: String, condition: () -> Boolean) = await({ message }, condition)
+
+    private fun await(message: () -> String, condition: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + 15000
         while (SystemClock.elapsedRealtime() < deadline) {
             if (condition()) return
             Thread.sleep(25)
         }
-        fail("$message; last accessible texts=$lastTexts")
+        fail("${message()}; last accessible texts=$lastTexts")
     }
     private fun activity(block: (ActivityScenario<DebugTvPreviewActivity>) -> Unit) {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
@@ -290,7 +292,12 @@ class GestureIndicatorContractTest {
         for ((input, fraction) in listOf(0 to 0f, 25 to .25f, 50 to .5f, 100 to 1f, -20 to 0f, 120 to 1f)) {
             instrumentation.runOnMainSync { value.value = input }
             await("Displayed progress did not update to $input") { textVisible(input.toString()) }
-            await("Progress fill did not match $input (full=$full)") { abs(filledRows() - full * fraction) <= 3f }
+            val expected = full * fraction
+            var actual = -1
+            await({ "Progress fill did not match $input (actual=$actual, expected=$expected, full=$full)" }) {
+                actual = filledRows()
+                abs(actual - expected) <= 3f
+            }
         }
     }
 
