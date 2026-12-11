@@ -168,6 +168,15 @@ computador confirmou que seus quadros reproduziam a amostra original. O
 arquivo de teste foi removido e o APK geral 0.6.7 ficou instalado. O relatório
 `aftmm-general-physical.json` registra esses resultados.
 
+No Android 4.2 ARMv7, os dois APKs legados assinados também passaram pela
+interface de download. A edição geral converteu um WebM de 25 segundos
+para MP4 com H.264 e AAC. O FFmpeg decodificou o arquivo exportado sem
+erros. A edição DE/AT reproduziu a amostra de 40 segundos com o controle de
+download oculto. Os relatórios ficam em `api17-armv7-download-export` e
+`api17-armv7-download-paused` no diretório da matriz. O teste confirma o
+avanço da reprodução antes de pausar para ler os controles e aceita
+`--download-timeout` para conversões mais lentas no emulador.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.

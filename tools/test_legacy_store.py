@@ -29,7 +29,7 @@ DEFAULT_AIRPLAY_HTTP_TIMEOUT = 15
 
 
 def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_remaining_seconds=0, *,
-                        http_timeout=DEFAULT_AIRPLAY_HTTP_TIMEOUT):
+                        http_timeout=DEFAULT_AIRPLAY_HTTP_TIMEOUT, pause_for_controls=False):
     media = fixture.read_bytes()
     requests = []
     webm = fixture.suffix.lower() == '.webm'
@@ -119,6 +119,17 @@ def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_rem
             if state['duration']-state['position'] < min_remaining_seconds:
                 raise AssertionError(f'Use a fixture with at least {min_remaining_seconds} seconds '
                                      'of playback remaining for the UI check')
+            if pause_for_controls:
+                # A moving playhead can keep UI Automator from reaching idle on API 17.
+                request('POST', '/rate?value=0')
+                deadline = time.monotonic() + 20
+                while True:
+                    paused = playback_info()
+                    if paused.get('readyToPlay') and paused.get('rate') == 0:
+                        break
+                    if time.monotonic() > deadline:
+                        raise AssertionError('AirPlay video did not pause for the UI check')
+                    time.sleep(.25)
             if on_playing is not None:
                 on_playing()
             request('POST', '/stop')
@@ -163,6 +174,8 @@ def main():
                         help='Verify recovery with a blue 160x90 Annex B IDR after a burst of red frames')
     parser.add_argument('--download-smoke', action='store_true',
                         help='Verify legacy download UI with a local WebM --url-fixture of about 40 seconds')
+    parser.add_argument('--download-timeout', type=int, default=300,
+                        help='Seconds to wait for the converted MP4 (default: %(default)s)')
     args=parser.parse_args()
     tcp_serial = re.fullmatch(r'127\.0\.0\.1:([0-9]{4})', args.serial)
     emulator_serial = re.fullmatch(r'emulator-([0-9]{4})', args.serial)
@@ -174,6 +187,7 @@ def main():
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
     if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
     if args.airplay_http_timeout < 1:parser.error('AirPlay HTTP timeout must be positive.')
+    if args.download_timeout < 1:parser.error('Download timeout must be positive.')
     if args.relay_fixture and (args.target != 'legacy' or not args.url_fixture):
         parser.error('--relay-fixture requires the legacy target and a green --url-fixture')
     if args.relay_burst_fixture and not args.relay_fixture:
@@ -353,7 +367,7 @@ def main():
                 return
 
             select_tab('Tools')
-            deadline=time.monotonic()+300
+            deadline=time.monotonic()+args.download_timeout
             remaining_swipes=5
             while time.monotonic()<deadline:
                 state=tree()
@@ -379,7 +393,8 @@ def main():
             raise AssertionError('Release WebM export did not appear in Tools')
 
         return verify_url_playback(int(forward),args.url_fixture,on_playing,on_stopped,
-                                   min_remaining_seconds=20,http_timeout=args.airplay_http_timeout)
+                                   min_remaining_seconds=20,http_timeout=args.airplay_http_timeout,
+                                   pause_for_controls=True)
 
     def verify_relay_handoff():
         from legacy_relay_client import client, closed
