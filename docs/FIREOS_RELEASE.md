@@ -415,6 +415,14 @@ abertura, RTSP, progressão do vídeo e troca da retransmissão para AirPlay.
 As APIs 22, 25, 28 e 30 foram testadas em x86_64. O primeiro Stick físico
 continua pendente.
 
+O teste instrumentado do Cast também passou na API 17 em ARMv7 e x86 com a
+mesma prévia de depuração. Ele verificou a resposta após uma pausa de 6,5 s
+da interface e o encerramento de uma conexão TLS incompleta ao desativar o
+Cast, antes do prazo normal do handshake. Um cliente externo confirmou
+TLS 1.2 e a resposta ao heartbeat. Os relatórios, com os SHA-256 da
+prévia e da instrumentação, ficam em
+`outputs/fireos/coordinated/legacy-cast-shutdown-deadline`.
+
 Para testar também a reprodução AirPlay por URL no APK assinado, acrescente
 `--url-fixture fireos3-probe/src/main/assets/url_formats/sample.mp4` ao comando
 de `tools/test_legacy_store.py`. O script serve o MP4 localmente, confirma a
