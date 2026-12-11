@@ -397,6 +397,15 @@ geral e ficou oculta no DE/AT. Os pacotes foram desinstalados ao final.
 vincula os quatro testes aos SHA-256 e às assinaturas dos dois APKs.
 O teste no Stick físico de 2014 (`AFTM`) continua pendente.
 
+Os APKs nativos com a correção que mantém a conexão Cast durante uma
+atualização de status atrasada ficam em
+`outputs/fireos/coordinated/cast-slow-ui-signed-matrix`. No Android 4.2
+x86, as duas edições assinadas passaram no teste de troca da retransmissão
+para AirPlay. A edição geral converteu e salvou um WebM como MP4. A edição
+DE/AT reproduziu o mesmo WebM com o controle de download oculto.
+Os relatórios `legacy.*-download-api17-x86/report.json` vinculam os
+resultados aos SHA-256 dos APKs.
+
 Para testar também a reprodução AirPlay por URL no APK assinado, acrescente
 `--url-fixture fireos3-probe/src/main/assets/url_formats/sample.mp4` ao comando
 de `tools/test_legacy_store.py`. O script serve o MP4 localmente, confirma a
