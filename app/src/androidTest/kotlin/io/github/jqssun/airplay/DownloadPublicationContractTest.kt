@@ -19,7 +19,16 @@ import android.os.Looper
 import android.provider.MediaStore
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import androidx.media3.common.Format
+import androidx.media3.common.MimeTypes
+import androidx.media3.transformer.AssetLoader
+import androidx.media3.transformer.ProgressHolder
+import androidx.media3.transformer.Transformer
+import com.google.common.collect.ImmutableMap
 import io.github.jqssun.airplay.download.VideoDownloader
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withTimeout
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -33,6 +42,7 @@ import java.util.Date
 import java.util.Locale
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 import java.nio.ByteBuffer
 
@@ -98,6 +108,7 @@ class DownloadPublicationContractTest {
         queryResult: QueryResult = QueryResult.PATH,
         cacheAvailable: Boolean = true,
         beforePublication: () -> Unit = {},
+        createDownloader: (Context) -> VideoDownloader = ::VideoDownloader,
     ): Fixture {
         val appContext = context
         val root = File(context.cacheDir, "publication-contract-${System.nanoTime()}").also { it.mkdirs(); roots += it }
@@ -116,7 +127,7 @@ class DownloadPublicationContractTest {
             override fun getContentResolver(): ContentResolver =
                 if (Build.VERSION.SDK_INT >= 29) ContentResolver.wrap(requireNotNull(store)) else super.getContentResolver()
         }
-        return Fixture(VideoDownloader(wrapped), root, store)
+        return Fixture(createDownloader(wrapped), root, store)
     }
     private fun publish(fixture: Fixture, source: File): String? =
         VideoDownloader::class.java.getDeclaredMethod("_publish", File::class.java).apply { isAccessible = true }
@@ -382,6 +393,60 @@ class DownloadPublicationContractTest {
                 instrumentation.waitForIdleSync()
             }
         }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun measurableExportProgressUpdatesTheDownloaderUntilCancellation() {
+        val started = CountDownLatch(1)
+        val released = CountDownLatch(1)
+        val percentage = AtomicInteger(-1)
+        val loaderFactory = AssetLoader.Factory { _, _, listener, _ ->
+            object : AssetLoader {
+                override fun start() {
+                    val format = Format.Builder().setSampleMimeType(MimeTypes.AUDIO_AAC)
+                        .setSampleRate(48_000).setChannelCount(2)
+                        .setInitializationData(listOf(byteArrayOf(0x11, 0x90.toByte()))).build()
+                    listener.onDurationUs(10_000_000)
+                    listener.onTrackCount(1)
+                    check(!listener.onTrackAdded(format, AssetLoader.SUPPORTED_OUTPUT_TYPE_ENCODED))
+                    checkNotNull(listener.onOutputFormat(format))
+                    started.countDown()
+                }
+                override fun release() { released.countDown() }
+                override fun getDecoderNames(): ImmutableMap<Int, String> = ImmutableMap.of()
+
+                override fun getProgress(holder: ProgressHolder): Int {
+                    val current = percentage.get()
+                    if (current < 0) return Transformer.PROGRESS_STATE_WAITING_FOR_AVAILABILITY
+                    holder.progress = current
+                    return Transformer.PROGRESS_STATE_AVAILABLE
+                }
+            }
+        }
+        val fixture = fixture(createDownloader = { wrapped ->
+            VideoDownloader(wrapped) { Transformer.Builder(wrapped).setAssetLoaderFactory(loaderFactory) }
+        })
+        val download = fixture.downloader
+        try {
+            download.start(Uri.fromFile(File(fixture.root, "controlled-media.mp4")).toString())
+            assertTrue("The Transformer did not start the asset loader", started.await(10, TimeUnit.SECONDS))
+            assertEquals(-1, download.progress.value)
+            runBlocking {
+                withTimeout(10_000) {
+                    percentage.set(37)
+                    download.progress.first { it == 37 }
+                    percentage.set(84)
+                    download.progress.first { it == 84 }
+                }
+            }
+        } finally {
+            download.cancel()
+            instrumentation.waitForIdleSync()
+        }
+        assertTrue("Cancellation did not release the asset loader", released.await(10, TimeUnit.SECONDS))
+        assertNull(download.progress.value)
+        assertTrue("Cancellation left a temporary file", temporaryExports(fixture).isEmpty())
+        assertTrue("Cancellation published an incomplete download", fixture.store?.inserts.orEmpty().isEmpty())
     }
 
     @Test fun cancellingAnotherExportPreservesTheVideoBeingPublished() {

@@ -829,6 +829,19 @@ class SettingsScreenStateContractTest {
             await("Custom frame rate did not persist") { Prefs.MAX_FPS.read(prefs) == 72 }
             click("60")
             await("Preset frame rate did not replace the custom value") { Prefs.MAX_FPS.read(prefs) == 60 }
+            await("Selecting a preset did not close the custom frame rate editor") {
+                texts() != null && !withEditor(fps) { true }
+            }
+            click(label(R.string.chip_custom), within = label(R.string.setting_max_fps))
+            await("Custom did not open a fresh frame rate editor") {
+                withEditor(fps) { editor ->
+                    val displayed = editor.text?.toString().orEmpty()
+                    displayed.isBlank() || displayed == fps
+                }
+            }
+            edit(fps, "73")
+            done()
+            await("Frame rate entered from the preset did not persist") { Prefs.MAX_FPS.read(prefs) == 73 }
         }
     }
 

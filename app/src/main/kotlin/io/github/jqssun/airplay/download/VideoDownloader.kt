@@ -27,7 +27,11 @@ import kotlinx.coroutines.flow.asStateFlow
 
 // transformer requires a looper thread
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
-class VideoDownloader(private val context: Context) {
+class VideoDownloader internal constructor(
+    private val context: Context,
+    private val newTransformerBuilder: () -> Transformer.Builder,
+) {
+    constructor(context: Context) : this(context, { Transformer.Builder(context) })
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
@@ -77,7 +81,7 @@ class VideoDownloader(private val context: Context) {
             }
         }
         try {
-            val t = Transformer.Builder(context).addListener(listener).build()
+            val t = newTransformerBuilder().addListener(listener).build()
             transformer = t
             t.start(MediaItem.fromUri(location), file.absolutePath)
             mainHandler.postDelayed(_progressTick, PROGRESS_INTERVAL_MS)

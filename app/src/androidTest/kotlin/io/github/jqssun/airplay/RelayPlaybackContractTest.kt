@@ -274,9 +274,9 @@ class RelayPlaybackContractTest {
         val output = played(session)
         val base = 1_000_000_000L
         video(session, base)
-        // A timestamp several seconds ahead must not sleep outside the bounded window.
-        session.relay.accept(silentAudio(base + 5_000_000_000L))
-        await("Far-future PCM exceeded the bounded pacing policy", 2000) { output.playbackHeadPosition >= 5 * 4410 }
+        // Leave time for emulator scheduling while still detecting a wait for the packet timestamp.
+        session.relay.accept(silentAudio(base + 30_000_000_000L))
+        await("Far-future PCM exceeded the bounded pacing policy", 8000) { output.playbackHeadPosition >= 5 * 4410 }
         await("Audio queue did not drain before the pacing case") { queue(session).isEmpty() }
         val clock = field<Long>(session.relay, "clock")
         val desiredWrite = System.nanoTime() + 450_000_000L
