@@ -282,21 +282,46 @@ class GestureIndicatorContractTest {
             }
         } }
         await("Progress indicator missing") { bounds.get() != null && textVisible("100") }
-        fun filledRows(): Int {
+        data class TrackPixels(
+            val filled: Int,
+            val unfilled: Int,
+            val firstFilled: Int,
+            val lastUnfilled: Int,
+        )
+        fun trackPixels(): TrackPixels {
             val bitmap = shot(bounds.get())
-            return try { (0 until bitmap.height).count { near(bitmap.getPixel(bitmap.width / 2, it), 124, 244, 205) } }
-            finally { bitmap.recycle() }
+            return try {
+                var filled = 0
+                var unfilled = 0
+                var firstFilled = bitmap.height
+                var lastUnfilled = -1
+                for (row in 0 until bitmap.height) {
+                    val pixel = bitmap.getPixel(bitmap.width / 2, row)
+                    when {
+                        near(pixel, 124, 244, 205) -> {
+                            if (filled == 0) firstFilled = row
+                            filled++
+                        }
+                        near(pixel, 23, 38, 56) -> {
+                            lastUnfilled = row
+                            unfilled++
+                        }
+                    }
+                }
+                TrackPixels(filled, unfilled, firstFilled, lastUnfilled)
+            } finally { bitmap.recycle() }
         }
-        var full = 0
-        await("Full progress bar was not painted") { full = filledRows(); full > 30 }
-        for ((input, fraction) in listOf(0 to 0f, 25 to .25f, 50 to .5f, 100 to 1f, -20 to 0f, 120 to 1f)) {
+        for ((input, fraction) in listOf(100 to 1f, 0 to 0f, 25 to .25f, 50 to .5f, 100 to 1f, -20 to 0f, 120 to 1f)) {
             instrumentation.runOnMainSync { value.value = input }
             await("Displayed progress did not update to $input") { textVisible(input.toString()) }
-            val expected = full * fraction
-            var actual = -1
-            await({ "Progress fill did not match $input (actual=$actual, expected=$expected, full=$full)" }) {
-                actual = filledRows()
-                abs(actual - expected) <= 3f
+            var measured: TrackPixels? = null
+            await({ "Progress fill did not match $input: $measured" }) {
+                val pixels = trackPixels().also { measured = it }
+                // A layout can still be settling between captures. Compare the
+                // filled and unfilled parts of the same rendered frame.
+                val track = pixels.filled + pixels.unfilled
+                track > 30 && pixels.firstFilled > pixels.lastUnfilled &&
+                    abs(pixels.filled - track * fraction) <= 3f
             }
         }
     }
