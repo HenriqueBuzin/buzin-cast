@@ -4004,3 +4004,19 @@ The combined JVM report covers 84,049/87,110 instructions (96.49%),
 is under `coverage-compat-deat-api37-media-contracts/replay/compat-deat/merged`
 in the coverage workspace. The API25 replay supplies a separate check for
 legacy default-network and VPN callbacks.
+
+The refreshed Compact Geral API22 replay passed all 497 Android tests,
+21 native UBSan tests, and all 15 required result groups. The test APK
+includes the revised progress-bar measurement and playback speed panel
+tests. The verified report is under
+`coverage-compat-geral-api22-media-contracts/run-revised/compat/merged`
+in the coverage workspace.
+
+The API22 JVM report covers 84,460/87,947 instructions (96.04%),
+5,250/6,037 branches (86.96%), 8,426/8,642 lines (97.50%),
+4,566/5,221 complexity points (87.45%), 2,327/2,400 methods (96.96%),
+and 313/317 classes (98.74%). The native report covers 203/203 functions,
+205/205 instantiations, 1,748/1,751 lines, 1,496/1,500 regions,
+904/912 branches, and 170/171 MC/DC conditions. These counters describe
+API22 alone. A combined report requires a replay of the same sealed APKs
+and mappings on a newer API.
