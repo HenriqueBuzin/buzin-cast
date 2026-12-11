@@ -153,6 +153,12 @@ local, avançou a reprodução e parou por comando. Os APKs de teste foram
 removidos ao final. O relatório `aftmm-physical.json`, no mesmo diretório
 da matriz, vincula cada execução ao SHA-256 do APK.
 
+No mesmo Fire OS 6 físico, o APK legado DE/AT (49) recebeu quadros H.264
+vermelho e azul por retransmissão. Na troca para AirPlay, a conexão anterior
+fechou e o aparelho exibiu o quadro verde do MP4 servido pela rede local.
+O teste confirmou o avanço e a parada do vídeo e removeu o APK ao final.
+O relatório fica em `aftmm-legacy-relay/report.json` no diretório da matriz.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.
