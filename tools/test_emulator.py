@@ -808,23 +808,24 @@ class Suite:
     def run(self):
         self.adb("wait-for-device")
         self.wait(lambda:self.adb("shell","getprop","sys.boot_completed").strip()=="1","Emulator did not boot",120)
-        if self.args.apk:
-            self.install_apk(self.args.apk)
-        api=int(self.adb("shell","getprop","ro.build.version.sdk").strip())
-        if api>=33: self.adb("shell","pm","grant",self.package,"android.permission.POST_NOTIFICATIONS")
-        if api>=37: self.adb("shell","pm","grant",self.package,LOCAL_NETWORK_PERMISSION)
-        # First-run immersive hints obscure the fixture on API 35+; these are
-        # emulator-only setup choices, not app permissions or skipped assertions.
-        self.adb("shell","settings","put","secure","immersive_mode_confirmations","confirmed")
-        self.adb("shell","svc","power","stayon","true")
-        self.key(224)
-        # Emulator hosts can report a hardware keyboard after key injection.
-        # Keep software IME available so edit/Back assertions are deterministic.
-        self.adb("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
-        self.setting("approve_connections","false"); self.setting("require_pin","false"); self.setting("launch_on_connect","false")
-        self.adb("shell","wm","size","1920x1080");self.adb("shell","wm","density","320")
         previous_animator_scale = None
         try:
+            if self.args.apk:
+                self.install_apk(self.args.apk)
+            api=int(self.adb("shell","getprop","ro.build.version.sdk").strip())
+            if api>=33: self.adb("shell","pm","grant",self.package,"android.permission.POST_NOTIFICATIONS")
+            if api>=37: self.adb("shell","pm","grant",self.package,LOCAL_NETWORK_PERMISSION)
+            # First-run immersive hints obscure the fixture on API 35+.
+            self.adb("shell","settings","put","secure","immersive_mode_confirmations","confirmed")
+            self.adb("shell","svc","power","stayon","true")
+            self.key(224)
+            # Keep the software IME available when the emulator reports a hardware keyboard.
+            self.adb("shell","settings","put","secure","show_ime_with_hard_keyboard","1")
+            self.setting("approve_connections","false")
+            self.setting("require_pin","false")
+            self.setting("launch_on_connect","false")
+            self.adb("shell","wm","size","1920x1080")
+            self.adb("shell","wm","density","320")
             if self.args.native_tests:
                 self.native_unit_tests()
             self.check_system_ui()

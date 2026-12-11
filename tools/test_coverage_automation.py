@@ -139,6 +139,29 @@ class CoverageAutomationTest(unittest.TestCase):
                 call("shell", "wm", "density", "reset"),
             ], suite.adb.call_args_list[-2:])
 
+    def test_setup_failure_saves_android_crash_log_before_instrumentation(self):
+        with TemporaryDirectory() as directory:
+            suite = self.instrumentation_fixture(directory)
+            suite.args.apk = None
+            suite.shot = Mock()
+            suite.instrumentation = Mock()
+            suite.setting = Mock(side_effect=AssertionError("Broadcast completed: result=0"))
+            responses = {
+                ("shell", "getprop", "sys.boot_completed"): "1",
+                ("shell", "getprop", "ro.build.version.sdk"): "25",
+                ("logcat", "-b", "crash", "-d"): "AndroidRuntime: FATAL EXCEPTION",
+            }
+            suite.adb = Mock(side_effect=lambda *args: responses.get(args, "Success"))
+
+            with self.assertRaisesRegex(AssertionError, "Broadcast completed: result=0"):
+                suite.run()
+
+            suite.instrumentation.assert_not_called()
+            suite.shot.assert_called_once_with("failure")
+            self.assertEqual("AndroidRuntime: FATAL EXCEPTION",
+                             (suite.out / "logcat-crash.txt").read_text(encoding="utf-8"))
+            self.assertEqual([], json.loads((suite.out / "results.json").read_text(encoding="utf-8")))
+
     def test_api28_shell_checks_use_zero_animator_scale_and_restore_it_on_failure(self):
         for original in ("null", "1.5"):
             with self.subTest(original=original), TemporaryDirectory() as directory:
@@ -214,12 +237,22 @@ class CoverageAutomationTest(unittest.TestCase):
                 suite = self.instrumentation_fixture(directory)
                 suite.args.apk = "app.apk"
                 failure = "Performing Push Install\nFailure [INSTALL_FAILED_DEXOPT]\n"
-                suite.adb.side_effect = ["", "1", failure] if entry == "run" else [failure]
+                suite.shot = Mock()
+                def adb(*args):
+                    if args[0] == "install":
+                        return failure
+                    if args == ("shell", "getprop", "sys.boot_completed"):
+                        return "1"
+                    return ""
+
+                suite.adb.side_effect = adb
                 with patch.object(suite, "run_instrumentation") as run:
                     with self.assertRaisesRegex(RuntimeError, "INSTALL_FAILED_DEXOPT"):
                         getattr(suite, entry)()
                 run.assert_not_called()
                 self.assertEqual([], suite.results)
+                if entry == "run":
+                    self.assertTrue((suite.out / "logcat-crash.txt").is_file())
 
     def test_instrumentation_timeout_retains_partial_progress_without_pass_or_profiles(self):
         with TemporaryDirectory() as directory:
