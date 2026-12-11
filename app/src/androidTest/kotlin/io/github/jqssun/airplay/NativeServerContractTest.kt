@@ -570,13 +570,6 @@ class NativeServerContractTest {
             while (callback.pcm.size < frames.size && System.nanoTime() < deadline) Thread.sleep(10)
             assertTrue("Platform AAC output count=${callback.pcm.size}; logs=${callback.logs}",
                 callback.pcm.size in frames.size..supplied)
-            var observed = callback.pcm.size
-            var stableSince = System.nanoTime()
-            while (System.nanoTime() - stableSince < 100_000_000L) {
-                assertTrue("Platform output did not settle", System.nanoTime() < deadline)
-                Thread.sleep(10)
-                if (callback.pcm.size != observed) { observed = callback.pcm.size; stableSince = System.nanoTime() }
-            }
             assertTrue("Platform decoder was not selected: ${callback.logs}",
                 callback.logs.any { it.contains("audio/mp4a-latm decoder started (") && !it.contains("ffmpeg") })
             if (android.os.Build.VERSION.SDK_INT < 23)
@@ -588,7 +581,11 @@ class NativeServerContractTest {
                 Thread.sleep(frameDelayMs)
             }
             NativeBridge.nativeServerAudioStop(handle) // joins the drain thread before comparing callbacks
-            assertEquals("Disabled capture still delivered PCM", observed, callback.pcm.size)
+            // A callback already submitted by the drain thread may finish while capture is disabled.
+            // The source timestamp distinguishes those callbacks from packets fed after disabling it.
+            val firstDisabledPts = pts(supplied)
+            assertTrue("Disabled capture delivered PCM for a packet fed after it was disabled",
+                callback.pcm.none { it.pts >= firstDisabledPts })
             for ((index, record) in callback.pcm.withIndex()) {
                 assertEquals(44100, record.rate); assertEquals(2, record.channels)
                 assertEquals(4096, record.bytes.size)

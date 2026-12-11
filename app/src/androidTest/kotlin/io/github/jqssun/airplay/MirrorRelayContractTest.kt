@@ -334,13 +334,15 @@ class MirrorRelayContractTest {
         val sender = relay()
         val previousThreads = Thread.getAllStackTraces().keys
         ServerSocket().use { server ->
-            server.receiveBufferSize = 1024
             server.bind(InetSocketAddress(address, 0), 1)
             server.soTimeout = 10_000
             sender.connect(requireNotNull(address.hostAddress), server.localPort, code)
             server.accept().use { peer ->
-                peer.soTimeout = 5_000
+                peer.soTimeout = 10_000
                 val channel = senderChannel(peer, code)
+                // Limit the video transfer only after the authenticated hello has arrived.
+                peer.receiveBufferSize = 1024
+                peer.soTimeout = 5_000
                 val outbound = MirrorRelay::class.java.getDeclaredField("socket").apply { isAccessible = true }
                     .get(sender) as Socket
                 outbound.sendBufferSize = 8192
