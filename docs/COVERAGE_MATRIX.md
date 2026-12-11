@@ -4155,3 +4155,16 @@ and 313/317 classes (98.74%). Native functions, instantiations, lines, and
 regions reached 100%. Native branches reached 907/908 (99.89%), and MC/DC
 reached 170/171 (99.42%). The verified report is under
 `coverage-normal-deat-api25-rebinding-retry/replay/deat/merged`.
+
+The combined Normal DE/AT report uses validated snapshots from APIs 25 and 37
+with identical app and test APKs. Both replays passed 503 Android tests,
+21 native UBSan tests, and the VPN and offline diagnostics. APIs 25 and 37
+passed all 15 and 18 required result groups, respectively.
+
+Combined JVM coverage is 84,075/87,132 instructions (96.49%),
+5,316/5,961 branches (89.18%), 8,494/8,606 lines (98.70%),
+4,629/5,187 complexity points (89.24%), 2,328/2,400 methods (97.00%),
+and 317/317 classes (100%). All six native counters reached 100% with
+908 branches, 203 functions, 205 instantiations, 1,745 lines, 171 MC/DC
+conditions, and 1,494 regions. The report is under
+`coverage-normal-deat-api25-api37-serialized/merged`.
