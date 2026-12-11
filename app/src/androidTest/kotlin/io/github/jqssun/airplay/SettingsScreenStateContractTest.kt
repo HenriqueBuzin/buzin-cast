@@ -532,6 +532,8 @@ class SettingsScreenStateContractTest {
         assertTrue(Prefs.SERVER_NAME.write(replacementPrefs, "Second receiver"))
         assertTrue(Prefs.DEVELOPER_OPTIONS.write(prefs, false))
         assertTrue(Prefs.DEVELOPER_OPTIONS.write(replacementPrefs, false))
+        assertTrue(Prefs.AUTO_START.write(prefs, false))
+        assertTrue(Prefs.AUTO_START.write(replacementPrefs, true))
         val current = mutableStateOf(model)
         val replacements = ViewModelStore()
         lateinit var replacement: MainViewModel
@@ -564,6 +566,26 @@ class SettingsScreenStateContractTest {
                 reveal("First receiver")
                 reveal(developerOptions)
                 await("Rebinding did not restore the original switch state") { checked(developerOptions) == false }
+
+                click(developerOptions)
+                val autoStart = label(R.string.setting_auto_start)
+                reveal(autoStart)
+                await("The original advanced settings did not show auto-start off") { checked(autoStart) == false }
+                instrumentation.runOnMainSync { current.value = replacement }
+                await("The advanced switch kept its old value after rebinding") { checked(autoStart) == true }
+                click(autoStart)
+                await("The advanced switch did not update the replacement model") {
+                    !Prefs.AUTO_START.read(replacementPrefs) && checked(autoStart) == false
+                }
+
+                assertTrue(Prefs.AUTO_START.write(prefs, true))
+                instrumentation.runOnMainSync { current.value = model }
+                await("The advanced switch did not restore the original model's new value") { checked(autoStart) == true }
+                click(autoStart)
+                await("Returning to the original model did not rebind the advanced switch") {
+                    !Prefs.AUTO_START.read(prefs) && checked(autoStart) == false
+                }
+                assertFalse(Prefs.AUTO_START.read(replacementPrefs))
             }
         } finally {
             instrumentation.runOnMainSync { replacements.clear() }

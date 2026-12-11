@@ -4099,3 +4099,10 @@ and 317/317 classes (100%). All six native counters reached 100% with
 912 branches, and 171 MC/DC conditions. The verified report is under
 `coverage-compat-geral-api37-serialized/merged`. Its test APK predates the
 focused TV and USB tests.
+
+The focused Compact Geral API22 run also passed the independent sender volume
+contract and the advanced settings model-rebinding contract, with the edition
+policy check. The JaCoCo class counters for `AirPlayService` and
+`SettingsScreenKt` were already covered by the archived full API22 profile at
+the points exercised by these two contracts. The assertions now verify both
+volume commands and the preference writes after changing the settings model.
