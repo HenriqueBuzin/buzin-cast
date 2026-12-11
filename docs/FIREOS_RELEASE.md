@@ -108,10 +108,12 @@ separadas.
 Para conferir se os testes de abertura usaram os APKs entregues, acrescente
 `--smoke EDICAO=RELATORIO_JSON` para cada execução. O verificador compara a
 soma SHA-256, o pacote, o certificado, a API do emulador e o resultado do
-RTSP e da chave da ficha. Com `--require-smoke`, exige doze execuções nas
-duas fichas: API17 e 22 para os APKs nativos, API22 para os compatíveis e
-API25, 28 e 30 para os modernos. Essa matriz cobre a abertura local em
-emuladores Android. Testes físicos e da licença Amazon seguem separados.
+RTSP e da chave da ficha. Com `--require-smoke`, exige cobertura das duas
+fichas nas APIs 17 e 22 para os APKs nativos, 22 para os compatíveis e 25,
+28 e 30 para os modernos. É possível incluir mais de uma execução por API
+quando muda a ABI do emulador, a ABI forçada na instalação ou a ponte de
+tradução. O campo `emulatorExecutions` registra essas diferenças. Testes
+físicos e da licença Amazon seguem separados.
 
 A rodada local 0.6.7 com códigos 48 a 53 passou nas doze execuções.
 O relatório `outputs/fireos/coordinated/current-fireos-matrix/verified-emulator-matrix.json`
@@ -414,6 +416,13 @@ edições nativas passaram na API 17 ARMv7 com GPU habilitada, incluindo
 abertura, RTSP, progressão do vídeo e troca da retransmissão para AirPlay.
 As APIs 22, 25, 28 e 30 foram testadas em x86_64. O primeiro Stick físico
 continua pendente.
+
+No Android 11 x86_64, as duas edições modernas também passaram com
+`armeabi-v7a` e `arm64-v8a` selecionadas na instalação. A ponte
+`libndk_translation.so` executou as bibliotecas ARM. As quatro execuções
+confirmaram abertura, RTSP, reprodução AirPlay por URL e parada. Os
+relatórios vinculam a ABI instalada e o SHA-256 de cada APK em
+`outputs/fireos/coordinated/fireos8-translated-arm-clean`.
 
 O teste instrumentado do Cast também passou na API 17 em ARMv7 e x86 com a
 mesma prévia de depuração. Ele verificou a resposta após uma pausa de 6,5 s

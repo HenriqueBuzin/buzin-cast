@@ -103,6 +103,8 @@ def signer_fingerprint(path, apksigner_jar, min_sdk):
 
 def verify_smoke(inputs, verified_apks, require_all):
     results = {}
+    executions = []
+    seen_executions = set()
     for item in inputs:
         edition, filename = item.split('=', 1)
         apk = verified_apks.get(edition)
@@ -115,21 +117,32 @@ def verify_smoke(inputs, verified_apks, require_all):
         target = edition.split('.')[0]
         if type(api) is not int or api not in SMOKE_APIS[target] or evidence.get('target') != target:
             raise ValueError('Unexpected target or device API in smoke report: ' + edition)
-        if api in results.get(edition, []):
-            raise ValueError(f'Repeated smoke report: {edition} API{api}')
         if evidence.get('apk_sha256') != apk['sha256'] or evidence.get('package') != apk['package']:
             raise ValueError(f'Smoke report is for a different APK: {edition} API{api}')
         if (evidence.get('status') != 'pass' or evidence.get('native_rtsp') != 'pass'
                 or evidence.get('matching_public_key') != 'pass'
                 or evidence.get('certificate_sha256') != apk['certificate_sha256']):
             raise ValueError(f'Smoke report did not pass all required checks: {edition} API{api}')
-        results.setdefault(edition, []).append(api)
+        device_abi = evidence.get('device_abi')
+        installed_abi = evidence.get('installed_abi')
+        native_bridge = evidence.get('native_bridge')
+        if native_bridge == '0':
+            native_bridge = None
+        if installed_abi and installed_abi not in apk['nativeReceiverAbis']:
+            raise ValueError(f'Smoke report used an ABI missing from the APK: {edition} API{api}')
+        execution = (edition, api, device_abi, installed_abi, native_bridge or None)
+        if execution in seen_executions:
+            raise ValueError(f'Repeated smoke report: {edition} API{api} ({device_abi}, {installed_abi})')
+        seen_executions.add(execution)
+        results.setdefault(edition, set()).add(api)
+        executions.append({'edition': edition, 'api': api, 'deviceAbi': device_abi,
+                           'installedAbi': installed_abi, 'nativeBridge': native_bridge or None})
     if require_all:
         missing = [f'{edition} API{api}' for edition in sorted(EDITIONS)
                    for api in SMOKE_APIS[edition.split('.')[0]] if api not in results.get(edition, [])]
         if missing:
             raise ValueError('Missing smoke evidence: ' + ', '.join(missing))
-    return {edition: sorted(apis) for edition, apis in results.items()}
+    return {edition: sorted(apis) for edition, apis in results.items()}, executions
 
 
 def main():
@@ -193,7 +206,9 @@ def main():
         report['signaturesVerified'] = bool(args.apksigner_jar)
         if args.smoke or args.require_smoke:
             apks = {item['edition']: item for item in report['verified']}
-            report['emulatorSmoke'] = verify_smoke(args.smoke, apks, args.require_smoke)
+            report['emulatorSmoke'], report['emulatorExecutions'] = verify_smoke(
+                args.smoke, apks, args.require_smoke,
+            )
         report['status'] = 'pass'
     except (ValueError, KeyError, TypeError, OSError, BadZipFile, ET.ParseError, subprocess.SubprocessError) as error:
         report['error'] = str(error)
