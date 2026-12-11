@@ -1267,6 +1267,33 @@ class ReceiverIntegrationTest {
         assertFalse(playback.mediaActive)
     }
 
+    @Test fun castV2ContinuesAfterTheUiMissesAPeriodicStatusRefresh() = withCastV2 { playback, socket ->
+        val launch = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":1,"appId":"CC1AD845"}""")
+        val transport = launch.getJSONObject("status").getJSONArray("applications").getJSONObject(0).getString("transportId")
+        val load = castExchange(socket, "media",
+            """{"type":"LOAD","requestId":2,"media":{"contentId":"https://example.test/clip.mp4","contentType":"video/mp4"}}""", transport)
+        val session = load.getJSONArray("status").getJSONObject(0).getInt("mediaSessionId")
+
+        val uiBlocked = CountDownLatch(1)
+        val resumeUi = CountDownLatch(1)
+        Handler(Looper.getMainLooper()).post {
+            uiBlocked.countDown()
+            resumeUi.await(12, TimeUnit.SECONDS)
+        }
+        try {
+            assertTrue("The main thread did not reach the blocked state", uiBlocked.await(5, TimeUnit.SECONDS))
+            // The idle read expires after one second, then the UI query has five seconds to finish.
+            SystemClock.sleep(6_500)
+        } finally {
+            resumeUi.countDown()
+        }
+
+        assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+        val current = castExchange(socket, "media", """{"type":"GET_STATUS","requestId":3}""", transport)
+        assertEquals(session, current.getJSONArray("status").getJSONObject(0).getInt("mediaSessionId"))
+        assertEquals(Protocol.CAST_V2, playback.mediaOwner)
+    }
+
     @Test fun castV2ReportsPlaybackWhileIdleAndKeepsTheSessionAfterAnInvalidCommand() = withCastV2 { playback, socket ->
         val launch = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":1,"appId":"CC1AD845"}""")
         val transport = launch.getJSONObject("status").getJSONArray("applications").getJSONObject(0).getString("transportId")
