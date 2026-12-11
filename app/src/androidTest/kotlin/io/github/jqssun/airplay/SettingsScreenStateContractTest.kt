@@ -572,6 +572,7 @@ class SettingsScreenStateContractTest {
                 reveal(autoStart)
                 await("The original advanced settings did not show auto-start off") { checked(autoStart) == false }
                 instrumentation.runOnMainSync { current.value = replacement }
+                reveal(autoStart)
                 await("The advanced switch kept its old value after rebinding") { checked(autoStart) == true }
                 click(autoStart)
                 await("The advanced switch did not update the replacement model") {
@@ -580,6 +581,8 @@ class SettingsScreenStateContractTest {
 
                 assertTrue(Prefs.AUTO_START.write(prefs, true))
                 instrumentation.runOnMainSync { current.value = model }
+                // The previously focused name field can scroll back into view on rebinding.
+                reveal(autoStart)
                 await("The advanced switch did not restore the original model's new value") { checked(autoStart) == true }
                 click(autoStart)
                 await("Returning to the original model did not rebind the advanced switch") {

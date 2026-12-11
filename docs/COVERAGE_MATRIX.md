@@ -4136,3 +4136,9 @@ matched the archived Compact Geral app APK. Comparing its JaCoCo data against
 the full API22 baseline raised `ExternalSubtitles` from 20/22 to 22/22
 branches, from 157/164 to 164/164 instructions, and from 16/17 to 17/17 lines.
 These counters describe the class-level comparison of the two profiles.
+
+The Normal DE/AT build prepared with `--compile-only` replayed both corrected
+contracts on API25. The Cast V2 shutdown probe reserved its own local port
+before closing the listener, then verified connection refusal. The settings
+contract brought the advanced switch back into view after each model change.
+Both selected tests passed along with the edition policy check.
