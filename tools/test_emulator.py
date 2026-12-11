@@ -875,6 +875,8 @@ class Suite:
         )
         if run_failed:
             operations += (
+                ("collect Android process events", lambda: (self.out / "logcat-events.txt").write_text(
+                    self.adb("logcat", "-b", "events", "-d", "-v", "threadtime", "-t", "1500"), encoding="utf-8")),
                 ("collect Android crash buffer", lambda: (self.out / "logcat-crash.txt").write_text(
                     self.adb("logcat", "-b", "crash", "-d"), encoding="utf-8")),
                 ("capture failure screenshot", lambda: self.shot("failure")),
