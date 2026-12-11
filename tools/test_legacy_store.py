@@ -24,7 +24,12 @@ from PIL import Image, ImageStat
 from check_fireos_release import extract_signer_fingerprint
 
 
-def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_remaining_seconds=0):
+# The native receiver can wait up to ten seconds for the player inside POST /play.
+DEFAULT_AIRPLAY_HTTP_TIMEOUT = 15
+
+
+def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_remaining_seconds=0, *,
+                        http_timeout=DEFAULT_AIRPLAY_HTTP_TIMEOUT):
     media = fixture.read_bytes()
     requests = []
     webm = fixture.suffix.lower() == '.webm'
@@ -72,18 +77,21 @@ def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_rem
     with ThreadingHTTPServer(('127.0.0.1', 0), MediaHandler) as server:
         worker = threading.Thread(target=server.serve_forever, daemon=True)
         worker.start()
-        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=10)
+        connection = http.client.HTTPConnection('127.0.0.1', port, timeout=http_timeout)
         connection.response_class = AirPlayResponse
 
         def request(method, path, body=b'', content_type='text/parameters'):
-            connection.request(method, path, body, {
-                'X-Apple-Session-ID': session_id,
-                'Content-Type': content_type,
-            })
-            response = connection.getresponse()
-            if response.status != 200:
-                raise AssertionError(f'AirPlay {path} returned HTTP {response.status}')
-            return response.read()
+            try:
+                connection.request(method, path, body, {
+                    'X-Apple-Session-ID': session_id,
+                    'Content-Type': content_type,
+                })
+                response = connection.getresponse()
+                if response.status != 200:
+                    raise AssertionError(f'AirPlay {path} returned HTTP {response.status}')
+                return response.read()
+            except TimeoutError as error:
+                raise AssertionError(f'AirPlay {method} {path} timed out after {http_timeout}s') from error
 
         def playback_info():
             response = request('GET', '/playback-info')
@@ -95,7 +103,9 @@ def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_rem
                 'Content-Location': f'http://10.0.2.2:{server.server_port}{media_path}',
                 'Start-Position-Seconds': 0.0,
             }, fmt=plistlib.FMT_BINARY)
+            play_sent = time.monotonic()
             request('POST', '/play', payload, 'application/x-apple-binary-plist')
+            play_response_seconds = time.monotonic() - play_sent
             deadline = time.monotonic() + 60
             while True:
                 state = playback_info()
@@ -119,7 +129,7 @@ def verify_url_playback(port, fixture, on_playing=None, on_stopped=None, min_rem
                 time.sleep(.25)
             if on_stopped is not None:
                 on_stopped()
-            return {'status': 'pass', 'http_requests': len(requests),
+            return {'status': 'pass', 'http_requests': len(requests), 'play_response_seconds': play_response_seconds,
                     'position_seconds': state['position'], 'duration_seconds': state['duration'],
                     'stop': 'pass'}
         finally:
@@ -145,6 +155,8 @@ def main():
     parser.add_argument('--abi', choices=('armeabi-v7a', 'arm64-v8a', 'x86', 'x86_64'),
                         help='Select and verify the installed native ABI on a compatible emulator')
     parser.add_argument('--url-fixture', type=Path, help='Serve this local MP4 and verify AirPlay URL playback and stop')
+    parser.add_argument('--airplay-http-timeout', type=int, default=DEFAULT_AIRPLAY_HTTP_TIMEOUT,
+                        help='Socket timeout in seconds for AirPlay URL playback checks (default: %(default)s)')
     parser.add_argument('--relay-fixture', type=Path,
                         help='Verify the legacy relay-to-AirPlay handoff with a red 160x90 Annex B IDR and a green --url-fixture')
     parser.add_argument('--relay-burst-fixture', type=Path,
@@ -157,6 +169,7 @@ def main():
         parser.error('Use an isolated emulator TCP serial, never a physical Fire Stick.')
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
     if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
+    if args.airplay_http_timeout < 1:parser.error('AirPlay HTTP timeout must be positive.')
     if args.relay_fixture and (args.target != 'legacy' or not args.url_fixture):
         parser.error('--relay-fixture requires the legacy target and a green --url-fixture')
     if args.relay_burst_fixture and not args.relay_fixture:
@@ -361,7 +374,8 @@ def main():
                 time.sleep(1)
             raise AssertionError('Release WebM export did not appear in Tools')
 
-        return verify_url_playback(int(forward),args.url_fixture,on_playing,on_stopped,min_remaining_seconds=20)
+        return verify_url_playback(int(forward),args.url_fixture,on_playing,on_stopped,
+                                   min_remaining_seconds=20,http_timeout=args.airplay_http_timeout)
 
     def verify_relay_handoff():
         from legacy_relay_client import client, closed
@@ -423,7 +437,8 @@ def main():
                     closed(peer)
                     assert_video_color('airplay-green.png',1)
 
-                playback=verify_url_playback(int(forward),args.url_fixture,verify_transition)
+                playback=verify_url_playback(int(forward),args.url_fixture,verify_transition,
+                                             http_timeout=args.airplay_http_timeout)
                 frames.append('airplay-green.png')
                 report['relay_handoff']={'status':'pass','relay_disconnected':'pass','decoded_frames':frames}
                 return playback
@@ -519,7 +534,8 @@ def main():
         elif args.download_smoke:
             report['airplay_url'] = verify_download()
         elif args.url_fixture:
-            report['airplay_url'] = verify_url_playback(int(forward), args.url_fixture)
+            report['airplay_url'] = verify_url_playback(int(forward), args.url_fixture,
+                                                        http_timeout=args.airplay_http_timeout)
         report['status']='pass'
     except BaseException as error:
         report.update(status='failed',error=str(error));raise
