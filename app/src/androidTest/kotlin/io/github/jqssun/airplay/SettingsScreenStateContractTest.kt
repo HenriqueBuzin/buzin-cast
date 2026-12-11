@@ -569,25 +569,29 @@ class SettingsScreenStateContractTest {
 
                 click(developerOptions)
                 val autoStart = label(R.string.setting_auto_start)
-                reveal(autoStart)
-                await("The original advanced settings did not show auto-start off") { checked(autoStart) == false }
-                instrumentation.runOnMainSync { current.value = replacement }
-                reveal(autoStart)
-                await("The advanced switch kept its old value after rebinding") { checked(autoStart) == true }
-                click(autoStart)
-                await("The advanced switch did not update the replacement model") {
-                    !Prefs.AUTO_START.read(replacementPrefs) && checked(autoStart) == false
+                fun awaitAutoStart(expected: Boolean, message: String) {
+                    var direction = 1
+                    await(message) {
+                        // Restoring the focused name field can scroll during recomposition.
+                        when (val actual = checked(autoStart)) {
+                            null -> { direction = scrollForSetting(direction); false }
+                            else -> actual == expected
+                        }
+                    }
                 }
+                awaitAutoStart(false, "The original advanced settings did not show auto-start off")
+                instrumentation.runOnMainSync { current.value = replacement }
+                awaitAutoStart(true, "The advanced switch kept its old value after rebinding")
+                click(autoStart)
+                awaitAutoStart(false, "The advanced switch did not turn off in the replacement model")
+                assertFalse(Prefs.AUTO_START.read(replacementPrefs))
 
                 assertTrue(Prefs.AUTO_START.write(prefs, true))
                 instrumentation.runOnMainSync { current.value = model }
-                // The previously focused name field can scroll back into view on rebinding.
-                reveal(autoStart)
-                await("The advanced switch did not restore the original model's new value") { checked(autoStart) == true }
+                awaitAutoStart(true, "The advanced switch did not restore the original model's new value")
                 click(autoStart)
-                await("Returning to the original model did not rebind the advanced switch") {
-                    !Prefs.AUTO_START.read(prefs) && checked(autoStart) == false
-                }
+                awaitAutoStart(false, "The advanced switch did not turn off in the original model")
+                assertFalse(Prefs.AUTO_START.read(prefs))
                 assertFalse(Prefs.AUTO_START.read(replacementPrefs))
             }
         } finally {
@@ -833,17 +837,32 @@ class SettingsScreenStateContractTest {
                     withTvButton(save) { button, row -> !button.isEnabled || !row.isEnabled } == true
                 }
             }
+            fun awaitDimensionFocus(field: String) {
+                var focusedSince = 0L
+                await("The settings window did not settle on $field") {
+                    val windowFocused = runBlocking(Dispatchers.Main) { activity?.window?.decorView?.hasWindowFocus() == true }
+                    if (!windowFocused || !tvControlHasFocus(field)) {
+                        focusedSince = 0L
+                        return@await false
+                    }
+                    val now = SystemClock.elapsedRealtime()
+                    if (focusedSince == 0L) focusedSince = now
+                    now - focusedSince >= 150
+                }
+            }
             click(label(R.string.chip_custom))
             awaitDisabledSave()
             openTvEditor(width)
             saveDimension(width, "A01?280", "01280")
             awaitDisabledSave()
             focusTvControl(width)
+            awaitDimensionFocus(width)
             openTvEditor(height) {
                 instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
                 await("Right did not focus the adjacent height field") { tvControlHasFocus(height) }
             }
             saveDimension(height, "0x0720", "00720")
+            awaitDimensionFocus(height)
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_DOWN)
             await("Down from the height field did not focus Save") { tvControlHasFocus(save) }
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
