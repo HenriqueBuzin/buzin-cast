@@ -177,6 +177,30 @@ class UsbMdnsResponderContractTest {
         fixture.call("_foreignSeen", fixture.link); assertEquals(1, socket.sent.size)
     }
 
+    @Test fun knownNamesAnswerOnlyForAdvertisedRecordTypes() {
+        val socket = CapturedSocket()
+        val fixture = fixture(socket)
+        fixture.state("ACTIVE")
+        val enumeration = listOf("_services", "_dns-sd", "_udp", "local")
+        val airPlay = listOf("_airplay", "_tcp", "local")
+        val host = fixture.host()
+
+        fixture.packet(query(enumeration to 1, airPlay to 16, host to 28))
+        assertTrue("Known names answered for record types they do not advertise", socket.sent.isEmpty())
+        assertEquals("ACTIVE", fixture.state())
+
+        fixture.packet(query(enumeration to 12, airPlay to 12, host to 1))
+        val response = reply(socket.sent.single())
+        assertEquals(4, response.answers)
+        assertEquals(2, response.extras)
+        assertEquals(
+            listOf(enumeration to 12, enumeration to 12, airPlay to 12, host to 1),
+            response.records.take(response.answers).map { it.name to it.type },
+        )
+        val addressRecord = response.records.single { it.name == host && it.type == 1 }
+        assertArrayEquals(address.address, addressRecord.data)
+    }
+
     @Test fun invalidQueriesAndForeignPacketsCannotStealAResponderOutsideItsSubnet() {
         val socket = CapturedSocket(); val fixture = fixture(socket)
         for (query in listOf(query(listOf("unknown", "local") to 1), query(instance to 28),
