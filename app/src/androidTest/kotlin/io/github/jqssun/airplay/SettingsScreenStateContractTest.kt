@@ -594,6 +594,27 @@ class SettingsScreenStateContractTest {
         await("Receiver name was not trimmed and persisted") { Prefs.SERVER_NAME.read(prefs) == "Studio Receiver" }
     }
 
+    @Test fun leavingThePortEditorCommitsOnlyAValidDraft() = screen {
+        val port = label(R.string.setting_server_port)
+        val name = label(R.string.setting_server_name)
+        val currentName = Prefs.SERVER_NAME.read(prefs)
+        val currentPort = Prefs.SERVER_PORT.read(prefs)
+
+        edit(port, "0")
+        edit(name, currentName)
+        assertEquals(currentPort, Prefs.SERVER_PORT.read(prefs))
+        assertFalse("Leaving an invalid draft persisted the port", prefs.contains(Prefs.SERVER_PORT.key))
+        // Close the name keyboard so the port can receive focus again on API 22.
+        done()
+
+        edit(port, "a70?01", expectedText = "7001")
+        assertEquals("The active editor persisted an uncommitted draft", currentPort, Prefs.SERVER_PORT.read(prefs))
+        edit(name, currentName)
+        await("Moving to another setting did not save the normalized port") {
+            Prefs.SERVER_PORT.read(prefs) == 7001
+        }
+    }
+
     @Test fun customResolutionRejectsZeroThenCommitsExactSizeAndReturnsToPreset() {
         assertTrue(Prefs.RESOLUTION.write(prefs, "1600x900"))
         screen {
