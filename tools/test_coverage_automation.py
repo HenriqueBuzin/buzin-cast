@@ -437,7 +437,10 @@ class CoverageAutomationTest(unittest.TestCase):
     def test_sealed_build_replay_reports_only_from_its_completed_runtime(self):
         self.assert_replay_runtime(28, compiled_only=True)
 
-    def assert_replay_runtime(self, api, *, compiled_only):
+    def test_replay_removes_packages_with_retained_data_before_runtime(self):
+        self.assert_replay_runtime(37, compiled_only=False, retained=True)
+
+    def assert_replay_runtime(self, api, *, compiled_only, retained=False):
         import hashlib
         from replay_android_coverage import main
 
@@ -458,7 +461,12 @@ class CoverageAutomationTest(unittest.TestCase):
                 (target / "inputs/native_core_tests").write_bytes(native)
                 return identity, hashlib.sha256(native).hexdigest()
 
+            removed = []
+
             def runtime(command, **_options):
+                if command[3] == "uninstall":
+                    removed.append(command[4])
+                    return
                 if Path(command[1]).name == "merge_android_coverage.py":
                     self.assertTrue(compiled_only)
                     self.assertEqual(1, command.count("--snapshot"))
@@ -469,6 +477,7 @@ class CoverageAutomationTest(unittest.TestCase):
                         {"target_met": False, "android_and_jvm": {}, "native": {}}), encoding="utf-8")
                     return
                 self.assertEqual("test_emulator.py", Path(command[1]).name)
+                self.assertEqual(["com.buzincast.tv.test", "com.buzincast.tv"] if retained else [], removed)
                 self.assertEqual(api >= 23, "--diagnostic-networks" in command)
                 self.assertEqual("1800", command[command.index("--instrumentation-timeout") + 1])
                 execution = Path(command[command.index("--output") + 1])
@@ -482,16 +491,25 @@ class CoverageAutomationTest(unittest.TestCase):
                     "--sdk-root", directory, "--output", str(output), "--instrumentation-timeout", "1800"]
             if not compiled_only:
                 args.append("--collect-only")
+            def query(command, **_options):
+                if command[-1] == "ro.build.version.sdk":
+                    return str(api)
+                if command[-1] == "ro.product.cpu.abi":
+                    return "x86_64"
+                self.assertEqual(["pm", "list", "packages", "-u", "com.buzincast.tv"], command[-5:])
+                return ("package:com.buzincast.tv\npackage:com.buzincast.tv.test\n"
+                        "package:com.buzincast.tv.deat\n") if retained else ""
+
             with patch("replay_android_coverage.replay_source", return_value=(manifest, compiled_only)), \
                  patch("replay_android_coverage.validate_snapshots", return_value=(manifest, [28])), \
                  patch("replay_android_coverage.copy_compiled_snapshot", side_effect=freeze), \
                  patch("replay_android_coverage.coverage_identity", return_value=identity), \
                  patch("replay_android_coverage.source_identity", return_value="mapped"), \
-                 patch("replay_android_coverage.subprocess.check_output", side_effect=[str(api), "x86_64", ""]), \
+                 patch("replay_android_coverage.subprocess.check_output", side_effect=query), \
                  patch("replay_android_coverage.subprocess.run", side_effect=runtime) as run, \
                  patch.object(sys, "argv", args):
                 main()
-            self.assertEqual(2 if compiled_only else 1, run.call_count)
+            self.assertEqual((2 if compiled_only else 1) + (2 if retained else 0), run.call_count)
             result = json.loads((output / "replay.json").read_text(encoding="utf-8"))
             item = result["variants"]["compat"]
             self.assertFalse(result["all_four_target_met"])

@@ -296,9 +296,12 @@ def main():
             # Modern and compat share a package but have different version codes.
             # Use clean emulator installs instead of relying on downgrade flags or
             # carrying settings/database state from a different APK variant.
-            installed = set(subprocess.check_output([str(adb), "-s", args.serial, "shell", "pm", "list", "packages", package], env=env, text=True).splitlines())
+            packages = set(subprocess.check_output(
+                [str(adb), "-s", args.serial, "shell", "pm", "list", "packages", "-u", package],
+                env=env, text=True,
+            ).splitlines())
             for candidate in (package + ".test", package):
-                if "package:" + candidate in installed:
+                if "package:" + candidate in packages:
                     run([adb, "-s", args.serial, "uninstall", candidate], report / ("uninstall-test.log" if candidate.endswith(".test") else "uninstall-app.log"))
             command = [sys.executable, root / "tools/test_emulator.py", "--serial", args.serial, "--adb", adb, "--apk", snapshot/"inputs/app.apk", "--test-apk", snapshot/"inputs/test.apk", "--native-tests", snapshot/"inputs/native_core_tests", "--coverage", "--extended", "--package", package, "--output", profiles]
             if args.instrumentation_timeout is not None:

@@ -146,9 +146,12 @@ def main():
                 raise RuntimeError("Frozen snapshot changed before replay")
             verify_auxiliary_files(snapshot, manifest)
             package = "com.buzincast.tv.deat" if regional else "com.buzincast.tv"
-            installed = set(subprocess.check_output([str(adb), "-s", args.serial, "shell", "pm", "list", "packages", package], text=True).splitlines())
+            # Include packages uninstalled with retained data and version metadata.
+            packages = set(subprocess.check_output(
+                [str(adb), "-s", args.serial, "shell", "pm", "list", "packages", "-u", package], text=True,
+            ).splitlines())
             for candidate in (package + ".test", package):
-                if "package:" + candidate in installed:
+                if "package:" + candidate in packages:
                     run([adb, "-s", args.serial, "uninstall", candidate], report / ("uninstall-test.log" if candidate.endswith(".test") else "uninstall-app.log"))
             execution = report / "execution"
             command = [sys.executable, root / "tools/test_emulator.py", "--serial", args.serial, "--adb", adb,
