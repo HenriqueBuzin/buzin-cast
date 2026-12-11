@@ -291,6 +291,29 @@ class MainScreenStateContractTest {
         }.also { assertFalse("This contract requires the ordinary Android emulator mode", it.isTvDevice()) }
     }
 
+    private fun withBoundReceiver(block: (AirPlayService) -> Unit) {
+        val ready = CountDownLatch(1)
+        var receiver: AirPlayService? = null
+        val connection = object : ServiceConnection {
+            override fun onServiceConnected(name: ComponentName, binder: IBinder) {
+                receiver = (binder as AirPlayService.LocalBinder).service
+                ready.countDown()
+            }
+
+            override fun onServiceDisconnected(name: ComponentName) = Unit
+        }
+        assertTrue(context.bindService(Intent(context, AirPlayService::class.java), connection, Context.BIND_AUTO_CREATE))
+        try {
+            assertTrue("Receiver service did not bind", ready.await(15, TimeUnit.SECONDS))
+            val service = requireNotNull(receiver)
+            main { model.bindService(service) }
+            block(service)
+        } finally {
+            main { model.unbindService() }
+            context.unbindService(connection)
+        }
+    }
+
     @Test fun captionsStayAboveVisiblePlaybackControlsAndClearWithStatusMessages() = screen(allowVideo = true) {
         val caption = "External caption during playback"
         val status = text(R.string.network_waiting)
@@ -613,22 +636,8 @@ class MainScreenStateContractTest {
             val imported = File(root, "external-subtitle.vtt")
             selectedDocument.set(FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", input))
 
-            val ready = CountDownLatch(1)
-            var receiver: AirPlayService? = null
-            val serviceConnection = object : ServiceConnection {
-                override fun onServiceConnected(name: ComponentName, binder: IBinder) {
-                    receiver = (binder as AirPlayService.LocalBinder).service
-                    ready.countDown()
-                }
-
-                override fun onServiceDisconnected(name: ComponentName) = Unit
-            }
-            assertTrue(context.bindService(Intent(context, AirPlayService::class.java), serviceConnection,
-                Context.BIND_AUTO_CREATE))
-            try {
-                assertTrue("Receiver did not bind for the subtitle import", ready.await(15, TimeUnit.SECONDS))
+            withBoundReceiver {
                 main {
-                    model.bindService(requireNotNull(receiver))
                     state("_videoPlaybackActive", true)
                     model.setVideoPlaying(false)
                 }
@@ -640,9 +649,6 @@ class MainScreenStateContractTest {
                 await("Subtitle dialog did not reopen after selecting a document") { has(title) }
                 click(text(R.string.subtitle_disable))
                 await("Disabling subtitles did not close the dialog") { has("CC") && !has(title) }
-            } finally {
-                main { model.unbindService() }
-                context.unbindService(serviceConnection)
             }
         }
     }
@@ -767,6 +773,35 @@ class MainScreenStateContractTest {
         main { state("_connectionCount", 0) }
         await("Clearing the sender count did not restore the welcome screen") {
             has(welcome) && has(stopped) && control(start)
+        }
+    }
+
+    @Test fun televisionWelcomeStartsAndStopsTheBoundReceiver() = withBoundReceiver { receiver ->
+        val start = text(R.string.btn_start)
+        val stop = text(R.string.btn_stop)
+        assertEquals(ServerState.STOPPED, receiver.serverState.value)
+        try {
+            screen {
+                click(start)
+                await("The welcome action did not start the receiver") {
+                    receiver.serverState.value == ServerState.RUNNING
+                }
+                main { model.updateFromService() }
+                await("The TV welcome did not show the ready receiver and its Stop action") {
+                    has(text(R.string.buzin_ready)) && control(stop) && !control(start)
+                }
+
+                click(stop)
+                await("The welcome action did not stop the receiver") {
+                    receiver.serverState.value == ServerState.STOPPED
+                }
+                main { model.updateFromService() }
+                await("The TV welcome did not restore its Start action") {
+                    has(text(R.string.stopped_label)) && control(start) && !control(stop)
+                }
+            }
+        } finally {
+            main { if (receiver.serverState.value != ServerState.STOPPED) receiver.stopServer() }
         }
     }
 
