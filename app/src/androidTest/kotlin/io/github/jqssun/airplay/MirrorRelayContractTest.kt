@@ -102,14 +102,22 @@ class MirrorRelayContractTest {
         assertTrue(packets.isEmpty())
     }
 
-    @Test fun rejectedMagicDoesNotPreventTheNextAuthenticatedPeer() {
+    @Test fun rejectedHeadersAndPairingMessagesLeaveTheListenerAvailable() {
         val receiver = relay()
         receiver.listen()
-        Socket("127.0.0.1", receiver.state.value.port).use { socket ->
+        val listening = receiver.state.value
+        Socket("127.0.0.1", listening.port).use { socket ->
             socket.soTimeout = 5000
             socket.getOutputStream().write("INVALID!".toByteArray())
             assertEquals(-1, socket.getInputStream().read())
         }
+        withRelayHandshake(listening) { socket, channel ->
+            channel.send("unexpected".toByteArray())
+            assertEquals("A pairing message other than hello received a response", -1, socket.getInputStream().read())
+        }
+        assertEquals(listening, receiver.state.value)
+        assertEquals(0, endings.get())
+        assertTrue(packets.isEmpty())
         peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
         await("Recovered receiver did not finish") { endings.get() == 1 }
     }
