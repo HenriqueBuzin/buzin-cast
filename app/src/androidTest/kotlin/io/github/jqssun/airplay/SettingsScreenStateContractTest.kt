@@ -26,7 +26,9 @@ import android.view.accessibility.AccessibilityWindowInfo
 import android.view.inputmethod.EditorInfo
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.ScrollState
+import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.lifecycle.ViewModelStore
@@ -486,6 +488,7 @@ class SettingsScreenStateContractTest {
         tv: Boolean = false,
         wrapContext: (Context) -> Context = { it },
         viewModel: () -> MainViewModel = { model },
+        currentScroll: State<ScrollState>? = null,
         block: () -> Unit,
     ) {
         val baseContext = if (tv) isolated.createConfigurationContext(Configuration(isolated.resources.configuration).apply {
@@ -509,13 +512,51 @@ class SettingsScreenStateContractTest {
                     }
                 }
                 target.setContent { CompositionLocalProvider(LocalContext provides uiContext) {
-                    AirPlayTheme { SettingsScreen(viewModel(), scrollState) }
+                    AirPlayTheme {
+                        if (currentScroll == null) SettingsScreen(viewModel(), scrollState)
+                        else SettingsWithScroll(viewModel(), currentScroll.value)
+                    }
                 } }
             }
             await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
             try { block() } finally {
                 scenario.onActivity { it.window.callback = it }
                 activity = null
+            }
+        }
+    }
+
+    @Composable
+    private fun SettingsWithScroll(viewModel: MainViewModel, scroll: ScrollState) {
+        SettingsScreen(viewModel, scroll)
+    }
+
+    @Test fun replacingTheScrollStateRestoresItsPositionAndKeepsSettingsEditable() {
+        assertTrue(Prefs.DEVELOPER_OPTIONS.write(prefs, true))
+        assertTrue(Prefs.BENCHMARK_LOG.write(prefs, false))
+        val overview = ScrollState(0)
+        val current = mutableStateOf(overview)
+        screen(currentScroll = current) {
+            val server = label(R.string.setting_server_name)
+            val benchmark = label(R.string.setting_benchmark_log)
+            await("The initial settings viewport was not measured") {
+                overview.maxValue in 1 until Int.MAX_VALUE
+            }
+
+            val diagnostics = ScrollState(overview.maxValue)
+            instrumentation.runOnMainSync { current.value = diagnostics }
+            await("The replacement viewport did not show the final setting") {
+                checked(benchmark) == false
+            }
+            click(benchmark)
+            await("The benchmark toggle did not save from the replacement viewport") {
+                Prefs.BENCHMARK_LOG.read(prefs) && checked(benchmark) == true
+            }
+            assertEquals("Editing in the replacement viewport moved the initial scroll state", 0, overview.value)
+
+            instrumentation.runOnMainSync { current.value = overview }
+            await("Returning to the initial viewport did not show the server settings") {
+                texts()?.any { it.contains(server) } == true && checked(benchmark) == null
             }
         }
     }
