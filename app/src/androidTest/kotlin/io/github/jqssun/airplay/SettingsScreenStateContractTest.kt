@@ -732,12 +732,14 @@ class SettingsScreenStateContractTest {
         val save = label(R.string.tv_edit_save)
         val cancel = label(R.string.tv_edit_cancel)
         openTvEditor(port)
-        edit(port, "x0?", expectedText = "0")
-        focusTvControl(cancel, dialogAction = true)
-        repeat(3) {
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
-            instrumentation.waitForIdleSync()
-            assertFalse("Save became focusable for an invalid port", tvControlHasFocus(save))
+        for ((input, normalized) in listOf("abc" to "", "x0?" to "0", "65536" to "65536")) {
+            edit(port, input, expectedText = normalized)
+            focusTvControl(cancel, dialogAction = true)
+            repeat(3) {
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_TAB)
+                instrumentation.waitForIdleSync()
+                assertFalse("Save became focusable for invalid port '$normalized'", tvControlHasFocus(save))
+            }
         }
         pressTvDialogAction(cancel)
         await("Cancel did not return focus to the port button") { tvControlHasFocus(port) }
@@ -745,9 +747,9 @@ class SettingsScreenStateContractTest {
 
         openTvEditor(port)
         await("The canceled draft was kept") { withEditor(port) { it.text?.toString() == "7000" } }
-        edit(port, "A70?01b", expectedText = "7001")
+        edit(port, "A65?535b", expectedText = "65535")
         pressTvDialogAction(save)
-        await("Valid port was not saved") { Prefs.SERVER_PORT.read(prefs) == 7001 }
+        await("The maximum valid port was not saved") { Prefs.SERVER_PORT.read(prefs) == 65535 }
         await("Save did not return focus to the port button") { tvControlHasFocus(port) }
     }
 
