@@ -164,9 +164,13 @@ def main():
     parser.add_argument('--download-smoke', action='store_true',
                         help='Verify legacy download UI with a local WebM --url-fixture of about 40 seconds')
     args=parser.parse_args()
-    local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
-    if not local or not 5555<=int(local[1])<=5683 or int(local[1])%2!=1:
-        parser.error('Use an isolated emulator TCP serial, never a physical Fire Stick.')
+    tcp_serial = re.fullmatch(r'127\.0\.0\.1:([0-9]{4})', args.serial)
+    emulator_serial = re.fullmatch(r'emulator-([0-9]{4})', args.serial)
+    console_port = int(emulator_serial[1]) if emulator_serial else 0
+    if tcp_serial:
+        console_port = int(tcp_serial[1]) - 1
+    if not 5554 <= console_port <= 5682 or console_port % 2:
+        parser.error('Use a local emulator serial such as emulator-5554 or 127.0.0.1:5555.')
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
     if args.adb_timeout < 0:parser.error('ADB timeout cannot be negative.')
     if args.airplay_http_timeout < 1:parser.error('AirPlay HTTP timeout must be positive.')
@@ -289,7 +293,7 @@ def main():
             # the documented emulator console, without re-rendering app Views.
             directory=(args.output/'framebuffer'/Path(name).stem).resolve();directory.mkdir(parents=True,exist_ok=True)
             before=set(directory.glob('*.png'))
-            with socket.create_connection(('127.0.0.1',int(local[1])-1),timeout=10) as console:
+            with socket.create_connection(('127.0.0.1', console_port), timeout=10) as console:
                 def response():
                     data=b''
                     while b'OK\r' not in data and b'KO:' not in data:

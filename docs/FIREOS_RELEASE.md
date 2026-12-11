@@ -136,8 +136,15 @@ Os quatro APKs recompilados passaram nas duas edições em suas respectivas
 APIs 22, 25, 28 e 30 no emulador x86_64. Os testes confirmaram abertura,
 RTSP, navegação, reprodução AirPlay por URL e parada. O relatório
 `outputs/fireos/coordinated/release-after-download-testability/verified-matrix.json`
-vincula os resultados aos seis APKs assinados, incluindo as execuções
-legadas com SHA-256 iguais. A validação no Stick físico de 2014 está pendente.
+vincula 22 execuções aprovadas aos seis APKs assinados, incluindo os
+testes legados cujos SHA-256 permaneceram iguais.
+
+Os dois APKs compatíveis também passaram no Android 5.1 ARMv7 com 1 GiB
+e sem ponte de tradução. A edição geral passou no perfil limpo após um
+diálogo de erro do sistema interromper a primeira rodada. O comando de
+reprodução respondeu em 10,34 s no teste aprovado. Os dois APKs modernos
+passaram na API 30 com `armeabi-v7a` e `arm64-v8a` pela ponte
+`libndk_translation.so`. A validação no Stick físico de 2014 está pendente.
 
 ## Execução do APK nativo no Android 5.1
 
@@ -147,7 +154,10 @@ ficha e assinatura v1. Assim, a mesma edição tem evidência de execução
 nas APIs 17 e 22. O AFTM físico e a licença da loja ainda exigem validação.
 
 Para repetir no emulador API22, adicione `--device-sdk 22` à chamada de
-`tools/test_legacy_store.py` para o APK nativo. Os relatórios locais do
+`tools/test_legacy_store.py` para o APK nativo. O script aceita tanto o
+serial `emulator-5554` do ADB quanto o endereço TCP local
+`127.0.0.1:5555`. Em ambos os casos, ele verifica o sistema convidado
+antes de instalar. Os relatórios locais do
 ensaio estão em `outputs/fireos/coordinated/legacy.general-api22-early`
 e `outputs/fireos/coordinated/legacy.nodownload-api22-early`.
 
