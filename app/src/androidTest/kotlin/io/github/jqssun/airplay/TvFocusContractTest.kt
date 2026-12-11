@@ -6,11 +6,15 @@ import android.view.KeyEvent
 import android.view.View
 import android.view.inputmethod.EditorInfo
 import androidx.activity.compose.setContent
+import androidx.compose.foundation.background
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -21,8 +25,12 @@ import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.input.ImeAction
@@ -34,6 +42,7 @@ import io.github.jqssun.airplay.ui.TvFormTextField
 import io.github.jqssun.airplay.ui.dpadAdjust
 import io.github.jqssun.airplay.ui.focusRing
 import io.github.jqssun.airplay.ui.requestFocusUntilLanded
+import io.github.jqssun.airplay.ui.smoothFocusOutline
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.runBlocking
@@ -45,6 +54,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
 import org.junit.runner.RunWith
+import kotlin.math.roundToInt
 
 @RunWith(AndroidJUnit4::class)
 class TvFocusContractTest {
@@ -132,6 +142,48 @@ class TvFocusContractTest {
                 }
             }
             assertEquals(listOf(true, true, true, true, true), runBlocking { withTimeout(10_000) { result.await() } })
+        }
+    }
+
+    @Test fun customFocusOutlineFollowsTheShapeWithoutBleedingPastItsSide() {
+        val instrumentation = InstrumentationRegistry.getInstrumentation()
+        val bounds = CompletableDeferred<Rect>()
+        val triangle = GenericShape { size, _ ->
+            moveTo(0f, 0f)
+            lineTo(size.width, 0f)
+            lineTo(0f, size.height)
+            close()
+        }
+        val intent = Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
+        ActivityScenario.launch<DebugTvPreviewActivity>(intent).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    Box(Modifier.fillMaxSize().background(Color.Black)) {
+                        Box(Modifier.offset(40.dp, 40.dp).size(80.dp)
+                            .onGloballyPositioned { bounds.complete(it.boundsInWindow()) }
+                            .smoothFocusOutline(triangle, Color.Green, 4.dp))
+                    }
+                }
+            }
+            val region = runBlocking { withTimeout(10_000) { bounds.await() } }
+            val expected = listOf(Color.Green, Color.Green, Color.Black, Color.Black).map { it.toArgb() }
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            var observed: List<Int>? = null
+            while (SystemClock.elapsedRealtime() < deadline && observed != expected) {
+                instrumentation.uiAutomation.takeScreenshot()?.let { screen ->
+                    try {
+                        fun pixel(x: Float, y: Float) = screen.getPixel(
+                            (region.left + region.width * x).roundToInt(),
+                            (region.top + region.height * y).roundToInt(),
+                        )
+                        observed = listOf(pixel(.025f, .5f), pixel(.5f, .5f), pixel(-.025f, .5f), pixel(.75f, .75f))
+                    } finally {
+                        screen.recycle()
+                    }
+                }
+                if (observed != expected) SystemClock.sleep(25)
+            }
+            assertEquals("Focus stroke pixels on the side, diagonal and outside of the shape", expected, observed)
         }
     }
 
