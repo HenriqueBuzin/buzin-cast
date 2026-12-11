@@ -111,6 +111,15 @@ duas fichas: API17 e 22 para os APKs nativos, API22 para os compatíveis e
 API25, 28 e 30 para os modernos. Essa matriz cobre a abertura local em
 emuladores Android. Testes físicos e da licença Amazon seguem separados.
 
+A rodada local 0.6.7 com códigos 48 a 53 passou nas doze execuções.
+O relatório `outputs/fireos/coordinated/current-fireos-matrix/verified-emulator-matrix.json`
+vincula os resultados aos seis APKs assinados e registra as bibliotecas
+nativas de cada arquitetura. As duas edições abriram, responderam por
+RTSP e reproduziram um MP4 via AirPlay. O menu manteve a seleção, e os
+controles de gravação ficaram ocultos na edição DE/AT. A API 17 foi
+testada em ARMv7, e as APIs 22, 25, 28 e 30 em x86_64. Os testes físicos
+anteriores no AFTMM usaram APKs com outros SHA-256.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.
