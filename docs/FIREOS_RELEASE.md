@@ -159,6 +159,15 @@ fechou e o aparelho exibiu o quadro verde do MP4 servido pela rede local.
 O teste confirmou o avanço e a parada do vídeo e removeu o APK ao final.
 O relatório fica em `aftmm-legacy-relay/report.json` no diretório da matriz.
 
+O APK moderno geral (52) também passou no Fire OS 6 físico. A instalação
+existente, código 42, foi atualizada via `adb install -r` com o mesmo
+certificado. A leitura do APK no aparelho confirmou o SHA-256 do candidato.
+O app abriu, respondeu a RTSP, reproduziu um vídeo pela rede e parou por
+comando. O download salvou um MP4 H.264 de 48 segundos. A decodificação no
+computador confirmou que seus quadros reproduziam a amostra original. O
+arquivo de teste foi removido e o APK geral 0.6.7 ficou instalado. O relatório
+`aftmm-general-physical.json` registra esses resultados.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.
