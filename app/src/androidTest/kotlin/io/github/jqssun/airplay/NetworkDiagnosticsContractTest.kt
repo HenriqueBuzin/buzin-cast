@@ -10,6 +10,7 @@ import android.content.SharedPreferences
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.VpnService
+import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
 import androidx.lifecycle.ViewModelStore
@@ -94,13 +95,17 @@ class NetworkDiagnosticsContractTest {
         val expectation = InstrumentationRegistry.getArguments().getString("networkDiagnosticState")
         when (expectation) {
             "vpn" -> verifyVpnRecovery(::hasVpn) { assertReport(true) }
-            "offline" -> {
+            "offline", "offline-legacy" -> {
                 assertNull("The test emulator still has a default network", manager.currentNetworkCompat())
                 assertNull("Legacy selection returned a network with no default", manager.connectedLegacyNetwork())
                 assertReport(false)
                 assertModelReportsNoLanAddress()
                 assertLanReceiversRemainStoppedWithoutIpv4()
-                verifyVpnRecovery(::hasVpn, initiallyOffline = true) { assertReport(true) }
+                if (expectation == "offline") {
+                    verifyVpnRecovery(::hasVpn, initiallyOffline = true) { assertReport(true) }
+                } else {
+                    assertTrue("The legacy diagnostic is reserved for Android 5.1", Build.VERSION.SDK_INT == 22)
+                }
             }
             else -> assertReport(hasVpn())
         }

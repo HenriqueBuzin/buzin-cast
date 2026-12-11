@@ -100,6 +100,50 @@ class CoverageAutomationTest(unittest.TestCase):
         suite.results=[];suite.checkpoint=0;suite.adb=Mock(return_value="Success")
         return suite
 
+    def test_network_diagnostics_use_the_supported_modes_and_restore_radios(self):
+        cases = (
+            (22, ["offline-legacy"], ["offline"]),
+            (37, ["vpn", "offline"], ["vpn", "offline"]),
+        )
+        for api, states, expected_keys in cases:
+            with self.subTest(api=api), TemporaryDirectory() as directory:
+                suite = self.instrumentation_fixture(directory, coverage=True)
+                suite.results = [{"test": "Android socket integration", "passed": True}]
+                suite.run_instrumentation = Mock(return_value="OK (1 test)")
+                connectivity = iter(("Active default network: 100", "Active default network: none", "Active default network: 100"))
+
+                def adb(*args):
+                    if args == ("shell", "dumpsys", "connectivity"):
+                        return next(connectivity)
+                    if args[-2:] == ("global", "wifi_on"):
+                        return "0"
+                    if args[-2:] == ("global", "mobile_data"):
+                        return "1"
+                    if args == ("shell", "ip", "link", "show"):
+                        return "2: eth0: <BROADCAST,MULTICAST,UP,LOWER_UP> mtu 1500"
+                    return "ACTIVATE_VPN: ignore"
+
+                suite.adb = Mock(side_effect=adb)
+                with patch("sys.stdout", new=io.StringIO()):
+                    suite.diagnostic_networks(api)
+                self.assertEqual(states, [item.args[-1] for item in suite.run_instrumentation.call_args_list])
+                self.assertEqual(expected_keys, list(suite.results[0]["diagnostic_networks"]))
+                commands = suite.adb.call_args_list
+                self.assertIn(call("shell", "svc", "data", "enable"), commands)
+                self.assertEqual(2, commands.count(call("shell", "svc", "wifi", "disable")))
+                link_calls = [item for item in commands if item.args[:3] == ("shell", "ip", "link")]
+                self.assertEqual([
+                    call("shell", "ip", "link", "show"),
+                    call("shell", "ip", "link", "set", "dev", "eth0", "down"),
+                    call("shell", "ip", "link", "set", "dev", "eth0", "up"),
+                ] if api == 22 else [], link_calls)
+                vpn_calls = [item for item in commands if item.args[:3] == ("shell", "cmd", "appops")]
+                self.assertEqual([] if api == 22 else [
+                    call("shell", "cmd", "appops", "get", suite.package, "ACTIVATE_VPN"),
+                    call("shell", "cmd", "appops", "set", suite.package, "ACTIVATE_VPN", "allow"),
+                    call("shell", "cmd", "appops", "set", suite.package, "ACTIVATE_VPN", "ignore"),
+                ], vpn_calls)
+
     def test_suite_keeps_the_original_failure_when_emulator_cleanup_also_fails(self):
         with TemporaryDirectory() as directory:
             suite = self.instrumentation_fixture(directory)
@@ -478,10 +522,13 @@ class CoverageAutomationTest(unittest.TestCase):
     def test_sealed_build_replay_reports_only_from_its_completed_runtime(self):
         self.assert_replay_runtime(28, compiled_only=True)
 
+    def test_replay_can_include_api22_offline_diagnostics(self):
+        self.assert_replay_runtime(22, compiled_only=True, legacy_offline=True)
+
     def test_replay_removes_packages_with_retained_data_before_runtime(self):
         self.assert_replay_runtime(37, compiled_only=False, retained=True)
 
-    def assert_replay_runtime(self, api, *, compiled_only, retained=False):
+    def assert_replay_runtime(self, api, *, compiled_only, retained=False, legacy_offline=False):
         import hashlib
         from replay_android_coverage import main
 
@@ -519,7 +566,7 @@ class CoverageAutomationTest(unittest.TestCase):
                     return
                 self.assertEqual("test_emulator.py", Path(command[1]).name)
                 self.assertEqual(["com.buzincast.tv.test", "com.buzincast.tv"] if retained else [], removed)
-                self.assertEqual(api >= 23, "--diagnostic-networks" in command)
+                self.assertEqual(api >= 23 or legacy_offline, "--diagnostic-networks" in command)
                 self.assertEqual("1800", command[command.index("--instrumentation-timeout") + 1])
                 execution = Path(command[command.index("--output") + 1])
                 profiles = execution / "coverage"
@@ -532,6 +579,8 @@ class CoverageAutomationTest(unittest.TestCase):
                     "--sdk-root", directory, "--output", str(output), "--instrumentation-timeout", "1800"]
             if not compiled_only:
                 args.append("--collect-only")
+            if legacy_offline:
+                args.append("--legacy-offline")
             def query(command, **_options):
                 if command[-1] == "ro.build.version.sdk":
                     return str(api)

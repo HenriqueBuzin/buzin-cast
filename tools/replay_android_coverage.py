@@ -79,6 +79,8 @@ def main():
                         help="Archive the completed runtime and raw profiles without running Gradle or merging reports")
     parser.add_argument("--instrumentation-timeout", type=positive_seconds,
                         help="Override the Android test runner's instrumentation timeout in seconds")
+    parser.add_argument("--legacy-offline", action="store_true",
+                        help="Test offline diagnostics on an API 22 emulator with a test APK that supports offline-legacy")
     parser.add_argument("--require-100", action="store_true")
     args = parser.parse_args()
     if args.collect_only and args.require_100:
@@ -162,7 +164,7 @@ def main():
                 command.extend(("--instrumentation-timeout", str(args.instrumentation_timeout)))
             if regional:
                 command.append("--no-download")
-            if api >= 23:
+            if api >= 23 or (api == 22 and args.legacy_offline):
                 command.append("--diagnostic-networks")
             run(command, report / "runtime.log")
             if coverage_identity(snapshot, snapshot, snapshot / "inputs/app.apk", snapshot / "inputs/test.apk", archive=snapshot) != identity:

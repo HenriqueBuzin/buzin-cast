@@ -16,6 +16,7 @@ import threading
 import time
 import wave
 import xml.etree.ElementTree as ET
+from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
@@ -771,39 +772,50 @@ class Suite:
             result["test_class"] = self.args.test_class
         self.results.append(result)
 
-    def diagnostic_networks(self):
+    def diagnostic_networks(self, api):
         selection = BASE + "NetworkDiagnosticsContractTest#publicReportMatchesTheDefaultAndroidNetwork"
         states = {"wifi": "wifi_on", "data": "mobile_data"}
         initial = {radio: self.adb("shell", "settings", "get", "global", key).strip() for radio, key in states.items()}
         assert set(initial.values()) <= {"0", "1"}, f"Unrecognized emulator radio state: {initial}"
         assert "Active default network: none" not in self.adb("shell", "dumpsys", "connectivity"), "The test needs an online emulator"
-        operations = self.adb("shell", "cmd", "appops", "get", self.package, "ACTIVATE_VPN")
-        mode = re.search(r"^ACTIVATE_VPN: (\w+)", operations, re.MULTILINE)
-        vpn_mode = mode.group(1) if mode else "default"
-        diagnostic = {}
-        self.adb("shell", "am", "force-stop", self.package)
-        try:
-            self.adb("shell", "cmd", "appops", "set", self.package, "ACTIVATE_VPN", "allow")
-            diagnostic["vpn"] = self.run_instrumentation(self.out/"diagnostic-vpn.txt", selection, "vpn")
-            self.adb("shell", "am", "force-stop", self.package)
-            try:
-                for radio in states:
+
+        def offline(expectation):
+            with ExitStack() as restore:
+                for radio, enabled in initial.items():
+                    restore.callback(self.adb, "shell", "svc", radio, "enable" if enabled == "1" else "disable")
                     self.adb("shell", "svc", radio, "disable")
+                if api == 22:
+                    # The Android 5.1 emulator can retain its virtual Ethernet IPv4 address.
+                    links = self.adb("shell", "ip", "link", "show")
+                    ethernet = re.search(r"^\d+: eth0(?:@[^:]+)?: <([^>]+)>", links, re.MULTILINE)
+                    if ethernet and "UP" in ethernet.group(1).split(","):
+                        restore.callback(self.adb, "shell", "ip", "link", "set", "dev", "eth0", "up")
+                        self.adb("shell", "ip", "link", "set", "dev", "eth0", "down")
                 self.wait(lambda: "Active default network: none" in self.adb("shell", "dumpsys", "connectivity"),
                           "Test emulator still has a default network")
-                diagnostic["offline"] = self.run_instrumentation(self.out/"diagnostic-offline.txt", selection, "offline")
+                return self.run_instrumentation(self.out/"diagnostic-offline.txt", selection, expectation)
+
+        self.adb("shell", "am", "force-stop", self.package)
+        if api == 22:
+            diagnostic = {"offline": offline("offline-legacy")}
+        else:
+            operations = self.adb("shell", "cmd", "appops", "get", self.package, "ACTIVATE_VPN")
+            mode = re.search(r"^ACTIVATE_VPN: (\w+)", operations, re.MULTILINE)
+            vpn_mode = mode.group(1) if mode else "default"
+            try:
+                self.adb("shell", "cmd", "appops", "set", self.package, "ACTIVATE_VPN", "allow")
+                vpn = self.run_instrumentation(self.out/"diagnostic-vpn.txt", selection, "vpn")
+                self.adb("shell", "am", "force-stop", self.package)
+                diagnostic = {"vpn": vpn, "offline": offline("offline")}
             finally:
-                for radio, enabled in initial.items():
-                    self.adb("shell", "svc", radio, "enable" if enabled == "1" else "disable")
-        finally:
-            self.adb("shell", "am", "force-stop", self.package)
-            self.adb("shell", "cmd", "appops", "set", self.package, "ACTIVATE_VPN", vpn_mode)
+                self.adb("shell", "am", "force-stop", self.package)
+                self.adb("shell", "cmd", "appops", "set", self.package, "ACTIVATE_VPN", vpn_mode)
         self.wait(lambda: "Active default network: none" not in self.adb("shell", "dumpsys", "connectivity"),
                   "Test emulator default network did not recover")
         assert all("OK (1 test)" in transcript for transcript in diagnostic.values()), diagnostic
         entry = next(result for result in self.results if result["test"] == "Android socket integration")
         entry["diagnostic_networks"] = diagnostic
-        print("PASS Android VPN and offline diagnostics", flush=True)
+        print(f"PASS Android {' and '.join(diagnostic)} diagnostics", flush=True)
 
     def run(self):
         self.adb("wait-for-device")
@@ -863,7 +875,7 @@ class Suite:
                 self.collect_coverage()
                 print("PASS "+name,flush=True)
             if getattr(self.args, "diagnostic_networks", False):
-                self.diagnostic_networks()
+                self.diagnostic_networks(api)
         finally:
             self.finish_run(run_failed=sys.exc_info()[0] is not None, previous_animator_scale=previous_animator_scale)
 
@@ -917,7 +929,7 @@ if __name__=="__main__":
     parser.add_argument("--instrumentation-timeout",type=positive_seconds,default=900,
                         help="Maximum seconds for the complete Android test suite (default: 900); partial progress is retained on failure")
     parser.add_argument("--coverage", action="store_true", help="Require Android and native coverage checkpoints after every scenario")
-    parser.add_argument("--diagnostic-networks", action="store_true", help="Add VPN and offline coverage on a disposable emulator")
+    parser.add_argument("--diagnostic-networks", action="store_true", help="Add offline coverage and VPN coverage on API 23+ using a disposable emulator")
     parser.add_argument("--output",default="build/emulator-checks")
     parser.add_argument("--case",action="append",help="Run matching case descriptions; repeat to select multiple cases")
     parser.add_argument("--extended",action="store_true",help="Include additional scenarios still under validation; see docs/WORK_CHECKPOINT.md")
