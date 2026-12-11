@@ -4193,3 +4193,20 @@ check and restored it, the original radio states, and connectivity afterward.
 On API22, pass `--legacy-offline` to `tools/replay_android_coverage.py` with a
 test APK built from revision `332ef04` or later. Newer APIs retain the VPN and
 offline diagnostics.
+
+## Updated Compact Geral report
+
+The paired replay under `coverage-compat-relay-isolated-api37-awake/merged`
+uses matching app and test APKs and compiled mappings from APIs 22 and 37.
+Both ran the same 507 Android tests without failures or skips, plus 21 native
+UBSan tests. API22 ran the 13 relay contracts separately and matched both
+execution lists against the full discovery list. API22 passed 15 required
+result groups and the offline diagnostic. API37 passed 18 groups and the VPN
+and offline diagnostics.
+
+Combined JVM coverage is 85,640/87,947 instructions (97.38%), 5,422/6,037
+branches (89.81%), 8,550/8,642 lines (98.94%), 4,710/5,221 complexity points
+(90.21%), 2,352/2,400 methods (98.00%), and 317/317 classes (100%). The
+previous validated Compact Geral pair covered 5,408 JVM branches. All six
+native counters remain at 100% with 912 branches, 203 functions, 205
+instantiations, 1,751 lines, 171 MC/DC conditions, and 1,500 regions.
