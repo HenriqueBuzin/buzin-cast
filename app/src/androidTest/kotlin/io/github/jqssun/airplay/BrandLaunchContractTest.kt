@@ -42,6 +42,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.jqssun.airplay.ui.BuzinLaunch
 import io.github.jqssun.airplay.ui.BuzinLogoReveal
+import io.github.jqssun.airplay.ui.BuzinSignal
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.cancel
@@ -149,6 +150,37 @@ class BrandLaunchContractTest {
             finally { over.recycle() }
         } finally { finished.recycle() }
         at(-1f) { illuminated(it) == 0 }.recycle()
+    }
+
+    @Test fun signalKeepsItsRingsWhenTheReceiverStops() = activity { scenario ->
+        val active = mutableStateOf(true)
+        val bounds = AtomicReference<Rect>()
+        scenario.onActivity { target -> target.setContent {
+            Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                BuzinSignal(
+                    Modifier.size(200.dp).onGloballyPositioned { bounds.set(it.boundsInWindow()) },
+                    active = active.value
+                )
+            }
+        } }
+        await("Signal did not lay out") { bounds.get() != null }
+
+        fun peakGreen(): Int {
+            val bitmap = shot(bounds.get())
+            return try {
+                val pixels = IntArray(bitmap.width * bitmap.height)
+                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+                pixels.maxOf { android.graphics.Color.green(it) }
+            } finally {
+                bitmap.recycle()
+            }
+        }
+
+        await("Running receiver did not draw orbiting lights") { peakGreen() >= 40 }
+        instrumentation.runOnMainSync { active.value = false }
+        await("Stopped receiver should show faint rings without the lights") { peakGreen() in 6..30 }
+        instrumentation.runOnMainSync { active.value = true }
+        await("Orbiting lights did not return after restarting the receiver") { peakGreen() >= 40 }
     }
 
     private class LaunchState {
