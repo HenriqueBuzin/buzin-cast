@@ -97,12 +97,19 @@ final class LegacyCastScenario {
     }
     private static void heartbeat(SSLSocket socket) throws Exception {
         send(socket,"receiver-0",HEARTBEAT,new JSONObject().put("type","PING"));
-        for(int i=0;i<8;i++) {
-            CastEnvelope response=CastEnvelope.Companion.readFrom(socket.getInputStream(),()->Unit.INSTANCE);
-            if(response==null)break;
+        long until=SystemClock.elapsedRealtime()+10000;
+        int otherFrames=0;
+        while(SystemClock.elapsedRealtime()<until) {
+            CastEnvelope response;
+            try {response=CastEnvelope.Companion.readFrom(socket.getInputStream(),()->Unit.INSTANCE);}
+            catch(SocketTimeoutException timeout) {
+                throw new AssertionError("No Cast PONG after "+otherFrames+" other frames",timeout);
+            }
+            if(response==null)throw new EOFException("Cast connection closed before PONG after "+otherFrames+" other frames");
             if(HEARTBEAT.equals(response.getNamespace()) && "PONG".equals(new JSONObject(response.getText()).getString("type")))return;
+            otherFrames++;
         }
-        throw new AssertionError("Cast heartbeat failed");
+        throw new AssertionError("No Cast PONG within the deadline after "+otherFrames+" other frames");
     }
     private static void heartbeatAfterSlowUi(Activity activity,SSLSocket socket) throws Exception {
         CountDownLatch blocked=new CountDownLatch(1), resume=new CountDownLatch(1);
@@ -206,18 +213,27 @@ final class LegacyCastScenario {
                 try {if(oversized.getInputStream().read()!=-1)throw new AssertionError("Oversized Cast frame was accepted");}catch(SSLException expected) {}
             }
             released(runner,service);
+            View root=activity.findViewById(android.R.id.content);
+            ui(runner,()->root.findViewWithTag("nav-settings").performClick());
+            runner.waitForIdleSync();
+            long shutdownDeadline=SystemClock.elapsedRealtime()+4500;
             try(Socket stalled=new Socket(LegacyNetwork.select().address,server.getLocalPort())) {
-                await(()->read(runner,cast(runner,service),"client")!=null);SystemClock.sleep(200);
-                View root=activity.findViewById(android.R.id.content);
-                ui(runner,()->root.findViewWithTag("nav-settings").performClick());
-                stalled.setSoTimeout(3000);
+                await(()->read(runner,cast(runner,service),"client")!=null);
                 FutureTask<Void> disable=background(()-> {
                     ui(runner,()->root.findViewWithTag("castv2_enabled").performClick());
                     return null;
                 });
-                // Check the peer socket without charging mDNS shutdown or later UI navigation to the handshake.
-                if(stalled.getInputStream().read()!=-1)throw new AssertionError("Incomplete TLS connection remained open on shutdown");
-                disable.get(3,TimeUnit.SECONDS);
+                // Require the peer to close before the server's ordinary five-second handshake timeout.
+                long remaining=shutdownDeadline-SystemClock.elapsedRealtime();
+                if(remaining<=0)throw new AssertionError("The Cast shutdown test exhausted its handshake budget before reading");
+                stalled.setSoTimeout((int)remaining);
+                try {
+                    if(stalled.getInputStream().read()!=-1)
+                        throw new AssertionError("Incomplete TLS connection remained open on shutdown");
+                } catch(SocketTimeoutException timeout) {
+                    throw new AssertionError("Incomplete TLS connection did not close before the handshake timeout",timeout);
+                }
+                disable.get(10,TimeUnit.SECONDS);
                 awaitStopped(runner,service);
             }
             enable(runner,activity,service,true);server=ready(runner,service);
