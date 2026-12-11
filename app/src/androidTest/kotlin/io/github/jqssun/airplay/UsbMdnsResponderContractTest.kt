@@ -259,6 +259,53 @@ class UsbMdnsResponderContractTest {
         fixture.advertiser.stop()
     }
 
+    @Test fun discoveryWorkerAnswersOnItsBoundSocketAndClosesItWhenStopped() {
+        val network = requireNotNull(NetworkInterface.getByInetAddress(address))
+        val candidate = network.interfaceAddresses.single { it.address == address }
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val reports = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, Inet4Address?>>()
+        val fixture = Fixture(CapturedSocket(), { name, ip ->
+            reports += name to ip
+            ready.countDown()
+        }, bindPort = 0) { network to candidate }.also { fixtures += it }
+        val advertiser = fixture.advertiser
+        advertiser.start()
+        try {
+            assertTrue("The worker did not open its discovery socket", ready.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            assertEquals(listOf(network.name to address), reports.toList())
+            val linkField = advertiser.javaClass.getDeclaredField("link").apply { isAccessible = true }
+            val link = requireNotNull(linkField.get(advertiser))
+            val socket = link.javaClass.getDeclaredField("socket").apply { isAccessible = true }
+                .get(link) as MulticastSocket
+            val worker = advertiser.javaClass.getDeclaredField("thread").apply { isAccessible = true }
+                .get(advertiser) as Thread
+            DatagramSocket(InetSocketAddress(address, 0)).use { client ->
+                client.soTimeout = 300
+                val request = query(instance to 33)
+                val packet = DatagramPacket(ByteArray(4096), 4096)
+                val deadline = android.os.SystemClock.elapsedRealtime() + 10_000
+                while (true) {
+                    client.send(DatagramPacket(request, request.size, address, socket.localPort))
+                    try {
+                        client.receive(packet)
+                        break
+                    } catch (_: SocketTimeoutException) {
+                        assertTrue("The discovery worker did not answer its service query",
+                            android.os.SystemClock.elapsedRealtime() < deadline && worker.isAlive)
+                    }
+                }
+                val response = reply(packet.data.copyOf(packet.length))
+                assertEquals(0x6a70, response.id)
+                assertTrue(response.records.any { it.name == instance && it.type == 33 && it.ttl > 0 })
+            }
+            advertiser.stop()
+            assertTrue("Stopping the worker left its discovery socket open", socket.isClosed)
+            assertFalse("The discovery worker survived stop", worker.isAlive)
+        } finally {
+            advertiser.stop()
+        }
+    }
+
     @Test fun losingAnAdvertisedLinkWithdrawsItAndNotifiesTheServiceOnce() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
