@@ -1219,20 +1219,29 @@ class ReceiverIntegrationTest {
         }
         val previousThreads = Thread.getAllStackTraces().keys
         CastV2Receiver(context, playback, "Buzin Cast approval shutdown test", {}).use { receiver ->
+            val address = ip
             receiver.start()
             val listeningPort = receiver.listeningPort
             assertTrue(listeningPort > 0)
             try {
-                Socket(ip, listeningPort).use { socket ->
+                Socket(address, listeningPort).use { socket ->
                     socket.soTimeout = 5_000
                     assertTrue("The Cast client did not reach approval", approving.await(5, TimeUnit.SECONDS))
                     val worker = Thread.getAllStackTraces().keys.single {
                         it.name == "buzin-castv2-client" && it !in previousThreads
                     }
-                    receiver.close()
-                    assertEquals(0, receiver.listeningPort)
-                    assertEquals(-1, socket.getInputStream().read())
-                    assertThrows(ConnectException::class.java) { Socket(ip, listeningPort).close() }
+                    Socket().use { probe ->
+                        // Reserve a different local port while the listener still owns its port.
+                        // An unbound probe can otherwise connect to itself on looped-back traffic.
+                        probe.bind(InetSocketAddress(address, 0))
+                        assertNotEquals(listeningPort, probe.localPort)
+                        receiver.close()
+                        assertEquals(0, receiver.listeningPort)
+                        assertEquals(-1, socket.getInputStream().read())
+                        assertThrows(ConnectException::class.java) {
+                            probe.connect(InetSocketAddress(address, listeningPort), 5_000)
+                        }
+                    }
                     release.countDown()
                     worker.join(5_000)
                     assertFalse("The Cast worker survived shutdown after approval returned", worker.isAlive)
