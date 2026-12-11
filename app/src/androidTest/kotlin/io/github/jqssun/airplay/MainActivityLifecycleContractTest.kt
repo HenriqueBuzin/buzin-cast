@@ -1926,6 +1926,61 @@ class MainActivityLifecycleContractTest {
         }
     }
 
+    @Test fun independentSenderVolumeDrivesBothDirectionsAndStopsAtTheReportedTarget() {
+        val sync = Prefs.SYNC_CLIENT_VOLUME
+        original[sync.key] = if (preferences.contains(sync.key)) sync.read(preferences) else null
+        set(sync, false)
+        val syncState = AirPlayService::class.java.getDeclaredField("_syncClientVol").apply { isAccessible = true }
+        val controller = AirPlayService::class.java.getDeclaredField("dacpController").apply { isAccessible = true }
+        await("The receiver did not switch to independent sender volume") { !syncState.getBoolean(service) }
+
+        val previous = service.dacpController
+        DacpHttpContractTest.Sender().use { sender ->
+            val dacp = DacpController { _, listener ->
+                listener.onServiceResolved(NsdServiceInfo().apply {
+                    host = InetAddress.getByName("127.0.0.1")
+                    port = sender.port
+                })
+            }
+            fun commands() = sender.requests.map { it.first().split(' ')[1].substringAfterLast('/') }
+            try {
+                main {
+                    controller.set(service, dacp)
+                    service.onConnectionInit()
+                    service.onDacpId("volume-direction-fixture", "volume-direction-contract")
+                    service.onClientVolume(-7.5f)
+                }
+                await("The receiver did not resolve the sender") { dacp.ready }
+
+                main { service.setClientVolume(0.25f) }
+                await("Lowering the sender volume did not send volumedown") { commands() == listOf("volumedown") }
+                main { service.onClientVolume(-22.5f) }
+
+                main { service.setClientVolume(0.75f) }
+                await("Raising the sender volume did not send volumeup") {
+                    commands() == listOf("volumedown", "volumeup")
+                }
+                main { service.onClientVolume(-7.5f) }
+                main {
+                    assertEquals(0.75f, service.clientVolume(), 0.001f)
+                    service.setClientVolume(0.75f)
+                }
+                // Drain the DACP queue before checking that the equal target sent no adjustment.
+                dacp.play().get(5, TimeUnit.SECONDS)
+                assertEquals(listOf("volumedown", "volumeup", "play"), commands())
+                assertTrue(sender.requests.all { request ->
+                    request.any { it.equals("Active-Remote: volume-direction-contract", ignoreCase = true) }
+                })
+            } finally {
+                main {
+                    controller.set(service, previous)
+                    dacp.release()
+                    if (service.connectionCount.value > 0) service.onConnectionDestroy()
+                }
+            }
+        }
+    }
+
     private fun sendTouch(event: MotionEvent) {
         instrumentation.sendPointerSync(event)
     }
