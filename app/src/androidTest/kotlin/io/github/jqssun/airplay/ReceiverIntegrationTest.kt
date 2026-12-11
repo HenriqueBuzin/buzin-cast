@@ -60,7 +60,7 @@ class ReceiverIntegrationTest {
         @Volatile override var mediaActive = false
         @Volatile override var playbackInfo = PlaybackInfo()
         @Volatile var allowed = true
-        @Volatile var failLoad = false
+        @Volatile var loadFailure: IllegalStateException? = null
         val requests = CopyOnWriteArrayList<MediaRequest>()
         val events = CopyOnWriteArrayList<String>()
         override fun authorize(protocol: String, peer: String): Boolean {
@@ -69,7 +69,7 @@ class ReceiverIntegrationTest {
             return allowed
         }
         override fun load(request: MediaRequest) {
-            check(!failLoad) { "Fixture player refused the request" }
+            loadFailure?.let { throw it }
             requests += request
             mediaOwner = request.protocol
             mediaActive = true
@@ -374,7 +374,7 @@ class ReceiverIntegrationTest {
 
     @Test fun fcastReportsPlaybackFailureAndKeepsTheClientConnected() = withFcast { playback, socket ->
         val output = socket.getOutputStream()
-        playback.failLoad = true
+        playback.loadFailure = IllegalStateException("Fixture player refused the request")
         FCastFrame(1, JSONObject()
             .put("url", "https://example.test/movie.mp4")
             .put("container", "video/mp4")
@@ -385,6 +385,19 @@ class ReceiverIntegrationTest {
         assertFalse(playback.mediaActive)
 
         FCastFrame(12).writeTo(output)
+        frame(socket, 13)
+    }
+
+    @Test fun fcastReportsAnErrorWhenThePlayerProvidesNoMessage() = withFcast { playback, socket ->
+        playback.loadFailure = IllegalStateException()
+        FCastFrame(1, """{"url":"https://example.test/movie.mp4","container":"video/mp4"}""")
+            .writeTo(socket.getOutputStream())
+
+        assertEquals("Playback command failed", JSONObject(frame(socket, 9).body).getString("message"))
+        assertTrue(playback.requests.isEmpty())
+        assertNull(playback.mediaOwner)
+        assertFalse(playback.mediaActive)
+        FCastFrame(12).writeTo(socket.getOutputStream())
         frame(socket, 13)
     }
 
@@ -817,12 +830,12 @@ class ReceiverIntegrationTest {
         assertTrue(playback.requests.isEmpty())
 
         playback.activeConnections = 0
-        playback.failLoad = true
+        playback.loadFailure = IllegalStateException("Fixture player refused the request")
         assertTrue(control.media(movie).startsWith("HTTP/1.1 200"))
         eventually { control.state() == "STOPPED" }
         assertTrue(playback.requests.isEmpty())
 
-        playback.failLoad = false
+        playback.loadFailure = null
         assertTrue(control.media(movie).startsWith("HTTP/1.1 200"))
         eventually { control.state() == "PLAYING" }
         playback.mediaOwner = Protocol.FCAST
@@ -1259,6 +1272,18 @@ class ReceiverIntegrationTest {
         val unsupported = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":2,"appId":"UNKNOWN"}""")
         assertEquals("LAUNCH_ERROR", unsupported.getString("type"))
         assertEquals("NOT_FOUND", unsupported.getString("reason"))
+        assertTrue(playback.requests.isEmpty())
+    }
+
+    @Test fun castV2RejectsAnUnsupportedCommandWithoutInventingARequestId() = withCastV2 { playback, socket ->
+        val invalid = castExchange(socket, "receiver", """{"type":"UNKNOWN"}""")
+        assertEquals("INVALID_REQUEST", invalid.getString("type"))
+        assertFalse(invalid.has("requestId"))
+
+        val status = castExchange(socket, "receiver", """{"type":"GET_STATUS","requestId":7}""")
+        assertEquals("RECEIVER_STATUS", status.getString("type"))
+        assertEquals(7, status.getInt("requestId"))
+        assertEquals(0, status.getJSONObject("status").getJSONArray("applications").length())
         assertTrue(playback.requests.isEmpty())
     }
 
