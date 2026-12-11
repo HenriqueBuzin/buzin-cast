@@ -3954,3 +3954,18 @@ methods, and 316/317 classes. All six native metrics reached 100%, including
 908/908 branches and 171/171 MC/DC conditions. The combined report is under
 `coverage-0008740-deat-api36-replay-stable-window/replay/deat/merged` in the
 coverage workspace.
+
+The Normal DE/AT `0008740` API37 replay used the same archived inputs with
+the emulator's `HardwareDecoder` feature disabled. The default goldfish
+H.264 decoder failed when queuing input on this system image. With software
+decoding, all 487 Android tests and 21 native UBSan tests passed, along with
+all 18 required runtime checks and VPN and offline diagnostics. The three
+local-network permission checks cover receiver recovery, requesting again
+after denial, and returning from Android Settings.
+
+The combined API28/API36/API37 report validates all three snapshots. Its JVM
+counters are 83,760/87,109 instructions, 5,291/5,961 branches (88.76%),
+8,452/8,598 lines, 4,592/5,185 complexity points (88.56%), 2,312/2,398
+methods, and 316/317 classes. All six native metrics reached 100%. The report
+is under `coverage-0008740-deat-api28-api36-api37-combined/report` in the
+coverage workspace.
