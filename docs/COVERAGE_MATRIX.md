@@ -4057,3 +4057,18 @@ the recording controls. In the archived classes, `javap -v` reports
 labels. JaCoCo counts both branches of that method on `ToolsScreen.kt:63`.
 The restricted-edition UI test confirms the controls remain hidden, so the
 Tools screen cannot exercise these branches in the regional edition.
+
+The refreshed Normal Geral replay on API25 passed all 498 Android tests,
+21 native UBSan tests, all 15 required result groups, and the VPN and offline
+diagnostics. The replay used a disposable emulator with ADB restarted as root
+for the offline Wi-Fi controls. Its test APK includes the synchronous download
+retry contract and predates the focused settings and photo additions.
+
+The single-API JVM report covers 84,731/87,969 instructions (96.32%),
+5,289/6,039 branches (87.58%), 8,442/8,642 lines (97.69%),
+4,596/5,222 complexity points (88.01%), 2,328/2,400 methods (97.00%),
+and 313/317 classes (98.74%). Native coverage is complete for functions,
+instantiations, lines, and regions. The remaining counters are 907/908
+branches (99.89%) and 170/171 MC/DC conditions (99.42%). The verified report
+is under `coverage-normal-current-api25/replay/normal/merged`. A newer API
+replay of these same archived inputs is required for the combined report.
