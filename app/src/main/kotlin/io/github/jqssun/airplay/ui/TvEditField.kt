@@ -1,6 +1,8 @@
 package io.github.jqssun.airplay.ui
 
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
@@ -43,6 +45,7 @@ internal fun TvEditField(
     var inputFocused by remember { mutableStateOf(false) }
     var buttonFocused by remember { mutableStateOf(false) }
     val buttonFocus = remember { FocusRequester() }
+    val buttonPosition = remember { BringIntoViewRequester() }
     val inputFocus = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
     val parentWindow = LocalWindowInfo.current
@@ -50,6 +53,7 @@ internal fun TvEditField(
         if (!editing && restoreFocus) {
             // The dialog and IME can still own the window after recomposition.
             snapshotFlow { parentWindow.isWindowFocused }.first { it }
+            buttonPosition.bringIntoView()
             buttonFocus.requestFocusUntilLanded { buttonFocused }
             restoreFocus = false
         }
@@ -61,7 +65,7 @@ internal fun TvEditField(
     OutlinedButton(
         onClick = { draft = value; editing = true },
         shape = RoundedCornerShape(12.dp),
-        modifier = modifier.focusRequester(buttonFocus)
+        modifier = modifier.bringIntoViewRequester(buttonPosition).focusRequester(buttonFocus)
             .onFocusChanged { buttonFocused = it.isFocused }
             .dpadFocus(RoundedCornerShape(12.dp)),
         contentPadding = PaddingValues(16.dp),

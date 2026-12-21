@@ -321,15 +321,28 @@ class SettingsScreenStateContractTest {
     private fun edit(value: String, input: String, expectedText: String = input) {
         reveal(value)
         var target: AccessibilityNodeInfo? = null
-        fun focusedEditor() = target?.takeIf { it.refresh() && it.isEditable && it.isFocused }
+        var direction = 1
+        fun currentEditor() = target?.takeIf { it.refresh() && it.isEditable && it.isVisibleToUser }
+        fun focusedEditor() = currentEditor()?.takeIf { it.isFocused }
         try {
             await("Editor did not receive focus: $value") {
-                focusedEditor() != null || withEditor(value) { editor ->
-                    target?.recycle()
-                    target = AccessibilityNodeInfo.obtain(editor)
-                    if (editor.isFocused) true else {
-                        editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
-                        false
+                val known = currentEditor()
+                when {
+                    known?.isFocused == true -> true
+                    known?.performAction(AccessibilityNodeInfo.ACTION_FOCUS) == true -> false
+                    else -> {
+                        var found = false
+                        val focused = withEditor(value) { editor ->
+                            found = true
+                            target?.recycle()
+                            target = AccessibilityNodeInfo.obtain(editor)
+                            if (editor.isFocused) true else {
+                                editor.performAction(AccessibilityNodeInfo.ACTION_FOCUS)
+                                false
+                            }
+                        }
+                        if (!found) direction = scrollForSetting(direction)
+                        focused
                     }
                 }
             }
@@ -832,6 +845,8 @@ class SettingsScreenStateContractTest {
                 assertFalse("Save became focusable for invalid port '$normalized'", tvControlHasFocus(save))
             }
         }
+        // The parent viewport can move while the editor and its keyboard own focus.
+        runBlocking(Dispatchers.Main) { scrollState.scrollTo(scrollState.maxValue) }
         pressTvDialogAction(cancel)
         await("Cancel did not return focus to the port button") { tvControlHasFocus(port) }
         assertFalse(prefs.contains(Prefs.SERVER_PORT.key))
