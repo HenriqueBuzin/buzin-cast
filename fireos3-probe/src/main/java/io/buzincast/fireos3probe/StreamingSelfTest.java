@@ -175,6 +175,10 @@ final class StreamingSelfTest {
     }
 
     static void checkDiscovery(InetAddress address, int expectedPort) throws IOException {
+        checkDiscovery(address, expectedPort, false);
+    }
+
+    static void checkDiscovery(InetAddress address, int expectedPort, boolean expectUrlPlayback) throws IOException {
         ByteArrayOutputStream data = new ByteArrayOutputStream();
         DataOutputStream query = new DataOutputStream(data);
         query.writeShort(0xB017); query.writeShort(0); query.writeShort(2);
@@ -221,7 +225,11 @@ final class StreamingSelfTest {
                         if (features != null && key != null && key.length() == 64) {
                             long bits = Long.parseLong(features.split(",")[0].substring(2), 16);
                             long metadata=(1L<<15)|(1L<<16)|(1L<<17);
-                            properties |= (bits & (1L<<7)) != 0 && (bits & (1L<<9)) != 0 && (bits & metadata)==metadata && (bits & (1L|(1L<<4)|(1L<<18))) == 0;
+                            long urlPlayback = 1L | (1L << 4);
+                            long expectedUrlBits = expectUrlPlayback ? urlPlayback : 0;
+                            properties |= (bits & (1L<<7)) != 0 && (bits & (1L<<9)) != 0
+                                    && (bits & metadata) == metadata && (bits & (1L << 18)) == 0
+                                    && (bits & urlPlayback) == expectedUrlBits;
                         }
                     } else if (record instanceof DNSRecord.Pointer) {
                         pointer |= ((DNSRecord.Pointer)record).getAlias().endsWith("._airplay._tcp.local.");

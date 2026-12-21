@@ -177,6 +177,16 @@ download oculto. Os relatórios ficam em `api17-armv7-download-export` e
 avanço da reprodução antes de pausar para ler os controles e aceita
 `--download-timeout` para conversões mais lentas no emulador.
 
+No Android 4.2 x86, `tools/test_legacy_network.py` exercitou a troca de
+endereço IP e a perda de rede com os APKs legados assinados. Na recuperação,
+o teste conferiu RTSP, anúncios mDNS no novo endereço, identidade do receptor
+e o estado da opção de reconexão automática. O APK auxiliar de descoberta
+conferiu também os indicadores de reprodução por URL que a edição assinada
+anuncia. Os relatórios ficam em `api17-x86-network-reconnect` no diretório
+da matriz. No Android 4.2 ARMv7, a sessão RTSP permaneceu aberta com a rede
+estável. A troca de IP interrompeu o ADB do emulador antes da conferência
+da reconexão nessa arquitetura.
+
 ## Execução do APK nativo no Android 5.1
 
 As duas edições nativas assinadas, 48 e 49, passaram no emulador API22.

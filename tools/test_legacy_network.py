@@ -12,34 +12,47 @@ import time
 import xml.etree.ElementTree as ET
 
 
+class UnexpectedRtspReply(Exception):
+    pass
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb',required=True)
     parser.add_argument('--adb-server-port',type=int,default=5037)
+    parser.add_argument('--adb-timeout',type=int,default=60)
     parser.add_argument('--serial',required=True)
     parser.add_argument('--apk',type=Path,required=True)
     parser.add_argument('--probe-apk',type=Path,required=True)
     parser.add_argument('--package',default='com.buzincast.tv.legacy.preview',choices=[
-        'com.buzincast.tv.legacy.preview','com.buzincast.tv.deat.legacy.preview'])
+        'com.buzincast.tv.legacy.preview','com.buzincast.tv.deat.legacy.preview',
+        'com.buzincast.tv','com.buzincast.tv.deat'])
     parser.add_argument('--output',type=Path,default=Path('outputs/legacy-network-checks'))
     args=parser.parse_args()
     if not re.fullmatch(r'emulator-\d+',args.serial):parser.error('Only an isolated emulator is accepted.')
     if not 1<=args.adb_server_port<=65535:parser.error('Invalid ADB server port.')
+    if args.adb_timeout < 1:parser.error('ADB timeout must be positive.')
 
     def adb(*command,timeout=60):
-        result=subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=timeout).decode('utf-8','replace')
+        result=subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],
+                                       timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
         if command[:2]==('shell','input') and 'usage: input' in result.lower():raise AssertionError('Unsupported API17 input invocation')
         return result
 
     if adb('shell','getprop','ro.build.version.sdk').strip()!='17' or adb('shell','getprop','ro.kernel.qemu').strip()!='1':
         parser.error('Use the isolated Android API17 emulator.')
     if 'uid=0(root)' not in adb('shell','su','0','id'):parser.error('Emulator root is required.')
+    probe_package='io.buzincast.fireos3probe'
+    for package in (args.package,probe_package):
+        if 'package:'+package in adb('shell','pm','list','packages',package).splitlines():
+            parser.error('Use an emulator without a pre-existing installation of '+package)
     interfaces=adb('shell','netcfg')
     match=re.search(r'^eth0\s+UP\s+(10\.0\.2\.15)/24\s',interfaces,re.M)
     if not match:parser.error('Expected the default emulator eth0 interface, UP with its original address.')
     original=match.group(1);alternate=str(ipaddress.ip_address(original)+16)
     args.output.mkdir(parents=True,exist_ok=True)
     report={'status':'running','scope':'API17 emulator real interface transitions, RTSP and multicast DNS; not a physical sender test',
+        'package':args.package,'device_sdk':17,'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),
         'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
         'probe_sha256':hashlib.sha256(args.probe_apk.read_bytes()).hexdigest(),'checks':[]}
     installed=[];forward=None
@@ -92,7 +105,8 @@ def main():
             if not chunk:raise ConnectionResetError('Receiver closed connection')
             data+=chunk
         header,body=data.split(b'\r\n\r\n',1)
-        if not header.startswith(b'RTSP/1.0 200 OK'):raise AssertionError('RTSP request failed')
+        if not header.startswith(b'RTSP/1.0 200 OK'):
+            raise UnexpectedRtspReply(header.split(b'\r\n',1)[0].decode('ascii','replace'))
         length=re.search(br'content-length:\s*(\d+)',header,re.I)
         size=int(length.group(1)) if length else 0
         while len(body)<size:
@@ -106,12 +120,17 @@ def main():
 
     def wait_listener(present):
         deadline=time.monotonic()+35
+        reply=None
         while time.monotonic()<deadline:
             try:info();actual=True
             except (OSError,ValueError,plistlib.InvalidFileException):actual=False
+            except UnexpectedRtspReply as error:
+                reply=str(error)
+                time.sleep(.3)
+                continue
             if actual==present:return
             time.sleep(.3)
-        raise AssertionError('RTSP availability did not become '+str(present))
+        raise AssertionError(f'RTSP availability did not become {present}; last unexpected reply: {reply}')
 
     def address(value):
         result=adb('shell','su','0','ifconfig','eth0',value,'netmask','255.255.255.0','up')
@@ -123,8 +142,10 @@ def main():
 
     def dns(value):
         adb('shell','am','force-stop','io.buzincast.fireos3probe')
+        release_package = args.package in ('com.buzincast.tv', 'com.buzincast.tv.deat')
         adb('shell','am','start','-n','io.buzincast.fireos3probe/.ProbeActivity',
-            '--es','external_dns_address',value,'--ei','external_dns_port','7000')
+            '--es','external_dns_address',value,'--ei','external_dns_port','7000',
+            '--ez','external_dns_url_enabled',str(release_package).lower())
         expect('External DNS check passed',timeout=25)
         launch()
 
@@ -133,8 +154,10 @@ def main():
 
     try:
         adb('shell','input','keyevent',82)
-        for package,path in [(args.package,args.apk),('io.buzincast.fireos3probe',args.probe_apk)]:
-            adb('install','-r',path.resolve());installed.append(package)
+        for package,path in [(args.package,args.apk),(probe_package,args.probe_apk)]:
+            if 'Success' not in adb('install',path.resolve()):
+                raise AssertionError('Installation failed for '+package)
+            installed.append(package)
         adb('shell','pm','clear',args.package)
         forward=int(adb('forward','tcp:0','tcp:7000').strip())
         launch();wait_listener(True);baseline=info()

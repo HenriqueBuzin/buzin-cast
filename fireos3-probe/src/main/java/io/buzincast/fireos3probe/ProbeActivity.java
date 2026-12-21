@@ -211,6 +211,7 @@ public final class ProbeActivity extends Activity {
             status.setText("External DNS check refused: emulator only");return;
         }
         String ip=getIntent().getStringExtra("external_dns_address");int port=getIntent().getIntExtra("external_dns_port",0);
+        boolean expectUrlPlayback = getIntent().getBooleanExtra("external_dns_url_enabled", false);
         new Thread(()-> {
             String result;
             try {
@@ -218,7 +219,7 @@ public final class ProbeActivity extends Activity {
                 if(!(address instanceof java.net.Inet4Address) || !address.isSiteLocalAddress() ||
                         java.net.NetworkInterface.getByInetAddress(address)==null || port<1 || port>65535)
                     throw new IOException("Discovery target is not a local IPv4 receiver");
-                StreamingSelfTest.checkDiscovery(address,port);result="External DNS check passed";
+                StreamingSelfTest.checkDiscovery(address,port,expectUrlPlayback);result="External DNS check passed";
             } catch(Exception error) {result="External DNS check failed: "+error;}
             String message=result;runOnUiThread(()-> {if(!isDestroyed())status.setText(message);});
         },"external-dns-check").start();
