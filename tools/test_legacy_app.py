@@ -13,6 +13,7 @@ import time
 import xml.etree.ElementTree as ET
 from PIL import Image
 from check_fireos_release import read_apk
+from legacy_ui_wait import UiHierarchyUnavailable, wait_for_labels
 
 
 def main():
@@ -21,6 +22,7 @@ def main():
     parser.add_argument('--adb-server-port',type=int,default=5037,help='ADB server port; isolate concurrent emulator runs when needed.')
     parser.add_argument('--serial',required=True)
     parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='API17 or API22 (About/Tools smoke only on API22).')
+    parser.add_argument('--startup-timeout',type=int,default=60,help='Maximum seconds to wait for a fresh Home hierarchy after launch.')
     parser.add_argument('--aapt',help='Verify the APK preview identity before installing.')
     parser.add_argument('--apk',type=Path,required=True)
     parser.add_argument('--package',default='com.buzincast.tv.legacy.preview',choices=[
@@ -35,6 +37,7 @@ def main():
     if args.about_only and (args.lifecycle_only or args.lifecycle_checks):parser.error('Choose About-only or lifecycle checks.')
     if args.tools_only and (args.about_only or args.lifecycle_only or args.lifecycle_checks):parser.error('Choose Tools-only or another UI scenario.')
     if args.device_sdk==22 and not (args.about_only or args.tools_only):parser.error('API22 supports the About-only or Tools-only smoke in this runner.')
+    if not 1<=args.startup_timeout<=300:parser.error('Startup timeout must be between 1 and 300 seconds.')
     if not 1 <= args.adb_server_port <= 65535: parser.error('Invalid ADB server port.')
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
     local_emulator=local and 5555<=int(local[1])<=5683 and int(local[1])%2==1
@@ -84,15 +87,10 @@ def main():
             except ET.ParseError:
                 last+='; '+document[:200]
                 time.sleep(.5)
-        raise AssertionError('Could not obtain a fresh UI hierarchy: '+last)
+        raise UiHierarchyUnavailable('Could not obtain a fresh UI hierarchy: '+last)
 
     def expect(*texts,timeout=30,contains=False):
-        deadline=time.monotonic()+timeout
-        while time.monotonic()<deadline:
-            tree=ui();actual={n.get('text') for n in tree.iter()}
-            if all(any(value and text in value for value in actual) if contains else text in actual for text in texts):return tree
-            time.sleep(.2)
-        raise AssertionError('Missing UI: '+repr(texts)+'; actual='+repr(actual))
+        return wait_for_labels(ui,texts,timeout,contains)
 
     def tap(label,prefix=False):
         for attempt in range(6):
@@ -385,7 +383,7 @@ def main():
             print('Checking '+locale,flush=True); strings=labels(locale)
             adb('shell','am','force-stop',args.package)
             adb('shell','am','start','-n',args.package+'/io.buzincast.legacy.LegacyActivity','--es','buzin_test_locale',locale)
-            home_tree=expect(strings['buzin_ready'],strings['buzin_hero'],'Buzin Cast')
+            home_tree=expect(strings['buzin_ready'],strings['buzin_hero'],'Buzin Cast',timeout=args.startup_timeout)
             if args.lifecycle_only:
                 lifecycle(strings,locale);report['locales'][locale]='pass';continue
             if index==0:
@@ -469,6 +467,8 @@ def main():
     except Exception as error:
         report['status']='failed';report['error']=str(error)
         try:capture(args.output/'failure.png')
+        except Exception:pass
+        try:(args.output/'failure-logcat.txt').write_text(adb('logcat','-d'),encoding='utf-8')
         except Exception:pass
         raise
     finally:

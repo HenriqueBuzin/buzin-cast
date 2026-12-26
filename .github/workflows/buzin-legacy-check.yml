@@ -20,6 +20,7 @@ on:
       - '.gitmodules'
       - 'tools/check_legacy_*.py'
       - 'tools/ci_legacy_preview.sh'
+      - 'tools/legacy_ui_wait.py'
       - 'tools/test_check_legacy_*.py'
       - 'tools/check_fireos_release.py'
       - 'tools/test_legacy_*.py'
@@ -34,7 +35,8 @@ permissions:
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # Preserve the emulator evidence already running when other main work lands.
+  cancel-in-progress: false
 
 jobs:
   legacy:
