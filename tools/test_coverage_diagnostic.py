@@ -41,6 +41,36 @@ class CoverageDiagnosticTest(unittest.TestCase):
         self.assertEqual([29], source["available_apis_at_selection"])
         self.assertEqual("a" * 40, source["source_sha"])
 
+    def test_sources_can_be_found_beyond_the_first_50_workflow_runs(self):
+        listing = f"{ROOT}/workflows/buzin-build.yml/runs?branch=main&event=push&per_page=50"
+        routes = {
+            listing: {"total_count": 51, "workflow_runs": [
+                run(100 + i, head_repository={"full_name": "fork/buzin-cast"}) for i in range(50)]},
+            listing + "&page=2": {"total_count": 51, "workflow_runs": [run(1)]},
+            f"{ROOT}/runs/1/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-normal"), artifact("coverage-runtime-normal-api-25")]},
+        }
+        api = Mock(side_effect=routes.__getitem__)
+        source = select_source(api, REPO, "normal")
+        self.assertEqual(1, source["source_run_id"])
+        self.assertEqual([25], source["available_apis_at_selection"])
+        self.assertEqual(3, api.call_count)
+
+    def test_seal_and_runtime_can_be_on_different_artifact_pages_of_one_run(self):
+        listing = f"{ROOT}/runs/8/artifacts?per_page=100"
+        routes = {
+            f"{ROOT}/runs/8": run(8),
+            listing: {"total_count": 103, "artifacts": [artifact("coverage-sealed-deat")] +
+                      [artifact(f"unrelated-{i}") for i in range(99)]},
+            listing + "&page=2": {"total_count": 103, "artifacts": [
+                artifact("coverage-runtime-deat-api-36"),
+                artifact("coverage-runtime-deat-api-37"),
+                artifact("coverage-runtime-deat-api-30", expired=True)]},
+        }
+        source = select_source(routes.__getitem__, REPO, "deat", requested=8)
+        self.assertEqual(8, source["source_run_id"])
+        self.assertEqual([36, 37], source["available_apis_at_selection"])
+
     def test_requested_source_rejects_fork_pull_request_and_other_workflow(self):
         for overrides in ({"head_repository": {"full_name": "fork/buzin-cast"}},
                           {"event": "pull_request"}, {"path": ".github/workflows/other.yml"},

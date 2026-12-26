@@ -4521,3 +4521,22 @@ released by stop. The existing real pixel-rendering contracts remain
 unchanged. These Android changes require CI execution.
 All 81 local coverage-automation regressions passed, and both
 reconstructed historical reports independently passed the new validator.
+
+### Historical evidence pagination
+
+The historical diagnostic planner now follows the filtered GitHub
+workflow-run listing up to the API's 1,000-result limit, and paginates
+artifact listings for an eligible source run. This prevents concurrent
+main-branch work from hiding usable seven-day evidence behind the first
+50 runs or the first 100 artifacts. The first matching trusted source
+for each edition is still selected independently; sources are never
+mixed within an edition. Exact API evidence and coverage gates remain
+unchanged, and an unavailable edition is not considered accepted.
+
+At this checkpoint the historical run #747 also shows successful DE/AT
+emulator jobs on APIs 29, 33, 34, 35, 36 and 37 in addition to 25 and 28.
+The newer partial DE/AT measurement must be reconstructed and validated
+before publishing updated JVM/native coverage numbers. The six normal
+APIs remain verified historical evidence. The current full CI still
+requires a fresh single-commit four-edition result. All 87 local
+automation tests pass, including the two new pagination regressions.

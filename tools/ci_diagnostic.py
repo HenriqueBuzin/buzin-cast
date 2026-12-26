@@ -27,6 +27,18 @@ def github_api(token):
     return get
 
 
+def iter_pages(get, path, key, page_size, max_pages):
+    """Yield API results lazily; do not silently stop at the first page."""
+    for page in range(1, max_pages + 1):
+        endpoint = path if page == 1 else f"{path}&page={page}"
+        response = get(endpoint)
+        values = response[key]
+        yield from values
+        total = response.get("total_count")
+        if len(values) < page_size or (type(total) is int and page * page_size >= total):
+            return
+
+
 def select_sources(get, repository, variants, requested=None):
     """Choose an independent trusted source for each edition, newest first."""
     variants = tuple(variants)
@@ -41,7 +53,11 @@ def select_sources(get, repository, variants, requested=None):
             raise ValueError("Invalid source workflow run ID")
         runs = [get(f"{root}/runs/{requested}")]
     else:
-        runs = get(f"{root}/workflows/buzin-build.yml/runs?branch=main&event=push&per_page=50")["workflow_runs"]
+        # GitHub's filtered workflow-run listing exposes up to 1,000
+        # results. A busy main can move a usable run past the first page
+        # while that run's seven-day artifacts are still available.
+        runs = iter_pages(get, f"{root}/workflows/buzin-build.yml/runs?branch=main&event=push&per_page=50",
+                          "workflow_runs", page_size=50, max_pages=20)
     for run in runs:
         # Do not consume PR artifacts, arbitrary workflows, or a fork's commit.
         sha = run.get("head_sha", "")
@@ -53,7 +69,8 @@ def select_sources(get, repository, variants, requested=None):
                 or type(run_id) is not int or run_id <= 0
                 or (requested is not None and run_id != requested)):
             continue
-        artifacts = get(f"{root}/runs/{run_id}/artifacts?per_page=100")["artifacts"]
+        artifacts = iter_pages(get, f"{root}/runs/{run_id}/artifacts?per_page=100",
+                               "artifacts", page_size=100, max_pages=20)
         names = {artifact["name"] for artifact in artifacts if artifact.get("expired") is False}
         for variant in variants:
             if variant in selected or f"coverage-sealed-{variant}" not in names:
