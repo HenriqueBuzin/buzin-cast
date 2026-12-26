@@ -113,7 +113,23 @@ reais nas duas versões e nos dispositivos-alvo.
   uma única vez a configuração AVC sem hints. O cenário de mídia exige
   controles, reinício, valores aplicados e frames AVC reais sem hints
   indisponíveis; não comprova que um decoder físico moderno honra esses
-  parâmetros. HEVC continua sem suporte no caminho de espelhamento legado.
+  parâmetros.
+- HEVC em progresso: o runtime agora possui parser Annex-B limitado a
+  Main 8-bit 4:2:0, VPS/SPS/PPS separados, dimensões e janela de conformidade
+  validadas, recuperação por quadro de acesso aleatório e configuração do
+  `MediaCodec` `video/hevc` a partir de API21. Uma fila de validação local
+  explícita permite alimentar o decodificador com vídeo sintético 322×242
+  (codificado 336×256); o cenário registra se houve saída real, ausência de
+  decoder ou API incompatível. O caminho nativo RAOP e relay continua
+  AVC-only, assim como o callback de gravação. Não anunciar H.265 até
+  integrar negociação, capacidade efetiva, diagnósticos, gravação/relay e
+  validar os dispositivos alvo.
+- Calibração: o controle remoto é interceptado pela Activity enquanto a
+  prévia está aberta, inclusive sem foco no botão e em touch mode. A
+  margem só persiste na liberação de OK; Voltar cancela. O cenário exige
+  a alteração do rascunho antes de salvar e mantém a validação de cancelamento.
+  A limpeza do emulador após timeout de uninstall verifica ausência exata
+  do pacote, com uma repetição limitada se necessário.
 - O alinhamento de quadros usa `scheduled_output_buffer_release`, desligado
   por padrão e aplicado após reinício. Com áudio, usa o relógio PCM existente;
   sem áudio ancora timestamps de vídeo no relógio monotônico, com

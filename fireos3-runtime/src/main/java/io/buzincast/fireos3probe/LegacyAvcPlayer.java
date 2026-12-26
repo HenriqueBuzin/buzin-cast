@@ -51,6 +51,9 @@ final class LegacyAvcPlayer {
     private MediaCodec codec;
     private ByteBuffer[] inputs;
     private AvcConfig config;
+    private HevcConfig hevcConfig;
+    private final HevcConfig.Collector hevcCollector=new HevcConfig.Collector();
+    private boolean hevcStream;
     private int generation = -1;
     private int relayEpoch;
     private int relayStallsWithoutFrame;
@@ -97,7 +100,7 @@ final class LegacyAvcPlayer {
         try {
             while (!stop.stopped()) {
                 int current = queue.generation();
-                if (current != generation) { releaseCodec();config=null;generation = current; }
+                if (current != generation) { releaseCodec();resetStreamConfig();generation = current; }
                 applyTarget();
                 VideoFrameQueue.Frame frame = queue.take(codec == null ? 50 : 10);
                 applyTarget();
@@ -109,7 +112,15 @@ final class LegacyAvcPlayer {
                 if (frame != null) {
                     if (frame.relayEpoch!=relayEpoch) {queue.stats.discarded(frame.generation,1);continue;}
                     if (frame.generation != generation) {
-                        releaseCodec();config=null;generation = frame.generation;
+                        releaseCodec();resetStreamConfig();generation = frame.generation;
+                    }
+                    if(frame.hevc!=hevcStream) {
+                        releaseCodec();resetStreamConfig();hevcStream=frame.hevc;
+                    }
+                    if(hevcStream) {
+                        processHevc(frame,stop);
+                        drain(stop);
+                        continue;
                     }
                     AvcConfig received = AvcConfig.fromAnnexB(frame.data);
                     if (received==null) received=frame.recoveryConfig;
@@ -131,29 +142,56 @@ final class LegacyAvcPlayer {
         } finally { try {releaseCodec();} finally {closeSurface();} }
     }
 
+    private void resetStreamConfig() {
+        config=null;hevcConfig=null;hevcCollector.reset();hevcStream=false;
+    }
+
+    private void processHevc(VideoFrameQueue.Frame frame,StopSignal stop) throws IOException,InterruptedException {
+        if(android.os.Build.VERSION.SDK_INT<21)throw new IOException("HEVC decoding unavailable below API21");
+        HevcConfig received=hevcCollector.accept(frame.data);
+        if(!hevcCollector.complete() && hevcConfig!=null) {releaseCodec();hevcConfig=null;}
+        if(received!=null && !received.matches(hevcConfig)) {
+            releaseCodec();hevcConfig=received;
+        }
+        if(!HevcConfig.containsPicture(frame.data))return;
+        if(target==null) {skippedWithoutTarget++;queue.stats.discarded(frame.generation,1);return;}
+        if(codec==null) {
+            if(hevcConfig==null || !HevcConfig.containsRandomAccess(frame.data)) {
+                skippedUntilIdr++;queue.stats.discarded(frame.generation,1);return;
+            }
+            configureFormat("video/hevc",hevcConfig.width,hevcConfig.height,hevcConfig.codecSpecificData(),null);
+        }
+        // No HEVC packets reach the AVC-only capture/relay callback.
+        enqueue(frame,stop);
+    }
+
     private void configure(AvcConfig next) throws IOException {
+        configureFormat("video/avc",next.width,next.height,next.spsWithStartCode(),next.ppsWithStartCode());
+        config=next;
+    }
+
+    private void configureFormat(String mime,int width,int height,byte[] csd0,byte[] csd1) throws IOException {
         releaseCodec();
         Map<String,Integer> hints=decoderPolicy.hints(android.os.Build.VERSION.SDK_INT,lowLatency);
-        try {startCodec(next,hints);}
+        try {startCodec(mime,width,height,csd0,csd1,hints);}
         catch(IOException | RuntimeException rejected) {
             if(hints.isEmpty())throw rejected;
             // Optional codec hints may be rejected even on a supported SDK.
-            // Release that instance and retry the same AVC configuration once.
+            // Release that instance and retry the same video configuration once.
             hintFallbacks++;
             android.util.Log.w("LegacyAvcPlayer","Optional MediaFormat hints rejected; retrying without hints",rejected);
-            startCodec(next,Collections.<String,Integer>emptyMap());
+            startCodec(mime,width,height,csd0,csd1,Collections.<String,Integer>emptyMap());
         }
-        config=next;
-        listener.resized(next.width,next.height);
+        listener.resized(width,height);
     }
 
-    private void startCodec(AvcConfig next,Map<String,Integer> hints) throws IOException {
-        MediaFormat format = MediaFormat.createVideoFormat("video/avc",next.width,next.height);
-        format.setByteBuffer("csd-0", ByteBuffer.wrap(next.spsWithStartCode()));
-        format.setByteBuffer("csd-1", ByteBuffer.wrap(next.ppsWithStartCode()));
+    private void startCodec(String mime,int width,int height,byte[] csd0,byte[] csd1,Map<String,Integer> hints) throws IOException {
+        MediaFormat format=MediaFormat.createVideoFormat(mime,width,height);
+        format.setByteBuffer("csd-0",ByteBuffer.wrap(csd0));
+        if(csd1!=null)format.setByteBuffer("csd-1",ByteBuffer.wrap(csd1));
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, VideoFrameQueue.MAX_BYTES);
         for(Map.Entry<String,Integer> hint:hints.entrySet())format.setInteger(hint.getKey(),hint.getValue());
-        MediaCodec candidate=MediaCodec.createDecoderByType("video/avc");
+        MediaCodec candidate=MediaCodec.createDecoderByType(mime);
         boolean started=false;
         try {
             candidate.configure(format,target.value,null,0);
@@ -174,9 +212,9 @@ final class LegacyAvcPlayer {
             int index = codec.dequeueInputBuffer(10000);
             if (index >= 0) {
                 ByteBuffer buffer = inputs[index]; buffer.clear();
-                if (frame.data.length > buffer.remaining()) throw new IllegalStateException("H.264 frame exceeds decoder input capacity");
+                if (frame.data.length > buffer.remaining()) throw new IllegalStateException("Video frame exceeds decoder input capacity");
                 buffer.put(frame.data);
-                if (timestamps.size() >= 64) throw new IllegalStateException("H.264 output timestamp budget exceeded");
+                if (timestamps.size() >= 64) throw new IllegalStateException("Video output timestamp budget exceeded");
                 long token = nextTokenUs; nextTokenUs += 1000;
                 long queuedNs=System.nanoTime();lastQueueDelayNs=queuedNs-frame.receivedNs;
                 codec.queueInputBuffer(index, 0, frame.data.length, token, 0);
@@ -191,7 +229,7 @@ final class LegacyAvcPlayer {
                     android.util.Log.w("LegacyAvcPlayer","Relay decoder input stalled; waiting for a new IDR");
                     return;
                 }
-                throw new IllegalStateException("H.264 decoder input stalled");
+                throw new IllegalStateException("Video decoder input stalled");
             }
         }
     }
@@ -209,7 +247,7 @@ final class LegacyAvcPlayer {
                     if (frame) {
                         outputFrames++;
                         Pending pending = timestamps.remove(output.presentationTimeUs);
-                        if (pending == null) throw new IllegalStateException("H.264 output has no source timestamp");
+                        if (pending == null) throw new IllegalStateException("Video output has no source timestamp");
                         sourcePts = pending.pts;lastDecodeDelayNs=System.nanoTime()-pending.queuedNs;
                         render = readyToRender(sourcePts,stop) && !outputChanged() && !stop.stopped() && generation==queue.generation();
                     }

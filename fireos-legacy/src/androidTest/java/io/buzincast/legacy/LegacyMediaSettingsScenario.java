@@ -396,9 +396,17 @@ final class LegacyMediaSettingsScenario {
         click(runner,activity,"nav-overview");frames(video,current,frame,4);
         await(()->preview(runner,activity,surface) && fitted(runner,activity,8));
         click(runner,activity,"nav-settings");click(runner,activity,"calibration");
+        // Force touch mode and remove the overlay's focus before the remote
+        // event. Calibration belongs to the Activity, not a focusable child.
+        runner.setInTouchMode(true);
+        ui(runner,()-> {View focus=activity.getCurrentFocus();if(focus!=null)focus.clearFocus();});
         runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        await(()-> {
+            LegacyCalibrationView draft=(LegacyCalibrationView)read(runner,activity,"calibration");
+            return draft!=null && draft.margin()==7 && prefs.margin()==8;
+        });
         runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
-        if(prefs.margin()!=7)throw new AssertionError("Settings calibration did not save custom margin");
+        await(()->read(runner,activity,"calibration")==null && prefs.margin()==7);
         marginLabel(runner,activity,"7%",null);
         click(runner,activity,"calibration");runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
         ui(runner,activity::onBackPressed);

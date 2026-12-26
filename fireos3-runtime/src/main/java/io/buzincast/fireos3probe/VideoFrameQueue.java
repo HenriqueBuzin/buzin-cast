@@ -10,7 +10,7 @@ final class VideoFrameQueue {
     static final int MAX_FRAMES = 16;
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
     final LegacyVideoStats stats=new LegacyVideoStats();
-    private final boolean recoverRelayOverflow;
+    private final boolean recoverRelayOverflow,allowHevc;
     private int bytes;
     private volatile int relayEpoch;
     private boolean waitingForRelayIdr;
@@ -103,12 +103,16 @@ final class VideoFrameQueue {
     }
 
     VideoFrameQueue() { this(null); }
-    VideoFrameQueue(boolean recoverRelayOverflow) { this(null,null,null,recoverRelayOverflow); }
+    VideoFrameQueue(boolean recoverRelayOverflow) { this(null,null,null,recoverRelayOverflow,false); }
+    /** Deliberate opt-in for local decoder validation only. Native and relay
+     * sessions keep the default AVC-only path until all consumers support HEVC. */
+    VideoFrameQueue(boolean recoverRelayOverflow,boolean allowHevc) {this(null,null,null,recoverRelayOverflow,allowHevc);}
     VideoFrameQueue(AudioPacketQueue audio) { this(audio,null); }
     VideoFrameQueue(AudioPacketQueue audio, Runnable reset) { this(audio,reset,null); }
-    VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror) {this(audio,reset,mirror,false);}
-    private VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror,boolean recoverRelayOverflow) {
-        this.audio=audio;this.reset=reset;this.mirror=mirror;this.recoverRelayOverflow=recoverRelayOverflow;
+    VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror) {this(audio,reset,mirror,false,false);}
+    private VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror,boolean recoverRelayOverflow,boolean allowHevc) {
+        if(recoverRelayOverflow && allowHevc)throw new IllegalArgumentException("HEVC relay recovery not supported");
+        this.audio=audio;this.reset=reset;this.mirror=mirror;this.recoverRelayOverflow=recoverRelayOverflow;this.allowHevc=allowHevc;
     }
     private void mirrorMode(boolean active) {
         if(mirroring==active)return;
@@ -142,9 +146,10 @@ final class VideoFrameQueue {
         final int generation;
         final int relayEpoch;
         final AvcConfig recoveryConfig;
-        Frame(byte[] data,long timeNs,int generation,int relayEpoch,AvcConfig recoveryConfig) {
+        final boolean hevc;
+        Frame(byte[] data,long timeNs,int generation,int relayEpoch,AvcConfig recoveryConfig,boolean hevc) {
             this.data=data;this.timeNs=timeNs;this.generation=generation;
-            this.relayEpoch=relayEpoch;this.recoveryConfig=recoveryConfig;
+            this.relayEpoch=relayEpoch;this.recoveryConfig=recoveryConfig;this.hevc=hevc;
         }
     }
 
@@ -152,7 +157,7 @@ final class VideoFrameQueue {
     @SuppressWarnings("unused")
     public synchronized void onVideoData(byte[] data, long timeNs, boolean h265) {
         if (closed || failure != null) return;
-        if (h265 || data == null || data.length == 0 || timeNs < 0) {
+        if ((h265 && !allowHevc) || data == null || data.length == 0 || timeNs < 0) {
             failure = "Unsupported or invalid H.264 frame";
         } else if (data.length > MAX_BYTES) {
             failure = "Receiver video queue exceeded its budget";
@@ -173,7 +178,7 @@ final class VideoFrameQueue {
                     stats.discarded(generation,1);return;
                 }
                 mirrorMode(true);
-                frames.addLast(new Frame(data,timeNs,generation,relayEpoch,relayRecoveryConfig));
+                frames.addLast(new Frame(data,timeNs,generation,relayEpoch,relayRecoveryConfig,h265));
                 bytes+=data.length;
                 waitingForRelayIdr=false;
                 relayRecoveryConfig=null;

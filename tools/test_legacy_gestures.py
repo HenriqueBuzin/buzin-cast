@@ -11,6 +11,29 @@ import xml.etree.ElementTree as ET
 from zipfile import ZipFile
 
 
+def uninstall_verified(adb, package):
+    """An ADB timeout does not imply that package manager failed to uninstall.
+    Require exact absence; retry once if the first operation did not complete."""
+    last_error=None
+    for _ in range(2):
+        try:
+            adb('uninstall',package,timeout=90)
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError) as error:
+            last_error=error
+        try:
+            packages=adb('shell','pm','list','packages',package,timeout=30)
+            lines=packages.splitlines()
+            if not any(line.strip()=='package:'+package for line in lines):
+                # Empty output is valid for an absent filtered package. Reject
+                # diagnostics from a broken package-manager command.
+                if all(not line.strip() or line.startswith('package:') for line in lines):
+                    return
+            last_error=RuntimeError('Test package remains installed or package listing is invalid: '+package)
+        except (subprocess.TimeoutExpired,subprocess.CalledProcessError) as error:
+            last_error=error
+    raise RuntimeError('Could not verify removal of test APK '+package) from last_error
+
+
 def main():
     parser=argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--adb',required=True)
@@ -204,7 +227,13 @@ def main():
         expected=('download=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'download=mp4_hls_dash_multiperiod_bframes_cancel_local_library') if args.download else ('recording=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'recording=native_h264_pcm_mkv_local_play_export_delete') if args.recording else 'native_url=native_http_play_info_rate_seek_stop_and_lifecycle' if args.native_url else 'dlna=shared_soap_playback_photos_and_lifecycle' if args.dlna else 'fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle' if args.fcast else 'url_service=native_handoff_http_controls_error_recovery_and_cleanup' if args.url_service else 'controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement' if args.controls else 'gestures=touch_and_dpad_across_receiver_restart'
         if args.orientation:expected='orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface'
         if args.advertisement:expected='advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings'
-        if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints'
+        if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc'
+        if args.media_settings:
+            hevc=re.findall(r'(?m)^INSTRUMENTATION_RESULT: hevc_preview=([^\r\n]+)$',result)
+            valid=('unsupported_api',) if args.device_sdk<21 else ('decoded_cropped_main','no_decoder')
+            if len(hevc)!=1 or hevc[0] not in valid:
+                raise AssertionError('Missing actual local HEVC capability/decode evidence')
+            report['hevc_preview']=hevc[0]
         if args.discovery:expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
         if args.approval:expected='approval=native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants'
         if args.pin:expected='pin=native_srp_proofs_ui_txt_background_disabled_and_stop'
@@ -454,7 +483,7 @@ def main():
                 try:capture_native_view()
                 except Exception as error:report['ui_render_error']=type(error).__name__
             if args.package in installed:adb('shell','am','force-stop',args.package)
-            for package in reversed(installed):adb('uninstall',package)
+            for package in reversed(installed):uninstall_verified(adb,package)
             if args.system_media:adb('shell','rm','-f','/data/local/tmp/buzin-legacy-return.xml')
             report['cleanup']='uninstalled'
         except Exception as error:

@@ -69,17 +69,22 @@ final class LegacyCalibrationView extends FrameLayout {
     private void adjust(int delta) { margin=Math.max(0,Math.min(10,margin+delta));update(); }
     private void update() { percentage.setText(margin+"%");preview.invalidate(); }
 
-    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+    /** The Activity routes these keys even if touch mode or a background
+     * receiver refresh temporarily removed focus from the overlay. */
+    boolean handleRemoteKey(KeyEvent event) {
         int key=event.getKeyCode();
         if(key==KeyEvent.KEYCODE_DPAD_LEFT || key==KeyEvent.KEYCODE_DPAD_RIGHT ||
                 key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER) {
             if(event.getAction()==KeyEvent.ACTION_DOWN) {
                 if(key==KeyEvent.KEYCODE_DPAD_LEFT)adjust(-1);
                 else if(key==KeyEvent.KEYCODE_DPAD_RIGHT)adjust(1);
-                else if(event.getRepeatCount()==0)finished.finish(true);
+            } else if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled() &&
+                    (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER)) {
+                // Save on release so the key-up cannot reach restored Settings.
+                finished.finish(true);
             }
             return true;
         }
-        return super.dispatchKeyEvent(event);
+        return false;
     }
 }

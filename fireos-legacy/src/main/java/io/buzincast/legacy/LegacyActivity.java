@@ -205,6 +205,11 @@ public final class LegacyActivity extends Activity {
             if(foreground && !isFinishing())Toast.makeText(this,R.string.error_label,Toast.LENGTH_SHORT).show();
         });
     }
+    @Override public boolean dispatchKeyEvent(KeyEvent event) {
+        LegacyCalibrationView active=calibration;
+        if(active!=null && active.handleRemoteKey(event))return true;
+        return super.dispatchKeyEvent(event);
+    }
     @Override public boolean onKeyDown(int key,KeyEvent event) {
         if(urlState!=null && key==KeyEvent.KEYCODE_MEDIA_STOP) {if(event.getRepeatCount()==0 && service!=null)service.stopUrl();return true;}
         if((controlState.ready || urlState!=null) && LegacyMediaKeys.handles(key)) {
@@ -529,7 +534,10 @@ public final class LegacyActivity extends Activity {
         else if(destination.equals("settings"))settings();
         else if(destination.equals("tools"))tools();
         else diagnostics(false);
-        View focused=shell.findViewWithTag(lastFocus);if(focused!=null && focused.isEnabled())focused.requestFocus();
+        if(calibration!=null)calibration.focusSave();
+        else if(modals.isEmpty()) {
+            View focused=shell.findViewWithTag(lastFocus);if(focused!=null && focused.isEnabled())focused.requestFocus();
+        }
         layoutVideo();
     }
     private void nav(String key,int label) {

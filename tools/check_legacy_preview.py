@@ -13,7 +13,7 @@ PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.pre
 INSTRUMENTATION = {
     "orientation": "orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface",
     "advertisement": "advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings",
-    "media_settings": "media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints",
+    "media_settings": "media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc",
     "discovery": "discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy",
     "controls": "controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement",
     "dlna": "dlna=shared_soap_playback_photos_and_lifecycle",
@@ -115,6 +115,10 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":
                     raise ValueError("Missing native media settings evidence")
+                if scenario == "media_settings":
+                    valid=("unsupported_api",) if api<21 else ("decoded_cropped_main","no_decoder")
+                    if item.get("hevc_preview") not in valid:
+                        raise ValueError("Missing or inconsistent local HEVC decoder evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":
                     raise ValueError("Missing USB discovery and launch policy evidence")
                 if scenario == "dlna" and item.get("dlna_position_runtime") != "pass":
