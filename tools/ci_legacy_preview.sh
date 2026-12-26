@@ -33,6 +33,7 @@ run_case tools "${ui[@]}" --tools-only
 run_case discovery "${gestures[@]}" --discovery
 run_case media_settings "${gestures[@]}" --media-settings
 run_case advertisement "${gestures[@]}" --advertisement
+run_case orientation "${gestures[@]}" --orientation
 run_case controls "${gestures[@]}" --controls
 run_case dlna "${gestures[@]}" --dlna
 run_case fcast "${gestures[@]}" --fcast

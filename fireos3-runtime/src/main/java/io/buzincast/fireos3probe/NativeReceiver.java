@@ -29,6 +29,7 @@ final class NativeReceiver {
     private static native long createNetworkReceiver(String keyPath, VideoFrameQueue callback, String identity,
                                                      String address, int prefix, byte[] utf8Name, int port,int width,int height,int fps,boolean requirePin,boolean allowNewConnections,
                                                      boolean advertiseVideo,boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs);
+    static native boolean setDisplaySize(long handle,int width,int height,int fps);
     static native String[] receiverTxt(long handle, boolean airplay);
     static native int receiverPort(long handle);
     static native void stopReceiver(long handle);

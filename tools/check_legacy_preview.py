@@ -7,9 +7,11 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from check_legacy_wire_settings import evidence as wire_evidence
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
 INSTRUMENTATION = {
+    "orientation": "orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface",
     "advertisement": "advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings",
     "media_settings": "media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen",
     "discovery": "discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy",
@@ -102,6 +104,11 @@ def check(apk, test_apk, package, evidence):
             else:
                 if (item.get("test_apk_sha256"), item.get("instrumentation_result")) != (test_hash, scenarios[scenario]):
                     raise ValueError("Wrong instrumentation APK or scenario")
+                if scenario in ("advertisement","orientation"):
+                    if item.get("wire_settings") != wire_evidence(evidence / f"api{api}" / scenario,scenario):
+                        raise ValueError("Wire settings evidence missing or differs from captured response")
+                if scenario == "orientation" and item.get("orientation_runtime") != "pass":
+                    raise ValueError("Missing native orientation evidence")
                 if scenario == "advertisement" and item.get("advertisement_runtime") != "pass":
                     raise ValueError("Missing wire advertisement evidence")
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":

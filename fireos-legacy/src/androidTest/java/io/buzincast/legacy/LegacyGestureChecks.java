@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class LegacyGestureChecks extends Instrumentation {
     private Activity activity;
     void activeActivity(Activity current) {activity=current;}
-    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp,discovery,mediaSettings,advertisement;
+    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp,discovery,mediaSettings,advertisement,orientation;
     private String downloadCaseTimeout;
     @Override public void onCreate(Bundle arguments) {
         androidx.multidex.MultiDex.installInstrumentation(getContext(),getTargetContext());
@@ -38,6 +38,7 @@ public final class LegacyGestureChecks extends Instrumentation {
         castV2=arguments!=null && "castv2".equals(arguments.getString("checks"));
         https=arguments!=null && "https".equals(arguments.getString("checks"));
         relay=arguments!=null && "relay".equals(arguments.getString("checks"));
+        orientation=arguments!=null && "orientation".equals(arguments.getString("checks"));
         advertisement=arguments!=null && "advertisement".equals(arguments.getString("checks"));
         mediaSettings=arguments!=null && "media_settings".equals(arguments.getString("checks"));
         discovery=arguments!=null && "discovery".equals(arguments.getString("checks"));
@@ -62,7 +63,10 @@ public final class LegacyGestureChecks extends Instrumentation {
             activity=startActivitySync(new Intent().setClassName(getTargetContext(),"io.buzincast.legacy.LegacyActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             awaitReceiver(true);
-            if(advertisement) {
+            if(orientation) {
+                LegacyOrientationScenario.check(this,activity);
+                result.putString("orientation","rtsp_display_modes_live_orientation_same_native_receiver_and_surface");
+            } else if(advertisement) {
                 LegacyAdvertisementScenario.check(this,activity);
                 result.putString("advertisement","wire_dnssd_and_native_info_advertisement_restart_and_sender_settings");
             } else if(mediaSettings) {

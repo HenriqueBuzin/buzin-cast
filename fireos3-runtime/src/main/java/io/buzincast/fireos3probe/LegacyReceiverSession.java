@@ -60,6 +60,7 @@ public final class LegacyReceiverSession {
     private final AtomicBoolean stopping = new AtomicBoolean();
     private final Thread worker;
     private long handle;
+    private int displayWidth,displayHeight,displayFps;
     final CountDownLatch ready = new CountDownLatch(1);
     final CountDownLatch closed = new CountDownLatch(1);
     final CountDownLatch decoded = new CountDownLatch(1);
@@ -82,6 +83,7 @@ public final class LegacyReceiverSession {
     LegacyReceiverSession(Context context, Surface surface, String identity, Listener listener, boolean muted, ReceiverOptions options) {
         this.context = context.getApplicationContext();
         this.identity = identity; this.listener = listener; this.options=options;
+        displayWidth=options==null?1280:options.width;displayHeight=options==null?720:options.height;displayFps=options==null?30:options.fps;
         media=new LegacyMedia(listener::mediaChanged);
         queue = new VideoFrameQueue(audioQueue, () -> { videoActive.set(false); listener.videoStopped(); },active-> {
             mirrorActive.set(active);if(active)streamEpoch.incrementAndGet();
@@ -271,6 +273,15 @@ public final class LegacyReceiverSession {
         queue.url.update(token,positionMs/1000.0,durationMs/1000.0,rate,ready,buffering);
     }
     public void finishUrl(long token) {queue.url.finish(token);}
+    /** Update the next AirPlay negotiation, leaving current decoder/Surface ownership untouched. */
+    public boolean updateDisplaySize(int width,int height,int fps) {
+        if(stopping.get() || ready.getCount()!=0)return false;
+        synchronized(nativeLock) {
+            if(stopping.get() || handle==0 || width==displayWidth && height==displayHeight && fps==displayFps)return false;
+            if(!NativeReceiver.setDisplaySize(handle,width,height,fps))return false;
+            displayWidth=width;displayHeight=height;displayFps=fps;return true;
+        }
+    }
     public void configureAudioBuffer(int cushionMs,int percentile) {audioPlayer.configureBuffer(cushionMs,percentile);}
     public void audioFocusGain(float gain) {audioPlayer.focusGain=Math.max(0,Math.min(1,gain));}
     public void control(LegacyDacp.Command command,LegacyDacp.Completion completion) {

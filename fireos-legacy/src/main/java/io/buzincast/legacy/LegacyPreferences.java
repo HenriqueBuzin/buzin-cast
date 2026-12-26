@@ -11,8 +11,12 @@ import io.buzincast.core.*;
 final class LegacyPreferences {
     private final SharedPreferences preferences;
     private final DeviceCapabilities capabilities;
+    private final Context context;
+    private final LegacyDisplayPolicy.Support displayProbe;
     LegacyPreferences(Context context) {
+        this.context=context.getApplicationContext();
         preferences=context.getSharedPreferences("settings",Context.MODE_PRIVATE);capabilities=LegacyCapabilities.read();
+        displayProbe=LegacyCapabilities.dynamicProbe();
     }
     String profile() {
         String key=preferences.getString("experience_profile",LegacyProfiles.KEYS[0]);return LegacyProfiles.valid(key)?key:LegacyProfiles.KEYS[0];
@@ -30,9 +34,9 @@ final class LegacyPreferences {
     }
     int port() { int value=preferences.getInt("server_port",7000); return value>0 && value<=65535?value:7000; }
     String resolution() {
-        ReceiverOptions effective=options();
-        String value=LegacyMediaSettings.string(preferences.getAll(),"resolution",effective.width+"x"+effective.height);
-        return LegacyMediaSettings.validResolution(value)?value:effective.width+"x"+effective.height;
+        String value=LegacyMediaSettings.string(preferences.getAll(),"resolution","");
+        if(LegacyMediaSettings.validResolution(value))return value;
+        ReceiverOptions effective=options();return effective.width+"x"+effective.height;
     }
     void resolution(String value) {
         if(!LegacyMediaSettings.validResolution(value))throw new IllegalArgumentException("Invalid resolution");
@@ -98,7 +102,23 @@ final class LegacyPreferences {
     void port(int value) { new ReceiverOptions(name(),value); preferences.edit().putInt("server_port",value).apply(); }
     void bool(String key,boolean value) { preferences.edit().putBoolean(key,value).apply(); }
     ReceiverOptions options() {
-        return LegacyMediaSettings.options(preferences.getAll(),capabilities,name(),port());
+        return options(context.getResources().getConfiguration().orientation);
+    }
+    ReceiverOptions options(int orientation) {
+        java.util.Map<String,?> values=preferences.getAll();
+        LegacyDisplayPolicy.Panel panel=null;
+        if(LegacyDisplayPolicy.symbolic(LegacyMediaSettings.string(values,"resolution",""))) {
+            android.graphics.Point size=new android.graphics.Point();
+            android.view.WindowManager windows=(android.view.WindowManager)context.getSystemService(Context.WINDOW_SERVICE);
+            if(windows!=null)windows.getDefaultDisplay().getRealSize(size);
+            if(size.x<16 || size.y<16) {
+                android.util.DisplayMetrics metrics=context.getResources().getDisplayMetrics();size.x=metrics.widthPixels;size.y=metrics.heightPixels;
+            }
+            boolean portrait=orientation==android.content.res.Configuration.ORIENTATION_PORTRAIT ||
+                orientation==android.content.res.Configuration.ORIENTATION_UNDEFINED && size.y>size.x;
+            panel=new LegacyDisplayPolicy.Panel(size.x,size.y,portrait);
+        }
+        return LegacyMediaSettings.options(values,capabilities,name(),port(),panel,displayProbe);
     }
     String identity() {
         String stored=preferences.getString("fallback_mac_address",null);

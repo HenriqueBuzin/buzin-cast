@@ -89,6 +89,20 @@ public class LegacyMediaSettingsTest {
         settings.put("advertise_audio","bad");assertTrue(read(settings).advertiseAudio);
         assertFalse(read(settings).advertiseVideo);
     }
+    @Test public void symbolicDisplayPolicyPreservesAllOtherReceiverOptions() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("resolution","auto");settings.put("max_fps",24);settings.put("audio_latency_ms",500);
+        settings.put("advertise_audio",false);settings.put("audio_auto_buffer",false);settings.put("audio_cushion_ms",75);
+        Map<String,Object> original=new HashMap<>(settings);
+        ReceiverOptions portrait=LegacyMediaSettings.options(settings,aftm,"TV",7000,
+            new LegacyDisplayPolicy.Panel(1280,720,true),(w,h,f)->true);
+        assertEquals(720,portrait.width);assertEquals(1280,portrait.height);assertEquals(24,portrait.fps);
+        assertEquals(500,portrait.audioLatencyMs);assertFalse(portrait.advertiseAudio);assertEquals(75,portrait.cushionMs);
+        ReceiverOptions landscape=LegacyMediaSettings.options(settings,aftm,"TV",7000,
+            new LegacyDisplayPolicy.Panel(1280,720,false),(w,h,f)->true);
+        assertEquals(1280,landscape.width);assertEquals(720,landscape.height);assertEquals(24,landscape.fps);
+        assertEquals(original,settings);
+    }
     @Test public void unknownHardwareKeepsConservativeFallbackWithoutResettingStoredProfile() {
         Map<String,Object> settings=Collections.<String,Object>singletonMap("experience_profile","Jogos");
         ReceiverOptions result=LegacyMediaSettings.options(settings,

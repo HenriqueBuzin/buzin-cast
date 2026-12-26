@@ -21,7 +21,7 @@ quando disponíveis, também devem ser comparadas por execução, não apenas fo
 | Configurações e migração | Mesmas chaves, defaults, controles, comportamento, reinício e persistência; preservar valores de versões anteriores | Em andamento |
 | AirPlay | Espelhamento, ALAC/AAC, fotos, URL/FCUP, metadados, controle, PIN/consentimento, troca de remetente | Implementação parcial com testes; equivalência ponta a ponta pendente |
 | Descoberta e rede | Modos de descoberta, USB exclusivo, seleção de interfaces, recuperação, protocolos adicionais | Seleção USB sem fallback implementada; isolamento real e equivalência de todas as interfaces pendentes |
-| Vídeo e áudio | Resolução explícita/automática/orientação, FPS, codecs anunciados, latência, SDR, volume, buffering, atraso, opções avançadas | Resolução/FPS explícitos, buffering configurável e tela cheia manual/automática implementados; orientação dinâmica, demais opções e validação real pendentes |
+| Vídeo e áudio | Resolução explícita/automática/orientação, FPS, codecs anunciados, latência, SDR, volume, buffering, atraso, opções avançadas | Resolução/FPS explícitos, buffering configurável e tela cheia manual/automática implementados; orientação automática/forçada e anúncios implementados; validação física, demais opções e capacidade real pendentes |
 | Interface | Navegação TV, foco e controle remoto, layout, abas, estados, configurações, idiomas e recursos acessíveis | Comparação visual e funcional por tela pendente |
 | FCast, DLNA, Cast V2 e Miracast | Comportamentos, controles e limites iguais aos da versão correspondente | Comparação de cenários e emissores físicos pendente |
 | Relay, download e gravação | Mesmas funções na edição geral; mesmas restrições DE/AT, inclusive por acesso direto | Testes parciais; equivalência integral pendente |
@@ -47,8 +47,7 @@ reais nas duas versões e nos dispositivos-alvo.
   reinicia o receptor. Falta confirmar o comportamento com dois emissores ativos.
 - A leitura da resolução e áudio não redefine as preferências do usuário.
   Resoluções não confirmadas pelo dispositivo usam um modo efetivo conservador,
-  sem alterar o valor armazenado. A paridade específica de resolução dinâmica
-  `auto`, `portrait` e `landscape` ainda está pendente.
+  sem alterar o valor armazenado. A leitura de `auto`, `portrait` e `landscape` agora segue a política descrita abaixo.
 
 ### Descoberta e abertura automática
 
@@ -72,8 +71,11 @@ reais nas duas versões e nos dispositivos-alvo.
 - Resolução explícita e FPS persistem e chegam à configuração nativa após
   reiniciar o receptor. A tela distingue o valor solicitado do modo efetivo
   quando a capacidade detectada do dispositivo limita a escolha. Os valores
-  simbólicos migrados permanecem intactos; seleção dinâmica de orientação
-  ainda não implementada.
+  simbólicos migrados permanecem intactos e podem ser selecionados na interface.
+  As dimensões seguem o painel e a orientação solicitada sem ultrapassar
+  os limites legados. API21+ consulta o decodificador AVC; API17 usa um
+  ajuste conservador dentro dos limites já conhecidos (não presume que
+  os limites máximos possam ser transpostos).
 - O buffer ALAC/AAC manual e o percentil adaptativo usam as mesmas chaves de
   preferências; uma alteração reconfigura o decodificador de áudio no próximo
   pacote, reintroduzindo a latência inicial sem reiniciar a sessão RTSP.
@@ -100,8 +102,28 @@ reais nas duas versões e nos dispositivos-alvo.
   substituição válida. Não é uma alteração do buffer de reprodução local.
 - O cenário `advertisement` consulta DNS-SD via rede, confronta os bits
   de `/server-info`, testa a remoção/restauração do RAOP, a troca de sessão
-  e os valores aplicados de overscan/latência nos quatro alvos. Ainda é
-  necessário medir o comportamento de overscan e atraso no emissor físico.
+  e os valores de overscan/latência nos quatro alvos. O parser Python
+  independente confere o plist binário de RTSP `GET /info` e os cabeçalhos
+  `Audio-Latency` de `RECORD`: default, zero, 500 ms e restauração. São
+  armazenados hashes das respostas capturadas e o gate as revalida.
+  Ainda é necessário medir o comportamento percebido no emissor físico.
+
+### Orientação e resolução automáticas
+
+- `portrait` e `landscape` forçam a orientação anunciada, e `auto` segue
+  as dimensões/orientação do painel. Uma mudança de orientação conflitante
+  com o modo fixo não altera o anúncio. A versão antiga preserva o limite
+  de AVC do aparelho, ainda que o painel ou a preferência peça mais.
+- Uma alteração de orientação com Auto ativo usa os setters nativos UxPlay
+  de largura, altura, FPS e período de atualização para as próximas
+  negociações, sem recriar o receptor nem o decodificador. O carregamento
+  inicial também usa os mesmos setters.
+- O cenário `orientation` exige os seis plists RTSP de modos fixos e
+  automáticos, preservação da Surface e sessão durante callback de orientação
+  com AVC sintético ativo, e validação independente na API17/API22 de cada
+  edição. A rotação do dispositivo é simulada pela chamada de configuração
+  Android; decodificação de dimensões retrato reais e hardware físico seguem
+  pendentes.
 
 ### Evidência CI de regressão
 

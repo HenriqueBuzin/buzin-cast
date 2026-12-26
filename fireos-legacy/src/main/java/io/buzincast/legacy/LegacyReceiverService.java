@@ -299,6 +299,15 @@ public final class LegacyReceiverService extends Service {
             .putExtra(Intent.EXTRA_KEY_EVENT,event).putExtra("media_epoch",epoch);
         if(Build.VERSION.SDK_INT>=26)Api26.start(context,command);else context.startService(command);
     }
+    @Override public void onConfigurationChanged(android.content.res.Configuration configuration) {
+        super.onConfigurationChanged(configuration);
+        updateAutomaticDisplay(configuration.orientation);
+    }
+    private void updateAutomaticDisplay(int orientation) {
+        if(!running || stopping || session==null || !"auto".equals(prefs.resolution()))return;
+        io.buzincast.fireos3probe.ReceiverOptions effective=prefs.options(orientation);
+        if(session.updateDisplaySize(effective.width,effective.height,effective.fps))publish();
+    }
     @Override public IBinder onBind(Intent intent) {return binder;}
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
         // Fulfil startForegroundService's deadline before doing network work.
@@ -675,6 +684,9 @@ public final class LegacyReceiverService extends Service {
             private void post(Runnable action) {main.post(()-> {if(!destroyed && owner==generation)action.run();});}
             @Override public void ready(String receiverName) {post(()-> {
                 if(stopping)return;running=true;busy=false;name=receiverName;record(getString(R.string.diag_receiver_running));
+                // A display change while DNS-SD was starting must not leave
+                // the automatically selected mode stale for the next sender.
+                updateAutomaticDisplay(getResources().getConfiguration().orientation);
                 if(recovering) {record(getString(R.string.network_recovered));recovering=false;}
                 main.removeCallbacks(stable);main.postDelayed(stable,30000);publish();
             });}

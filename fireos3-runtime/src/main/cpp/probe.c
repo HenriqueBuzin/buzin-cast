@@ -387,6 +387,13 @@ static void destroy_receiver(receiver_probe_t *probe) {
     free(probe);
 }
 
+static bool set_receiver_display(raop_t *receiver,int width,int height,int fps) {
+    if(!receiver || width<16 || width>4096 || height<16 || height>4096 || fps<1 || fps>240)return false;
+    // These are the same sender-facing plist fields as the current frontend.
+    return raop_set_plist(receiver,"width",width)==0 && raop_set_plist(receiver,"height",height)==0 &&
+        raop_set_plist(receiver,"maxFPS",fps)==0 && raop_set_plist(receiver,"refreshRate",fps)==0;
+}
+
 static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callback,
                              const char *device_id, const char *network_address, int prefix,
                              const char *service_name, int requested_port, int width,int height,int fps,bool require_pin,bool allow_new_connections,
@@ -527,9 +534,7 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
     // These are the exact UxPlay sender-facing settings used by the current app.
     raop_set_plist(receiver,"overscanned",overscanned?1:0);
     if(audio_latency_ms>=0)raop_set_plist(receiver,"audio_delay_micros",audio_latency_ms*1000);
-    raop_set_plist(receiver, "width", width);
-    raop_set_plist(receiver, "height", height);
-    raop_set_plist(receiver, "maxFPS", fps);
+    if(!set_receiver_display(receiver,width,height,fps)) {destroy_receiver(probe);return 0;}
     raop_set_plist(receiver,"hls",probe->url_enabled?1:0);
     unsigned short port = (unsigned short)requested_port;
     if (raop_start_httpd(receiver, &port) < 0 || !port) {
@@ -571,6 +576,12 @@ Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env,
     (*env)->ReleaseStringUTFChars(env, network_address, address);
     (*env)->ReleaseStringUTFChars(env, identity, id);
     return result;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_io_buzincast_fireos3probe_NativeReceiver_setDisplaySize(JNIEnv *env,jclass type,jlong handle,jint width,jint height,jint fps) {
+    receiver_probe_t *probe=(receiver_probe_t *)(intptr_t)handle;
+    return probe && set_receiver_display(probe->receiver,width,height,fps)?JNI_TRUE:JNI_FALSE;
 }
 
 JNIEXPORT jobjectArray JNICALL

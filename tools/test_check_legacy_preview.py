@@ -1,5 +1,7 @@
 """Exercise the preview evidence gate with synthetic reports (not device evidence)."""
 import json
+import plistlib
+from check_legacy_wire_settings import evidence as wire_evidence, ORIENTATION_NAMES, LATENCY_NAMES
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -36,8 +38,21 @@ class PreviewGateTest(unittest.TestCase):
                 folder.mkdir(parents=True, exist_ok=True)
                 for previous in folder.glob("synthetic-*"):
                     previous.unlink()
-                if scenario == "advertisement":
-                    data["advertisement_runtime"] = "pass"
+                if scenario in ("orientation","advertisement"):
+                    data[scenario+"_runtime"] = "pass"
+                    def write_display(name, width, height, fps, overscan):
+                        value=dict(width=width,height=height,widthPixels=width,heightPixels=height,maxFPS=fps,refreshRate=1/fps,overscanned=overscan)
+                        (folder/name).write_bytes(plistlib.dumps({"displays":[value]},fmt=plistlib.FMT_BINARY))
+                    if scenario=="orientation":
+                        for name in ORIENTATION_NAMES:
+                            w,h=(404,720) if name in ("portrait","auto-portrait") else (1280,720)
+                            write_display(f"orientation-{name}.plist",w,h,24,False)
+                    else:
+                        write_display("advertisement-default.plist",1280,720,30,False)
+                        write_display("advertisement-overscan.plist",1280,720,30,True)
+                        for name,samples in zip(LATENCY_NAMES,(11025,0,22050,11025)):
+                            (folder/f"advertisement-{name}.rtsp").write_bytes(f"RTSP/1.0 200 OK\r\nAudio-Latency: {samples}\r\n\r\n".encode())
+                    data["wire_settings"]=wire_evidence(folder,scenario)
                 if scenario == "media_settings":
                     data["media_settings_runtime"] = "pass"
                 if scenario == "discovery":
@@ -92,14 +107,14 @@ class PreviewGateTest(unittest.TestCase):
             self.write_reports(package)
             report = self.gate(package)
             self.assertEqual("pass", report["status"], report)
-            self.assertEqual(20, len(report["verified"]))
+            self.assertEqual(22, len(report["verified"]))
 
     def test_rejects_missing_report(self):
         self.write_reports(PACKAGES[0])
         self.path(22, "about").unlink()
         report = self.gate(PACKAGES[0])
         self.assertEqual("failed", report["status"])
-        self.assertEqual(19, len(report["verified"]))
+        self.assertEqual(21, len(report["verified"]))
 
     def test_rejects_missing_or_wrong_discovery_run_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -107,7 +122,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "discovery", instrumentation_result="generic_smoke")
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(18, len(report["verified"]))
+        self.assertEqual(20, len(report["verified"]))
 
     def test_requires_native_media_settings_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -115,7 +130,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "media_settings", media_settings_runtime="fail")
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(18, len(report["verified"]))
+        self.assertEqual(20, len(report["verified"]))
 
     def test_requires_wire_advertisements_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -123,7 +138,27 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "advertisement", advertisement_runtime="fail")
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(18, len(report["verified"]))
+        self.assertEqual(20, len(report["verified"]))
+
+    def test_requires_actual_wire_display_and_latency_in_both_apis(self):
+        self.write_reports(PACKAGES[0])
+        folder=self.path(17,"orientation").parent
+        (folder/"orientation-auto-portrait.plist").write_bytes((folder/"orientation-landscape.plist").read_bytes())
+        folder=self.path(22,"advertisement").parent
+        (folder/"advertisement-500.rtsp").write_bytes(b"RTSP/1.0 200 OK\r\nAudio-Latency: 11025\r\n\r\n")
+        report=self.gate(PACKAGES[0])
+        self.assertEqual(2,len(report["errors"]))
+        self.assertEqual(20,len(report["verified"]))
+
+    def test_wire_artifact_digest_is_required_even_if_measurements_are_unchanged(self):
+        self.write_reports(PACKAGES[0])
+        path=self.path(17,"orientation").parent/"orientation-auto-return.plist"
+        wire=plistlib.loads(path.read_bytes());wire["extra"]="different artifact"
+        path.write_bytes(plistlib.dumps(wire,fmt=plistlib.FMT_BINARY))
+        report=self.gate(PACKAGES[0])
+        self.assertEqual(1,len(report["errors"]))
+        self.assertIn("Wire settings evidence",report["errors"][0])
+        self.assertEqual(21,len(report["verified"]))
 
     def test_rejects_different_apk_and_instrumentation(self):
         self.write_reports(PACKAGES[0])
@@ -157,7 +192,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "recording", device_sdk=17)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(18, len(report["verified"]))
+        self.assertEqual(20, len(report["verified"]))
 
     def test_rejects_tampered_media_even_when_report_passed(self):
         self.write_reports(PACKAGES[0])

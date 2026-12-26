@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("ci_legacy_preview.sh").resolve()
-SCENARIOS = ("about", "tools", "discovery", "media_settings", "advertisement", "controls", "dlna", "fcast", "recording", "download")
+SCENARIOS = ("about", "tools", "discovery", "media_settings", "advertisement", "orientation", "controls", "dlna", "fcast", "recording", "download")
 
 
 class PreviewMatrixDispatchTest(unittest.TestCase):

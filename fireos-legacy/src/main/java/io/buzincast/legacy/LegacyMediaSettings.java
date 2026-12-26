@@ -7,6 +7,10 @@ import java.util.Map;
 /** Resolve a safe effective mode without rewriting preferences from an earlier app. */
 final class LegacyMediaSettings {
     static ReceiverOptions options(Map<String,?> settings,DeviceCapabilities capabilities,String name,int port) {
+        return options(settings,capabilities,name,port,null,null);
+    }
+    static ReceiverOptions options(Map<String,?> settings,DeviceCapabilities capabilities,String name,int port,
+                                   LegacyDisplayPolicy.Panel panel,LegacyDisplayPolicy.Support support) {
         QualityPlan plan=plan(settings,capabilities);
         VideoMode mode=plan.getMode();
         String resolution=string(settings,"resolution","");
@@ -21,10 +25,22 @@ final class LegacyMediaSettings {
                     mode=candidate;
             }
         }
-        int fps=Math.min(mode.getFps(),Math.max(1,integer(settings,"max_fps",plan.getMode().getFps())));
+        int requestedFps=Math.max(1,integer(settings,"max_fps",plan.getMode().getFps()));
+        int fps=Math.min(mode.getFps(),requestedFps);
+        int width=mode.getWidth(),height=mode.getHeight();
+        if(panel!=null && LegacyDisplayPolicy.symbolic(resolution)) {
+            LegacyDisplayPolicy.Mode fallback=new LegacyDisplayPolicy.Mode(width,height,fps);
+            java.util.ArrayList<LegacyDisplayPolicy.Mode> limits=new java.util.ArrayList<>();
+            for(VideoMode candidate:capabilities.getModes())
+                limits.add(new LegacyDisplayPolicy.Mode(candidate.getWidth(),candidate.getHeight(),candidate.getFps()));
+            if(limits.isEmpty())limits.add(fallback);
+            LegacyDisplayPolicy.Mode effective=LegacyDisplayPolicy.resolve(resolution,panel,requestedFps,
+                limits.toArray(new LegacyDisplayPolicy.Mode[0]),fallback,support);
+            width=effective.width;height=effective.height;fps=effective.fps;
+        }
         int step=bounded(settings,"audio_adaptive_step",plan.getAdaptiveStep(),0,LegacyProfiles.PERCENTILES.length-1);
         int cushion=bounded(settings,"audio_cushion_ms",plan.getCushionMs(),1,1000);
-        return new ReceiverOptions(name,port,mode.getWidth(),mode.getHeight(),fps,
+        return new ReceiverOptions(name,port,width,height,fps,
             bool(settings,"low_latency",plan.getLowLatency()),
             bool(settings,"audio_auto_buffer",plan.getAutoBuffer())?0:cushion,
             LegacyProfiles.PERCENTILES[step],bool(settings,"require_pin",false),bool(settings,"allow_new_conn",true),bool(settings,"usb_only",false),

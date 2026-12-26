@@ -694,13 +694,22 @@ public final class LegacyActivity extends Activity {
         showMediaEditor(dialog,first==null?input:first);
     }
     private void resolutionDialog() {
-        Modal dialog=dialog();LinearLayout body=dialogBody(dialog,-2);
+        Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,Math.min(dp(this,460),Math.round(getResources().getDisplayMetrics().heightPixels*.92f)));
+        ScrollView scroll=new ScrollView(this);LinearLayout body=column(this);scroll.addView(body);
+        outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
         addSpaced(body,text(this,getString(R.string.setting_resolution),20,WHITE,true),-2);
-        LinearLayout choices=new LinearLayout(this);Button first=null;
+        LinearLayout symbolic=new LinearLayout(this);Button first=null;
+        for(String key:new String[]{"auto","portrait","landscape"}) {
+            Button option=button(this,R.string.setting_resolution,false,()-> {prefs.resolution(key);dialog.dismiss();restart();});
+            option.setText(resolutionLabel(key));option.setTag("resolution-"+key);option.setSelected(key.equals(prefs.resolution()));
+            symbolic.addView(option,new LinearLayout.LayoutParams(0,dp(this,48),1));if(first==null || option.isSelected())first=option;
+        }
+        addSpaced(body,symbolic,-2);
+        LinearLayout choices=new LinearLayout(this);
         for(String preset:new String[]{"1280x720","1920x1080","3840x2160"}) {
             Button option=button(this,R.string.setting_resolution,false,()-> {prefs.resolution(preset);dialog.dismiss();restart();});
             option.setText(preset);option.setTag("resolution-"+preset);option.setSelected(preset.equals(prefs.resolution()));
-            choices.addView(option,new LinearLayout.LayoutParams(0,dp(this,48),1));if(first==null)first=option;
+            choices.addView(option,new LinearLayout.LayoutParams(0,dp(this,48),1));if(option.isSelected())first=option;
         }
         addSpaced(body,choices,-2);
         io.buzincast.fireos3probe.ReceiverOptions live=prefs.options();
