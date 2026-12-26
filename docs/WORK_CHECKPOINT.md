@@ -1,5 +1,12 @@
 # Retomada — 19 de novembro de 2026
 
+## Idioma da interface no Vega
+
+O Vega segue o idioma do aparelho. Português do Brasil, inglês e alemão
+cobrem os textos do app. O menu e os rótulos reaproveitados do Fire OS
+estão nos 22 idiomas, com inglês nos textos específicos ainda sem tradução.
+Veja [Retomada Vega](VEGA_HANDOFF.md).
+
 ## Edição DE/AT do Vega
 
 `python3 tools/build_vega_deat.py` gera os pacotes regionais para Vega OS 2.0

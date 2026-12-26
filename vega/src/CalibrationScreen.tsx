@@ -2,11 +2,13 @@ import React, {useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
 import Network from './turbo-modules/BuzinNetwork';
+import {useText} from './i18n/LocaleProvider';
 import {maximumVideoMargin, readVideoMargin, videoMarginStyle} from './VideoViewport';
 
 export default function CalibrationScreen({onBack}: {onBack: () => void}) {
+  const t = useText();
   const [margin, setMargin] = useState(readVideoMargin);
-  const [focus, setFocus] = useState('Aumentar');
+  const [focus, setFocus] = useState('increase');
   const [failed, setFailed] = useState(false);
 
   function save() {
@@ -24,16 +26,16 @@ export default function CalibrationScreen({onBack}: {onBack: () => void}) {
     setFailed(false);
   }
 
-  function button(label: string, onPress: () => void) {
+  function button(label: 'decrease' | 'increase' | 'saveMargin' | 'cancel', onPress: () => void) {
     return (
       <TvButton
         role="button"
-        hasTVPreferredFocus={label === 'Aumentar'}
+        hasTVPreferredFocus={label === 'increase'}
         onFocus={() => setFocus(label)}
         onBlur={() => setFocus(current => current === label ? '' : current)}
         onPress={onPress}
         style={[styles.button, focus === label && styles.focused]}>
-        <Text style={styles.label}>{label}</Text>
+        <Text style={styles.label}>{t(label)}</Text>
       </TvButton>
     );
   }
@@ -41,18 +43,18 @@ export default function CalibrationScreen({onBack}: {onBack: () => void}) {
   return (
     <View style={styles.screen}>
       <View pointerEvents="none" style={[videoMarginStyle(margin), styles.outline]} />
-      <Text style={styles.title}>Calibrar bordas</Text>
-      <Text style={styles.details}>Ajuste até enxergar toda a moldura na TV.</Text>
-      <Text style={styles.label} aria-live="polite">Margem de {margin}% em cada borda</Text>
+      <Text style={styles.title}>{t('calibrate')}</Text>
+      <Text style={styles.details}>{t('calibrationHelp')}</Text>
+      <Text style={styles.label} aria-live="polite">{t('margin', margin)}</Text>
       <View style={styles.actions}>
-        {button('Diminuir', () => change(-1))}
-        {button('Aumentar', () => change(1))}
+        {button('decrease', () => change(-1))}
+        {button('increase', () => change(1))}
       </View>
       <View style={styles.actions}>
-        {button('Salvar margem', save)}
-        {button('Cancelar', onBack)}
+        {button('saveMargin', save)}
+        {button('cancel', onBack)}
       </View>
-      {failed && <Text style={styles.details} role="alert">Não foi possível salvar a margem. Tente novamente.</Text>}
+      {failed && <Text style={styles.details} role="alert">{t('marginFailed')}</Text>}
     </View>
   );
 }

@@ -8,6 +8,7 @@ import FCastScreen from './FCastScreen';
 import SettingsScreen from './SettingsScreen';
 import CalibrationScreen from './CalibrationScreen';
 import AirPlayAudioScreen from './AirPlayAudioScreen';
+import {LocaleProvider, useText} from './i18n/LocaleProvider';
 import {
   BackHandler,
   Image,
@@ -17,16 +18,32 @@ import {
 } from 'react-native';
 
 const receiverRows = [
-  [['airplayVideo', 'Espelhamento AirPlay'], ['airplayAudio', 'Áudio AirPlay']],
-  [['airplay', 'AirPlay por URL'], ['dlna', 'DLNA']],
-  [['fcast', 'FCast'], ['castv2', 'Cast V2']],
-  [['relay', 'Retransmissão Buzin']],
+  ['airplayVideo', 'airplayAudio'],
+  ['airplay', 'dlna'],
+  ['fcast', 'castv2'],
+  ['relay'],
 ] as const;
-type Receiver = typeof receiverRows[number][number][0];
+type Receiver = typeof receiverRows[number][number];
 const receivers = receiverRows.flat();
 const menuItems = ['receivers', 'media', 'about', 'status', 'settings'];
+const codecFields = [
+  ['H.264', 'h264Decoders'], ['HEVC', 'hevcDecoders'], ['AAC', 'aacDecoders'],
+] as const;
+const networkFields = [
+  'tcpLoopback', 'udpLoopback', 'wildcardBind', 'multicastMembership',
+  'rtspParser', 'malformedRtspRejected', 'aesCtrVector',
+] as const;
 
 export default function App() {
+  return <LocaleProvider><AppNavigation /></LocaleProvider>;
+}
+
+function AppNavigation() {
+  const t = useText();
+  const receiverLabels: Record<Receiver, string> = {
+    airplayVideo: t('mirror'), airplayAudio: t('airplayAudio'), airplay: t('airplayUrl'),
+    dlna: 'DLNA', fcast: 'FCast', castv2: 'Cast V2', relay: t('relay'),
+  };
   const [page, setPage] = useState<
     'home' | 'receivers' | 'status' | 'about' | 'media' | 'playback' | 'settings' | 'calibration' | 'recordings' | 'recording' | 'downloads' | 'download' | Receiver
   >('home');
@@ -40,8 +57,8 @@ export default function App() {
   const [selected, setSelected] = useState('receivers');
   const [selectedReceiver, setSelectedReceiver] = useState<Receiver>('airplayVideo');
   const [focused, setFocused] = useState('receivers');
-  const [report, setReport] = useState('');
-  const [mediaReport, setMediaReport] = useState('');
+  const [report, setReport] = useState<Record<typeof networkFields[number], boolean> | 'error' | null>(null);
+  const [mediaReport, setMediaReport] = useState<Record<typeof codecFields[number][1], number> | 'error' | null>(null);
   const [mediaSaving] = useState(() => Network.supportsMediaSaving());
 
   useEffect(() => {
@@ -53,7 +70,7 @@ export default function App() {
         }
         if (page === 'calibration') {
           goSettings();
-        } else if (receivers.some(([id]) => id === page)) {
+        } else if (receivers.some(id => id === page)) {
           goReceivers();
         } else if (page === 'download') {
           goDownloads();
@@ -121,7 +138,7 @@ export default function App() {
       key={id}
       role="button"
       accessibilityHint={
-        id === 'back' ? 'Retorna à tela inicial' : `Abre ${label}`
+        id === 'back' ? t('returnHome') : t('openPanel', label)
       }
       accessibilityState={menuItems.includes(id) ? {selected: selected === id} :
         page === 'receivers' && id !== 'back' ? {selected: selectedReceiver === id} : undefined}
@@ -147,16 +164,16 @@ export default function App() {
   if (page === 'receivers') {
     return (
       <View style={[styles.screen, styles.compactScreen]}>
-        <Text style={styles.title}>Receber transmissão</Text>
-        <Text style={styles.details}>Conecte os dois dispositivos à mesma rede.</Text>
+        <Text style={styles.title}>{t('receivers')}</Text>
+        <Text style={styles.details}>{t('sameNetwork')}</Text>
         <View style={styles.receiverGrid}>
           {receiverRows.map((row, index) => (
-            <View key={row[0][0]} style={styles.receiverRow}>
-              {row.map(([id, label]) => action(id, label, () => {
+            <View key={row[0]} style={styles.receiverRow}>
+              {row.map(id => action(id, receiverLabels[id], () => {
                 setSelectedReceiver(id);
                 setPage(id);
               }, selectedReceiver === id))}
-              {index === receiverRows.length - 1 && action('back', 'Voltar', goHome, false)}
+              {index === receiverRows.length - 1 && action('back', t('back'), goHome, false)}
             </View>
           ))}
         </View>
@@ -175,14 +192,14 @@ export default function App() {
       />
       {page === 'home' && (
         <>
-          <Text style={styles.description}>Receba mídia de outro dispositivo na mesma rede.</Text>
+          <Text style={styles.description}>{t('homeDescription')}</Text>
         </>
       )}
-      <View key={page === 'home' ? 'home-menu' : 'page-menu'} style={styles.actions} aria-label="Menu principal">
-          {action('receivers', 'Receber', goReceivers, false)}
+      <View key={page === 'home' ? 'home-menu' : 'page-menu'} style={styles.actions} aria-label={t('mainMenu')}>
+          {action('receivers', t('receive'), goReceivers, false)}
           {action(
             'media',
-            'Mídia',
+            t('media'),
             () => {
               setPage('media');
               try {
@@ -190,38 +207,24 @@ export default function App() {
                   string,
                   unknown
                 >;
-                const fields = [
-                  ['H.264', 'h264Decoders'],
-                  ['HEVC', 'hevcDecoders'],
-                  ['AAC', 'aacDecoders'],
-                ];
                 if (
-                  fields.some(
+                  codecFields.some(
                     ([, key]) =>
                       !Number.isInteger(result[key]) || Number(result[key]) < 0,
                   )
                 ) {
                   throw new Error('Invalid media capabilities');
                 }
-                setMediaReport(
-                  fields
-                    .map(
-                      ([name, key]) =>
-                        `${name}: ${result[key]} resultado(s) informado(s)`,
-                    )
-                    .join('\n'),
-                );
+                setMediaReport(result as Record<typeof codecFields[number][1], number>);
               } catch {
-                setMediaReport(
-                  'Não foi possível consultar os codecs neste dispositivo.',
-                );
+                setMediaReport('error');
               }
             },
             false,
           )}
-          {action('about', 'Sobre', () => setPage('about'), false)}
-          {action('status', 'Diagnóstico', () => setPage('status'), false)}
-          {action('settings', 'Configurações', goSettings, false)}
+          {action('about', t('about'), () => setPage('about'), false)}
+          {action('status', t('diagnostics'), () => setPage('status'), false)}
+          {action('settings', t('settings'), goSettings, false)}
       </View>
       {page === 'settings' ? (
         <View style={styles.settings}>
@@ -231,75 +234,59 @@ export default function App() {
         <View style={styles.panel}>
           <Text style={styles.panelTitle}>
             {page === 'status'
-              ? 'Diagnóstico de rede'
+              ? t('networkDiagnostics')
               : page === 'media'
-              ? 'Capacidades de mídia'
-              : 'Sobre'}
+              ? t('mediaCapabilities')
+              : t('about')}
           </Text>
           <Text style={styles.details}>
             {page === 'status'
-              ? 'Verifique os sockets locais, o multicast e o transporte AirPlay.'
+              ? t('networkDiagnosticsHelp')
               : page === 'media'
-              ? 'Resultados da consulta ao Vega. Zero pode indicar ausência de suporte ou falha da consulta. Use a amostra para testar a reprodução.'
-              : 'Buzin Cast 0.6.0 • Vega OS 2.0 • Henrique Buzin. Validação de recepção em aparelho físico pendente.'}
+              ? t('mediaCapabilitiesHelp')
+              : t('aboutDetails')}
           </Text>
           {page === 'status' &&
             action(
               'network',
-              'Testar rede local',
+              t('testNetwork'),
               () => {
                 try {
                   const result = JSON.parse(Network.getReport()) as Record<
                     string,
                     unknown
                   >;
-                  const keys = [
-                    'tcpLoopback',
-                    'udpLoopback',
-                    'wildcardBind',
-                    'multicastMembership',
-                    'rtspParser',
-                    'malformedRtspRejected',
-                    'aesCtrVector',
-                  ];
-                  if (keys.some((key) => typeof result[key] !== 'boolean')) {
+                  if (networkFields.some(key => typeof result[key] !== 'boolean')) {
                     throw new Error('Invalid network diagnostic');
                   }
-                  const state = (key: string) =>
-                    result[key] ? 'OK' : 'Falhou';
-                  setReport(
-                    `TCP local: ${state('tcpLoopback')} • UDP local: ${state(
-                      'udpLoopback',
-                    )}\nBind de rede: ${state(
-                      'wildcardBind',
-                    )} • Multicast: ${state(
-                      'multicastMembership',
-                    )}\nParser RTSP: ${
-                      result.rtspParser && result.malformedRtspRejected
-                        ? 'OK'
-                        : 'Falhou'
-                    } • AES-CTR: ${state('aesCtrVector')}`,
-                  );
+                  setReport(result as Record<typeof networkFields[number], boolean>);
                 } catch {
-                  setReport('Falha no diagnóstico nativo. Tente novamente.');
+                  setReport('error');
                 }
               },
               true,
             )}
-          {page === 'status' && <Text style={styles.details}>{report}</Text>}
+          {page === 'status' && report && <Text style={styles.details}>
+            {report === 'error' ? t('networkDiagnosticFailed') : [
+              `${t('localTcp')}: ${report.tcpLoopback ? 'OK' : t('failed')} • ${t('localUdp')}: ${report.udpLoopback ? 'OK' : t('failed')}`,
+              `${t('networkBind')}: ${report.wildcardBind ? 'OK' : t('failed')} • Multicast: ${report.multicastMembership ? 'OK' : t('failed')}`,
+              `${t('rtspParser')}: ${report.rtspParser && report.malformedRtspRejected ? 'OK' : t('failed')} • AES-CTR: ${report.aesCtrVector ? 'OK' : t('failed')}`,
+            ].join('\n')}
+          </Text>}
           {page === 'media' && (
-            <Text style={styles.details}>{mediaReport}</Text>
+            <Text style={styles.details}>{mediaReport === 'error' ? t('mediaCapabilitiesFailed') :
+              mediaReport && codecFields.map(([name, key]) => t('mediaCapabilitiesCount', name, mediaReport[key])).join('\n')}</Text>
           )}
           {page === 'media' &&
             action(
               'playback',
-              'Testar reprodução',
+              t('testPlayback'),
               () => setPage('playback'),
               true,
             )}
-          {page === 'media' && mediaSaving && action('recordings', 'Biblioteca de gravações', goLibrary, false)}
-          {page === 'media' && mediaSaving && action('downloads', 'Biblioteca de downloads', goDownloads, false)}
-          {action('back', 'Voltar', goHome, page === 'about')}
+          {page === 'media' && mediaSaving && action('recordings', t('recordings'), goLibrary, false)}
+          {page === 'media' && mediaSaving && action('downloads', t('downloads'), goDownloads, false)}
+          {action('back', t('back'), goHome, page === 'about')}
         </View>
       )}
     </View>

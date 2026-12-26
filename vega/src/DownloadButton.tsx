@@ -2,12 +2,14 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
+import type {Message} from './i18n/locale';
 
-const notices: Record<string, string> = {
-  cancelling: 'Cancelando download…',
-  cancelled: 'Download cancelado.',
-  saved: 'Vídeo salvo na Biblioteca de downloads.',
-  error: 'Não foi possível baixar este vídeo.',
+const notices: Record<string, Message | undefined> = {
+  cancelling: 'downloadCancelling',
+  cancelled: 'downloadCancelled',
+  saved: 'downloadSaved',
+  error: 'downloadFailed',
 };
 
 export default function DownloadButton({url, blocked = false, onSaved}: {
@@ -15,6 +17,7 @@ export default function DownloadButton({url, blocked = false, onSaved}: {
   blocked?: boolean;
   onSaved?: () => void;
 }) {
+  const t = useText();
   const [status, setStatus] = useState({phase: 'idle', percent: -1});
   const [focused, setFocused] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -33,9 +36,10 @@ export default function DownloadButton({url, blocked = false, onSaved}: {
   }, [status.phase, onSaved]);
 
   const working = status.phase === 'downloading';
-  const message = failed ? 'O download está indisponível.' : working
-    ? status.percent < 0 ? 'Preparando download…' : `Baixando vídeo · ${status.percent}%`
-    : notices[status.phase];
+  const notice = notices[status.phase];
+  const message = failed ? t('downloadUnavailable') : working
+    ? status.percent < 0 ? t('downloadPreparing') : t('downloadProgress', status.percent)
+    : notice ? t(notice) : '';
   if (!working && !url && !message) {return null;}
   return (
     <View style={styles.panel}>
@@ -51,7 +55,7 @@ export default function DownloadButton({url, blocked = false, onSaved}: {
               refresh();
             } catch {setFailed(true);}
           }}>
-          <Text style={styles.label}>{working ? 'Cancelar download' : 'Baixar vídeo'}</Text>
+          <Text style={styles.label}>{working ? t('downloadCancel') : t('downloadAction')}</Text>
         </TvButton>
       )}
       {!!message && <Text style={styles.message} aria-live="polite">{message}</Text>}

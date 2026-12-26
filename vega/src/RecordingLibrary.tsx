@@ -1,6 +1,8 @@
 import React, {useCallback, useEffect, useState} from 'react';
 import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
+import type {Message} from './i18n/locale';
 import RecordingExportScreen from './RecordingExportScreen';
 import Network from './turbo-modules/BuzinNetwork';
 import DownloadButton from './DownloadButton';
@@ -12,8 +14,9 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
   onPlay: (title: string, url: string) => void;
   downloads?: boolean;
 }) {
+  const t = useText();
   const [entries, setEntries] = useState<Entry[]>([]);
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<Message | null>(null);
   const [focused, setFocused] = useState('back');
   const [confirm, setConfirm] = useState('');
   const [exportName, setExportName] = useState('');
@@ -22,8 +25,8 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
       const parsed: Entry[] = JSON.parse(downloads ? Network.listMediaDownloads() : Network.listMirrorRecordings());
       if (!Array.isArray(parsed)) {throw new Error('Invalid recording library');}
       setEntries(parsed);
-      setMessage('');
-    } catch {setMessage('Não foi possível consultar a Biblioteca.');}
+      setMessage(null);
+    } catch {setMessage('libraryError');}
   }, [downloads]);
   useEffect(() => {refresh();}, [refresh]);
 
@@ -41,10 +44,10 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
   }
   return (
     <View style={styles.screen}>
-      <Text style={styles.title}>{downloads ? 'Biblioteca de downloads' : 'Biblioteca de gravações'}</Text>
+      <Text style={styles.title}>{downloads ? t('downloads') : t('recordings')}</Text>
       {downloads && <DownloadButton onSaved={refresh} />}
-      {!!message && <Text style={styles.details} aria-live="polite">{message}</Text>}
-      {!entries.length && !message && <Text style={styles.details}>{downloads ? 'Nenhum vídeo baixado.' : 'Nenhuma gravação salva.'}</Text>}
+      {!!message && <Text style={styles.details} aria-live="polite">{message && t(message)}</Text>}
+      {!entries.length && !message && <Text style={styles.details}>{downloads ? t('downloadsEmpty') : t('recordingsEmpty')}</Text>}
       <ScrollView style={styles.list} contentContainerStyle={styles.rows}>
         {entries.map(({name, bytes}) => (
           <View key={name} style={styles.row}>
@@ -52,24 +55,24 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
             <View style={styles.actions}>
               {confirm === name ? (
                 <>
-                  {button(name + 'cancel', 'Cancelar', () => setConfirm(''), true)}
-                  {button(name + 'delete', 'Confirmar exclusão', () => {
+                  {button(name + 'cancel', t('cancel'), () => setConfirm(''), true)}
+                  {button(name + 'delete', t('confirmDelete'), () => {
                     setConfirm('');
                     try {
                       if (downloads) {Network.removeMediaDownload(name);}
                       else {Network.removeMirrorRecording(name);}
                       refresh();
-                    } catch {setMessage(downloads ? 'Não foi possível excluir o vídeo.' : 'Não foi possível excluir a gravação.');}
+                    } catch {setMessage(downloads ? 'deleteDownloadFailed' : 'deleteRecordingFailed');}
                   })}
                 </>
               ) : (
                 <>
-                  {button(name + 'play', 'Reproduzir', () => {
+                  {button(name + 'play', t('play'), () => {
                     try {onPlay(name, downloads ? Network.getMediaDownloadUrl(name) : Network.getMirrorRecordingUrl(name));}
-                    catch {setMessage(downloads ? 'Não foi possível abrir o vídeo.' : 'Não foi possível abrir a gravação.');}
+                    catch {setMessage(downloads ? 'openDownloadFailed' : 'openRecordingFailed');}
                   }, !confirm && name === entries[0].name)}
-                  {button(name + 'export', 'Exportar', () => setExportName(name))}
-                  {button(name + 'remove', 'Excluir', () => setConfirm(name))}
+                  {button(name + 'export', t('exportFile'), () => setExportName(name))}
+                  {button(name + 'remove', t('deleteFile'), () => setConfirm(name))}
                 </>
               )}
             </View>
@@ -77,8 +80,8 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
         ))}
       </ScrollView>
       <View style={styles.actions}>
-        {button('refresh', 'Atualizar', refresh)}
-        {button('back', 'Voltar', onBack, !entries.length)}
+        {button('refresh', t('refreshLibrary'), refresh)}
+        {button('back', t('back'), onBack, !entries.length)}
       </View>
     </View>
   );

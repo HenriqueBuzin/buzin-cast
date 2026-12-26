@@ -2,6 +2,8 @@ import TvButton from './TvButton';
 import React, {useState} from 'react';
 import {StyleSheet, Text, TextInput, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
+import {useText} from './i18n/LocaleProvider';
+import type {Message} from './i18n/locale';
 import {experienceProfiles, isExperienceProfile} from './experienceProfiles';
 import type {ExperienceProfile} from './experienceProfiles';
 
@@ -9,10 +11,11 @@ export default function SettingsScreen({onBack, onCalibration}: {
   onBack: () => void;
   onCalibration: () => void;
 }) {
+  const t = useText();
   const [name, setName] = useState(() => {
     try {return Network.getReceiverName();} catch {return '';}
   });
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<Message | null>(null);
   const [approval, setApproval] = useState<boolean | null>(() => {
     try {return Network.getConnectionApproval();} catch {return null;}
   });
@@ -27,19 +30,19 @@ export default function SettingsScreen({onBack, onCalibration}: {
   });
   const [focus, setFocus] = useState('name');
   const actions = [
-    {id: 'save', label: 'Salvar', hint: 'Salva o nome do receptor', onPress: saveName},
-    {id: 'calibration', label: 'Calibrar bordas', hint: 'Ajusta a margem da imagem', onPress: onCalibration},
-    {id: 'back', label: 'Voltar', hint: 'Retorna à tela inicial', onPress: onBack},
+    {id: 'save', label: t('save'), hint: t('saveReceiverName'), onPress: saveName},
+    {id: 'calibration', label: t('calibrate'), hint: t('calibrateHint'), onPress: onCalibration},
+    {id: 'back', label: t('back'), hint: t('returnHome'), onPress: onBack},
   ];
   const switches = [
     {
-      id: 'approval', label: 'Aprovar conexões dos receptores', value: approval,
-      hint: 'Pede confirmação na TV antes de aceitar uma conexão',
+      id: 'approval', label: t('approval'), value: approval,
+      hint: t('approvalHelp'),
       save: (enabled: boolean) => {Network.setConnectionApproval(enabled); setApproval(enabled);},
     },
     {
-      id: 'recovery', label: 'Recuperar após queda de rede', value: recovery,
-      hint: 'Volta a anunciar receptores compatíveis e tenta retomar vídeos por URL quando a rede volta',
+      id: 'recovery', label: t('networkRecovery'), value: recovery,
+      hint: t('networkRecoveryHelp'),
       save: (enabled: boolean) => {Network.setNetworkRecovery(enabled); setRecovery(enabled);},
     },
   ];
@@ -49,18 +52,18 @@ export default function SettingsScreen({onBack, onCalibration}: {
       const value = name.trim();
       Network.setReceiverName(value);
       setName(value);
-      setMessage('Nome salvo. Será usado na próxima ativação.');
+      setMessage('receiverNameSaved');
     } catch {
-      setMessage('Não foi possível salvar. Confira o nome e tente novamente.');
+      setMessage('receiverNameFailed');
     }
   }
 
   return (
     <View style={styles.screen}>
-      <Text style={styles.text}>Nome mostrado aos emissores</Text>
+      <Text style={styles.text}>{t('receiverNameShown')}</Text>
       <TextInput
-        aria-label="Nome do receptor"
-        accessibilityHint="Edita o nome exibido aos emissores"
+        aria-label={t('receiverName')}
+        accessibilityHint={t('editReceiverName')}
         value={name}
         onChangeText={setName}
         onFocus={() => setFocus('name')}
@@ -70,7 +73,7 @@ export default function SettingsScreen({onBack, onCalibration}: {
         autoCorrect={false}
         autoCapitalize="sentences"
       />
-      <Text style={styles.text}>Use um nome curto, sem ponto ou barra invertida.</Text>
+      <Text style={styles.text}>{t('receiverNameHelp')}</Text>
       <View style={styles.actions}>
         {switches.map(({id, label, hint, value, save}) => (
           <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
@@ -80,18 +83,18 @@ export default function SettingsScreen({onBack, onCalibration}: {
             onBlur={() => setFocus(current => current === id ? '' : current)}
             style={[styles.button, focus === id && styles.focused]}
             onPress={() => {
-              try {save(!value); setMessage('Preferência salva.');}
-              catch {setMessage('Não foi possível salvar a preferência.');}
+              try {save(!value); setMessage('preferenceSaved');}
+              catch {setMessage('preferenceFailed');}
             }}>
-            <Text style={styles.switchLabel}>{label} {value === null ? '· indisponível' : value ? '· ativado' : '· desativado'}</Text>
+            <Text style={styles.switchLabel}>{label} {`· ${t(value === null ? 'unavailable' : value ? 'on' : 'off')}`}</Text>
           </TvButton>
         ))}
       </View>
-      <Text style={styles.text}>Perfil de espelhamento AirPlay</Text>
-      <View style={styles.actions} aria-label="Perfil de espelhamento AirPlay">
-        {(Object.entries(experienceProfiles) as [ExperienceProfile, string][]).map(([key, label]) => (
-          <TvButton key={key} role="radio" aria-label={label}
-            accessibilityHint="Aplica o perfil ao próximo espelhamento AirPlay"
+      <Text style={styles.text}>{t('profiles')}</Text>
+      <View style={styles.actions} aria-label={t('profiles')}>
+        {(Object.entries(experienceProfiles) as [ExperienceProfile, typeof experienceProfiles[ExperienceProfile]][]).map(([key, label]) => (
+          <TvButton key={key} role="radio" aria-label={t(label)}
+            accessibilityHint={t('profileHint')}
             accessibilityState={{checked: profile === key, disabled: profile === null}}
             disabled={profile === null}
             onFocus={() => setFocus(key)}
@@ -101,14 +104,14 @@ export default function SettingsScreen({onBack, onCalibration}: {
               try {
                 Network.setExperienceProfile(key);
                 setProfile(key);
-                setMessage('Perfil salvo para o próximo espelhamento.');
-              } catch {setMessage('Não foi possível salvar o perfil.');}
+                setMessage('profileSaved');
+              } catch {setMessage('profileFailed');}
             }}>
-            <Text style={styles.label}>{label}</Text>
+            <Text style={styles.label}>{t(label)}</Text>
           </TvButton>
         ))}
       </View>
-      <Text style={styles.text} aria-live="polite">{message}</Text>
+      <Text style={styles.text} aria-live="polite">{message && t(message)}</Text>
       <View style={styles.actions}>
         {actions.map(({id, label, hint, onPress}) => (
           <TvButton

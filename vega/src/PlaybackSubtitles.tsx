@@ -1,13 +1,16 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
+import type {Message} from './i18n/locale';
 import Network from './turbo-modules/BuzinNetwork';
 import {captionAt, parseSubtitle} from './subtitles';
 
 export function usePlaybackSubtitles(media: number | null) {
+  const t = useText();
   const [cues, setCues] = useState<ReturnType<typeof parseSubtitle>>([]);
   const [link, setLink] = useState('');
-  const [message, setMessage] = useState('');
+  const [message, setMessage] = useState<Message | null>(null);
   const timer = useRef<ReturnType<typeof setInterval> | null>(null);
 
   function stop() {
@@ -21,13 +24,13 @@ export function usePlaybackSubtitles(media: number | null) {
   useEffect(() => {
     setCues([]);
     setLink('');
-    setMessage('');
+    setMessage(null);
     return stop;
   }, [media]);
 
   function select() {
     if (media === null) {return;}
-    setMessage('');
+    setMessage(null);
     if (link || cues.length) {
       stop();
       setLink('');
@@ -43,28 +46,28 @@ export function usePlaybackSubtitles(media: number | null) {
           stop();
           setLink('');
           if (received === 'expired') {
-            setMessage('O endereço expirou. Abra a importação novamente.');
+            setMessage('captionExpired');
           } else {
             setCues(parseSubtitle(received));
-            setMessage('Legenda carregada.');
+            setMessage('captionLoaded');
           }
         } catch {
           stop();
           setLink('');
-          setMessage('Use um arquivo SRT ou WebVTT válido em UTF-8.');
+          setMessage('captionInvalid');
         }
       }, 200);
     } catch {
-      setMessage('Não foi possível abrir o envio na rede local.');
+      setMessage('captionUploadFailed');
     }
   }
 
   return {
     caption: (seconds: number) => captionAt(cues, seconds),
-    label: link ? 'Cancelar envio' : cues.length ? 'Desligar legenda' : 'Importar legenda',
+    label: link ? t('captionCancel') : cues.length ? t('captionDisable') : t('captionImport'),
     select,
     link,
-    message,
+    message: message ? t(message) : '',
   };
 }
 
@@ -78,10 +81,11 @@ export function SubtitleCaption({text}: {text: string}) {
 }
 
 export function SubtitleNotice({link, message}: {link: string; message: string}) {
+  const t = useText();
   if (!link && !message) {return null;}
   return (
     <View style={styles.notice}>
-      {!!link && <Text style={styles.note}>Abra no navegador de um aparelho na mesma rede e envie o arquivo.</Text>}
+      {!!link && <Text style={styles.note}>{t('captionInstructions')}</Text>}
       <Text aria-live="polite" style={styles.note}>{link || message}</Text>
     </View>
   );

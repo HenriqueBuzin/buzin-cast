@@ -32,8 +32,41 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
     ),
   },
 }));
-import {BackHandler} from 'react-native';
+import {BackHandler, I18nManager} from 'react-native';
+import type {I18nManagerStatic} from '@amazon-devices/react-native-kepler';
 import Network from '../src/turbo-modules/BuzinNetwork';
+
+test('troca o idioma do menu sem perder a seleção atual', () => {
+  const manager = I18nManager as typeof I18nManager & Partial<I18nManagerStatic>;
+  const original = {
+    getAppLocale: manager.getAppLocale,
+    SettingEventName: manager.SettingEventName,
+    addEventListener: manager.addEventListener,
+  };
+  let currentLocale = 'pt-BR';
+  let update = () => {};
+  const remove = jest.fn();
+  Object.assign(manager, {
+    getAppLocale: () => currentLocale,
+    SettingEventName: {Locale: 'locale'},
+    addEventListener: (_event: string, callback: () => void) => {update = callback; return {remove};},
+  });
+  try {
+    const screen = render(<App />);
+    fireEvent.press(screen.getByRole('button', {name: 'Mídia'}));
+    currentLocale = 'de-AT';
+    act(() => update());
+    expect(screen.getByRole('button', {name: 'Medien'}).props.accessibilityState.selected).toBe(true);
+    expect(screen.getByRole('button', {name: 'Empfangen'})).toBeTruthy();
+    fireEvent.press(screen.getByRole('button', {name: 'Empfangen'}));
+    expect(screen.getByText('Übertragung empfangen')).toBeTruthy();
+    expect(screen.getByRole('button', {name: 'AirPlay-Audio'})).toBeTruthy();
+    screen.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
+  } finally {
+    Object.assign(manager, original);
+  }
+});
 
 test('mantém a amostra local e oculta as bibliotecas na edição regional', () => {
   jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);

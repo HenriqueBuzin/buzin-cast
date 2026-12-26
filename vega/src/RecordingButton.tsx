@@ -2,19 +2,22 @@ import React, {useEffect, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
+import type {Message} from './i18n/locale';
 
-const notices: Record<string, string> = {
-  waiting: 'Aguardando o próximo quadro-chave.',
-  recording: 'Gravando espelhamento AirPlay.',
-  saving: 'Salvando gravação…',
-  saved: 'Gravação salva na Biblioteca.',
-  empty: 'Nenhum quadro-chave foi recebido.',
-  space: 'Espaço insuficiente para iniciar a gravação.',
-  limited: 'Gravação salva até o limite de armazenamento.',
-  error: 'Não foi possível salvar a gravação.',
+const notices: Record<string, Message | undefined> = {
+  waiting: 'recordWait',
+  recording: 'recording',
+  saving: 'recordSaving',
+  saved: 'recordSaved',
+  empty: 'recordEmpty',
+  space: 'recordSpace',
+  limited: 'recordLimit',
+  error: 'recordError',
 };
 
 export default function RecordingButton({disabled}: {disabled: boolean}) {
+  const t = useText();
   const [phase, setPhase] = useState('idle');
   const [focused, setFocused] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -26,6 +29,7 @@ export default function RecordingButton({disabled}: {disabled: boolean}) {
     return () => clearInterval(timer);
   }, []);
 
+  const notice = notices[phase];
   const active = phase === 'waiting' || phase === 'recording';
   return (
     <View style={styles.panel}>
@@ -39,11 +43,11 @@ export default function RecordingButton({disabled}: {disabled: boolean}) {
             setFailed(false);
           } catch {setFailed(true);}
         }}>
-        <Text style={styles.label}>{active ? 'Parar gravação' : 'Gravar espelhamento'}</Text>
+        <Text style={styles.label}>{active ? t('recordStop') : t('recordAction')}</Text>
       </TvButton>
-      {(failed || !!notices[phase]) && (
+      {(failed || !!notice) && (
         <Text style={styles.message} aria-live="polite">
-          {failed ? 'A gravação está indisponível.' : notices[phase]}
+          {failed ? t('recordUnavailable') : notice && t(notice)}
         </Text>
       )}
     </View>

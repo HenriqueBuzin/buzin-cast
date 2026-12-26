@@ -1,18 +1,21 @@
 import React, {useEffect, useState} from 'react';
 import {AppState, StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
+import type {Message} from './i18n/locale';
 import Network from './turbo-modules/BuzinNetwork';
 
-const status: Record<string, string> = {
-  ready: 'Abra o endereço no navegador de um aparelho na mesma rede.',
-  sending: 'Enviando vídeo…',
-  sent: 'Envio concluído.',
-  expired: 'O endereço expirou. Abra a exportação novamente.',
-  error: 'Não foi possível exportar o vídeo.',
-  closed: 'Exportação encerrada.',
+const status: Record<string, Message | undefined> = {
+  ready: 'exportInstructions',
+  sending: 'exportSending',
+  sent: 'exportSent',
+  expired: 'exportExpired',
+  error: 'exportFailed',
+  closed: 'exportClosed',
 };
 
 export default function RecordingExportScreen({name, onBack, download = false}: {name: string; onBack: () => void; download?: boolean}) {
+  const t = useText();
   const [link, setLink] = useState('');
   const [phase, setPhase] = useState('ready');
   useEffect(() => {
@@ -50,15 +53,16 @@ export default function RecordingExportScreen({name, onBack, download = false}: 
     });
     return () => {listener.remove(); close();};
   }, [download, name]);
+  const notice = status[phase];
 
   return (
     <View style={styles.screen}>
-      <Text style={styles.title}>{download ? 'Exportar vídeo baixado' : 'Exportar gravação'}</Text>
+      <Text style={styles.title}>{download ? t('exportDownloadTitle') : t('exportRecordingTitle')}</Text>
       <Text style={styles.details}>{name}</Text>
-      <Text aria-live="polite" style={styles.details}>{status[phase]}</Text>
+      <Text aria-live="polite" style={styles.details}>{notice && t(notice)}</Text>
       {phase === 'ready' && !!link && <Text selectable style={styles.link}>{link}</Text>}
       <TvButton role="button" hasTVPreferredFocus onPress={onBack} style={styles.button}>
-        <Text style={styles.label}>{phase === 'ready' || phase === 'sending' ? 'Cancelar exportação' : 'Voltar à biblioteca'}</Text>
+        <Text style={styles.label}>{phase === 'ready' || phase === 'sending' ? t('exportCancel') : t('libraryBack')}</Text>
       </TvButton>
     </View>
   );

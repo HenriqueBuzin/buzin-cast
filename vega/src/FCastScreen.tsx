@@ -18,17 +18,20 @@ import {MAX_NETWORK_RETRIES} from './playbackSession';
 import DlnaPhotoViewer from './DlnaPhotoViewer';
 import DownloadButton from './DownloadButton';
 import Network from './turbo-modules/BuzinNetwork';
+import {useText} from './i18n/LocaleProvider';
 
-const titles = {
-  fcast: 'FCast v2 experimental',
-  castv2: 'Cast V2 experimental',
-  airplay: 'AirPlay por URL experimental',
-  mirror: 'Vídeo AirPlay experimental',
-  relay: 'Receber retransmissão Buzin',
-  dlna: 'DLNA experimental',
-};
+type Protocol = 'fcast' | 'castv2' | 'airplay' | 'mirror' | 'relay' | 'dlna';
 
-export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () => void; protocol?: keyof typeof titles}) {
+export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () => void; protocol?: Protocol}) {
+  const t = useText();
+  const titles: Record<Protocol, string> = {
+    fcast: t('experimental', 'FCast v2'),
+    castv2: t('experimental', 'Cast V2'),
+    airplay: t('experimental', t('airplayUrl')),
+    mirror: t('experimental', t('mirror')),
+    relay: t('relayReceive'),
+    dlna: t('experimental', 'DLNA'),
+  };
   const receiver = useRef<(Pick<ReturnType<typeof createFCastReceiver>, 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
@@ -89,40 +92,40 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
           {(protocol !== 'relay' || !listening || failed) && (
             <Text style={styles.details}>
               {failed
-                ? 'Não foi possível iniciar o receptor.'
+                ? t('receiverStartFailed')
                 : listening
-                ? `Aguardando mídia na porta TCP ${port}.`
-                : 'Preparando reprodução…'}
+                ? t('waitingForMedia', port)
+                : t('loading')}
             </Text>
           )}
           {protocol === 'relay' && relay ? (
             relay.phase === 'waiting' ? <>
-              <Text style={styles.details}>No Buzin Cast emissor, abra a retransmissão e informe o endereço e o código.</Text>
+              <Text style={styles.details}>{t('relayHelp')}</Text>
               <Text style={styles.pin}>{relay.address}</Text>
               <Text style={styles.pin}>{relay.code.match(/.{1,4}/g)?.join('-')}</Text>
             </> : (
               <Text style={styles.details}>
-                {relay.phase === 'expired' ? 'Código expirado. Volte e abra o receptor novamente.'
-                  : relay.phase === 'error' ? 'A retransmissão foi interrompida.'
-                  : relay.phase === 'ended' ? 'Retransmissão concluída.'
-                  : 'Aguardando vídeo do emissor.'}
+                {relay.phase === 'expired' ? t('relayExpired')
+                  : relay.phase === 'error' ? t('relayInterrupted')
+                  : relay.phase === 'ended' ? t('relayEnded')
+                  : t('relayWaiting')}
               </Text>
             )
           ) : protocol !== 'relay' && <Text style={styles.details}>
             {protocol === 'fcast'
-              ? 'Conexão manual pela rede local, sem PIN ou TLS. Descoberta FCast v2 por DNS-SD. Áudio, vídeo e HLS/DASH experimentais.'
+              ? t('fcastHelp')
               : protocol === 'castv2'
-              ? 'Áudio e vídeo por URL com emissores compatíveis com o receptor experimental. O Google Cast oficial exige autenticação de dispositivo.'
+              ? t('castHelp')
               : protocol === 'mirror'
-              ? 'Selecione o receptor no emissor e digite o PIN quando solicitado.'
+              ? t('mirrorHelp')
               : protocol === 'dlna'
-              ? 'Selecione o receptor DLNA no emissor conectado à mesma rede.'
-              : 'Somente URLs por conexão manual na rede local. Sem descoberta, PIN ou espelhamento de tela/áudio nesta etapa.'}
+              ? t('dlnaHelp')
+              : t('airplayUrlHelp')}
           </Text>}
           {protocol === 'mirror' && listening && !failed && pin !== '' && (
             <Text style={styles.pin}>PIN {pin}</Text>
           )}
-          <Text style={styles.details}>Voltar desativa este receptor.</Text>
+          <Text style={styles.details}>{t('receiverBackHelp')}</Text>
         </View>
       ) : (
         <VideoViewport style={styles.video}>
@@ -144,16 +147,16 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
         {snapshot
           ? `${
               snapshot.retryAttempt
-                ? `Reconectando (${snapshot.retryAttempt}/${MAX_NETWORK_RETRIES})…`
+                ? t('reconnecting', snapshot.retryAttempt, MAX_NETWORK_RETRIES)
                 : snapshot.state === 'error'
-                ? 'Falha de reprodução'
+                ? t('playbackFailed')
                 : snapshot.state === 'loading'
-                ? 'Preparando reprodução…'
+                ? t('loading')
                 : snapshot.state === 'paused'
-                ? 'Pausado'
+                ? t('paused')
                 : snapshot.state === 'ended'
-                ? 'Concluído'
-                : 'Reproduzindo'
+                ? t('ended')
+                : t('playing')
             } • ${snapshot.seconds.toFixed(1)} s`
           : ''}
       </Text>}
@@ -182,8 +185,8 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
             role="button"
             accessibilityHint={
               id === 'back'
-                ? 'Desativa o receptor e retorna à lista de receptores'
-                : 'Pausa ou retoma a transmissão'
+                ? t('disableReceiver')
+                : t('playPause')
             }
             hasTVPreferredFocus={id === 'back' && !approval}
             onFocus={() => setFocus(id)}
@@ -194,10 +197,10 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
             style={[styles.button, focus === id && styles.focused]}>
             <Text style={styles.label}>
               {id === 'back'
-                ? 'Desativar e voltar'
+                ? t('audioDisable')
                 : snapshot?.state === 'paused'
-                ? 'Retomar'
-                : 'Pausar'}
+                ? t('resume')
+                : t('pause')}
             </Text>
           </TvButton>
         ))}

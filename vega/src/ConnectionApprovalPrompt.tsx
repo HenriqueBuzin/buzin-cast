@@ -1,6 +1,7 @@
 import React, {useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
 export default function ConnectionApprovalPrompt({request, protocol, onAnswer}: {
@@ -8,13 +9,14 @@ export default function ConnectionApprovalPrompt({request, protocol, onAnswer}: 
   protocol: 'DLNA' | 'FCast' | 'AirPlay' | 'Cast V2';
   onAnswer: (id: number, allow: boolean) => void;
 }) {
+  const t = useText();
   const [focus, setFocus] = useState<boolean | null>(false);
   return (
     <View style={styles.panel}>
       <Text style={styles.details} aria-live="polite">
         {protocol === 'DLNA'
-          ? `Permitir que ${request.peer} controle o DLNA por cinco minutos?`
-          : `Permitir a conexão ${protocol} de ${request.peer}?`}
+          ? t('permitDlna', request.peer)
+          : t('permitConnection', protocol, request.peer)}
       </Text>
       <View style={styles.actions}>
         {[false, true].map(allow => (
@@ -26,7 +28,7 @@ export default function ConnectionApprovalPrompt({request, protocol, onAnswer}: 
             onBlur={() => setFocus(current => current === allow ? null : current)}
             style={[styles.button, focus === allow && styles.focused]}
             onPress={() => onAnswer(request.id, allow)}>
-            <Text style={styles.label}>{allow ? 'Permitir' : 'Recusar'}</Text>
+            <Text style={styles.label}>{allow ? t('allow') : t('decline')}</Text>
           </TvButton>
         ))}
       </View>

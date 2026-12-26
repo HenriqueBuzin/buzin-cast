@@ -1,10 +1,10 @@
 import {supportsH264Mode} from './mediaCapabilities';
 
 export const experienceProfiles = {
-  default: 'Padrão',
-  cinema: 'Cinema',
-  presentation: 'Apresentação',
-  games: 'Jogos',
+  default: 'profileDefault',
+  cinema: 'profileCinema',
+  presentation: 'profilePresentation',
+  games: 'profileGames',
 } as const;
 
 export type ExperienceProfile = keyof typeof experienceProfiles;

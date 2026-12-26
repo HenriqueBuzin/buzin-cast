@@ -6,11 +6,13 @@ import {KeplerVideoSurfaceView} from '@amazon-devices/react-native-w3cmedia';
 import {SubtitleButton, SubtitleCaption, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSubtitles';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import VideoViewport from './VideoViewport';
+import {useText} from './i18n/LocaleProvider';
 
 export default function PlaybackScreen({onBack, recording}: {
   onBack: () => void;
   recording?: {title: string; url: string};
 }) {
+  const t = useText();
   const session = useRef<ReturnType<typeof createPlaybackSession> | null>(null);
   const [ready, setReady] = useState(false);
   const [focused, setFocused] = useState('pause');
@@ -38,15 +40,15 @@ export default function PlaybackScreen({onBack, recording}: {
     };
   }, [onBack, recording]);
   const labels = {
-    loading: recording ? 'Preparando gravação…' : 'Preparando amostra local…',
-    playing: 'Reproduzindo',
-    paused: 'Pausado',
-    ended: recording ? 'Gravação concluída' : 'Amostra concluída',
-    error: 'Não foi possível reproduzir o vídeo neste dispositivo.',
+    loading: recording ? t('loadingRecording') : t('loadingSample'),
+    playing: t('playing'),
+    paused: t('paused'),
+    ended: recording ? t('recordingEnded') : t('sampleEnded'),
+    error: t('videoFailed'),
   };
   return (
     <View style={styles.screen}>
-      <Text style={styles.title}>{recording?.title ?? 'Teste de reprodução local'}</Text>
+      <Text style={styles.title}>{recording?.title ?? t('playbackTitle')}</Text>
       <VideoViewport style={styles.video}>
         {ready && (
           <KeplerVideoSurfaceView
@@ -74,8 +76,8 @@ export default function PlaybackScreen({onBack, recording}: {
             role="button"
             accessibilityHint={
               id === 'back'
-                ? 'Encerra a reprodução e volta à tela anterior'
-                : 'Pausa ou retoma o vídeo'
+                ? t('stopPlayback')
+                : t('playPause')
             }
             hasTVPreferredFocus={id === 'pause'}
             onFocus={() => setFocused(id)}
@@ -86,10 +88,10 @@ export default function PlaybackScreen({onBack, recording}: {
             style={[styles.button, focused === id && styles.focused]}>
             <Text style={styles.label}>
               {id === 'back'
-                ? 'Voltar'
+                ? t('back')
                 : snapshot.state === 'paused'
-                ? 'Retomar'
-                : 'Pausar'}
+                ? t('resume')
+                : t('pause')}
             </Text>
           </TvButton>
         ))}

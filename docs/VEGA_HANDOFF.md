@@ -1,5 +1,22 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Idioma da interface no Vega
+
+O app usa o idioma informado pelo `I18nManager` do Vega e atualiza os textos
+quando o sistema avisa sobre uma mudança ou o app volta ao primeiro plano.
+A seleção do menu é preservada durante a atualização. A interface tem tradução
+em português do Brasil, inglês e alemão. O menu e os rótulos reaproveitados
+do Fire OS cobrem os 22 idiomas do catálogo. Nos demais idiomas, os textos
+específicos do Vega aparecem em inglês. [API de idioma do Vega](https://developer.amazon.com/docs/react-native-vega/0.83/internationalization-and-localization)
+
+`tools/prepare_vega_locale.py` atualiza o catálogo a partir dos XML do Fire OS.
+Os testes exercitam códigos regionais, aliases, interpolação, fallback e
+a atualização em tempo de execução sem perder a seleção. No VVD ARM64, a
+edição DE/AT abriu em inglês com o idioma do emulador. Um toque abriu Mídia
+e Voltar restaurou o foco nesse item. AirPlay por URL passou nas duas
+edições, incluindo download na geral. A troca de idioma no aparelho e a
+revisão visual nos demais idiomas seguem pendentes em Fire TV física.
+
 ## Preferência de recuperação de rede
 
 **Configurações → Recuperar após queda de rede** vem ativada e guarda a

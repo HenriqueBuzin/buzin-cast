@@ -3,6 +3,7 @@ import {Image, StyleSheet, Text, View} from 'react-native';
 import type {ViewStyle} from 'react-native';
 import type {DlnaPhotoView} from './dlnaReceiver';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
 import VideoViewport from './VideoViewport';
 
 export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, onMove, onClose, onDisplayed}: {
@@ -14,6 +15,7 @@ export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, o
   onClose: () => void;
   onDisplayed: (token: number, success: boolean) => void;
 }) {
+  const t = useText();
   const [size, setSize] = useState({width: 0, height: 0});
   const [turn, setTurn] = useState({token: photo.token, angle: 0});
   const [fill, setFill] = useState(false);
@@ -41,12 +43,12 @@ export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, o
   };
 
   const controls = [
-    {id: 'previous', label: 'Anterior', enabled: canMove, press: () => onMove(-1)},
-    {id: 'next', label: 'Próxima', enabled: canMove, press: () => onMove(1)},
-    {id: 'slideshow', label: slideshow ? 'Parar apresentação' : 'Apresentação', enabled: canMove, press: () => setSlideshow(!slideshow)},
-    {id: 'rotate', label: 'Girar', enabled: canTransform, press: () => setTurn({token: photo.token, angle: (rotation + 90) % 360})},
-    {id: 'fill', label: fill ? 'Ajustar' : 'Preencher', enabled: canTransform, press: () => setFill(!fill)},
-    {id: 'close', label: 'Fechar foto', enabled: !blocked, press: onClose},
+    {id: 'previous', label: t('audioPrevious'), enabled: canMove, press: () => onMove(-1)},
+    {id: 'next', label: t('audioNext'), enabled: canMove, press: () => onMove(1)},
+    {id: 'slideshow', label: slideshow ? t('photoStopSlideshow') : t('photoSlideshow'), enabled: canMove, press: () => setSlideshow(!slideshow)},
+    {id: 'rotate', label: t('photoRotate'), enabled: canTransform, press: () => setTurn({token: photo.token, angle: (rotation + 90) % 360})},
+    {id: 'fill', label: fill ? t('photoFit') : t('photoFill'), enabled: canTransform, press: () => setFill(!fill)},
+    {id: 'close', label: t('photoClose'), enabled: !blocked, press: onClose},
   ];
 
   return (
@@ -61,7 +63,7 @@ export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, o
               style={[styles.image, imagePlacement]}
               source={photo.source}
               resizeMode={fill ? 'cover' : 'contain'}
-              aria-label="Foto recebida pelo DLNA"
+              aria-label={t('photoReceived')}
               onLoad={() => onDisplayed(photo.token, true)}
               onError={() => onDisplayed(photo.token, false)}
             />
@@ -69,8 +71,8 @@ export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, o
         </View>
       </VideoViewport>
       <Text style={styles.details} aria-live="polite">
-        {state === 'error' ? 'Não foi possível exibir a foto.' :
-          state === 'loading' ? 'Carregando foto…' : `Foto ${photo.index + 1} de ${photo.count}`}
+        {state === 'error' ? t('photoError') :
+          state === 'loading' ? t('photoLoading') : t('photoPosition', photo.index + 1, photo.count)}
       </Text>
       <View style={styles.controls}>
         {controls.map(({id, label, enabled, press}) => (

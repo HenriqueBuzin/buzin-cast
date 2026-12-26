@@ -192,6 +192,18 @@ da edição é `com.buzincast.tv.deat` e o componente é
 incluindo retransmissão ao vivo. Download, gravação e exportação de arquivos
 da biblioteca são exclusivos da edição geral.
 
+## Idioma da interface
+
+As duas edições seguem o idioma do aparelho. Português do Brasil, inglês e
+alemão cobrem os textos do Vega. Os demais idiomas do Fire OS têm o menu e
+os rótulos compartilhados traduzidos, com inglês nos textos específicos do Vega.
+Quando os rótulos do Fire OS mudarem, atualize o catálogo na raiz do repositório.
+
+```sh
+python3 tools/prepare_vega_locale.py
+python3 tools/prepare_vega_locale.py --check
+```
+
 ## Teste no simulador
 
 Na raiz do repositório, com o VVD iniciado e o pacote compilado:

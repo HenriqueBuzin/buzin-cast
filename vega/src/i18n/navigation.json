@@ -1,0 +1,112 @@
+{
+  "en": {
+    "receive": "Receive", "media": "Media", "about": "About", "mainMenu": "Main menu",
+    "mirror": "AirPlay Mirroring", "airplayAudio": "AirPlay Audio", "airplayUrl": "AirPlay by URL", "relay": "Buzin Relay",
+    "receivers": "Receive a stream", "sameNetwork": "Connect both devices to the same network."
+  },
+  "ar": {
+    "receive": "استقبال", "media": "الوسائط", "about": "حول", "mainMenu": "القائمة الرئيسية",
+    "mirror": "انعكاس الشاشة عبر AirPlay", "airplayAudio": "صوت AirPlay", "airplayUrl": "AirPlay عبر رابط", "relay": "إعادة البث عبر Buzin",
+    "receivers": "استقبال بث", "sameNetwork": "وصّل الجهازين بالشبكة نفسها."
+  },
+  "cs": {
+    "receive": "Přijímat", "media": "Média", "about": "O aplikaci", "mainMenu": "Hlavní nabídka",
+    "mirror": "Zrcadlení AirPlay", "airplayAudio": "Zvuk AirPlay", "airplayUrl": "AirPlay přes URL", "relay": "Přenos Buzin",
+    "receivers": "Příjem přenosu", "sameNetwork": "Připojte obě zařízení ke stejné síti."
+  },
+  "de": {
+    "receive": "Empfangen", "media": "Medien", "about": "Über die App", "mainMenu": "Hauptmenü",
+    "mirror": "AirPlay-Bildschirmsynchronisierung", "airplayAudio": "AirPlay-Audio", "airplayUrl": "AirPlay per URL", "relay": "Buzin-Weiterleitung",
+    "receivers": "Übertragung empfangen", "sameNetwork": "Verbinden Sie beide Geräte mit demselben Netzwerk."
+  },
+  "el": {
+    "receive": "Λήψη", "media": "Πολυμέσα", "about": "Σχετικά", "mainMenu": "Κύριο μενού",
+    "mirror": "Κατοπτρισμός AirPlay", "airplayAudio": "Ήχος AirPlay", "airplayUrl": "AirPlay μέσω URL", "relay": "Αναμετάδοση Buzin",
+    "receivers": "Λήψη μετάδοσης", "sameNetwork": "Συνδέστε τις δύο συσκευές στο ίδιο δίκτυο."
+  },
+  "es": {
+    "receive": "Recibir", "media": "Multimedia", "about": "Acerca de", "mainMenu": "Menú principal",
+    "mirror": "Duplicación por AirPlay", "airplayAudio": "Audio por AirPlay", "airplayUrl": "AirPlay por URL", "relay": "Retransmisión Buzin",
+    "receivers": "Recibir una transmisión", "sameNetwork": "Conecta los dos dispositivos a la misma red."
+  },
+  "fr": {
+    "receive": "Recevoir", "media": "Médias", "about": "À propos", "mainMenu": "Menu principal",
+    "mirror": "Recopie d’écran AirPlay", "airplayAudio": "Audio AirPlay", "airplayUrl": "AirPlay par URL", "relay": "Relais Buzin",
+    "receivers": "Recevoir une diffusion", "sameNetwork": "Connectez les deux appareils au même réseau."
+  },
+  "he": {
+    "receive": "קבלה", "media": "מדיה", "about": "אודות", "mainMenu": "תפריט ראשי",
+    "mirror": "שיקוף מסך ב-AirPlay", "airplayAudio": "שמע ב-AirPlay", "airplayUrl": "AirPlay מכתובת URL", "relay": "שידור חוזר של Buzin",
+    "receivers": "קבלת שידור", "sameNetwork": "יש לחבר את שני המכשירים לאותה רשת."
+  },
+  "hi": {
+    "receive": "प्राप्त करें", "media": "मीडिया", "about": "ऐप के बारे में", "mainMenu": "मुख्य मेनू",
+    "mirror": "AirPlay स्क्रीन मिररिंग", "airplayAudio": "AirPlay ऑडियो", "airplayUrl": "URL से AirPlay", "relay": "Buzin रीले",
+    "receivers": "स्ट्रीम प्राप्त करें", "sameNetwork": "दोनों डिवाइस को एक ही नेटवर्क से कनेक्ट करें।"
+  },
+  "it": {
+    "receive": "Ricevi", "media": "Contenuti", "about": "Informazioni", "mainMenu": "Menu principale",
+    "mirror": "Duplicazione AirPlay", "airplayAudio": "Audio AirPlay", "airplayUrl": "AirPlay tramite URL", "relay": "Inoltro Buzin",
+    "receivers": "Ricevi una trasmissione", "sameNetwork": "Collega entrambi i dispositivi alla stessa rete."
+  },
+  "ja": {
+    "receive": "受信", "media": "メディア", "about": "アプリについて", "mainMenu": "メインメニュー",
+    "mirror": "AirPlayミラーリング", "airplayAudio": "AirPlayオーディオ", "airplayUrl": "URLからAirPlay", "relay": "Buzinリレー",
+    "receivers": "ストリームを受信", "sameNetwork": "両方のデバイスを同じネットワークに接続してください。"
+  },
+  "kk": {
+    "receive": "Қабылдау", "media": "Медиа", "about": "Қолданба туралы", "mainMenu": "Басты мәзір",
+    "mirror": "AirPlay арқылы экранды қайталау", "airplayAudio": "AirPlay дыбысы", "airplayUrl": "URL арқылы AirPlay", "relay": "Buzin қайта тарату",
+    "receivers": "Трансляцияны қабылдау", "sameNetwork": "Екі құрылғыны да бір желіге қосыңыз."
+  },
+  "ko": {
+    "receive": "수신", "media": "미디어", "about": "앱 정보", "mainMenu": "기본 메뉴",
+    "mirror": "AirPlay 화면 미러링", "airplayAudio": "AirPlay 오디오", "airplayUrl": "URL로 AirPlay", "relay": "Buzin 중계",
+    "receivers": "스트림 수신", "sameNetwork": "두 기기를 같은 네트워크에 연결하세요."
+  },
+  "kw": {
+    "receive": "Degemeres", "media": "Media", "about": "A-dro dhe’n app", "mainMenu": "Pennrol",
+    "mirror": "Drychya skrin AirPlay", "airplayAudio": "Son AirPlay", "airplayUrl": "AirPlay dre URL", "relay": "Dasdreylya Buzin",
+    "receivers": "Degemeres strym", "sameNetwork": "Jungh an dhew devis orth an keth rosweyth."
+  },
+  "nl": {
+    "receive": "Ontvangen", "media": "Media", "about": "Over de app", "mainMenu": "Hoofdmenu",
+    "mirror": "AirPlay-schermsynchr.", "airplayAudio": "AirPlay-audio", "airplayUrl": "AirPlay via URL", "relay": "Buzin-doorsturen",
+    "receivers": "Een stream ontvangen", "sameNetwork": "Verbind beide apparaten met hetzelfde netwerk."
+  },
+  "pl": {
+    "receive": "Odbieraj", "media": "Multimedia", "about": "O aplikacji", "mainMenu": "Menu główne",
+    "mirror": "Klonowanie ekranu AirPlay", "airplayAudio": "Dźwięk AirPlay", "airplayUrl": "AirPlay przez URL", "relay": "Przekazywanie Buzin",
+    "receivers": "Odbieranie transmisji", "sameNetwork": "Połącz oba urządzenia z tą samą siecią."
+  },
+  "pt-BR": {
+    "receive": "Receber", "media": "Mídia", "about": "Sobre", "mainMenu": "Menu principal",
+    "mirror": "Espelhamento AirPlay", "airplayAudio": "Áudio AirPlay", "airplayUrl": "AirPlay por URL", "relay": "Retransmissão Buzin",
+    "receivers": "Receber transmissão", "sameNetwork": "Conecte os dois dispositivos à mesma rede."
+  },
+  "ru": {
+    "receive": "Приём", "media": "Медиа", "about": "О приложении", "mainMenu": "Главное меню",
+    "mirror": "Повтор экрана AirPlay", "airplayAudio": "Звук AirPlay", "airplayUrl": "AirPlay по URL", "relay": "Ретрансляция Buzin",
+    "receivers": "Приём трансляции", "sameNetwork": "Подключите оба устройства к одной сети."
+  },
+  "sv": {
+    "receive": "Ta emot", "media": "Media", "about": "Om appen", "mainMenu": "Huvudmeny",
+    "mirror": "AirPlay-skärmdubblering", "airplayAudio": "AirPlay-ljud", "airplayUrl": "AirPlay via URL", "relay": "Buzin-vidarebefordran",
+    "receivers": "Ta emot en ström", "sameNetwork": "Anslut båda enheterna till samma nätverk."
+  },
+  "tl": {
+    "receive": "Tumanggap", "media": "Media", "about": "Tungkol sa app", "mainMenu": "Pangunahing menu",
+    "mirror": "Pag-mirror sa AirPlay", "airplayAudio": "Audio ng AirPlay", "airplayUrl": "AirPlay mula sa URL", "relay": "Pag-relay ng Buzin",
+    "receivers": "Tumanggap ng stream", "sameNetwork": "Ikonekta ang dalawang device sa iisang network."
+  },
+  "vi": {
+    "receive": "Nhận", "media": "Phương tiện", "about": "Giới thiệu", "mainMenu": "Menu chính",
+    "mirror": "Phản chiếu AirPlay", "airplayAudio": "Âm thanh AirPlay", "airplayUrl": "AirPlay qua URL", "relay": "Chuyển tiếp Buzin",
+    "receivers": "Nhận luồng phát", "sameNetwork": "Kết nối cả hai thiết bị với cùng một mạng."
+  },
+  "zh-CN": {
+    "receive": "接收", "media": "媒体", "about": "关于", "mainMenu": "主菜单",
+    "mirror": "AirPlay 屏幕镜像", "airplayAudio": "AirPlay 音频", "airplayUrl": "通过网址使用 AirPlay", "relay": "Buzin 转发",
+    "receivers": "接收投屏", "sameNetwork": "请将两台设备连接到同一网络。"
+  }
+}

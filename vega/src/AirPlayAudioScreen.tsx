@@ -2,6 +2,7 @@ import React, {useEffect, useState} from 'react';
 import {AppState, Image, StyleSheet, Text, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
+import {useText} from './i18n/LocaleProvider';
 import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 import {updateNowPlaying} from './airPlayNowPlaying';
@@ -16,12 +17,12 @@ type Snapshot = {
 };
 
 const controls = [
-  {action: 'previtem', label: 'Anterior'},
-  {action: 'play', label: 'Reproduzir'},
-  {action: 'pause', label: 'Pausar'},
-  {action: 'nextitem', label: 'Próxima'},
-  {action: 'volumedown', label: 'Volume −', accessibilityLabel: 'Diminuir volume'},
-  {action: 'volumeup', label: 'Volume +', accessibilityLabel: 'Aumentar volume'},
+  {action: 'previtem', label: 'audioPrevious'},
+  {action: 'play', label: 'play'},
+  {action: 'pause', label: 'pause'},
+  {action: 'nextitem', label: 'audioNext'},
+  {action: 'volumedown', symbol: '−', label: 'volumeDown'},
+  {action: 'volumeup', symbol: '+', label: 'volumeUp'},
 ] as const;
 
 function clock(value: number) {
@@ -30,6 +31,7 @@ function clock(value: number) {
 }
 
 export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
+  const t = useText();
   const [port, setPort] = useState(0);
   const [focus, setFocus] = useState(true);
   const [approval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
@@ -86,20 +88,20 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const remoteVisible = snapshot.remoteReady === true && !approval && snapshot.phase !== 'error';
   return (
     <View style={[styles.screen, remoteVisible && styles.withControls]}>
-      <Text style={styles.title}>Áudio AirPlay experimental</Text>
+      <Text style={styles.title}>{t('experimental', t('airplayAudio'))}</Text>
       {port > 0 && snapshot.phase !== 'error' && (
         <Text style={styles.details}>
           {snapshot.advertising
-            ? 'No dispositivo de origem, selecione este receptor na saída de áudio AirPlay da mesma rede.'
-            : `Conexão manual na rede local • TCP ${port}.`}
+            ? t('audioInstructions')
+            : t('audioManual', port)}
         </Text>
       )}
-      {!trackVisible && <Text style={styles.details}>ALAC, AAC-LC e AAC-ELD estéreo a 44,1 kHz.</Text>}
+      {!trackVisible && <Text style={styles.details}>{t('audioCodecs')}</Text>}
       {trackVisible && (
         <View style={styles.nowPlaying}>
-          {track.artwork && <Image source={track.artwork} style={styles.artwork} resizeMode="contain" aria-label="Capa do álbum" />}
+          {track.artwork && <Image source={track.artwork} style={styles.artwork} resizeMode="contain" aria-label={t('audioCover')} />}
           <View style={styles.track}>
-            <Text style={styles.trackTitle} numberOfLines={2}>{track.title || 'Faixa desconhecida'}</Text>
+            <Text style={styles.trackTitle} numberOfLines={2}>{track.title || t('audioUnknown')}</Text>
             {!!track.artist && <Text style={styles.details} numberOfLines={1}>{track.artist}</Text>}
             {!!track.album && <Text style={styles.details} numberOfLines={1}>{track.album}</Text>}
             {track.progress && <Text style={styles.details}>{clock(track.progress.elapsed)} / {clock(track.progress.duration)}</Text>}
@@ -107,15 +109,15 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
         </View>
       )}
       <Text style={styles.status} aria-live="polite">
-        {snapshot.phase === 'error' ? 'Não foi possível receber este áudio. Confira o formato ou reinicie o app.'
-          : snapshot.phase === 'playing' ? `Reproduzindo áudio • ${snapshot.seconds.toFixed(1)} s`
-          : snapshot.phase === 'preparing' ? 'Preparando áudio…' : 'Aguardando áudio compatível…'}
+        {snapshot.phase === 'error' ? t('audioError')
+          : snapshot.phase === 'playing' ? t('audioPlaying', snapshot.seconds.toFixed(1))
+          : snapshot.phase === 'preparing' ? t('audioPreparing') : t('audioWaiting')}
       </Text>
       {remoteVisible && (
         <View style={styles.controls}>
           {controls.map(control => (
             <TvButton key={control.action} role="button"
-              accessibilityLabel={'accessibilityLabel' in control ? control.accessibilityLabel : control.label}
+              accessibilityLabel={t(control.label)}
               onFocus={() => setRemoteFocus(control.action)}
               onBlur={() => setRemoteFocus(current => current === control.action ? null : current)}
               onPress={() => {
@@ -123,22 +125,22 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
                 catch {setQueueFailed(true);}
               }}
               style={[styles.control, remoteFocus === control.action && styles.focused]}>
-              <Text style={styles.controlLabel}>{control.label}</Text>
+              <Text style={styles.controlLabel}>{'symbol' in control ? `${t('volume')} ${control.symbol}` : t(control.label)}</Text>
             </TvButton>
           ))}
         </View>
       )}
       {remoteVisible && (snapshot.remoteFailed || queueFailed) && (
-        <Text style={styles.details} aria-live="polite">O comando não foi confirmado pelo emissor.</Text>
+        <Text style={styles.details} aria-live="polite">{t('audioControlFailed')}</Text>
       )}
       {approval && (
         <ConnectionApprovalPrompt key={approval.id} request={approval} protocol="AirPlay"
           onAnswer={(id, allow) => Network.answerAirPlayApproval(id, allow)} />
       )}
-      <TvButton role="button" hasTVPreferredFocus={!approval && !remoteVisible} accessibilityHint="Desativa o receptor e retorna à lista de receptores"
+      <TvButton role="button" hasTVPreferredFocus={!approval && !remoteVisible} accessibilityHint={t('disableReceiver')}
         onPress={onBack} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
         style={[styles.button, focus && styles.focused]}>
-        <Text style={styles.label}>Desativar e voltar</Text>
+        <Text style={styles.label}>{t('audioDisable')}</Text>
       </TvButton>
     </View>
   );
