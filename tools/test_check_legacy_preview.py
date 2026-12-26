@@ -29,14 +29,41 @@ class PreviewGateTest(unittest.TestCase):
                 self.write(api, scenario, dict(base, device_sdk=api, scenario=scenario, apk_identity="pass",
                                                native_rtsp="pass", locales={"en": "pass"},
                                                recording_ui="disabled" if regional else "prepare_stop_pass"))
-        for scenario, result in scenarios.items():
-            data = dict(base, device_sdk=17, instrumentation_result=result, test_apk_sha256=digest(self.test_apk))
-            if not regional and scenario == "recording":
-                data["independent_recording_check"] = {"video_packets": 50, "pcm_packets": 1}
-            if not regional and scenario == "download":
-                data["download_artifacts"] = [{"file": f"synthetic-download-{i}.mp4", "independent_decode": "pass",
-                                               "video_packets": 100, "aac_packets": 300} for i in range(15)]
-            self.write(17, scenario, data)
+        for api in (17, 22):
+            for scenario, result in scenarios.items():
+                data = dict(base, device_sdk=api, instrumentation_result=result, test_apk_sha256=digest(self.test_apk))
+                folder = self.path(api, scenario).parent
+                folder.mkdir(parents=True, exist_ok=True)
+                for previous in folder.glob("synthetic-*"):
+                    previous.unlink()
+                if not regional and scenario == "recording":
+                    artifact = folder / "synthetic-recording.mkv"
+                    artifact.write_bytes(b"mock recording for gate tests")
+                    data["independent_recording_check"] = {"video_packets": 50, "pcm_packets": 1}
+                    data["recording_artifact_sha256"] = digest(artifact)
+                if not regional and scenario == "download":
+                    data.update(download_conversion_cancel_restart="pass", download_native_pcm_filter_and_bounds="pass",
+                                download_aac_priming_presentation="pass")
+                    artifacts = []
+                    for i in range(15):
+                        artifact = folder / f"synthetic-download-{i}.mp4"
+                        artifact.write_bytes(f"mock export {i}".encode())
+                        record = {"file": artifact.name, "sha256": digest(artifact), "independent_decode": "pass",
+                                  "video_packets": 100, "aac_packets": 300}
+                        if i in (4, 5, 13):
+                            record["decoded_frame_hashes"] = "120 identical to the source"
+                        if i >= 6:
+                            record["converted_video_mean_absolute_error"] = 3
+                        if i >= 6 and i != 8:
+                            timing = dict(onset_difference_ms=3, presented_duration_difference_frames=0, tail_rms_ratio=1)
+                            if i == 11:
+                                timing.update(period_boundary_silence_ms=23, source_period_gap_ms=22, extra_boundary_silence_ms=1)
+                            if i == 12:
+                                timing["timestamp_gap"] = "half-second silent gap retained between tones"
+                            record["aac_presentation"] = timing
+                        artifacts.append(record)
+                    data["download_artifacts"] = artifacts
+                self.write(api, scenario, data)
 
     def path(self, api, scenario):
         return self.root / f"api{api}/{scenario}/report.json"
@@ -59,14 +86,14 @@ class PreviewGateTest(unittest.TestCase):
             self.write_reports(package)
             report = self.gate(package)
             self.assertEqual("pass", report["status"], report)
-            self.assertEqual(9, len(report["verified"]))
+            self.assertEqual(14, len(report["verified"]))
 
     def test_rejects_missing_report(self):
         self.write_reports(PACKAGES[0])
         self.path(22, "about").unlink()
         report = self.gate(PACKAGES[0])
         self.assertEqual("failed", report["status"])
-        self.assertEqual(8, len(report["verified"]))
+        self.assertEqual(13, len(report["verified"]))
 
     def test_rejects_different_apk_and_instrumentation(self):
         self.write_reports(PACKAGES[0])
@@ -93,6 +120,56 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(17, "recording", independent_recording_check={})
         self.modify(17, "download", download_artifacts=[])
         self.assertEqual(2, len(self.gate(PACKAGES[0])["errors"]))
+
+    def test_requires_actual_api22_transport_and_export_reports(self):
+        self.write_reports(PACKAGES[0])
+        self.path(22, "fcast").unlink()
+        self.modify(22, "recording", device_sdk=17)
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(12, len(report["verified"]))
+
+    def test_rejects_tampered_media_even_when_report_passed(self):
+        self.write_reports(PACKAGES[0])
+        (self.path(17,"recording").parent / "synthetic-recording.mkv").write_bytes(b"changed")
+        (self.path(22,"download").parent / "synthetic-download-6.mp4").write_bytes(b"changed")
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertTrue(all("digest differs" in error for error in report["errors"]))
+
+    def test_rejects_missing_or_failed_aac_metrics_in_either_api(self):
+        self.write_reports(PACKAGES[0])
+        data = json.loads(self.path(17, "download").read_text())
+        del data["download_artifacts"][6]["aac_presentation"]
+        self.write(17, "download", data)
+        data = json.loads(self.path(22, "download").read_text())
+        data["download_artifacts"][14]["aac_presentation"]["onset_difference_ms"] = 7
+        self.write(22, "download", data)
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertTrue(all("AAC timing evidence" in error for error in report["errors"]))
+
+    def test_rejects_extra_aac_priming_between_periods_and_wrong_gap(self):
+        self.write_reports(PACKAGES[0])
+        data = json.loads(self.path(17, "download").read_text())
+        data["download_artifacts"][11]["aac_presentation"].update(period_boundary_silence_ms=43, extra_boundary_silence_ms=21)
+        self.write(17, "download", data)
+        data = json.loads(self.path(22, "download").read_text())
+        del data["download_artifacts"][12]["aac_presentation"]["timestamp_gap"]
+        self.write(22, "download", data)
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertIn("repeated-period silence",report["errors"][0])
+        self.assertIn("timestamp gap",report["errors"][1])
+
+    def test_rejects_regional_media_artifacts(self):
+        self.write_reports(PACKAGES[1])
+        (self.path(17, "recording").parent / "synthetic-recording.mkv").write_bytes(b"unexpected")
+        (self.path(22, "download").parent / "synthetic-download-0.mp4").write_bytes(b"unexpected")
+        report = self.gate(PACKAGES[1])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertTrue(all("Restricted edition produced" in error for error in report["errors"]))
+
 
 
 if __name__ == "__main__":

@@ -24,8 +24,10 @@ import javax.jmdns.ServiceInfo;
 /** A LAN sender fixture in the test APK; no product-side testing commands. */
 final class LegacyControlScenario {
     static Activity run(Instrumentation runner,boolean metadata,boolean systemMedia) throws Exception {
-        if(Build.VERSION.SDK_INT!=17 || !(Build.HARDWARE.contains("goldfish") || Build.HARDWARE.contains("ranchu")))
-            throw new AssertionError("Controls checks require the isolated API17 emulator");
+        if((Build.VERSION.SDK_INT!=17 && Build.VERSION.SDK_INT!=22) ||
+                (Build.VERSION.SDK_INT==22 && (metadata || systemMedia)) ||
+                !(Build.HARDWARE.contains("goldfish") || Build.HARDWARE.contains("ranchu")))
+            throw new AssertionError("Controls checks require the isolated API17 or API22 emulator (metadata/system checks on API17 only)");
         Activity activity=runner.startActivitySync(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
             .setClassName(runner.getTargetContext(),"io.buzincast.legacy.LegacyActivity")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));

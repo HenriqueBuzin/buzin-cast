@@ -21,6 +21,48 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
+def in_range(value, minimum, maximum):
+    # Comparisons also reject NaN and infinities. bool is not a measurement.
+    return type(value) in (float, int) and minimum <= value <= maximum
+
+
+def check_download(item, folder):
+    if any(item.get(key) != "pass" for key in (
+        "download_conversion_cancel_restart", "download_native_pcm_filter_and_bounds",
+        "download_aac_priming_presentation"
+    )):
+        raise ValueError("Missing conversion, PCM or AAC instrumentation evidence")
+    artifacts = item.get("download_artifacts", [])
+    if not isinstance(artifacts, list) or len(artifacts) != 15:
+        raise ValueError("Incomplete download artifact matrix")
+    for index, artifact in enumerate(artifacts):
+        filename = f"synthetic-download-{index}.mp4"
+        if (not isinstance(artifact, dict) or artifact.get("file") != filename
+            or artifact.get("independent_decode") != "pass"
+            or not in_range(artifact.get("video_packets"), 100, 1000000)
+            or not in_range(artifact.get("aac_packets"), 300, 1000000)):
+            raise ValueError(f"Independent packet check missing: {filename}")
+        if digest(folder / filename) != artifact.get("sha256"):
+            raise ValueError(f"Download artifact digest differs: {filename}")
+        if index in (4, 5, 13) and artifact.get("decoded_frame_hashes") != "120 identical to the source":
+            raise ValueError(f"B-frame evidence missing: {filename}")
+        if index >= 6 and not in_range(artifact.get("converted_video_mean_absolute_error"), 0, 10):
+            raise ValueError(f"Converted pixel evidence missing: {filename}")
+        if index >= 6 and index != 8:
+            timing = artifact.get("aac_presentation", {})
+            if (not isinstance(timing, dict) or not in_range(timing.get("onset_difference_ms"), -5, 5)
+                or not in_range(timing.get("presented_duration_difference_frames"), -768 if index == 11 else -384, 768 if index == 11 else 384)
+                or not in_range(timing.get("tail_rms_ratio"), .5, 2)):
+                raise ValueError(f"AAC timing evidence missing or out of bounds: {filename}")
+            if index == 11:
+                silence, source_gap, extra = (timing.get(key) for key in ("period_boundary_silence_ms", "source_period_gap_ms", "extra_boundary_silence_ms"))
+                if (not in_range(silence, 0, 300) or not in_range(source_gap, 0, 300)
+                    or not in_range(extra, -300, 10) or abs(silence-source_gap-extra) > .001):
+                    raise ValueError("AAC repeated-period silence evidence missing or out of bounds")
+            if index == 12 and timing.get("timestamp_gap") != "half-second silent gap retained between tones":
+                raise ValueError("AAC timestamp gap evidence missing")
+
+
 def check(apk, test_apk, package, evidence):
     if package not in PACKAGES:
         raise ValueError("Expected a separate debug preview package")
@@ -33,7 +75,7 @@ def check(apk, test_apk, package, evidence):
         "download=restricted_disabled" if restricted else "download=mp4_hls_dash_multiperiod_bframes_cancel_local_library"
     ))
     reports = [(api, scenario) for api in (17, 22) for scenario in ("about", "tools")]
-    reports.extend((17, scenario) for scenario in scenarios)
+    reports.extend((api, scenario) for api in (17, 22) for scenario in scenarios)
     verified, errors = [], []
     for api, scenario in reports:
         name = f"api{api}/{scenario}"
@@ -57,23 +99,29 @@ def check(apk, test_apk, package, evidence):
             else:
                 if (item.get("test_apk_sha256"), item.get("instrumentation_result")) != (test_hash, scenarios[scenario]):
                     raise ValueError("Wrong instrumentation APK or scenario")
-                if not restricted and scenario == "recording":
-                    result = item.get("independent_recording_check", {})
-                    if not (result.get("video_packets", 0) >= 50 and result.get("pcm_packets", 0) >= 1):
-                        raise ValueError("Independent recording packet check missing")
-                if not restricted and scenario == "download":
-                    artifacts = item.get("download_artifacts", [])
-                    if not isinstance(artifacts, list) or len(artifacts) != 15:
-                        raise ValueError("Incomplete download artifact matrix")
-                    if any(not isinstance(a, dict) or a.get("file") != f"synthetic-download-{i}.mp4" or a.get("independent_decode") != "pass" or a.get("video_packets", 0) < 100 or a.get("aac_packets", 0) < 300 for i, a in enumerate(artifacts)):
-                        raise ValueError("Independent download packet check missing")
+                if scenario == "recording":
+                    if restricted:
+                        if (evidence / name / "synthetic-recording.mkv").exists():
+                            raise ValueError("Restricted edition produced a recording")
+                    else:
+                        result = item.get("independent_recording_check", {})
+                        if not (in_range(result.get("video_packets"), 50, 1000000) and in_range(result.get("pcm_packets"), 1, 1000000)):
+                            raise ValueError("Independent recording packet check missing")
+                        if digest(evidence / name / "synthetic-recording.mkv") != item.get("recording_artifact_sha256"):
+                            raise ValueError("Recording artifact digest differs")
+                if scenario == "download":
+                    if restricted:
+                        if any((evidence / name).glob("synthetic-download-*.mp4")):
+                            raise ValueError("Restricted edition produced a download")
+                    else:
+                        check_download(item, evidence / name)
             verified.append(name)
         except (OSError, ValueError, TypeError, AttributeError) as error:
             errors.append(f"{name}: {error}")
     return {"status": "failed" if errors else "pass", "package": package,
             "apk_sha256": apk_hash, "test_apk_sha256": test_hash,
             "verified": verified, "errors": errors,
-            "scope": "debug preview; API17 x86 transport/export, API17/22 x86 UI and RTSP; not physical or signed release"}
+            "scope": "debug preview; API17/22 x86 UI, RTSP, transport and export; not physical or signed release"}
 
 
 def main():

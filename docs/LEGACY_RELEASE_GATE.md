@@ -78,23 +78,27 @@ A CI exclusiva dos APKs antigos usa as duas variantes de desenvolvimento,
 compila o runtime API17 com NDK r23c, executa testes unitários e lint. A [primeira matriz aprovada](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51949415590)
 comprovou build, Sobre e controles nativos em x86/API17 para as duas edições.
 
-A matriz ampliada reutiliza o **mesmo APK** e APK de instrumentação em todos
+A matriz ampliada (a validar na CI) reutiliza o **mesmo APK** e APK de instrumentação em todos
 os cenários, sem recompilar entre emuladores:
 
 | API x86 | Cenários exigidos por edição |
 | --- | --- |
 | 17 | Sobre, Ferramentas, controles nativos, DLNA, FCast, gravação, download |
-| 22 | Sobre e Ferramentas (com verificação RTSP real em ambos) |
+| 22 | Sobre, Ferramentas, controles nativos, DLNA, FCast, gravação, download |
 
 O teste de Ferramentas verifica preparação/parada de gravação na edição geral
-e ausência dos controles na DE/AT. A instrumentação API17 também verifica
+e ausência dos controles na DE/AT. A instrumentação também verifica
 gravação/exportação real com mídia sintética e download local ou o bloqueio
-regional, conforme a edição. FFprobe e FFmpeg são usados para verificar, de
+regional, conforme a edição, nas duas APIs. FFprobe e FFmpeg são usados para verificar, de
 forma independente, os pacotes/codecs e os 15 artefatos de download da geral.
 
-O comando `tools/check_legacy_preview.py` exige nove relatórios por edição,
+O comando `tools/check_legacy_preview.py` exige 14 relatórios por edição (sete em cada API),
 com SHA-256 do APK, pacote, API e resultado correspondente ao cenário. Os
 casos instrumentados também são vinculados ao SHA-256 do APK de testes.
+A gravação e os 15 MP4 da edição geral são vinculados aos respectivos
+SHA-256. O gate exige as medições AAC (início, duração, cauda, lacuna e
+repetição), hashes dos quadros B e erro de conversão, e reprova a presença
+dos arquivos de gravação/download na edição DE/AT.
 Não confundir essa evidência com o gate de release assinado acima, nem com
 a cobertura completa dos demais protocolos e funções. A matriz é isolada
 da CI dos quatro APKs publicados e não valida, por si só, o AFTM físico.

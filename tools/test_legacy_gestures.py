@@ -1,4 +1,4 @@
-"""Exercise held touch/DPAD gestures or native sender controls on an isolated API17 emulator."""
+"""Exercise native legacy instrumentation on an isolated Android emulator."""
 import argparse
 import base64
 import hashlib
@@ -18,6 +18,7 @@ def main():
     parser.add_argument('--adb-timeout', type=int, default=0,
                         help='Extend the minimum ADB timeout in seconds for slow emulators')
     parser.add_argument('--serial',required=True)
+    parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='Expected isolated Android API; API22 supports the core preview matrix.')
     parser.add_argument('--apk',type=Path,required=True)
     parser.add_argument('--test-apk',type=Path,required=True)
     parser.add_argument('--controls',action='store_true',help='Exercise native sender identity, real mDNS/HTTP and UI/remote controls instead of held restart gestures.')
@@ -50,6 +51,8 @@ def main():
             if not {'AndroidManifest.xml','classes.dex'}.issubset(archive.namelist()) or archive.testzip() is not None:
                 parser.error('APK is incomplete or corrupt: '+str(path))
     if sum((args.url_service,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
+    if args.device_sdk==22 and (args.metadata or args.system_media or not any((args.controls,args.dlna,args.fcast,args.recording,args.download))):
+        parser.error('API22 supports only the five core preview scenarios: controls, DLNA, FCast, recording, download.')
     if args.system_media:args.metadata=True
     if args.metadata:args.controls=True
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -61,8 +64,9 @@ def main():
         parser.error('--download-case-timeout requires --download and a value from 90 to 300 seconds.')
     def adb(*command,timeout=60):
         return subprocess.check_output([args.adb,'-P',str(args.adb_server_port),'-s',args.serial,*map(str,command)],timeout=max(timeout,args.adb_timeout)).decode('utf-8','replace')
-    if adb('shell','getprop','ro.build.version.sdk').strip()!='17' or adb('shell','getprop','ro.kernel.qemu').strip()!='1':
-        parser.error('Use the isolated Android API17 emulator.')
+    actual_sdk=adb('shell','getprop','ro.build.version.sdk').strip()
+    if actual_sdk!=str(args.device_sdk) or adb('shell','getprop','ro.kernel.qemu').strip()!='1':
+        parser.error(f'Use the isolated Android API{args.device_sdk} emulator; got SDK {actual_sdk}.')
     display=None
     if args.system_media:
         size=re.search(r'init=(\d+)x(\d+)',adb('shell','dumpsys','window'))
@@ -71,13 +75,13 @@ def main():
         display=list(map(int,size.groups()))
     args.output.mkdir(parents=True,exist_ok=True)
     report={'status':'running','scope':('Native RTSP identity, real multicast DNS/HTTP, touch/media keys and replacement sender' if args.controls else 'Real touch/DPAD gestures during a native receiver stop/start')+'; not a physical sender interoperability test',
-        'device_sdk':17,'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),'package':args.package,
+        'device_sdk':int(actual_sdk),'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),'package':args.package,
         'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
-    if args.dlna:report['scope']='Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API17; not physical sender interoperability'
+    if args.dlna:report['scope']=f'Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API{actual_sdk}; not physical sender interoperability'
     if args.native_url:report['scope']='Native UxPlay HTTP URL callbacks through JNI/service/Media3 on API17; synthetic direct MP4/HLS/AAC and FCUP reverse-channel HLS, not a physical Apple sender test'
     if args.recording:report['scope']='Synthetic native H.264/ALAC through bounded capture/shared Matroska writer, actual local playback/export/delete; DE/AT negative gate; not physical mirroring'
     if args.download:report['scope']='Synthetic MP4/HLS/DASH remux, repeated periods/B frames, VP8/Vorbis and mixed-track codec conversion -> MP4 export/local playback/library/cancellation; DE/AT disabled; not physical or real HTTPS validation'
@@ -207,7 +211,7 @@ def main():
                 payload=base64.b64decode(adb('shell','run-as',args.package,'cat',f'files/legacy-download-{index}.b64',timeout=30))
                 if payload[4:8]!=b'ftyp':raise AssertionError('Download artifact was not MP4')
                 path=args.output/f'synthetic-download-{index}.mp4';path.write_bytes(payload)
-                record={'file':path.name}
+                record={'file':path.name,'sha256':hashlib.sha256(payload).hexdigest()}
                 if args.ffmpeg:
                     decoded=subprocess.run([str(args.ffmpeg),'-hide_banner','-loglevel','error','-xerror','-i',str(path),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True,timeout=30,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
                     if decoded.stderr.strip():raise AssertionError('Independent decode/timestamp errors in '+path.name+': '+decoded.stderr.decode('utf-8','replace')[:1200])
@@ -293,7 +297,8 @@ def main():
             payload=base64.b64decode(adb('shell','run-as',args.package,'cat','files/legacy-recording.b64',timeout=30))
             if not payload.startswith(bytes.fromhex('1a45dfa3')):raise AssertionError('Recording artifact was not Matroska')
             (args.output/'synthetic-recording.mkv').write_bytes(payload)
-            report['recording_artifact']='synthetic-recording.mkv; native H.264/decoded PCM, API17 extractor and local player verified before deletion'
+            report['recording_artifact']=f'synthetic-recording.mkv; native H.264/decoded PCM, API{actual_sdk} extractor and local player verified before deletion'
+            report['recording_artifact_sha256']=hashlib.sha256(payload).hexdigest()
             if args.ffprobe:
                 probe=json.loads(subprocess.check_output([str(args.ffprobe),'-v','error','-count_packets','-show_streams','-show_format','-of','json',str(args.output/'synthetic-recording.mkv')],timeout=30))
                 video=next((s for s in probe['streams'] if s.get('codec_type')=='video'),{})

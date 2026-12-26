@@ -92,7 +92,7 @@ final class LegacyRecordingScenario {
             }
             // Android 4.2's platform MKV extractor omits PCM. The app uses
             // Media3's Matroska extractor; verify that selected audio below.
-            if(!avc)throw new AssertionError("API17 extractor tracks: "+tracks);
+            if(!avc)throw new AssertionError("Android extractor tracks: "+tracks);
         }finally {extractor.release();}
         android.net.Uri uri=androidx.core.content.FileProvider.getUriForFile(activity,activity.getPackageName()+".recordings",capture.file(name));
         try(InputStream input=activity.getContentResolver().openInputStream(uri)) {

@@ -14,7 +14,7 @@ aapt="$ANDROID_HOME/build-tools/37.0.0/aapt"
 ui=(python3 tools/test_legacy_app.py --adb "$adb" --serial emulator-5554
     --device-sdk "$api" --aapt "$aapt" --apk "$apk" --package "$PACKAGE" --locales en)
 gestures=(python3 tools/test_legacy_gestures.py --adb "$adb" --serial emulator-5554
-          --apk "$apk" --test-apk "$test_apk" --package "$PACKAGE")
+          --device-sdk "$api" --apk "$apk" --test-apk "$test_apk" --package "$PACKAGE")
 failed=()
 run_case() {
     local scenario="$1"
@@ -30,14 +30,12 @@ run_case() {
 }
 run_case about "${ui[@]}" --about-only
 run_case tools "${ui[@]}" --tools-only
-if [[ "$api" == 17 ]]; then
-    run_case controls "${gestures[@]}" --controls
-    run_case dlna "${gestures[@]}" --dlna
-    run_case fcast "${gestures[@]}" --fcast
-    run_case recording "${gestures[@]}" --recording --ffprobe "$(command -v ffprobe)"
-    run_case download "${gestures[@]}" --download --ffprobe "$(command -v ffprobe)" \
-        --ffmpeg "$(command -v ffmpeg)" --download-case-timeout 180 --adb-timeout 1800
-fi
+run_case controls "${gestures[@]}" --controls
+run_case dlna "${gestures[@]}" --dlna
+run_case fcast "${gestures[@]}" --fcast
+run_case recording "${gestures[@]}" --recording --ffprobe "$(command -v ffprobe)"
+run_case download "${gestures[@]}" --download --ffprobe "$(command -v ffprobe)" \
+    --ffmpeg "$(command -v ffmpeg)" --download-case-timeout 180 --adb-timeout 1800
 if (( ${#failed[@]} )); then
     printf 'Failed API %s scenarios: %s\n' "$api" "${failed[*]}" >&2
     exit 1
