@@ -9,7 +9,7 @@ jest.mock('../src/adaptivePlayback', () => ({createAdaptivePlayback: jest.fn()})
 const mockMediaServer = {setHandlerForComponent: jest.fn(), updateMediaSessionStates: jest.fn()};
 jest.mock('@amazon-devices/kepler-media-controls', () => ({
   MediaControlServerComponentAsync: {getOrMakeServer: () => mockMediaServer},
-  Action: {PLAY: 'play', PAUSE: 'pause', TOGGLE_PLAY_PAUSE: 'toggle'},
+  Action: {PLAY: 'play', PAUSE: 'pause', TOGGLE_PLAY_PAUSE: 'toggle', FAST_FORWARD: 'forward', REWIND: 'rewind', SEEK: 'seek'},
   PlaybackStatus: {PLAYING: 'PLAYING', PAUSED: 'PAUSED', BUFFERING: 'BUFFERING'},
 }));
 
@@ -38,6 +38,7 @@ function fakePlayer() {
     pause: jest.fn(),
     load: jest.fn(),
     currentTime: 1.5,
+    seekable: {length: 0, start: jest.fn(() => 0), end: jest.fn(() => 30)},
     error: {code: 0, message: ''},
     paused: false,
     volume: 1,
@@ -117,6 +118,51 @@ test('a tecla do sistema pausa a fonte ativa e libera os controles ao parar', as
   session.clearSource();
   expect(mockMediaServer.updateMediaSessionStates).toHaveBeenLastCalledWith([]);
   await expect(handler.handlePlay(playing.id)).rejects.toThrow('control unavailable');
+  await session.stop();
+});
+
+test('as teclas de busca respeitam o intervalo da fonte e preservam a pausa', async () => {
+  jest.useFakeTimers();
+  const player = fakePlayer();
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let ready!: () => void;
+  const opened = new Promise<void>(resolve => {ready = resolve;});
+  const changed = jest.fn();
+  const component = {name: 'com.buzincast.tv.main', id: 'component', type: 0};
+  const session = createPlaybackSession(ready, changed, null, {component});
+  await opened;
+  session.attachSurface('surface-1');
+  const source = {url: 'https://example.com/sample.mp4', headers: {}, position: 0, speed: 1, autoplay: false};
+  await session.load(source);
+  const handler: IMediaControlHandlerAsync = mockMediaServer.setHandlerForComponent.mock.calls[0][0];
+  const [initial] = await handler.handleGetSessionState();
+  expect(initial.capabilities?.actions).toEqual(['play', 'pause', 'toggle']);
+  await expect(handler.handleFastForward(initial.id)).rejects.toThrow('not seekable');
+
+  player.seekable.length = 1;
+  jest.advanceTimersByTime(250);
+  const [seekable] = await handler.handleGetSessionState();
+  expect(seekable.capabilities?.actions).toEqual(['play', 'pause', 'toggle', 'forward', 'rewind', 'seek']);
+  expect(seekable.mediaInfo?.seekRangeStart).toEqual({seconds: 0, nanoseconds: 0});
+  expect(seekable.mediaInfo?.seekRangeEnd).toEqual({seconds: 30, nanoseconds: 0});
+  await handler.handleFastForward(seekable.id);
+  expect(player.currentTime).toBe(11.5);
+  await handler.handleRewind(seekable.id);
+  expect(player.currentTime).toBe(1.5);
+  await handler.handleRewind(seekable.id);
+  expect(player.currentTime).toBe(0);
+  await handler.handleSeek({seconds: 24, nanoseconds: 500000000}, seekable.id);
+  expect(player.currentTime).toBe(24.5);
+  await handler.handleFastForward(seekable.id);
+  expect(player.currentTime).toBe(30);
+  await expect(handler.handleSeek({seconds: 0, nanoseconds: 1e9}, seekable.id)).rejects.toThrow('Invalid media position');
+  jest.advanceTimersByTime(250);
+  expect(changed).toHaveBeenLastCalledWith({state: 'paused', seconds: 30});
+  expect(player.play).not.toHaveBeenCalled();
+
+  player.seekable.length = 0;
+  await session.load({...source, url: 'https://example.com/next.mp4'});
+  await expect(handler.handleSeek({seconds: 4, nanoseconds: 0}, seekable.id)).rejects.toThrow('control unavailable');
   await session.stop();
 });
 

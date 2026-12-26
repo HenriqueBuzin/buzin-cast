@@ -5,7 +5,10 @@ import type {
 } from '@amazon-devices/kepler-media-controls';
 import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 
-type MediaCommands = Partial<Record<'play' | 'pause' | 'toggle' | 'next' | 'previous', (session: number) => void>>;
+type MediaCommand = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'fastForward' | 'rewind';
+type MediaCommands = Partial<Record<MediaCommand, (session: number) => void>> & {
+  seek?: (seconds: number) => void;
+};
 let nextSessionId = 0;
 
 export function allocateMediaControlId() {
@@ -22,13 +25,18 @@ export function createMediaControlProvider(component: IComponentInstance, comman
   let state: MediaSessionState | undefined;
   let metadata: IMediaMetadata | undefined;
 
-  const send = (command: keyof MediaCommands) => async (id?: IMediaSessionId) => {
+  function activeSession(id?: IMediaSessionId) {
     const active = state?.id.id;
-    const perform = commands[command];
-    if (active === undefined || (id && id.id !== active) || !perform) {
+    if (active === undefined || (id && id.id !== active)) {
       throw new Error('Media control unavailable');
     }
-    perform(active);
+    return active;
+  }
+
+  const send = (command: MediaCommand) => async (id?: IMediaSessionId) => {
+    const perform = commands[command];
+    if (!perform) {throw new Error('Media control unavailable');}
+    perform(activeSession(id));
   };
   const unsupported = async () => {throw new Error('Media control unsupported');};
   const handler: IMediaControlHandlerAsync = {
@@ -39,12 +47,20 @@ export function createMediaControlProvider(component: IComponentInstance, comman
     handlePrevious: send('previous'),
     handleStop: unsupported,
     handleStartOver: unsupported,
-    handleFastForward: unsupported,
-    handleRewind: unsupported,
+    handleFastForward: send('fastForward'),
+    handleRewind: send('rewind'),
     handleSetPlaybackSpeed: unsupported,
     handleSkipForward: unsupported,
     handleSkipBackward: unsupported,
-    handleSeek: unsupported,
+    async handleSeek({seconds, nanoseconds}, id) {
+      if (!commands.seek) {return unsupported();}
+      activeSession(id);
+      if (!Number.isSafeInteger(seconds) || seconds < 0 ||
+          !Number.isInteger(nanoseconds) || nanoseconds < 0 || nanoseconds >= 1e9) {
+        throw new Error('Invalid media position');
+      }
+      commands.seek(seconds + nanoseconds / 1e9);
+    },
     handleSetAudioVolume: unsupported,
     handleSetAudioTrack: unsupported,
     handleEnableTextTrack: unsupported,

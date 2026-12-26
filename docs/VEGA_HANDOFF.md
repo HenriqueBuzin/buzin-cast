@@ -124,18 +124,26 @@ injeta a tecla Reproduzir/Pausar na tela do receptor e em Home. O emissor
 sintético verifica os comandos recebidos e confirma que eles pertencem à
 sessão que estava conectada.
 
-## Tecla de reprodução em vídeo
+## Controles de reprodução em vídeo
 
 A sessão de mídia de vídeo usa os mesmos comandos de reprodução da tela e
 dos receptores. **Reproduzir/Pausar** atua na amostra local, na biblioteca e
-em AirPlay por URL, DLNA, FCast e Cast V2. O emissor recebe o estado atualizado
-da reprodução. Ao fechar a mídia ou sair da tela, o Vega libera a sessão de
-controle. Espelhamento e retransmissão continuam no fluxo ao vivo.
+em AirPlay por URL, DLNA, FCast e Cast V2. Quando o player informa um intervalo
+de busca, **Avançar** e **Retroceder** saltam 10 segundos dentro desse intervalo
+e preservam a pausa. A sessão também aceita a busca por posição do sistema.
+O emissor recebe a posição e o estado atualizados. Ao fechar a mídia ou sair da
+tela, o Vega libera a sessão de controle. Espelhamento e retransmissão
+continuam no fluxo ao vivo. [Recursos do Vega Media Controls](https://developer.amazon.com/docs/vega/2.0/media-controls-attributes-features)
 
 Os testes `tools/test_vega.py`, `tools/test_vega_airplay_url.py`,
 `tools/test_vega_dlna.py`, `tools/test_vega_fcast.py` e
 `tools/test_vega_cast_v2.py` aceitam `--media-key` para verificar o relógio
 na pausa e o avanço depois da retomada com a tecla do sistema.
+`tools/test_vega_airplay_url.py --seek-keys` usa um MP4 de pelo menos 16 segundos
+para conferir a posição no player e no emissor após cada salto e a retomada
+da posição pedida. A amostra de busca dos testes Android também serve a esse
+ensaio. No VVD ARM64, a edição geral passou em 1.1, 1.2 e 2.0 com essa
+amostra por HTTPS. A DE/AT passou em 2.0 com um MP4 sintético de 32 segundos.
 
 ## Inicialização junto com o Fire TV
 
@@ -145,6 +153,13 @@ de tarefa. As tarefas periódicas têm duração limitada a cinco minutos.
 No ensaio de reinicialização no VVD 2.0, o processo do app só apareceu após
 a abertura manual. O início no boot segue pendente de uma API pública que permita
 iniciar e manter o receptor. [Tarefas no manifesto](https://developer.amazon.com/docs/vega/2.0/manifest-tasks) · [Tarefas periódicas](https://developer.amazon.com/docs/vega/2.0/vega-release-notes)
+
+## Manter a tela ligada
+
+No Fire OS, a opção usa `FLAG_KEEP_SCREEN_ON` durante a sessão. A Amazon
+documenta que o Vega não oferece uma API para o app impedir o protetor de
+tela. Essa opção depende de suporte da plataforma no Vega.
+[Notas do SDK Vega](https://developer.amazon.com/docs/vega/2.0/vega-release-notes#screensaver-starts-during-gameplay-with-a-phone-controller)
 
 ## Recuperação da descoberta após mudança de rede
 

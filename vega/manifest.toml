@@ -26,6 +26,7 @@ component-id = "com.buzincast.tv.main"
 [[extras.value.application.interface]]
 interface_name = "com.amazon.kepler.media.IMediaPlaybackServer"
 command_options = ["Next", "Previous"]
+features = ["AdvancedSeek", "VariableSpeed"]
 
 # Required by the documented W3C media pipeline, including shared buffers.
 [needs]

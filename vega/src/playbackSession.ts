@@ -40,6 +40,7 @@ const SAMPLE = '/pkg/assets/raw/media/playback-sample.mp4';
 export const MAX_NETWORK_RETRIES = 3;
 const RETRY_INTERVAL_MS = 1500;
 const HTTP_CHECK_TIMEOUT_MS = 2000;
+const MEDIA_SEEK_STEP_SECONDS = 10;
 
 function isNativeNetworkError(error: MediaError | null | undefined): boolean {
   if (!error) {return false;}
@@ -92,6 +93,9 @@ export function createPlaybackSession(
   const component = controls?.component;
   const mediaControls = component && createMediaControlProvider(component, {
     play: () => setPlaying(true), pause: () => setPlaying(false), toggle: togglePause,
+    fastForward: () => seekFromMediaControl(MEDIA_SEEK_STEP_SECONDS, true),
+    rewind: () => seekFromMediaControl(-MEDIA_SEEK_STEP_SECONDS, true),
+    seek: seconds => seekFromMediaControl(seconds),
   });
   function observe() {
     if (!timer) {
@@ -191,6 +195,29 @@ export function createPlaybackSession(
     mediaControls?.clear();
   }
 
+  function seekableRange(seconds: number) {
+    if (!player || !sourceReady || recovering) {return undefined;}
+    try {
+      const ranges = player.seekable;
+      for (let index = 0; index < ranges.length; ++index) {
+        const start = ranges.start(index);
+        const end = ranges.end(index);
+        if (Number.isFinite(start) && Number.isFinite(end) && start >= 0 && end > start &&
+            (ranges.length === 1 || (seconds >= start && seconds <= end))) {
+          return {start, end};
+        }
+      }
+    } catch { /* A player without an available range can still play and pause. */ }
+  }
+
+  function seekFromMediaControl(seconds: number, relative = false) {
+    const current = player?.currentTime ?? snapshot.seconds;
+    const range = seekableRange(current);
+    if (!range || !Number.isFinite(current)) {throw new Error('Playback is not seekable');}
+    const target = relative ? current + seconds : seconds;
+    seek(Math.max(range.start, Math.min(range.end, target)));
+  }
+
   function publishMediaControls() {
     if (!mediaControls || !component) {return;}
     if (!surface || !hasSource || !mediaSessionId || snapshot.state === 'ended' || snapshot.state === 'error') {
@@ -203,7 +230,8 @@ export function createPlaybackSession(
       const duration = player?.duration;
       const hasVideo = (player?.videoWidth ?? 0) > 0;
       const playbackSpeed = status === PlaybackStatus.PLAYING ? speed : 0;
-      const observation = `${mediaSessionId}:${status}:${Math.floor(snapshot.seconds)}:${duration}:${hasVideo}:${playbackSpeed}`;
+      const range = seekableRange(snapshot.seconds);
+      const observation = `${mediaSessionId}:${status}:${Math.floor(snapshot.seconds)}:${duration}:${hasVideo}:${playbackSpeed}:${range?.start}:${range?.end}`;
       if (observation === mediaObservation) {return;}
       mediaObservation = observation;
       const mediaId = new MediaId(String(mediaSessionId), component.name);
@@ -216,9 +244,12 @@ export function createPlaybackSession(
         mediaInfo: {
           id: mediaId, hasVideo, availableAudioTracks: [], availableTextTracks: [],
           duration: duration !== undefined && Number.isFinite(duration) && duration > 0 ? mediaTime(duration) : undefined,
+          seekRangeStart: range && mediaTime(range.start),
+          seekRangeEnd: range && mediaTime(range.end),
         },
         capabilities: {
-          actions: [Action.PLAY, Action.PAUSE, Action.TOGGLE_PLAY_PAUSE],
+          actions: [Action.PLAY, Action.PAUSE, Action.TOGGLE_PLAY_PAUSE,
+            ...(range ? [Action.FAST_FORWARD, Action.REWIND, Action.SEEK] : [])],
           speeds: [], ratings: [], forwardSkipSteps: [], backwardSkipSteps: [],
         },
         controls: [],
@@ -358,6 +389,13 @@ export function createPlaybackSession(
     }
   }
 
+  function seek(seconds: number) {
+    if (!closed && hasSource && player) {
+      if (sourceReady && (!recovering || player.readyState > 0)) {player.currentTime = seconds;}
+      else {position = seconds;}
+    }
+  }
+
   const starting = previousRelease.then(async () => {
     if (closed) {
       return;
@@ -394,7 +432,7 @@ export function createPlaybackSession(
     if (closed) {
       return;
     }
-    const seek = () => {
+    const applyInitialPosition = () => {
       if (!closed && !failed && sourceStarted && !adaptive && player) {
         try {
           const target = position;
@@ -409,8 +447,8 @@ export function createPlaybackSession(
         }
       }
     };
-    listeners.push(['loadedmetadata', seek]);
-    player.addEventListener('loadedmetadata', seek);
+    listeners.push(['loadedmetadata', applyInitialPosition]);
+    player.addEventListener('loadedmetadata', applyInitialPosition);
     if (request) {
       load(request);
     } else if (request === undefined) {
@@ -468,12 +506,7 @@ export function createPlaybackSession(
       }
     },
     setPlaying,
-    seek(seconds: number) {
-      if (!closed && hasSource && player) {
-        if (sourceReady && (!recovering || player.readyState > 0)) {player.currentTime = seconds;}
-        else {position = seconds;}
-      }
-    },
+    seek,
     setSpeed(value: number) {
       speed = value;
       if (!closed && sourceReady && player) {player.playbackRate = value;}
