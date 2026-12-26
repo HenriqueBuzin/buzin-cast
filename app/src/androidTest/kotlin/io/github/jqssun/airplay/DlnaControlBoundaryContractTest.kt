@@ -1,0 +1,220 @@
+package io.github.jqssun.airplay
+
+import androidx.test.ext.junit.runners.AndroidJUnit4
+import androidx.test.platform.app.InstrumentationRegistry
+import io.leancast.app.ControlServer
+import io.leancast.app.SubscriptionRegistry
+import io.leancast.domain.cast.CastSession
+import io.leancast.domain.cast.PlayerPort
+import io.leancast.domain.cast.TransportState
+import io.leancast.domain.upnp.RendererDescription
+import io.leancast.domain.upnp.SoapRouter
+import org.junit.After
+import org.junit.Assert.*
+import org.junit.Test
+import org.junit.runner.RunWith
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
+
+/**
+ * Exercise the production HTTP parser, SOAP dispatcher and GENA admission over
+ * real loopback sockets. No external host, network configuration or media
+ * decoder is needed. The only controlled failures are at dependency boundaries.
+ */
+@RunWith(AndroidJUnit4::class)
+class DlnaControlBoundaryContractTest {
+    @After fun coverageCheckpoint() {
+        if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) {
+            DebugCoverage.dump(InstrumentationRegistry.getInstrumentation().targetContext)
+        }
+    }
+
+    private class TestPlayer : PlayerPort {
+        val failure = AtomicReference<RuntimeException?>()
+        val attempts = AtomicInteger()
+        val played = AtomicReference<String?>()
+
+        override fun prepareAndPlay(uri: String) {
+            attempts.incrementAndGet()
+            failure.get()?.let { throw it }
+            played.set(uri)
+        }
+
+        override fun play() = Unit
+        override fun pause() = Unit
+        override fun seekTo(ms: Long) = Unit
+        override fun stop() = Unit
+        override fun currentPositionMs() = 0L
+        override fun currentDurationMs() = 0L
+    }
+
+    private fun description() = RendererDescription(
+        friendlyName = "Buzin HTTP boundary",
+        uuid = "uuid:bdcd8700-e92c-42c2-a41e-2998b6c2112d",
+        manufacturer = "Buzin Solutions",
+        modelName = "BuzinCast",
+        baseUrl = "http://127.0.0.1",
+    )
+
+    private fun withServer(
+        player: TestPlayer = TestPlayer(),
+        describe: () -> RendererDescription = ::description,
+        eventBody: (String) -> String = { "" },
+        test: (ControlServer, CastSession) -> Unit,
+    ) {
+        val events = SubscriptionRegistry()
+        val session = CastSession(player)
+        val server = ControlServer(0, describe, SoapRouter(session), events, eventBody, "BuzinCast-Test")
+        try {
+            server.start()
+            assertTrue(server.boundPort > 0)
+            test(server, session)
+        } finally {
+            server.stop()
+            events.shutdown()
+        }
+    }
+
+    private fun exchange(server: ControlServer, raw: String): String = Socket().use { socket ->
+        socket.connect(InetSocketAddress("127.0.0.1", server.boundPort), 5_000)
+        socket.soTimeout = 5_000
+        socket.getOutputStream().write(raw.toByteArray(Charsets.UTF_8))
+        socket.shutdownOutput()
+        socket.getInputStream().bufferedReader(Charsets.UTF_8).readText()
+    }
+
+    private fun request(
+        server: ControlServer,
+        method: String,
+        path: String,
+        headers: String = "",
+        body: String = "",
+    ): String = exchange(server,
+        "$method $path HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n" +
+            "Content-Length: ${body.toByteArray(Charsets.UTF_8).size}\r\n$headers\r\n$body")
+
+    private fun assertStatus(expected: Int, response: String) {
+        assertTrue(response, response.startsWith("HTTP/1.1 $expected "))
+        val body = response.substringAfter("\r\n\r\n")
+        val contentLength = response.substringBefore("\r\n\r\n").lineSequence()
+            .first { it.startsWith("Content-Length: ", ignoreCase = true) }
+            .substringAfter(':').trim().toInt()
+        assertEquals("Response body has incorrect byte length", contentLength, body.toByteArray(Charsets.UTF_8).size)
+    }
+
+    private fun assertDescriptionAvailable(server: ControlServer) {
+        // A request without Content-Length is a valid bodyless GET.
+        val response = exchange(server, "GET /desc.xml HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n")
+        assertStatus(200, response)
+        assertTrue(response, "<friendlyName>Buzin HTTP boundary</friendlyName>" in response)
+    }
+
+    @Test fun rejectsUnsupportedBodyFramingWithoutReachingPlayback() = withServer { server, session ->
+        for (header in listOf(
+            "Content-Length: -1",
+            "Content-Length: 262145",
+            "Content-Length: 0\r\nTransfer-Encoding: chunked",
+        )) {
+            val response = exchange(server,
+                "POST /ctl/avt HTTP/1.1\r\nHost: 127.0.0.1\r\n$header\r\n\r\n")
+            assertStatus(400, response)
+            assertEquals("unsupported request body", response.substringAfter("\r\n\r\n"))
+            assertNull("Invalid framing reached the router", session.currentUri)
+            assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+        }
+        assertDescriptionAvailable(server)
+    }
+
+    @Test fun closesOversizedHeadersAndHandlesPrematureEndOfSoapBody() = withServer { server, session ->
+        val prefix = "GET /desc.xml HTTP/1.1\r\nX-Padding: "
+        // Exactly one byte beyond the limit, without a header terminator. The
+        // server consumes every byte before rejecting it, so no unread payload
+        // is left when the TCP connection closes.
+        val oversized = prefix + "a".repeat(16 * 1024 + 1 - prefix.length)
+        assertEquals("", exchange(server, oversized))
+
+        val truncated = exchange(server,
+            "POST /ctl/avt HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 64\r\n\r\n<broken>")
+        assertStatus(400, truncated)
+        assertTrue(truncated, "<errorCode>402</errorCode>" in truncated)
+        assertNull(session.currentUri)
+        assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+        assertDescriptionAvailable(server)
+    }
+
+    @Test fun rejectsUnsafeGenaCallbacksBeforeBuildingAnyEvent() {
+        val events = AtomicInteger()
+        withServer(eventBody = { events.incrementAndGet(); "<event/>" }) { server, _ ->
+            val valid = "http://127.0.0.1:9/notify"
+            for (callbacks in listOf(
+                "<https://127.0.0.1:9/notify>",
+                "<http://user@127.0.0.1:9/notify>",
+                "<http://127.0.0.2:9/notify>",
+                "<http://127.0.0.1:9/%zz>",
+                "<$valid> <http://user@127.0.0.1:9/notify>",
+            )) {
+                val response = request(server, "SUBSCRIBE", "/evt/avt", "CALLBACK: $callbacks\r\n")
+                assertStatus(412, response)
+                assertFalse("Rejected subscription unexpectedly has a SID",
+                    response.lineSequence().any { it.startsWith("SID:", ignoreCase = true) })
+                assertEquals("Rejected subscription built an event", 0, events.get())
+            }
+            assertDescriptionAvailable(server)
+        }
+    }
+
+    private fun soap(server: ControlServer, action: String, args: String = ""): String {
+        val urn = "urn:schemas-upnp-org:service:AVTransport:1"
+        val body = """<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">""" +
+            """<s:Body><u:$action xmlns:u="$urn"><InstanceID>0</InstanceID>$args</u:$action></s:Body></s:Envelope>"""
+        return request(server, "POST", "/ctl/avt", "SOAPAction: \"$urn#$action\"\r\n", body)
+    }
+
+    @Test fun unknownSoapActionKeepsTheUpnpFaultInTheHttpError() = withServer { server, session ->
+        val response = soap(server, "UnrecognizedAction")
+        assertStatus(500, response)
+        assertTrue(response, "<errorCode>401</errorCode>" in response)
+        assertTrue(response, "<errorDescription>Invalid Action</errorDescription>" in response)
+        assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+        assertStatus(200, soap(server, "GetTransportInfo"))
+    }
+
+    @Test fun playerArgumentAndStateFailuresBecomeDistinctSoapFaultsThenRecover() {
+        val player = TestPlayer()
+        withServer(player = player) { server, session ->
+            val uri = "http://example.test/video.mp4"
+            for ((failure, code) in listOf(
+                IllegalArgumentException("unsupported input") to 402,
+                IllegalStateException("player unavailable") to 701,
+            )) {
+                player.failure.set(failure)
+                val response = soap(server, "SetAVTransportURI", "<CurrentURI>$uri</CurrentURI>")
+                assertStatus(500, response)
+                assertTrue(response, "<errorCode>$code</errorCode>" in response)
+                assertNull(player.played.get())
+                assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+            }
+            assertEquals(2, player.attempts.get())
+            player.failure.set(null)
+            assertStatus(200, soap(server, "SetAVTransportURI", "<CurrentURI>$uri</CurrentURI>"))
+            assertEquals(3, player.attempts.get())
+            assertEquals(uri, player.played.get())
+            assertEquals(TransportState.TRANSITIONING, session.state)
+        }
+    }
+
+    @Test fun descriptionFailureClosesOnlyTheAffectedClient() {
+        val requests = AtomicInteger()
+        withServer(describe = {
+            if (requests.incrementAndGet() == 1) throw IllegalStateException("description unavailable")
+            description()
+        }) { server, _ ->
+            assertEquals("", request(server, "GET", "/desc.xml"))
+            assertEquals(1, requests.get())
+            assertDescriptionAvailable(server)
+            assertEquals(2, requests.get())
+        }
+    }
+}
