@@ -24,6 +24,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
@@ -680,6 +681,7 @@ private fun SettingTextField(
             validate = { range == null || it.toIntOrNull()?.let { number -> number in range } == true })
         return
     }
+    val focusManager = LocalFocusManager.current
     var text by remember(value) { mutableStateOf(value) }
     fun isValid(input: String) = range == null || input.toIntOrNull()?.let { it in range } == true
     val valid = isValid(text)
@@ -700,7 +702,13 @@ private fun SettingTextField(
             keyboardType = if (range == null) KeyboardType.Text else KeyboardType.Number,
             imeAction = ImeAction.Done
         ),
-        keyboardActions = doneAndHide { save() },
+        keyboardActions = doneAndHide {
+            save()
+            // Finishing a touch edit must release the editor before the user
+            // scrolls elsewhere; otherwise its bring-into-view request can
+            // drag the settings list back as the IME closes.
+            focusManager.clearFocus()
+        },
         modifier = Modifier
             .fillMaxWidth()
             .padding(horizontal = 16.dp)

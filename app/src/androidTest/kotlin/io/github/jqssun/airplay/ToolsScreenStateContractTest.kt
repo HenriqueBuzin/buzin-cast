@@ -312,6 +312,38 @@ class ToolsScreenStateContractTest {
         } finally { fields.forEach { it.recycle() } }
     }
 
+    // A touch dialog can be clipped by the IME; find each editable field by its
+    // own label instead of requiring all three nodes to exist simultaneously.
+    @Suppress("DEPRECATION")
+    private fun withTouchRelayField(label: String, action: (AccessibilityNodeInfo) -> Boolean): Boolean =
+        withRelayNodes { root ->
+            fun find(node: AccessibilityNodeInfo): Boolean {
+                if (node.className?.toString() == "android.widget.EditText" && node.isVisibleToUser) {
+                    val matchesHint = Build.VERSION.SDK_INT >= 26 && node.hintText?.toString() == label
+                    if (matchesHint) return readRelayNode(node) && action(node)
+                    repeat(node.childCount) { index ->
+                        val child = node.getChild(index) ?: return@repeat
+                        try {
+                            if (child.text?.toString() == label || child.contentDescription?.toString() == label)
+                                return readRelayNode(node) && action(node)
+                        } finally { child.recycle() }
+                    }
+                }
+                repeat(node.childCount) { index ->
+                    val child = node.getChild(index) ?: return@repeat
+                    try { if (find(child)) return true } finally { child.recycle() }
+                }
+                return false
+            }
+            find(root)
+        }
+
+    private fun touchRelayLabel(index: Int) =
+        text(listOf(R.string.tools_other_tv_ip, R.string.tools_port, R.string.tools_pairing_code)[index])
+
+    private fun touchRelayFieldFocused(index: Int) =
+        withTouchRelayField(touchRelayLabel(index)) { it.isFocused }
+
     private fun relayKey(code: Int) {
         instrumentation.sendKeyDownUpSync(code)
         instrumentation.waitForIdleSync()
@@ -451,7 +483,9 @@ class ToolsScreenStateContractTest {
                 ) {
                     // A previous dialog's keyboard can still be reported while the next dialog opens.
                     // Wait for the active app window to contain the form before sending Back to the IME.
-                    await("The touch relay form did not open") { withRelayFields { true } }
+                    await("The touch relay form did not open") {
+                        (0..2).any { withTouchRelayField(touchRelayLabel(it)) { true } }
+                    }
                     var dismissed = false
                     await(message) {
                         val keyboardShown = relayKeyboardShown()
@@ -461,7 +495,7 @@ class ToolsScreenStateContractTest {
                             return@await false
                         }
                         if (!keyboardShown) dismissed = false
-                        !keyboardShown && withRelayFields { true } &&
+                        !keyboardShown &&
                             buttonEnabled(cancel) == true && buttonEnabled(connect) != null && action()
                     }
                 }
@@ -478,21 +512,6 @@ class ToolsScreenStateContractTest {
                 clickDialogAction(cancel)
                 await("Cancel did not close the relay form and restore focus") { relayControlFocused(open) }
                 click(open)
-                fun field(label: String, action: (AccessibilityNodeInfo) -> Boolean): Boolean = withRelayNodes { root ->
-                    fun find(node: AccessibilityNodeInfo): Boolean {
-                        repeat(node.childCount) { index ->
-                            val child = node.getChild(index) ?: return@repeat
-                            try {
-                                if (node.className?.toString() == "android.widget.EditText" &&
-                                    child.text?.toString() == label
-                                ) return readRelayNode(node) && action(node)
-                                if (find(child)) return true
-                            } finally { child.recycle() }
-                        }
-                        return false
-                    }
-                    find(root)
-                }
                 fun type(label: String, value: String, expected: String) {
                     showDialogActions()
                     revealToolsItem(label)
@@ -500,10 +519,10 @@ class ToolsScreenStateContractTest {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
                     }
                     await("Touch field $label did not accept text") {
-                        field(label) { it.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+                        withTouchRelayField(label) { it.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
                     }
                     await("Touch field $label did not show the expected value") {
-                        field(label) { it.text?.toString() == expected }
+                        withTouchRelayField(label) { it.text?.toString() == expected }
                     }
                 }
                 showDialogActions("The reopened empty form allowed connecting") { buttonEnabled(connect) == false }
@@ -541,7 +560,7 @@ class ToolsScreenStateContractTest {
                 click(open)
 
                 fun editorAction(index: Int, action: Int) {
-                    await("Relay field $index did not receive focus") { relayFieldFocused(index) }
+                    await("Relay field $index did not receive focus") { touchRelayFieldFocused(index) }
                     await("Relay field $index did not accept IME action $action") {
                         var delivered = false
                         instrumentation.runOnMainSync {
@@ -564,22 +583,22 @@ class ToolsScreenStateContractTest {
                         putCharSequence(AccessibilityNodeInfo.ACTION_ARGUMENT_SET_TEXT_CHARSEQUENCE, value)
                     }
                     await("Relay field $index did not accept $value") {
-                        withRelayFields { it[index].isFocused &&
-                            it[index].performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
+                        withTouchRelayField(touchRelayLabel(index)) { it.isFocused &&
+                            it.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
                     }
                     await("Relay field $index did not show $value") {
-                        withRelayFields { it[index].text?.toString() == value }
+                        withTouchRelayField(touchRelayLabel(index)) { it.text?.toString() == value }
                     }
                 }
 
-                await("The address field did not receive initial focus") { relayFieldFocused(0) }
+                await("The address field did not receive initial focus") { touchRelayFieldFocused(0) }
                 setField(0, "127.0.0.1")
                 editorAction(0, EditorInfo.IME_ACTION_NEXT)
-                await("Next did not move the keyboard to the port") { relayFieldFocused(1) }
+                await("Next did not move the keyboard to the port") { touchRelayFieldFocused(1) }
                 setField(1, "7123")
                 editorAction(1, EditorInfo.IME_ACTION_NEXT)
                 editorAction(2, EditorInfo.IME_ACTION_DONE)
-                await("Done closed the form with an empty pairing code") { relayFieldFocused(2) }
+                await("Done closed the form with an empty pairing code") { touchRelayFieldFocused(2) }
                 setField(2, "ABCD-EFGH-IJKL")
                 editorAction(2, EditorInfo.IME_ACTION_DONE)
                 await("Done did not close the form after a valid relay target") { relayControlFocused(open) }
@@ -853,8 +872,9 @@ class ToolsScreenStateContractTest {
 
     @Suppress("DEPRECATION")
     private fun revealToolsItem(label: String) {
+        var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         fun scroll(node: AccessibilityNodeInfo): Boolean {
-            if (node.isScrollable && node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)) return true
+            if (node.isScrollable && node.performAction(direction)) return true
             repeat(node.childCount) { index ->
                 val child = node.getChild(index) ?: return@repeat
                 try { if (scroll(child)) return true } finally { child.recycle() }
@@ -865,7 +885,11 @@ class ToolsScreenStateContractTest {
             if (has(label)) return@await true
             val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
             try {
-                if (tree.packageName?.toString() == context.packageName && scroll(tree)) Thread.sleep(250)
+                if (tree.packageName?.toString() == context.packageName) {
+                    if (scroll(tree)) Thread.sleep(250)
+                    else direction = if (direction == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                        AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                }
                 false
             } finally { tree.recycle() }
         }

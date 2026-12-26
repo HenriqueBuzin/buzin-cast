@@ -1235,12 +1235,17 @@ class MainActivityLifecycleContractTest {
                 val current = params.invoke(activity) as android.app.PictureInPictureParams
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
                     assertTrue("Active video must enable Android's automatic PiP", current.isAutoEnterEnabled)
+                    assertEquals(android.util.Rational(419, 1000), current.aspectRatio)
                 } else {
                     assertTrue("Active video must arm the Android 12 automatic PiP policy",
                         MainActivity::class.java.getDeclaredMethod("_shouldAutoPip")
                             .apply { isAccessible = true }.invoke(activity) as Boolean)
+                    // Both public parameter getters were added in API 33.
+                    // Check the actual builder input on Android 12, then require real PiP entry below.
+                    assertEquals(android.util.Rational(419, 1000),
+                        MainActivity::class.java.getDeclaredMethod("_pipAspectRatio")
+                            .apply { isAccessible = true }.invoke(activity))
                 }
-                assertEquals(android.util.Rational(419, 1000), current.aspectRatio)
             }
             shell("input keyevent KEYCODE_HOME")
         } else {

@@ -612,6 +612,9 @@ class SettingsScreenStateContractTest {
                 await("The receiver edit did not reach the replacement model") {
                     Prefs.SERVER_NAME.read(replacementPrefs) == "Renamed receiver"
                 }
+                await("IME Done retained focus on the receiver editor") {
+                    withEditor("Renamed receiver") { !it.isFocused }
+                }
                 val developerOptions = label(R.string.setting_developer_options)
                 click(developerOptions)
                 await("The switch did not update the replacement model") {
