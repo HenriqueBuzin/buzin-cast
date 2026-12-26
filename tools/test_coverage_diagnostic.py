@@ -1,0 +1,113 @@
+"""Historical diagnostics must not substitute for current CI acceptance."""
+import json
+import tempfile
+import unittest
+import xml.etree.ElementTree as ET
+from pathlib import Path
+from unittest.mock import Mock
+
+from ci_diagnostic import select_source, validate_diagnostic, WORKFLOW
+
+REPO = "owner/buzin-cast"
+ROOT = f"/repos/{REPO}/actions"
+JVM = ("INSTRUCTION", "BRANCH", "LINE", "COMPLEXITY", "METHOD", "CLASS")
+NATIVE = ("branches", "functions", "instantiations", "lines", "mcdc", "regions")
+
+
+def run(run_id, **overrides):
+    return {"id": run_id, "path": WORKFLOW, "head_sha": "a" * 40,
+            "head_repository": {"full_name": REPO}, "head_branch": "main", "event": "push", **overrides}
+
+
+def artifact(name, expired=False):
+    return {"name": name, "expired": expired}
+
+
+class CoverageDiagnosticTest(unittest.TestCase):
+    def test_selects_newest_usable_run_without_mixing_artifacts(self):
+        listing = f"{ROOT}/workflows/buzin-build.yml/runs?branch=main&event=push&per_page=50"
+        routes = {
+            listing: {"workflow_runs": [run(3), run(2), run(1)]},
+            f"{ROOT}/runs/3/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-normal"), artifact("coverage-runtime-normal-api-25", expired=True)]},
+            f"{ROOT}/runs/2/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-runtime-normal-api-25"), artifact("coverage-sealed-compat")]},
+            f"{ROOT}/runs/1/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-normal"), artifact("coverage-runtime-normal-api-29"),
+                artifact("coverage-runtime-normal-api-22"), artifact("coverage-runtime-deat-api-25")]},
+        }
+        source = select_source(routes.__getitem__, REPO, "normal")
+        self.assertEqual(1, source["source_run_id"])
+        self.assertEqual([29], source["available_apis_at_selection"])
+        self.assertEqual("a" * 40, source["source_sha"])
+
+    def test_requested_source_rejects_fork_pull_request_and_other_workflow(self):
+        for overrides in ({"head_repository": {"full_name": "fork/buzin-cast"}},
+                          {"event": "pull_request"}, {"path": ".github/workflows/other.yml"},
+                          {"head_branch": "dev"}, {"head_sha": "not-a-sha"}):
+            with self.subTest(overrides=overrides):
+                api = Mock(return_value=run(42, **overrides))
+                with self.assertRaisesRegex(ValueError, "No trusted"):
+                    select_source(api, REPO, "normal", requested=42)
+                api.assert_called_once_with(f"{ROOT}/runs/42")
+
+    def test_requested_run_is_bound_to_one_edition(self):
+        routes = {
+            f"{ROOT}/runs/8": run(8),
+            f"{ROOT}/runs/8/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-compat"), artifact("coverage-runtime-compat-api-22"),
+                artifact("coverage-runtime-compat-api-37"), artifact("coverage-runtime-compat-api-25", expired=True),
+                artifact("coverage-runtime-normal-api-29")]},
+        }
+        source = select_source(routes.__getitem__, REPO, "compat", requested=8)
+        self.assertEqual([22, 37], source["available_apis_at_selection"])
+
+    def fixture(self, root, *, complete=False):
+        merged = root / "merged"
+        merged.mkdir()
+        apis = [22, 25, 37] if complete else [22, 37]
+        source = {"source_run_id": 42, "source_sha": "a" * 40, "variant": "compat"}
+        counters = {"covered": 4, "total": 4}
+        summary = {"android_and_jvm": {metric: dict(counters) for metric in JVM},
+                   "native": {metric: dict(counters) for metric in NATIVE}, "target_met": True}
+        acceptance = {"variant": "compat", "required_apis": [22, 25, 37], "completed_apis": apis,
+                      "missing_apis": [] if complete else [25], "target_met": complete,
+                      "coverage_gate_exit": 0, "metric_target_met": True}
+        provenance = {"variant": "compat", "emulator_apis": apis, "snapshot_count": len(apis)}
+        (root / "acceptance.json").write_text(json.dumps(acceptance))
+        (merged / "summary.json").write_text(json.dumps(summary))
+        (merged / "merged-inputs.json").write_text(json.dumps(provenance))
+        report = ET.Element("report")
+        for metric in JVM:
+            ET.SubElement(report, "counter", type=metric, covered="4", missed="0")
+        ET.ElementTree(report).write(merged / "android.xml")
+        (merged / "native.json").write_text(json.dumps({"data": [{"totals": {
+            metric: {"covered": 4, "count": 4} for metric in NATIVE}}]}))
+        return source
+
+    def test_perfect_partial_diagnostic_is_not_accepted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self.fixture(root)
+            result = validate_diagnostic(source, root, 1)
+            self.assertIn("Not certified", result)
+            self.assertIn("Verified APIs: 2/3", result)
+            self.assertIn("Missing APIs: 25", result)
+            with self.assertRaisesRegex(ValueError, "strict acceptance exit"):
+                validate_diagnostic(source, root, 0)
+
+    def test_summary_cannot_disagree_with_raw_measurement(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self.fixture(root, complete=True)
+            self.assertIn("Accepted", validate_diagnostic(source, root, 0))
+            xml = root / "merged" / "android.xml"
+            report = ET.parse(xml)
+            report.getroot().find("counter").set("missed", "1")
+            report.write(xml)
+            with self.assertRaisesRegex(ValueError, "measured coverage maps"):
+                validate_diagnostic(source, root, 0)
+
+
+if __name__ == "__main__":
+    unittest.main()
