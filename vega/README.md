@@ -1,8 +1,8 @@
 # Buzin Cast para Vega OS
 
 Port separado com SDK oficial 2.0.13986, React Native 0.83 e integrações C++23.
-Identidade `com.buzincast.tv`; logo e ícone aprovados preservados. As duas
-edições Fire OS mantêm sua interface nativa e o código já testado.
+As duas edições exigem Vega OS 2.0 no build padrão.
+Identidade geral `com.buzincast.tv`, com logo e ícone aprovados.
 **Receber** abre a lista de receptores para espelhamento AirPlay, áudio
 AirPlay, AirPlay por URL, DLNA, FCast, Cast V2 e Retransmissão Buzin.
 Ao voltar de uma sessão, a opção usada recebe o foco novamente. O
@@ -64,9 +64,8 @@ Ele será usado no próximo anúncio FCast, AirPlay, DLNA ou Cast V2.
 
 O menu permanece visível nas páginas de consulta/configurações e mantém a
 seleção destacada enquanto o foco está no conteúdo. Voltar restaura o último
-item no início. Os botões solicitam foco nativo na ativação concluída;
-a navegação pelo controle passou no VVD, e toques reais/revisão visual desta
-mudança ainda aguardam validação.
+item no início. Os botões solicitam foco nativo na ativação concluída. No
+VVD 2.0, navegação pelo controle e toques conservaram a seleção ao voltar.
 
 O modo **Receber → Áudio AirPlay** encaminha callbacks UxPlay a um
 worker nativo para ALAC de 16 bits (352), AAC-LC (960/1024) e AAC-ELD
@@ -149,13 +148,13 @@ O Padrão mantém o modo anterior de 1080p a 30 fps.
 O bundle inclui Shaka/MSE para HLS/DASH experimentais no FCast e Cast V2. Os hooks de build preparam a versão fixada pelo script
 `tools/prepare_vega_shaka.py`; precisam de Git, curl, Python 3.12+ e Java 21+.
 A distribuição gerada fica em `vega/generated` e não é versionada.
-Os hooks também preparam o UxPlay fixado com os 20 patches Buzin numa cópia
+Os hooks também preparam o UxPlay fixado com os patches Buzin numa cópia
 isolada nessa pasta; inicialize os submódulos antes do primeiro build.
 
 
 Use o nvm existente e o [SDK oficial Vega](https://developer.amazon.com/docs/vega/2.0/install-vega-sdk).
 `.nvmrc` fixa Node 26.13.0 LTS; `package-lock.json` fixa as dependências.
-React/React Native e APIs do sistema seguem o perfil OS 2.0 do SDK.
+O SDK gera as dependências do sistema conforme o intervalo do manifesto no VPKG.
 Não substituir os runtimes internos do fornecedor. Uma instalação nova com
 SDK/VVD e primeiros builds precisa de pelo menos 10 GiB livres.
 
@@ -192,6 +191,20 @@ da edição é `com.buzincast.tv.deat` e o componente é
 incluindo retransmissão ao vivo. Download, gravação e exportação de arquivos
 da biblioteca são exclusivos da edição geral.
 
+### Candidatos para Vega OS 1.2
+
+Use o SDK 2.0.13986 na raiz do repositório para gerar os pacotes ARM64 de
+teste. O comando grava o mínimo 1.2 no manifesto da pasta temporária.
+
+```sh
+python3 tools/build_vega_deat.py --edition general --os-min 1.2 --target aarch64
+python3 tools/build_vega_deat.py --edition deat --os-min 1.2 --target aarch64
+```
+
+Os pacotes ficam em `build/vega-1.2-general/` e `build/vega-1.2-deat/`.
+O player de vídeo apresentou uma falha no VVD 1.2.
+[Resultados por versão](../docs/VEGA_OS_VERSIONS.md).
+
 ## Idioma da interface
 
 As duas edições seguem o idioma do aparelho. Português do Brasil, inglês e
@@ -210,9 +223,15 @@ Na raiz do repositório, com o VVD iniciado e o pacote compilado:
 
 ```sh
 python3 tools/test_vega.py --serial emulator-5554 \
+  --expect-os 2.0 \
   --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
   --output build/vega-media-checks
 ```
+
+Para verificar um candidato no VVD 1.2, use o SDK 0.24 para iniciar o
+simulador e rodar o teste com `--expect-os 1.2`. Passe `--edition deat`
+e o VPKG correspondente para verificar a edição regional.
+[Como fixar o SDK por pasta](https://developer.amazon.com/docs/vega/2.0/sdk-manager).
 
 Para repetir o ensaio AirPlay por URL no VVD:
 
@@ -233,12 +252,10 @@ sem mídia ou endereços. O runner `build/<arquitetura>-release/bin/buzin-networ
 
 ## Trabalho restante
 
-Integrar saída AirPlay/MSSE, relógios e receptores; portar configurações e os
-demais recursos Fire OS. Recepção com emissores reais,
-sincronismo e sessões longas dependem de validação em Fire TV Vega físico.
-Somente ARM64 foi executada no simulador. O build mantém o aviso dlopen do
-OpenSSL e a auditoria npm tem pendências nas ferramentas Amazon; não está
-pronto para publicação. A meta de cobertura global ainda não foi atingida.
+Recepção com emissores reais, sincronismo e sessões longas precisam de
+validação em Fire TV Vega física. Os testes de execução no simulador usam
+ARM64. O build mantém o aviso de `dlopen` do OpenSSL. A auditoria npm das
+ferramentas Amazon e a meta de cobertura global seguem pendentes.
 
 A [retomada](../docs/VEGA_HANDOFF.md) registra resultados, limites e próximos
 passos. O plano para Vega OS 1.0 a 2.0 está em

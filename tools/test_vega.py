@@ -9,13 +9,12 @@ import shutil
 import subprocess
 import time
 
-COMPONENT = "com.buzincast.tv.main"
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--vpkg", type=Path, required=True)
+    parser.add_argument("--edition", choices=("general", "deat"), default="general")
+    parser.add_argument("--expect-os", help="Versão esperada do Vega OS no VVD, por exemplo 1.2")
     parser.add_argument("--output", type=Path, default=Path("build/vega-checks"))
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
@@ -25,6 +24,8 @@ def main():
         parser.error("VPKG ausente: compile a arquitetura do VVD primeiro")
     args.output.mkdir(parents=True, exist_ok=True)
     history = []
+    package_id = "com.buzincast.tv.deat" if args.edition == "deat" else "com.buzincast.tv"
+    component = f"{package_id}.main"
 
     def run(arguments, timeout=30):
         result = subprocess.run([sdk, *arguments], capture_output=True, text=True,
@@ -39,19 +40,37 @@ def main():
         return run(["exec", "vda", "-s", args.serial, "shell", *command])
 
     def app_shell(*command):
-        return shell("-c", COMPONENT, *command)
+        return shell("-c", component, *command)
 
     report = {"serial": args.serial, "package": str(args.vpkg.resolve()),
-              "checks": {}, "physicalValidation": False}
+              "edition": args.edition, "checks": {}, "physicalValidation": False}
+    launch_attempted = False
     try:
         devices = run(["exec", "vda", "devices"])
         if not re.search(rf"^{re.escape(args.serial)}\s+device\b", devices, re.M):
             raise RuntimeError("O VVD indicado não está conectado")
+        os_release = shell("cat", "/etc/os-release")
+        version = re.search(r'^OS_VERSION="?([\d.]+)"?\s*$', os_release, re.M)
+        actual_os = version[1] if version else None
+        report["osVersion"] = actual_os
+        if args.expect_os and actual_os != args.expect_os:
+            raise RuntimeError(f"Vega OS esperado {args.expect_os}, encontrado {actual_os}")
+        # The device bridge can connect before the app control service is ready.
+        ready_deadline = time.monotonic() + 45
+        while True:
+            try:
+                running = shell("vlcm", "list", "--app-id", component)
+                break
+            except RuntimeError as error:
+                service_starting = "Failed to connect to app control service" in str(error)
+                if not service_starting or time.monotonic() >= ready_deadline:
+                    raise
+                time.sleep(1)
         # Terminate only this app, preserving settings and all other packages.
-        running = shell("vlcm", "list", "--app-id", COMPONENT)
-        if COMPONENT in running:
-            shell("vlcm", "terminate-app", "--pkg-id", "com.buzincast.tv")
-        run(["run-app", str(args.vpkg.resolve()), COMPONENT, "-d", args.serial], timeout=120)
+        if component in running:
+            shell("vlcm", "terminate-app", "--pkg-id", package_id)
+        launch_attempted = True
+        run(["run-app", str(args.vpkg.resolve()), component, "-d", args.serial], timeout=120)
         app_shell("rm", "-f", "/data/network-probe.json")
         for _ in range(3):
             shell("inputd-cli", "button_press", "KEY_RIGHT")
@@ -197,7 +216,7 @@ def main():
         wait_playback(lambda value: value["state"] == "playing" and value["seconds"] >= 0.25)
         shell("inputd-cli", "button_press", "KEY_HOMEPAGE")
         report["checks"]["backgroundReleased"] = wait_playback(lambda value: value["state"] == "released")
-        run(["device", "launch-app", "--device", args.serial, "--appName", COMPONENT])
+        run(["device", "launch-app", "--device", args.serial, "--appName", component])
         # Media remains selected; About is the next item.
         shell("inputd-cli", "button_press", "KEY_RIGHT")
         shell("inputd-cli", "button_press", "KEY_ENTER")
@@ -227,12 +246,12 @@ def main():
         report.update(passed=False, error=str(error))
         raise
     finally:
-        if not report.get("passed"):
+        if launch_attempted and not report.get("passed"):
             # Preserve the failure and release only this test app's resources.
             try:
-                log = shell("loggingctl", "log", "-v", "com.buzincast.tv")
+                log = shell("loggingctl", "log", "-v", package_id)
                 (args.output / "playback-failure.log").write_text(log)
-                shell("vlcm", "terminate-app", "--pkg-id", "com.buzincast.tv")
+                shell("vlcm", "terminate-app", "--pkg-id", package_id)
             except Exception as cleanup_error:
                 report["cleanupError"] = str(cleanup_error)
         (args.output / "result.json").write_text(json.dumps(report, ensure_ascii=False, indent=2) + "\n")

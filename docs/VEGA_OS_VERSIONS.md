@@ -5,18 +5,18 @@ Levantamento de 9 de novembro de 2026, no Mac arm64 / macOS 27.2, com Vega CLI
 recente**, somente em Fire TV Stick, com edições com e sem download e
 gravação. Compilação e validação em macOS ou Ubuntu nativo.
 
-Este arquivo descreve o plano. Hoje só existe a linha `vega/`, com mínimo 2.0.
-Nenhum build para OS 1.x foi feito ou testado.
-As edições geral e DE/AT do OS 2.0 usam os mesmos fontes e geram VPKGs
-separados. Veja as [instruções de build](../vega/README.md#edições-geral-e-deat).
+As edições geral e DE/AT usam os mesmos fontes da linha `vega/`. Os pacotes
+padrão exigem Vega OS 2.0. Os builds de compatibilidade aceitam o mínimo 1.2
+para testar os dois pacotes. Veja as
+[instruções de build](../vega/README.md#edições-geral-e-deat).
 
 ## Matriz
 
 | Vega OS | SDK disponível | React Native | Linha | Situação |
 |---|---|---|---|---|
-| 2.0 | 2.0.13986 | 0.83 | `vega/` | Em desenvolvimento |
-| 1.2 | 2.0.13986 com mínimo 1.2, ou 0.24.x | 0.83 | `vega/` | Viável, não iniciado |
-| 1.1 | 0.21.x a 0.23.x (mais novo: 0.23.9221) | 0.72 | Nova, separada | Viável em tese, não iniciado |
+| 2.0 | 2.0.13986 | 0.83 | `vega/` | Ambas as edições executadas no VVD ARM64 |
+| 1.2 | 2.0.13986 para compilar, 0.24.x para executar no VVD | 0.83 | `vega/` | Candidato instalado, falha no player |
+| 1.1 | 0.21.x a 0.23.x (mais novo: 0.23.9221) | 0.72 | Nova, separada | Template compilado, port pendente |
 | 1.0 | Nenhum listado | Desconhecido | — | Bloqueado |
 
 `vega sdk list-remote` lista do 2.0.13986 ao 0.21.4652 (setembro de 2025), o
@@ -32,25 +32,37 @@ descreve OS 1.0. Não anunciar suporte a 1.0 sem SDK que compile e meio de testa
   React Native 0.72, e não uma opção do projeto atual.
 - OS 1.2 e 2.0 cabem em uma só linha pelo intervalo do manifesto.
 
-## Linha `vega/` — OS 1.2 a 2.0
+## Candidatos `vega/` para OS 1.2
 
-Para baixar o mínimo, usar o comando oficial, sem editar o manifesto à mão:
+O build de compatibilidade altera o mínimo no manifesto da pasta temporária
+com `vega project update-manifest`. Use o SDK 2.0.13986 para compilar.
 
 ```sh
-vega project update-manifest --os-min 1.2 --os-version 2.0
+python3 tools/build_vega_deat.py --edition general --os-min 1.2 --target aarch64
+python3 tools/build_vega_deat.py --edition deat --os-min 1.2 --target aarch64
 ```
 
-Depois disso:
+O contrato do SDK para 1.2 inclui o runtime React Native 0.83, W3C Media
+2.3.2 e Media Descriptor 1.1.17. O resolvedor aceitou as dependências atuais
+e as revisões de correção da série 2.3. O build grava `IVega_1_2` em
+`needs.module` e `IVega_2_0` em `wants.module`. Examine o manifesto dentro do
+VPKG para conferir essas entradas.
 
-- Proteger com `isPresentOnOS` (`@amazon-devices/kepler-compatibility`) as APIs
-  mais novas que o mínimo.
-- Conferir se `react-native-w3cmedia ~2.3.0` e `keplermediadescriptor ~1.1.0`
-  existem no OS 1.2.
-- Testar no mínimo e no alvo, não só em 2.0.
+Os VPKGs das duas edições com mínimo 1.2 passaram na validação do SDK em
+ARM64, ARMv7 e x86_64. No VVD 2.0 ARM64, a edição geral passou em `tools/test_vega.py`.
+A DE/AT passou no diagnóstico, na reprodução local e em AirPlay por URL com
+aprovação. Ao enviar a DE/AT ao segundo plano, o sandbox ficou inacessível e
+o teste ficou sem o relatório de liberação do player.
 
-A Amazon registra que `min = "1.2"` adiciona trabalho sem alcançar mais aparelhos
-hoje, pois todos os aparelhos Vega recebem as atualizações e o OS 2.0 já chegou
-a todos. A decisão de incluir mesmo assim é de produto.
+No VVD do SDK 0.24.9914, o OS 1.2 instalou e abriu as duas edições. O
+diagnóstico e a consulta ao Media Descriptor passaram na edição geral. O
+ensaio RTSP do áudio AirPlay passou na DE/AT. O player W3C sofreu `SIGABRT`
+ao criar `VideoPlayer`, tanto na amostra local quanto no AirPlay por URL.
+A versão 2.3.2 do pacote JS e a declaração explícita do módulo de controles
+de mídia também foram testadas. No VVD do SDK 0.24.12112, as primeiras
+tentativas de instalação atingiram o tempo limite. O ensaio posterior
+instalou a edição geral e passou no diagnóstico. O aplicativo encerrou ao
+abrir a amostra local.
 
 ## Linha separada — OS 1.1 (ainda não criada)
 
@@ -61,19 +73,24 @@ a todos. A decisão de incluir mesmo assim é de produto.
   como `fcastProtocol.ts`. A forma de compartilhar ainda precisa ser escolhida.
 - Refazer a verificação dos módulos nativos: Turbo Module, W3C Media e Media
   Descriptor têm linhas próprias para React Native 0.72.
+- O SDK 0.23.9221 gera o template React Native 0.72 e inclui Node 18.20.4.
+  O template entregue hoje pede OS 1.2. Após ajustar a amostra ao formato
+  legado do manifesto, o SDK antigo gerou e validou seu VPKG ARM64. A amostra
+  ainda precisa rodar no VVD 1.1 antes do port dos receptores.
 
 ## Ferramentas lado a lado
 
 Os SDKs convivem em `~/vega/sdk`; só um fica ativo globalmente. Neste Mac já
-estão instalados 2.0.13986 (ativo) e 0.23.9221. Para trocar:
+estão instalados 2.0.13986 (ativo), 0.24.12112, 0.24.9914 e 0.23.9221. Para trocar:
 
 ```sh
 vega sdk use 0.23.9221
 vega sdk ls
 ```
 
-Para não depender do SDK global, cada linha pode fixar o seu com um
-`vega-sdk-requirements.json` na própria pasta (documentado, ainda não testado):
+Cada linha pode fixar seu SDK com um `vega-sdk-requirements.json` na própria
+pasta. O CLI selecionou os SDKs 0.24.12112 e 0.23.9221 a partir de pastas
+separadas, com o SDK global em 2.0.13986.
 
 ```json
 {"vegaSdkVersion": "0.23.9221"}

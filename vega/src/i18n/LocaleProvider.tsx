@@ -1,5 +1,6 @@
 import React, {createContext, useCallback, useContext, useEffect, useState} from 'react';
 import {AppState, I18nManager, StyleSheet, View} from 'react-native';
+// eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Type only for the Vega React Native locale API.
 import type {I18nManagerStatic} from '@amazon-devices/react-native-kepler';
 import {resolveLocale, translate} from './locale';
 import type {AppLocale, Message} from './locale';

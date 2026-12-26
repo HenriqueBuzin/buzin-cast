@@ -33,6 +33,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   },
 }));
 import {BackHandler, I18nManager} from 'react-native';
+// eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Type only for the locale test double.
 import type {I18nManagerStatic} from '@amazon-devices/react-native-kepler';
 import Network from '../src/turbo-modules/BuzinNetwork';
 
