@@ -106,6 +106,9 @@ jobs:
           merge-multiple: false
       - name: Recalculate using the historical checkout and verify the diagnostic
         run: |
+          # A single matching download may be extracted flat, even with
+          # merge-multiple=false. Normalize before invoking historical code.
+          python3 tools/ci_coverage.py normalize --evidence build/ci-diagnostic/evidence --variant "$VARIANT"
           set +e
           python3 historical-source/tools/ci_coverage.py merge --sealed build/ci-diagnostic/sealed --evidence build/ci-diagnostic/evidence --variant "$VARIANT" --output build/ci-diagnostic/result
           gate=$?

@@ -83,7 +83,42 @@ def restore_runtime(sealed, runtime, target, variant, api):
     check_diagnostics(target, api)
 
 
+def normalize_runtime_evidence(evidence, variant):
+    """Handle the single-artifact flat extraction used by download-artifact.
+
+    Multiple matching artifacts are extracted into named subdirectories,
+    but one match can be extracted directly into the destination. Derive
+    the canonical directory only from a valid edition/API manifest; the
+    normal sealed-build and runtime checks remain mandatory afterward.
+    """
+    if not evidence.exists():
+        return
+    if not evidence.is_dir():
+        raise ValueError("Runtime evidence must be a directory")
+    entries = list(evidence.iterdir())
+    flat = [entry for entry in entries if entry.is_file() and not entry.is_symlink()]
+    if not flat:
+        return
+    if len(flat) != len(entries):
+        raise ValueError("Mixed flat and nested runtime evidence")
+    names = {entry.name for entry in flat}
+    if not {"manifest.json", "results.json"} <= names or any(
+        entry.name not in {"manifest.json", "results.json"} and entry.suffix not in {".ec", ".profraw"}
+        for entry in flat
+    ):
+        raise ValueError("Unexpected files in flat runtime evidence")
+    manifest = json.loads((evidence / "manifest.json").read_text(encoding="utf-8"))
+    api = manifest.get("emulator_api")
+    if manifest.get("variant") != variant or type(api) is not int or api not in expected_apis(variant):
+        raise ValueError("Flat runtime evidence does not match its edition/API")
+    destination = evidence / f"coverage-runtime-{variant}-api-{api}"
+    destination.mkdir(exist_ok=False)
+    for entry in flat:
+        entry.rename(destination / entry.name)
+
+
 def merge_runtime(sealed, evidence, output, variant):
+    normalize_runtime_evidence(evidence, variant)
     output.mkdir(parents=True, exist_ok=False)
     plan = expected_apis(variant)
     snapshots = []
@@ -180,7 +215,9 @@ def main():
     merge.add_argument("--output", required=True, type=Path)
     summary = sub.add_parser("summary")
     summary.add_argument("--output", required=True, type=Path)
-    for command in (locate, export, merge, summary):
+    normalize = sub.add_parser("normalize")
+    normalize.add_argument("--evidence", required=True, type=Path)
+    for command in (locate, export, merge, summary, normalize):
         command.add_argument("--variant", choices=VARIANTS, required=True)
     args = parser.parse_args()
     if args.command == "locate":
@@ -193,6 +230,8 @@ def main():
         export_runtime(args.replay, args.variant, args.api, args.output)
     elif args.command == "summary":
         print(coverage_job_summary(args.output, args.variant))
+    elif args.command == "normalize":
+        normalize_runtime_evidence(args.evidence, args.variant)
     else:
         sealed = indexed_snapshot(args.sealed, "matrix.json", args.variant, "compiled_snapshot")
         if not merge_runtime(sealed, args.evidence, args.output, args.variant):

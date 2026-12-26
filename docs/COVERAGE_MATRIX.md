@@ -4540,3 +4540,52 @@ before publishing updated JVM/native coverage numbers. The six normal
 APIs remain verified historical evidence. The current full CI still
 requires a fresh single-commit four-edition result. All 87 local
 automation tests pass, including the two new pagination regressions.
+
+### Verified eight-API DE/AT report and single-artifact reconstruction
+
+The historical diagnostic [run 51963668355](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51963668355)
+successfully reconstructed normal and DE/AT evidence from source run
+51948342935 (`c291bbfa1ee8f71f02eda0e5865d406580259592`).
+The DE/AT artifact 17917758346 was downloaded and independently
+verified against SHA-256
+`f6380a68024008c684fa72474fcb6976540424993a071dd908f127c2e68c0c1d`.
+The diagnostic validator checked both raw measurement maps, the exact
+counters, and all eight restored APIs (25, 28, 29, 33, 34, 35, 36, 37).
+APIs 30, 31 and 32 remain missing; the strict gate returned failure.
+
+| JVM metric | Covered / total | Historical DE/AT coverage |
+|---|---:|---:|
+| Instructions | 84322 / 87196 | 96.7040% |
+| Branches | 5361 / 5963 | 89.9044% |
+| Lines | 8512 / 8612 | 98.8388% |
+| Complexity | 4670 / 5190 | 89.9807% |
+| Methods | 2330 / 2402 | 97.0025% |
+| Classes | 317 / 317 | 100.0000% |
+
+All six native counters are exact 100%: branches 908/908, functions
+203/203, instantiations 205/205, lines 1745/1745, MC/DC 171/171,
+regions 1494/1494. This is a historical source measurement, not new
+main acceptance.
+
+The same diagnostic's compat-DE/AT job downloaded its one runtime
+artifact successfully but the download action extracted it into the
+evidence root, rather than a named per-API subdirectory. The merge
+therefore incorrectly found zero replays, and the diagnostic job
+failed with a missing report. Both the current full matrix merge
+and the historical workflow now normalize the flat single-artifact
+layout using its manifest edition and known API. Mixed layouts,
+unknown flat files and incorrect edition/API identities fail; the
+existing full sealed-build and runtime validators remain mandatory.
+
+The actual compat-DE/AT seal 17912983552 (SHA-256
+`9901ac126556863627cebab5bdd1e52a6894780868f961ba1188cfd7bb974772`)
+and runtime artifact 17917387618 (SHA-256
+`760479f4f75bf4a690015f14dcc491e5c97040512aee8f0ea0f2f3bbc83cd5e9`)
+were independently downloaded and verified. Normalization preserved
+all 35 runtime file hashes; restore and validate successfully matched
+the sealed APK, test APK, class/native/source identities and required
+runtime/network evidence for API25. The local worker cannot reconstruct
+the actual percentage without the Android reporting toolchain, so the
+hosted diagnostic must still produce the coverage maps. The 90 local
+coverage automation tests passed, including three new normalization
+regressions that preserve mandatory API and identity checks.

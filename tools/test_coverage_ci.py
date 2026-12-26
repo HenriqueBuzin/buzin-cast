@@ -6,7 +6,8 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ci_coverage import coverage_job_summary, export_runtime, indexed_snapshot, merge_runtime, restore_runtime
+from ci_coverage import (coverage_job_summary, export_runtime, indexed_snapshot, merge_runtime,
+                         normalize_runtime_evidence, restore_runtime)
 from merge_android_coverage import validate_snapshots
 from replay_android_coverage import copy_compiled_snapshot
 from run_android_coverage import coverage_identity, seal_compiled_snapshot, source_identity
@@ -99,6 +100,59 @@ class CiCoverageTest(unittest.TestCase):
         manifest.write_text(json.dumps(altered), encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "matching sealed build"):
             restore_runtime(self.sealed, dest, self.root / "wrong", "compat", 22)
+
+    def test_flat_single_runtime_is_restored_but_missing_apis_still_fail(self):
+        dest = self.export(25)
+        original = {file.name: file.read_bytes() for file in dest.iterdir()}
+        for file in dest.iterdir():
+            file.rename(self.evidence / file.name)
+        dest.rmdir()
+        output = self.root / "report"
+        with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):
+            self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
+        status = json.loads((output / "acceptance.json").read_text())
+        self.assertEqual([25], status["completed_apis"])
+        self.assertEqual([22, 37], status["missing_apis"])
+        self.assertTrue(status["metric_target_met"])
+        self.assertFalse(status["target_met"])
+        self.assertEqual(original, {file.name: file.read_bytes() for file in dest.iterdir()})
+        normalize_runtime_evidence(self.evidence, "compat")
+        self.assertEqual([dest], list(self.evidence.iterdir()))
+
+    def test_flat_evidence_rejects_wrong_identity_mixed_layout_and_unknown_files(self):
+        for i, (variant, api, extra, message) in enumerate([
+            ("normal", 25, None, "edition/API"),
+            ("compat", 30, None, "edition/API"),
+            ("compat", "25", None, "edition/API"),
+            ("compat", 25, "nested", "Mixed flat"),
+            ("compat", 25, "unexpected.log", "Unexpected files"),
+        ]):
+            with self.subTest(variant=variant, api=api, extra=extra):
+                root = self.root / f"flat-{i}"
+                root.mkdir()
+                (root / "manifest.json").write_text(json.dumps({"variant": variant, "emulator_api": api}))
+                (root / "results.json").write_text("[]")
+                if extra == "nested":
+                    (root / "coverage-runtime-compat-api-22").mkdir()
+                elif extra:
+                    (root / extra).write_text("untrusted")
+                with self.assertRaisesRegex(ValueError, message):
+                    normalize_runtime_evidence(root, "compat")
+                self.assertTrue((root / "manifest.json").is_file())
+
+    def test_normalized_flat_runtime_cannot_bypass_the_sealed_identity(self):
+        dest = self.export(25)
+        for file in dest.iterdir():
+            file.rename(self.evidence / file.name)
+        dest.rmdir()
+        path = self.evidence / "manifest.json"
+        manifest = json.loads(path.read_text())
+        manifest["class_files_sha256"] = "incorrect"
+        path.write_text(json.dumps(manifest))
+        with patch("ci_coverage.subprocess.run") as run:
+            with self.assertRaisesRegex(ValueError, "matching sealed build"):
+                merge_runtime(self.sealed, self.evidence, self.root / "report", "compat")
+            run.assert_not_called()
 
     def test_missing_api_fails_even_if_available_reports_are_100_percent(self):
         self.export(22)
