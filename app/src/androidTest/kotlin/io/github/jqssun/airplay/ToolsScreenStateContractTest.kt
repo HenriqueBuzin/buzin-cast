@@ -122,6 +122,7 @@ class ToolsScreenStateContractTest {
     @Suppress("DEPRECATION")
     private fun snapshot(requireFocusedWindow: Boolean = false): List<Node>? {
         val automation = instrumentation.uiAutomation
+        automation.invalidateContractCache()
         val tree = automation.rootInActiveWindow ?: return null
         try {
             if (!tree.refresh() || tree.packageName?.toString() != context.packageName || tree.childCount == 0) return null
@@ -151,6 +152,7 @@ class ToolsScreenStateContractTest {
     private fun has(value: String) = snapshot()?.any { it.text == value || it.description == value } == true
     @Suppress("DEPRECATION")
     private fun control(label: String, selected: Boolean = false, action: Int? = null): Boolean {
+        instrumentation.uiAutomation.invalidateContractCache()
         val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return false
         try {
             if (tree.packageName?.toString() != context.packageName || tree.childCount == 0) return false
@@ -239,6 +241,7 @@ class ToolsScreenStateContractTest {
 
     @Suppress("DEPRECATION")
     private fun buttonEnabled(label: String): Boolean? {
+        instrumentation.uiAutomation.invalidateContractCache()
         val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return null
         try {
             if (tree.packageName?.toString() != context.packageName || tree.childCount == 0) return null
@@ -279,9 +282,7 @@ class ToolsScreenStateContractTest {
     @Suppress("DEPRECATION")
     private fun withRelayNodes(action: (AccessibilityNodeInfo) -> Boolean): Boolean {
         val automation = instrumentation.uiAutomation
-        if (Build.VERSION.SDK_INT >= 34) check(automation.clearCache()) {
-            "Could not invalidate the relay form accessibility cache"
-        }
+        automation.invalidateContractCache()
         val windows = automation.windows
         try {
             for (window in windows.sortedByDescending { it.isFocused }) {

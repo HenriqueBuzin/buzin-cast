@@ -114,6 +114,16 @@ class PhotoTransferContractTest {
         assertThrows(java.net.MalformedURLException::class.java) { PhotoActivity.loadPhoto("not a URL") }
     }
 
+    @Test fun encodedPhotoLimitReservesHeapForBufferGrowthAndNeverExceedsPolicy() {
+        val mib = 1024L * 1024
+        assertEquals(0, PhotoActivity.photoByteLimit(-1))
+        assertEquals(0, PhotoActivity.photoByteLimit(3))
+        assertEquals(1, PhotoActivity.photoByteLimit(4))
+        assertEquals(4 * 1024 * 1024, PhotoActivity.photoByteLimit(16 * mib))
+        assertEquals(16 * 1024 * 1024, PhotoActivity.photoByteLimit(64 * mib))
+        assertEquals(16 * 1024 * 1024, PhotoActivity.photoByteLimit(Long.MAX_VALUE))
+    }
+
     @Test fun rejectsHttpErrorsInvalidImagesAndBothAdvertisedAndStreamedSizeOverflow() {
         Server(emptyMap()).use { server ->
             for(path in listOf("/missing","/invalid","/declared-oversize","/stream-oversize"))

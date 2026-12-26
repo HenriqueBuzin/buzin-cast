@@ -1,0 +1,154 @@
+"""Transport sealed coverage snapshots across CI jobs without rebuilding them.
+
+Only runtime evidence is exported from emulator jobs; the compiled artifact is
+downloaded once per edition for reporting. Never combine percentages or use
+partial/failed runtime runs as coverage acceptance.
+"""
+import argparse
+import json
+import shutil
+import subprocess
+import sys
+from pathlib import Path
+
+from merge_android_coverage import IDENTITY_KEYS, validate_snapshots
+from replay_android_coverage import copy_compiled_snapshot, replay_source
+from report_coverage import coverage_target_met
+from run_android_coverage import VARIANTS
+from test_emulator import validate_instrumentation_output
+
+MODERN_APIS = (25, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37)
+COMPAT_APIS = (22, 25, 37)
+IDENTITY_FIELDS = (*IDENTITY_KEYS, "source_files_sha256", "compiled_auxiliary_sha256")
+
+
+def expected_apis(variant):
+    return COMPAT_APIS if VARIANTS[variant][0] else MODERN_APIS
+
+
+def indexed_snapshot(output, index_name, variant, field):
+    output = output.resolve()
+    index = json.loads((output / index_name).read_text(encoding="utf-8"))
+    if index.get("selected_variants") != [variant]:
+        raise ValueError("Expected exactly one edition in the CI index")
+    snapshot = (output / index["variants"][variant][field]).resolve()
+    if output not in snapshot.parents or not snapshot.is_dir():
+        raise ValueError("Snapshot must be a directory inside its CI output")
+    return snapshot
+
+
+def check_diagnostics(snapshot, api):
+    results = json.loads((snapshot / "results.json").read_text(encoding="utf-8"))
+    runner = next(result for result in results if result["test"] == "Android socket integration")
+    diagnostic = runner.get("diagnostic_networks", {})
+    required = {"offline"} if api == 22 else {"offline", "vpn"}
+    if set(diagnostic) != required:
+        raise ValueError(f"API {api}: missing required network diagnostics")
+    for transcript in diagnostic.values():
+        validate_instrumentation_output(transcript, require_all=True)
+        if "OK (1 test)" not in transcript:
+            raise ValueError("Each network diagnostic must execute its exact test")
+
+
+def export_runtime(replay, variant, api, output):
+    if api not in expected_apis(variant):
+        raise ValueError("Unexpected API for edition")
+    snapshot = indexed_snapshot(replay, "replay.json", variant, "raw_snapshot")
+    manifest, apis = validate_snapshots([snapshot])
+    if manifest["variant"] != variant or apis != [api]:
+        raise ValueError("Runtime evidence does not match its CI matrix entry")
+    check_diagnostics(snapshot, api)
+    output.mkdir(parents=True, exist_ok=False)
+    for filename in ("manifest.json", "results.json"):
+        shutil.copyfile(snapshot / filename, output / filename)
+    for pattern in ("*.ec", "*.profraw"):
+        for file in snapshot.glob(pattern):
+            shutil.copyfile(file, output / file.name)
+
+
+def restore_runtime(sealed, runtime, target, variant, api):
+    manifest = json.loads((runtime / "manifest.json").read_text(encoding="utf-8"))
+    compiled, compiled_only = replay_source(sealed)
+    if not compiled_only or manifest.get("variant") != variant or manifest.get("emulator_api") != api:
+        raise ValueError("Runtime artifact does not match its sealed build/CI API")
+    if compiled["variant"] != variant or any(manifest.get(key) != compiled[key] for key in IDENTITY_FIELDS):
+        raise ValueError("Runtime artifact was not collected from the matching sealed build")
+    copy_compiled_snapshot(sealed, target)
+    for filename in ("manifest.json", "results.json"):
+        shutil.copyfile(runtime / filename, target / filename)
+    for pattern in ("*.ec", "*.profraw"):
+        for file in runtime.glob(pattern):
+            shutil.copyfile(file, target / file.name)
+    validate_snapshots([target])
+    check_diagnostics(target, api)
+
+
+def merge_runtime(sealed, evidence, output, variant):
+    output.mkdir(parents=True, exist_ok=False)
+    plan = expected_apis(variant)
+    snapshots = []
+    completed = []
+    for api in plan:
+        runtime = evidence / f"coverage-runtime-{variant}-api-{api}"
+        if not runtime.is_dir():
+            continue
+        target = output / "snapshots" / str(api)
+        restore_runtime(sealed, runtime, target, variant, api)
+        snapshots.append(target)
+        completed.append(api)
+    missing = sorted(set(plan) - set(completed))
+    acceptance = {"variant": variant, "required_apis": plan, "completed_apis": completed,
+                  "missing_apis": missing, "target_met": False}
+    try:
+        if snapshots:
+            command = [sys.executable, str(Path(__file__).with_name("merge_android_coverage.py"))]
+            for snapshot in snapshots:
+                command += ["--snapshot", str(snapshot)]
+            command += ["--output", str(output / "merged"), "--require-100"]
+            result = subprocess.run(command, check=False)
+            acceptance["coverage_gate_exit"] = result.returncode
+            summary_path = output / "merged" / "summary.json"
+            if summary_path.is_file():
+                summary = json.loads(summary_path.read_text(encoding="utf-8"))
+                metrics_met = coverage_target_met(summary["android_and_jvm"], summary["native"])
+                acceptance["metric_target_met"] = metrics_met and summary.get("target_met") is True
+            acceptance["target_met"] = (result.returncode == 0 and not missing
+                                        and acceptance.get("metric_target_met") is True)
+        return acceptance["target_met"]
+    finally:
+        (output / "acceptance.json").write_text(json.dumps(acceptance, indent=2), encoding="utf-8")
+        print(json.dumps(acceptance, indent=2), flush=True)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    locate = sub.add_parser("locate")
+    locate.add_argument("--sealed", required=True, type=Path)
+    export = sub.add_parser("export")
+    export.add_argument("--replay", required=True, type=Path)
+    export.add_argument("--api", required=True, type=int)
+    export.add_argument("--output", required=True, type=Path)
+    merge = sub.add_parser("merge")
+    merge.add_argument("--sealed", required=True, type=Path)
+    merge.add_argument("--evidence", required=True, type=Path)
+    merge.add_argument("--output", required=True, type=Path)
+    for command in (locate, export, merge):
+        command.add_argument("--variant", choices=VARIANTS, required=True)
+    args = parser.parse_args()
+    if args.command == "locate":
+        snapshot = indexed_snapshot(args.sealed, "matrix.json", args.variant, "compiled_snapshot")
+        manifest, compiled_only = replay_source(snapshot)
+        if not compiled_only or manifest["variant"] != args.variant:
+            raise ValueError("Expected a sealed, not previously executed, snapshot")
+        print(snapshot)
+    elif args.command == "export":
+        export_runtime(args.replay, args.variant, args.api, args.output)
+    else:
+        sealed = indexed_snapshot(args.sealed, "matrix.json", args.variant, "compiled_snapshot")
+        if not merge_runtime(sealed, args.evidence, args.output, args.variant):
+            raise SystemExit("100% CI coverage acceptance not met; inspect acceptance.json")
+
+
+if __name__ == "__main__":
+    main()

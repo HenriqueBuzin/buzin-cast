@@ -1173,8 +1173,17 @@ class MainActivityLifecycleContractTest {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
         val activity = launch()
         val params = MainActivity::class.java.getDeclaredMethod("_pipParams").apply { isAccessible = true }
-        fun automaticPipEnabled(): Boolean =
-            (params.invoke(activity) as android.app.PictureInPictureParams).isAutoEnterEnabled
+        fun automaticPipEnabled(): Boolean {
+            // The builder supports auto-enter on API 31, but the public getter
+            // exists only from API 33. Check the actual policy on Android 12;
+            // narrowVideoEntersPictureInPictureAndKeepsThePausedSession also
+            // exercises the real Home -> PiP transition on that platform.
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                return (params.invoke(activity) as android.app.PictureInPictureParams).isAutoEnterEnabled
+            }
+            return MainActivity::class.java.getDeclaredMethod("_shouldAutoPip")
+                .apply { isAccessible = true }.invoke(activity) as Boolean
+        }
 
         try {
             main {
@@ -1224,7 +1233,13 @@ class MainActivityLifecycleContractTest {
             val params = MainActivity::class.java.getDeclaredMethod("_pipParams").apply { isAccessible = true }
             main {
                 val current = params.invoke(activity) as android.app.PictureInPictureParams
-                assertTrue("Active video must enable Android's automatic PiP", current.isAutoEnterEnabled)
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                    assertTrue("Active video must enable Android's automatic PiP", current.isAutoEnterEnabled)
+                } else {
+                    assertTrue("Active video must arm the Android 12 automatic PiP policy",
+                        MainActivity::class.java.getDeclaredMethod("_shouldAutoPip")
+                            .apply { isAccessible = true }.invoke(activity) as Boolean)
+                }
                 assertEquals(android.util.Rational(419, 1000), current.aspectRatio)
             }
             shell("input keyevent KEYCODE_HOME")

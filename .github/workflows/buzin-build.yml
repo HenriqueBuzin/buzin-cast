@@ -29,6 +29,8 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/install_cmake.py
+      - name: Validate coverage automation
+        run: python3 -m unittest discover -s tools -p "test_coverage*.py"
       - name: Preserve approved launcher artwork
         run: python3 tools/verify_brand.py
       - name: Compilar e executar lint
@@ -59,23 +61,15 @@ jobs:
             dlna-domain/build/reports/tests/
           if-no-files-found: ignore
 
-  emulator:
+
+  seal:
     needs: apk
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 60
     strategy:
       fail-fast: false
-      max-parallel: 6
       matrix:
-        api: [22, 25, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37]
-        edition: [normal, deat]
-    env:
-      BUZIN_LEGACY: ${{ matrix.api == 22 }}
-      BUZIN_NODOWNLOAD: ${{ matrix.edition == 'deat' }}
-      ORG_GRADLE_PROJECT_buzinNoDownload: ${{ matrix.edition == 'deat' }}
-      APP_PACKAGE: ${{ matrix.edition == 'deat' && 'com.buzincast.tv.deat' || 'com.buzincast.tv' }}
-      APP_BUILD: ${{ matrix.api == 22 && (matrix.edition == 'deat' && 'build-legacy-nodownload-coverage' || 'build-legacy-coverage') || (matrix.edition == 'deat' && 'build-nodownload-coverage' || 'build-coverage') }}
-      CHECKS_DIR: ${{ matrix.api == 22 && (matrix.edition == 'deat' && 'emulator-checks-legacy-nodownload' || 'emulator-checks-legacy') || (matrix.edition == 'deat' && 'emulator-checks-nodownload' || 'emulator-checks') }}
+        variant: [normal, compat, deat, compat-deat]
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -88,23 +82,104 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ github.token }}
         run: python3 tools/install_cmake.py
-      - name: Prepare regional debug identity fixture
-        if: matrix.edition == 'deat'
-        run: |
-          mkdir -p build/ci-regional-assets
-          cp app/src/main/assets/AppstoreAuthenticationKey.pem build/ci-regional-assets/
-          echo "ORG_GRADLE_PROJECT_buzinRegionalAppstoreAssets=$GITHUB_WORKSPACE/build/ci-regional-assets" >> "$GITHUB_ENV"
-        # Public-key fixture for an isolated debug APK, not a regional store license test.
-      - name: Instrument Android and app-owned C++
-        run: bash ./gradlew -PbuzinLegacy=$BUZIN_LEGACY -PbuzinCoverage=true -PbuzinAbis=x86_64 :receiver-core:check :dlna-domain:check :app:assembleDebug :app:assembleDebugAndroidTest :app:lintDebug --console=plain
-      - name: Build C++ unit tests with UBSan
-        run: python3 tools/build_native_tests.py --abi x86_64 --api ${{ matrix.api == 22 && 22 || 25 }} --output app/$APP_BUILD/native-tests
+      - name: Build and seal instrumented APKs and matching mappings
+        run: python3 tools/run_android_coverage.py --compile-only --variant ${{ matrix.variant }} --output build/ci-sealed
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-sealed-${{ matrix.variant }}
+          path: build/ci-sealed/
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@v7.0.2
+        if: failure()
+        with:
+          name: coverage-seal-failure-${{ matrix.variant }}
+          path: build/ci-sealed/**/*.log
+          if-no-files-found: warn
+          retention-days: 7
+
+  emulator:
+    needs: seal
+    if: always() && (needs.seal.result == 'success' || needs.seal.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 6
+      matrix:
+        include:
+          - variant: normal
+            api: 25
+          - variant: normal
+            api: 28
+          - variant: normal
+            api: 29
+          - variant: normal
+            api: 30
+          - variant: normal
+            api: 31
+          - variant: normal
+            api: 32
+          - variant: normal
+            api: 33
+          - variant: normal
+            api: 34
+          - variant: normal
+            api: 35
+          - variant: normal
+            api: 36
+          - variant: normal
+            api: 37
+          - variant: deat
+            api: 25
+          - variant: deat
+            api: 28
+          - variant: deat
+            api: 29
+          - variant: deat
+            api: 30
+          - variant: deat
+            api: 31
+          - variant: deat
+            api: 32
+          - variant: deat
+            api: 33
+          - variant: deat
+            api: 34
+          - variant: deat
+            api: 35
+          - variant: deat
+            api: 36
+          - variant: deat
+            api: 37
+          - variant: compat
+            api: 22
+          - variant: compat
+            api: 25
+          - variant: compat
+            api: 37
+          - variant: compat-deat
+            api: 22
+          - variant: compat-deat
+            api: 25
+          - variant: compat-deat
+            api: 37
+
+    env:
+      VARIANT: ${{ matrix.variant }}
+      API: ${{ matrix.api }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+      - uses: actions/download-artifact@v8.0.0
+        with:
+          name: coverage-sealed-${{ matrix.variant }}
+          path: build/ci-sealed/
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: TV navigation, player and native integration
+      - name: Test the exact sealed APKs on Android
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: ${{ matrix.api == 37 && '37.0' || matrix.api }}
@@ -112,25 +187,75 @@ jobs:
           arch: x86_64
           target: ${{ matrix.api == 37 && 'default' || 'google_apis' }}
           profile: tv_1080p
-          disable-animations: true
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
-          script: >-
-            python3 tools/test_emulator.py --serial emulator-5554
-            --apk app/$APP_BUILD/outputs/apk/debug/app-debug.apk
-            --test-apk app/$APP_BUILD/outputs/apk/androidTest/debug/app-debug-androidTest.apk
-            --native-tests app/$APP_BUILD/native-tests/native_core_tests
-            --coverage --extended --instrumentation-timeout 1800 --package $APP_PACKAGE
-            ${{ matrix.edition == 'deat' && '--no-download' || '' }} --output build/$CHECKS_DIR
-      - name: Android/JVM coverage report
-        run: bash ./gradlew -PbuzinLegacy=$BUZIN_LEGACY -PbuzinCoverage=true -PbuzinAbis=x86_64 :app:fullCoverageReport --console=plain
-      - name: Native coverage and consolidated metrics
-        run: python3 tools/collect_native_coverage.py --profiles build/$CHECKS_DIR --output build/coverage-report
+          disable-animations: false
+          # The API37 goldfish hardware decoder fails H.264 input. Keep all
+          # playback assertions and exercise the supported software decoder.
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none ${{ matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
+          script: bash tools/ci_replay_android.sh
+      - name: Export verified runtime evidence (without duplicate compiled inputs)
+        run: python3 tools/ci_coverage.py export --replay build/ci-replay --variant "$VARIANT" --api "$API" --output build/ci-runtime
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: coverage-runtime-${{ matrix.variant }}-api-${{ matrix.api }}
+          path: build/ci-runtime/
+          if-no-files-found: error
+          retention-days: 7
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: emulator-${{ matrix.edition }}-api-${{ matrix.api }}
+          name: emulator-${{ matrix.variant }}-api-${{ matrix.api }}
           path: |
-            build/emulator-checks*/
-            build/coverage-report/
-            app/build*/reports/jacoco/
+            build/ci-replay/replay.json
+            build/ci-replay/*/*.log
+            build/ci-replay/*/execution/
           if-no-files-found: warn
+          retention-days: 7
+
+  coverage:
+    # Still calculate diagnostics from successful replays if another API failed.
+    # The strict gate will fail for missing APIs or any metric below 100%.
+    needs: [seal, emulator]
+    if: always() && (needs.seal.result == 'success' || needs.seal.result == 'failure')
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        variant: [normal, compat, deat, compat-deat]
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25.0.5+8'
+      - name: Install verified stable CMake
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/install_cmake.py
+      - name: Install the build-matching NDK
+        run: |
+          ndk=$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)
+          test -n "$ndk"
+          sdkmanager "ndk;$ndk"
+      - uses: actions/download-artifact@v8.0.0
+        with:
+          name: coverage-sealed-${{ matrix.variant }}
+          path: build/ci-sealed/
+      - uses: actions/download-artifact@v8.0.0
+        with:
+          pattern: coverage-runtime-${{ matrix.variant }}-api-*
+          path: build/ci-evidence/
+          merge-multiple: false
+      - name: Recalculate and require 100% of every applicable metric
+        run: python3 tools/ci_coverage.py merge --sealed build/ci-sealed --evidence build/ci-evidence --variant ${{ matrix.variant }} --output build/ci-coverage
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: coverage-report-${{ matrix.variant }}
+          path: |
+            build/ci-coverage/acceptance.json
+            build/ci-coverage/merged/
+          if-no-files-found: warn
+          retention-days: 30

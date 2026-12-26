@@ -94,6 +94,19 @@ class PhotoActivity : ComponentActivity() {
 
     companion object {
         private const val MAX_PHOTO_BYTES = 16 * 1024 * 1024
+
+        // ByteArrayOutputStream can temporarily retain its old buffer, a grown
+        // buffer and the final copy. Leave additional heap for the decoder and
+        // other receiver work. In particular, old TV images may have a 16 MiB
+        // process heap, not 16 MiB of free space. Keep the photo in memory only
+        // (including in the restricted editions).
+        internal fun photoByteLimit(availableHeap: Long): Int =
+            (availableHeap.coerceAtLeast(0L) / 4).coerceAtMost(MAX_PHOTO_BYTES.toLong()).toInt()
+
+        private fun availablePhotoBytes(): Int {
+            val runtime = Runtime.getRuntime()
+            return photoByteLimit(runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory()))
+        }
         private var current = java.lang.ref.WeakReference<PhotoActivity>(null)
         fun closePhoto() { current.get()?.let { activity -> activity.runOnUiThread { activity.finish() } } }
         fun isVisible() = current.get() != null
@@ -112,7 +125,8 @@ class PhotoActivity : ComponentActivity() {
                         return@repeat
                     }
                     require(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
-                    if (connection.contentLength > MAX_PHOTO_BYTES) {
+                    val maxBytes = availablePhotoBytes()
+                    if (maxBytes == 0 || connection.contentLength > maxBytes) {
                         throw PhotoLoadException(R.string.photo_error_size)
                     }
                     val data = connection.inputStream.use { input ->
@@ -120,7 +134,7 @@ class PhotoActivity : ComponentActivity() {
                         while (true) {
                             val count = input.read(buffer)
                             if (count < 0) break
-                            if (out.size() + count > MAX_PHOTO_BYTES) {
+                            if (count > maxBytes - out.size()) {
                                 throw PhotoLoadException(R.string.photo_error_size)
                             }
                             out.write(buffer, 0, count)

@@ -122,9 +122,7 @@ class SettingsScreenStateContractTest {
 
     @Suppress("DEPRECATION")
     private fun <T> tree(block: (AccessibilityNodeInfo) -> T): T? {
-        if (Build.VERSION.SDK_INT >= 34) check(instrumentation.uiAutomation.clearCache()) {
-            "Could not invalidate the accessibility cache"
-        }
+        instrumentation.uiAutomation.invalidateContractCache()
         fun isAppRoot(root: AccessibilityNodeInfo) =
             root.refresh() && root.packageName?.toString() == context.packageName && root.childCount > 0
 
@@ -200,14 +198,20 @@ class SettingsScreenStateContractTest {
         }
     }
 
-    private fun scrollForSetting(direction: Int): Int = runBlocking(Dispatchers.Main) {
-        val position = scrollState.value
-        val step = (scrollState.viewportSize / 2).coerceAtLeast(1)
-        val next = (position + direction * step).coerceIn(0, scrollState.maxValue)
-        if (next == position) -direction else {
-            scrollState.scrollTo(next)
-            direction
+    private fun scrollForSetting(direction: Int): Int = try {
+        runBlocking(Dispatchers.Main) {
+            val position = scrollState.value
+            val step = (scrollState.viewportSize / 2).coerceAtLeast(1)
+            val next = (position + direction * step).coerceIn(0, scrollState.maxValue)
+            if (next == position) -direction else {
+                scrollState.scrollTo(next)
+                direction
+            }
         }
+    } catch (_: kotlinx.coroutines.CancellationException) {
+        // TV focus/IME may interrupt a scroll mutation. The caller must still
+        // find the exact rendered row within its existing bounded deadline.
+        direction
     }
 
     @Suppress("DEPRECATION")

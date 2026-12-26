@@ -4230,3 +4230,26 @@ two in `VideoPipeline.kt`, and one each in `CastV2Receiver.kt`,
 
 All six native counters reached 100% with 908 branches, 203 functions, 205
 instantiations, 1,745 lines, 171 MC/DC conditions, and 1,494 regions.
+
+## GitHub Actions acceptance
+
+The Android workflow has separate build, replay and per-edition acceptance
+jobs. The `seal` job archives one instrumented APK/test APK and its compiled
+JaCoCo/LLVM mappings per variant. The `emulator` jobs replay that frozen build,
+preserve logs on failure, and export only verified runtime profiles and
+manifests. Modern editions retain APIs 25, 28–37; compact editions run APIs
+22, 25 and 37 so their minimum and newer platform paths are represented.
+
+The `coverage` jobs reconstruct snapshots only from the matching sealed
+build, verify required UI, native, Android and network results and their
+fingerprints, and recalculate all twelve coverage counters from raw profiles.
+They report successful replays even when another supported API fails, but
+`acceptance.json` remains false unless every required API completed and the
+merged JVM and native metrics are exactly 100%. No per-API percentages are
+averaged. A failed or absent runtime artifact cannot contribute to acceptance.
+
+The API37 CI emulator uses its supported software H.264 decoder, matching the
+validated historical replay configuration. Android animations retain their
+usual scale during instrumentation; the runner still stabilizes only the
+API28 shell UI checks when needed. These are emulator configurations, not
+changes to the production receiver or a reduction in playback assertions.

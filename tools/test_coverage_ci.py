@@ -1,0 +1,158 @@
+"""CI coverage must use identical compiled inputs and complete API evidence."""
+import json
+import subprocess
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import patch
+
+from ci_coverage import export_runtime, indexed_snapshot, merge_runtime, restore_runtime
+from merge_android_coverage import validate_snapshots
+from replay_android_coverage import copy_compiled_snapshot
+from run_android_coverage import coverage_identity, seal_compiled_snapshot, source_identity
+from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS
+
+RUNNER = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\n"
+
+
+class CiCoverageTest(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.sealed = self.root / "sealed" / "raw"
+        for group in ("app", "core", "domain"):
+            classes = self.sealed / "classes" / group
+            classes.mkdir(parents=True)
+            (classes / "Fixture.class").write_bytes(group.encode())
+            sources = self.sealed / "sources" / group
+            sources.mkdir(parents=True)
+            (sources / "Fixture.kt").write_text("// source", encoding="utf-8")
+        native = self.sealed / "sources/native"
+        native.mkdir()
+        (native / "bridge.cpp").write_text("// native", encoding="utf-8")
+        inputs = self.sealed / "inputs"
+        inputs.mkdir()
+        for name in ("app.apk", "test.apk", "libairplay_native.so", "native_core_tests"):
+            (inputs / name).write_bytes(name.encode())
+        for name in ("core.exec", "domain.exec"):
+            (self.sealed / name).write_bytes(name.encode())
+        identity = coverage_identity(self.sealed, self.sealed, inputs / "app.apk",
+                                     inputs / "test.apk", archive=self.sealed)
+        self.compiled = seal_compiled_snapshot(self.sealed, "compat", identity,
+                                               source_identity(self.sealed, archive=self.sealed))
+        self.evidence = self.root / "evidence"
+
+    def runtime(self, api, *, diagnostics=True, passing=True):
+        replay = self.root / f"replay-{api}"
+        raw = replay / "raw"
+        copy_compiled_snapshot(self.sealed, raw)
+        records = [{"test": name, "passed": passing} for name in sorted(COVERAGE_REQUIRED_RESULTS)]
+        if api >= 37:
+            records += [{"test": name, "passed": True} for name in LOCAL_NETWORK_CHECKS]
+        android = next(record for record in records if record["test"] == "Android socket integration")
+        android["runner"] = RUNNER
+        if diagnostics:
+            android["diagnostic_networks"] = {"offline": RUNNER}
+            if api >= 23:
+                android["diagnostic_networks"]["vpn"] = RUNNER
+        (raw / "results.json").write_text(json.dumps(records), encoding="utf-8")
+        (raw / "manifest.json").write_text(json.dumps({**self.compiled, "emulator_api": api}), encoding="utf-8")
+        for filename in ("android.ec", "native.profraw"):
+            (raw / filename).write_bytes(filename.encode())
+        (replay / "replay.json").write_text(json.dumps({"selected_variants": ["compat"],
+            "variants": {"compat": {"raw_snapshot": "raw"}}}), encoding="utf-8")
+        return replay
+
+    def export(self, api):
+        replay = self.runtime(api)
+        dest = self.evidence / f"coverage-runtime-compat-api-{api}"
+        export_runtime(replay, "compat", api, dest)
+        return dest
+
+    def test_exports_only_verified_runtime_then_restores_identical_inputs(self):
+        dest = self.export(22)
+        self.assertEqual({"manifest.json", "results.json", "android.ec", "native.profraw"},
+                         {path.name for path in dest.iterdir()})
+        restored = self.root / "restored"
+        restore_runtime(self.sealed, dest, restored, "compat", 22)
+        self.assertEqual([22], validate_snapshots([restored])[1])
+        self.assertEqual((self.sealed / "inputs/app.apk").read_bytes(),
+                         (restored / "inputs/app.apk").read_bytes())
+
+    def test_refuses_failed_suite_missing_diagnostics_or_wrong_api(self):
+        replay = self.runtime(25, passing=False)
+        with self.assertRaisesRegex(ValueError, "completed"):
+            export_runtime(replay, "compat", 25, self.root / "failed")
+        replay = self.runtime(22, diagnostics=False)
+        with self.assertRaisesRegex(ValueError, "diagnostics"):
+            export_runtime(replay, "compat", 22, self.root / "missing")
+        replay = self.runtime(37)
+        with self.assertRaisesRegex(ValueError, "matrix entry"):
+            export_runtime(replay, "compat", 25, self.root / "wrong")
+
+    def test_refuses_mismatched_compiled_identity(self):
+        dest = self.export(22)
+        manifest = dest / "manifest.json"
+        altered = json.loads(manifest.read_text(encoding="utf-8"))
+        altered["test_apk_sha256"] = "different"
+        manifest.write_text(json.dumps(altered), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "matching sealed build"):
+            restore_runtime(self.sealed, dest, self.root / "wrong", "compat", 22)
+
+    def test_missing_api_fails_even_if_available_reports_are_100_percent(self):
+        self.export(22)
+        output = self.root / "report"
+        with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):
+            self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
+        status = json.loads((output / "acceptance.json").read_text())
+        self.assertEqual([25, 37], status["missing_apis"])
+        self.assertTrue(status["metric_target_met"])
+        self.assertFalse(status["target_met"])
+
+    def test_every_api_and_metric_is_mandatory(self):
+        for api in (22, 25, 37):
+            self.export(api)
+        for result in (0, 1):
+            output = self.root / f"report-{result}"
+            with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(result)) as run:
+                self.assertEqual(result == 0, merge_runtime(self.sealed, self.evidence, output, "compat"))
+            self.assertIn("--require-100", run.call_args.args[0])
+            self.assertEqual(3, run.call_args.args[0].count("--snapshot"))
+
+    def test_no_report_never_passes(self):
+        output = self.root / "report"
+        with patch("ci_coverage.subprocess.run") as run:
+            self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
+            run.assert_not_called()
+        self.assertEqual([22, 25, 37], json.loads((output / "acceptance.json").read_text())["missing_apis"])
+
+    def test_index_cannot_escape_artifact(self):
+        indexed = self.root / "indexed"
+        indexed.mkdir()
+        (indexed / "matrix.json").write_text(json.dumps({"selected_variants": ["compat"],
+            "variants": {"compat": {"compiled_snapshot": "../sealed/raw"}}}), encoding="utf-8")
+        with self.assertRaisesRegex(ValueError, "inside"):
+            indexed_snapshot(indexed, "matrix.json", "compat", "compiled_snapshot")
+
+    @staticmethod
+    def fake_merge(code):
+        def merge(command, *, check):
+            assert not check
+            destination = Path(command[command.index("--output") + 1])
+            destination.mkdir()
+            counter = {"covered": 1, "total": 1}
+            jvm = {metric: dict(counter) for metric in
+                   ("INSTRUCTION", "BRANCH", "LINE", "COMPLEXITY", "METHOD", "CLASS")}
+            native = {metric: dict(counter) for metric in
+                      ("branches", "functions", "instantiations", "lines", "mcdc", "regions")}
+            if code:
+                jvm["BRANCH"]["covered"] = 0
+            (destination / "summary.json").write_text(json.dumps({"android_and_jvm": jvm,
+                "native": native, "target_met": code == 0}), encoding="utf-8")
+            return subprocess.CompletedProcess(command, code)
+        return merge
+
+
+if __name__ == "__main__":
+    unittest.main()

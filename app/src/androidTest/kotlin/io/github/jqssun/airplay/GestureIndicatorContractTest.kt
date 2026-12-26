@@ -147,7 +147,7 @@ class GestureIndicatorContractTest {
     private fun accessibleRoot(): AccessibilityNodeInfo? {
         val automation = instrumentation.uiAutomation
         // A disappearing animated panel can leave descendants in the accessibility cache.
-        if (Build.VERSION.SDK_INT >= 34) check(automation.clearCache())
+        automation.invalidateContractCache()
         fun isAppRoot(root: AccessibilityNodeInfo): Boolean =
             root.refresh() && root.packageName?.toString() == context.packageName && root.childCount > 0
 
