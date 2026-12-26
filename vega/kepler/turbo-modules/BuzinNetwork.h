@@ -42,6 +42,9 @@ public:
   bool supportsMediaSaving() override;
   bool getAirPlayAutoStart() override;
   void setAirPlayAutoStart(bool enabled) override;
+  bool getAirPlayAudioBackground() override;
+  void setAirPlayAudioBackground(bool enabled) override;
+  void setAirPlayAudioForeground(bool foreground) override;
   std::string getMirrorRecordingState() override;
   void startMirrorRecording() override;
   void stopMirrorRecording() override;

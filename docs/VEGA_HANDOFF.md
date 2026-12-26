@@ -75,13 +75,30 @@ uma Fire TV Vega física segue pendente.
 próxima inicialização do Buzin Cast. O Vega começa com a opção desligada.
 Com a opção ligada, Voltar fecha o receptor e restaura o foco em
 Espelhamento AirPlay. A aprovação de conexões vale também nesse fluxo.
-O receptor é encerrado ao sair do primeiro plano. A execução em segundo
-plano e a inicialização junto com o dispositivo seguem pendentes.
+O espelhamento encerra ao sair do primeiro plano. A inicialização junto
+com o dispositivo segue pendente.
 
 O ensaio no VVD ARM64 verifica a preferência por toque, a resposta RTSP
 após encerrar e reabrir o app, o encerramento pelo controle e o retorno
 ao menu inicial após desligar a opção. O ensaio de aprovação do AirPlay
 verifica também cancelamento, recusa e encerramento ao ir para segundo plano.
+
+## Áudio AirPlay em segundo plano
+
+**Configurações → Áudio AirPlay em segundo plano** guarda a escolha entre
+aberturas e vem desligada. Com a opção ligada, Home mantém a sessão de áudio
+e seu anúncio na rede enquanto o Vega mantém o processo em execução. Ao
+reabrir o app, Voltar ou Desativar e voltar encerra o receptor. Com aprovação
+ativada, pedidos ainda sem resposta são cancelados ao ir para Home. Traga o
+app ao primeiro plano para aprovar novos emissores.
+
+No VVD ARM64 com Vega OS 2.0, `tools/test_vega_airplay_audio.py --approval --background`
+confirmou nas duas edições que o mesmo processo responde a
+RTSP em segundo plano e ao retornar. O ensaio verificou recusa com a tela
+oculta, nova aprovação ao retornar e liberação do receptor com Voltar.
+Em um pacote de teste separado, o relógio do player nativo continuou
+avançando em segundo plano com amostras AAC sintéticas entregues ao worker
+de áudio. A recepção com um emissor Apple em Fire TV física segue pendente.
 
 ## Recuperação da descoberta após mudança de rede
 

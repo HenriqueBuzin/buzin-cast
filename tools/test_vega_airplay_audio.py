@@ -38,6 +38,7 @@ def main():
     parser.add_argument('--video', action='store_true', help='Test video worker ownership; no Apple media negotiation or rendering proof')
     parser.add_argument('--profiles', action='store_true', help='Select all mirror profiles with the TV control and verify RTSP /info')
     parser.add_argument('--approval', action='store_true', help='Check TV approval before RTSP dispatch')
+    parser.add_argument('--background', action='store_true', help='Keep the audio receiver active across Home and return')
     parser.add_argument('--dacp', action='store_true', help='Check controls against a synthetic AirPlay audio sender')
     parser.add_argument('--dacp-probe', type=Path, help='Supply the matching architecture sender probe separately')
     parser.add_argument('--output', type=Path, default=Path('build/vega-airplay-audio'))
@@ -50,6 +51,8 @@ def main():
         parser.error('--profiles requires --video')
     if args.dacp and args.video:
         parser.error('--dacp requires the audio receiver')
+    if args.background and args.video:
+        parser.error('--background requires the audio receiver')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history, cycles, forwards = [], [], []
@@ -57,7 +60,9 @@ def main():
     report = {'passed': False, 'physicalValidation': False, 'edition': args.edition, 'mode': mode, 'mediaNegotiation': False, 'visualValidation': False}
     client = None
     saved_approval = None
+    saved_background = None
     saved_profile = None
+    background_path = '/data/airplay-audio-background'
     dacp_sender = None
     dacp_probe = '/data/buzin-dacp-sender-probe'
     dacp_log = args.output / 'dacp-sender.log'
@@ -132,6 +137,21 @@ def main():
 
     def press_tv(name):
         shell('inputd-cli', 'button_press', 'KEY_' + name)
+
+    def activity(visibility):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            for line in shell('vlcm', 'list', '--app-id', component).splitlines():
+                fields = line.split()
+                if len(fields) >= 5 and fields[0] == component and fields[4] == visibility:
+                    return fields[2:4]
+            time.sleep(0.15)
+        raise RuntimeError(f'Expected {component} to become {visibility}')
+
+    def return_from_home(instance):
+        shell('vmsgr', 'send', f'pkg://{component}')
+        if activity('VISIBLE') != instance:
+            raise RuntimeError('Returning from Home replaced the receiver process')
 
     def wait_sender(predicate):
         deadline = time.monotonic() + 5
@@ -222,6 +242,12 @@ def main():
                 raise RuntimeError('Unexpected approval preference')
             saved_approval = saved
             shell('-c', component, 'printf 1 > /data/dlna-approval')
+        if args.background:
+            saved = shell('-c', component, f'if test -f {background_path}; then cat {background_path}; fi')
+            if saved not in ('', '0', '1'):
+                raise RuntimeError('Unexpected audio background preference')
+            saved_background = saved
+            shell('-c', component, f'printf 1 > {background_path}')
         if args.profiles:
             saved = shell('-c', component, 'if test -f /data/experience-profile; then cat /data/experience-profile; fi')
             if saved and saved not in profiles:
@@ -258,6 +284,23 @@ def main():
             forwards.append(port)
             client = socket.create_connection(('127.0.0.1', port), timeout=3)
             if cycle == -2:
+                if args.background:
+                    with ThreadPoolExecutor(max_workers=1) as pool:
+                        waiting = pool.submit(request, 'OPTIONS', 1, status=403)
+                        time.sleep(0.8)
+                        if waiting.done():
+                            raise RuntimeError('RTSP request did not wait for TV approval')
+                        instance = activity('VISIBLE')
+                        press_tv('HOMEPAGE')
+                        if activity('NOT_VISIBLE') != instance:
+                            raise RuntimeError('Home replaced the receiver process')
+                        waiting.result(timeout=3)
+                    client.close()
+                    with socket.create_connection(('127.0.0.1', port), timeout=3) as hidden_peer:
+                        request('OPTIONS', 2, status=403, connection=hidden_peer)
+                    return_from_home(instance)
+                    client = socket.create_connection(('127.0.0.1', port), timeout=3)
+                    report['backgroundCancelledUnapprovedConnection'] = True
                 client.sendall(b'OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n')
                 client.settimeout(0.8)
                 try:
@@ -359,7 +402,20 @@ def main():
                         request('TEARDOWN', 15, command, content_type='application/x-apple-binary-plist')
                     observation(lambda value: value.get('remoteReady') is False)
                     cycle_result['dacp']['released'] = 'disconnect' if client is None else 'teardown'
-            shell('inputd-cli', 'button_press', 'KEY_HOMEPAGE' if cycle == last_cycle else 'KEY_BACK')
+            if args.background and cycle == last_cycle:
+                instance = activity('VISIBLE')
+                press_tv('HOMEPAGE')
+                if activity('NOT_VISIBLE') != instance:
+                    raise RuntimeError('Home replaced the receiver process')
+                if client is not None:
+                    request('OPTIONS', 20)
+                with socket.create_connection(('127.0.0.1', port), timeout=3) as hidden_peer:
+                    request('OPTIONS', 21, connection=hidden_peer)
+                return_from_home(instance)
+                if client is not None:
+                    request('OPTIONS', 22)
+                report['backgroundPreservedReceiver'] = True
+            press_tv('HOMEPAGE' if cycle == last_cycle and not args.background else 'BACK')
             stopped = observation(lambda value: value.get('phase') == 'stopped' and value.get('released') is True)
             if stopped.get('advertising') is not False:
                 raise RuntimeError('The receiver kept advertising after shutdown')
@@ -389,6 +445,9 @@ def main():
             shell('-c', component, 'rm', '-f', dacp_probe)
         if saved_approval is not None:
             restore = f'printf {saved_approval} > /data/dlna-approval' if saved_approval else 'rm -f /data/dlna-approval'
+            shell('-c', component, restore)
+        if saved_background is not None:
+            restore = f'printf {saved_background} > {background_path}' if saved_background else f'rm -f {background_path}'
             shell('-c', component, restore)
         if saved_profile is not None:
             restore = f'printf {saved_profile} > /data/experience-profile' if saved_profile else 'rm -f /data/experience-profile'

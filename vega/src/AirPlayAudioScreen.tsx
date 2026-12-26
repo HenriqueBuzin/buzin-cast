@@ -35,6 +35,9 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const [port, setPort] = useState(0);
   const [focus, setFocus] = useState(true);
   const [approval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
+  const [backgroundEnabled] = useState(() => {
+    try {return Network.getAirPlayAudioBackground();} catch {return false;}
+  });
   const [snapshot, setSnapshot] = useState<Snapshot>({phase: 'waiting', seconds: 0});
   const [track, setTrack] = useState<NowPlaying>({});
   const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
@@ -77,13 +80,21 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
       try {stop();} catch { /* the error remains visible */ }
     }
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') {onBack();}
+      if (stopped) {return;}
+      if (!backgroundEnabled) {
+        if (state !== 'active') {onBack();}
+        return;
+      }
+      const foreground = state === 'active';
+      if (!foreground) {setApproval(null);}
+      try {Network.setAirPlayAudioForeground(foreground);}
+      catch {onBack();}
     });
     return () => {
       subscription.remove();
       try {stop();} catch { /* native error is observable in the sandbox report */ }
     };
-  }, [onBack]);
+  }, [backgroundEnabled, onBack]);
   const trackVisible = snapshot.phase !== 'error' && !!(track.title || track.artist || track.album || track.artwork || track.progress);
   const remoteVisible = snapshot.remoteReady === true && !approval && snapshot.phase !== 'error';
   return (

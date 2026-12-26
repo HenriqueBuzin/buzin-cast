@@ -53,6 +53,9 @@ public:
   virtual bool supportsMediaSaving() = 0;
   virtual bool getAirPlayAutoStart() = 0;
   virtual void setAirPlayAutoStart(bool enabled) = 0;
+  virtual bool getAirPlayAudioBackground() = 0;
+  virtual void setAirPlayAudioBackground(bool enabled) = 0;
+  virtual void setAirPlayAudioForeground(bool foreground) = 0;
   virtual std::string getMirrorRecordingState() = 0;
   virtual void startMirrorRecording() = 0;
   virtual void stopMirrorRecording() = 0;

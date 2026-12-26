@@ -76,6 +76,8 @@ export const localizedCopy = {
   audioWaiting: ['Waiting for compatible audio…', 'Aguardando áudio compatível…'],
   audioControlFailed: ['The sender did not confirm the command.', 'O comando não foi confirmado pelo emissor.'],
   audioDisable: ['Turn off and go back', 'Desativar e voltar'],
+  audioBackground: ['AirPlay audio in background', 'Áudio AirPlay em segundo plano'],
+  audioBackgroundHelp: ['Keep the AirPlay audio receiver on when you go to Home. New approvals require opening the app.', 'Mantém o receptor de áudio AirPlay ligado ao ir para a tela inicial. Abra o app para aprovar novas conexões.'],
   volume: ['Volume', 'Volume'],
   volumeDown: ['Decrease volume', 'Diminuir volume'],
   volumeUp: ['Increase volume', 'Aumentar volume'],

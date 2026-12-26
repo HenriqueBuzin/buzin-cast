@@ -36,6 +36,7 @@ public:
                  AirPlayAudioWorker* audio = nullptr, AirPlayVideoWorker* video = nullptr,
                  bool requireApproval = false, AirPlayMirrorOptions options = {}, bool recoverNetwork = true);
   void stop() noexcept;
+  void setApprovalPromptAvailable(bool available);
   std::string pollApproval();
   std::string pollNowPlaying();
   AirPlayRemote::State remoteState() const;

@@ -20,6 +20,9 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
   const [autoStart, setAutoStart] = useState<boolean | null>(() => {
     try {return Network.getAirPlayAutoStart();} catch {return null;}
   });
+  const [audioBackground, setAudioBackground] = useState<boolean | null>(() => {
+    try {return Network.getAirPlayAudioBackground();} catch {return null;}
+  });
   const [approval, setApproval] = useState<boolean | null>(() => {
     try {return Network.getConnectionApproval();} catch {return null;}
   });
@@ -43,6 +46,11 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
       id: 'autoStart', label: t('autoStart'), value: autoStart,
       hint: t('autoStartHelp'),
       save: (enabled: boolean) => {Network.setAirPlayAutoStart(enabled); setAutoStart(enabled);},
+    },
+    {
+      id: 'audioBackground', label: t('audioBackground'), value: audioBackground,
+      hint: t('audioBackgroundHelp'),
+      save: (enabled: boolean) => {Network.setAirPlayAudioBackground(enabled); setAudioBackground(enabled);},
     },
     {
       id: 'approval', label: t('approval'), value: approval,

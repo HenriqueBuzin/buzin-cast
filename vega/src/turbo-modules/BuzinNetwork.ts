@@ -23,6 +23,9 @@ export interface BuzinNetwork extends KeplerTurboModule {
   supportsMediaSaving: () => boolean;
   getAirPlayAutoStart: () => boolean;
   setAirPlayAutoStart: (enabled: boolean) => void;
+  getAirPlayAudioBackground: () => boolean;
+  setAirPlayAudioBackground: (enabled: boolean) => void;
+  setAirPlayAudioForeground: (foreground: boolean) => void;
   getMirrorRecordingState: () => string;
   startMirrorRecording: () => void;
   stopMirrorRecording: () => void;

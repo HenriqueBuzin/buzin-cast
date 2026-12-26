@@ -6,6 +6,7 @@ import AirPlayAudioScreen from '../src/AirPlayAudioScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   startAirPlayAudio: jest.fn(() => 7001), stopAirPlayAudio: jest.fn(),
+  getAirPlayAudioBackground: jest.fn(() => false), setAirPlayAudioForeground: jest.fn(),
   getAirPlayAudioState: jest.fn(() => '{"phase":"waiting","seconds":0}'),
   sendAirPlayAudioCommand: jest.fn(() => true),
   pollAirPlayNowPlaying: jest.fn(() => ''),
@@ -71,6 +72,29 @@ test('sair para segundo plano solicita o encerramento', () => {
   act(() => state('background'));
   expect(back).toHaveBeenCalledTimes(1);
   screen.unmount(); subscription.mockRestore();
+});
+
+test('mantém o receptor em segundo plano quando habilitado e restaura a aprovação ao retornar', () => {
+  let state!: (value: AppStateStatus) => void;
+  jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, callback) => {
+    state = callback; return {remove: jest.fn()};
+  });
+  jest.mocked(Network.getAirPlayAudioBackground).mockReturnValueOnce(true);
+  const back = jest.fn();
+  const screen = render(<AirPlayAudioScreen onBack={back} />);
+  jest.mocked(Network.pollAirPlayApproval).mockReturnValueOnce('{"approval":{"id":4,"peer":"127.0.0.1"}}');
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.getByRole('button', {name: 'Permitir'})).toBeTruthy();
+  act(() => state('background'));
+  expect(Network.setAirPlayAudioForeground).toHaveBeenLastCalledWith(false);
+  expect(screen.queryByRole('button', {name: 'Permitir'})).toBeNull();
+  expect(back).not.toHaveBeenCalled();
+  act(() => state('active'));
+  expect(Network.setAirPlayAudioForeground).toHaveBeenLastCalledWith(true);
+  expect(Network.startAirPlayAudio).toHaveBeenCalledTimes(1);
+  expect(Network.stopAirPlayAudio).not.toHaveBeenCalled();
+  screen.unmount();
+  expect(Network.stopAirPlayAudio).toHaveBeenCalledTimes(1);
 });
 
 test('envia comandos apenas com um emissor disponível e informa falhas sem encerrar o áudio', () => {

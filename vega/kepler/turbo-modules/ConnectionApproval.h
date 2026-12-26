@@ -23,6 +23,18 @@ public:
     std::lock_guard lock(mutex);
     enabled = requireApproval;
     active = true;
+    promptAvailable = true;
+  }
+
+  void setPromptAvailable(bool available) {
+    std::lock_guard lock(mutex);
+    promptAvailable = available;
+    if (!available && pending) {
+      pending = 0;
+      answer.reset();
+      event = "{\"approval\":null}";
+      changed.notify_all();
+    }
   }
 
   void stop() {
@@ -48,7 +60,7 @@ public:
       return item.peer == peer;
     });
     if (known != cached.end()) return known->allow ? std::optional{known->expires} : std::nullopt;
-    if (pending) return {};
+    if (pending || !promptAvailable) return {};
 
     char ip[INET_ADDRSTRLEN];
     if (!inet_ntop(AF_INET, &peer, ip, sizeof(ip))) return {};
@@ -99,6 +111,7 @@ private:
   std::condition_variable changed;
   bool active = false;
   bool enabled = false;
+  bool promptAvailable = true;
   unsigned int sequence = 0;
   unsigned int pending = 0;
   std::optional<bool> answer;

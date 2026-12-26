@@ -29,6 +29,8 @@ export const germanCopy = {
   calibrateHint: 'Den Bildrand einstellen',
   unavailable: 'nicht verfügbar',
   preferenceSaved: 'Einstellung gespeichert.',
+  audioBackground: 'AirPlay-Audio im Hintergrund',
+  audioBackgroundHelp: 'Der AirPlay-Audioempfänger bleibt auf dem Startbildschirm aktiv. Öffnen Sie die App, um neue Verbindungen zu bestätigen.',
   preferenceFailed: 'Die Einstellung konnte nicht gespeichert werden.',
   profileHint: 'Das Profil für die nächste AirPlay-Bildschirmspiegelung verwenden',
   profileSaved: 'Profil für die nächste Bildschirmspiegelung gespeichert.',
