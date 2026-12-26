@@ -4685,3 +4685,45 @@ The five new shell-preflight regressions exercise legacy/modern output,
 reconnection, non-root and unavailable shells, and newer APIs that must
 not request root. All **95/95** local automation checks pass. Fresh API22
 CI execution is necessary to validate the suspected preflight cause.
+
+## Complete Android instrumentation isolation — 2026-12-26
+
+The DE/AT API28 replay artifact 17924121611 (SHA-256 independently
+verified as `8a61f6ae7fe2635e626a0e90be8906cb4b170fa72885574381068200701bc444`)
+retains the raw instrumentation transcript. The runner reached method 29,
+`BrandLaunchContractTest.signalKeepsItsRingsWhenTheReceiverStops`, after
+28 successful completions, and did not return within the 3,600-second
+instrumentation deadline. The transcript does not establish where that
+method blocked. The rest of the suite was not executed; it cannot count
+as a passing replay or as complete coverage.
+
+The complete coverage runner now discovers the exact compiled APK's test
+class/method inventory, partitions whole classes deterministically into
+bounded process groups, isolates window/receiver/codec-heavy classes,
+and executes each discovered method exactly once. Every group must show
+matching starts and successful completions, with no skips or duplicate
+identities, and produce its own nonempty JVM and native profile. The
+original whole-suite timeout still applies, with a 900-second individual
+shard limit. Before each shard, the application and test processes are
+stopped without clearing data or changing the installed APKs. A failed
+shard retains its raw transcript and progress state, and later groups can
+run within the original deadline for diagnostics. Any missing group,
+failed method or missing profile prevents acceptance. Historical single
+runner and API22 split transcripts remain readable; no API or required
+metric is removed.
+
+A separate verified API30 normal-edition failure artifact 17919514565
+(SHA-256 `f0eceff5702e0f533e27f48a97c1db312fcb0fdb23467fd44fc40e7a57b6e508`)
+shows a visible relay Cancel button and a disabled Connect button while
+the form's port is 65536. Its touch-contract helper timed out waiting for
+both controls AND the absence of an IME accessibility window. The helper
+now checks actual visible application-owned control state first, dismissing
+the IME when it blocks the required controls; all invalid/valid port,
+normalization, cancellation and submission assertions remain mandatory.
+The separate keyboard traversal contract retains its original checks.
+
+All 102 local coverage-automation regressions passed, including exact
+method identities, preserved historical layouts, failed shard retention,
+and rejection of missing/empty raw profiles. These checks validate the
+orchestration only; fresh hosted Android runtime results and all 48 exact
+coverage counters are still required for acceptance.

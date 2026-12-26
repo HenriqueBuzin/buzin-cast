@@ -518,15 +518,19 @@ class ToolsScreenStateContractTest {
                     }
                     var dismissed = false
                     await(message) {
+                        // On Android 30 the IME can still have an accessibility
+                        // window while both dialog buttons are already visible.
+                        // Check the actual app controls first. Keyboard traversal
+                        // and dismissal are independently tested below.
+                        if (buttonEnabled(cancel) == true && buttonEnabled(connect) != null && action())
+                            return@await true
                         val keyboardShown = relayKeyboardShown()
                         if (keyboardShown && !dismissed) {
                             relayKey(KeyEvent.KEYCODE_BACK)
                             dismissed = true
-                            return@await false
                         }
                         if (!keyboardShown) dismissed = false
-                        !keyboardShown &&
-                            buttonEnabled(cancel) == true && buttonEnabled(connect) != null && action()
+                        false
                     }
                 }
                 fun clickDialogAction(label: String) {

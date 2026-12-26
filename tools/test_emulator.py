@@ -23,6 +23,17 @@ from pathlib import Path
 PKG = "com.buzincast.tv"
 BASE = "io.github.jqssun.airplay."
 RELAY_CONTRACT = BASE + "MirrorRelayContractTest"
+# These classes own Android windows, GL/codec resources, or long-lived
+# receiver threads. Run each in a fresh instrumentation process so a failed
+# activity or crypto finalizer cannot poison unrelated contract classes.
+ISOLATED_INSTRUMENTATION_CLASSES = frozenset(BASE + cls for cls in (
+    "BrandLaunchContractTest", "GestureIndicatorContractTest", "LogsScreenContractTest",
+    "MainActivityLifecycleContractTest", "MirrorRelayContractTest",
+    "SettingsScreenStateContractTest", "ToolsScreenStateContractTest",
+    "TvSidebarContractTest", "VideoPipelineContractTest",
+))
+INSTRUMENTATION_SHARD_MAX_CASES = 64
+INSTRUMENTATION_SHARD_TIMEOUT = 900
 SYSTEM_UI_ANR = re.compile(
     r"^\s*mCurrentFocus=[^\r\n]*Application Not Responding: com\.android\.systemui(?:[}\s]|$)", re.MULTILINE,
 )
@@ -60,23 +71,86 @@ def validate_instrumentation_output(output, require_all=False):
 
 def instrumentation_cases(output):
     validate_instrumentation_output(output, require_all=True)
-    cases = set()
+    started, completed = set(), set()
     fields = {}
     for line in output.splitlines():
         for field in ("class", "test"):
             prefix = "INSTRUMENTATION_STATUS: " + field + "="
             if line.startswith(prefix):
                 fields[field] = line.removeprefix(prefix)
-        if line.strip() == "INSTRUMENTATION_STATUS_CODE: 0":
-            case = (fields.get("class"), fields.get("test"))
-            assert all(case) and case not in cases, "Missing or duplicate Android instrumentation test identity"
-            cases.add(case)
         if line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+            code = line.split(":", 1)[1].strip()
+            case = (fields.get("class"), fields.get("test"))
+            assert all(case), "Missing Android instrumentation test identity"
+            if code == "1":
+                assert case not in started, "Duplicate Android instrumentation test start"
+                started.add(case)
+            elif code == "0":
+                assert case in started and case not in completed, (
+                    "Missing or duplicate Android instrumentation test completion")
+                completed.add(case)
             fields.clear()
-    return cases
+    assert started == completed and completed, "Unmatched Android instrumentation test starts and completions"
+    return completed
+
+
+def plan_instrumentation_shards(discovered, max_cases=INSTRUMENTATION_SHARD_MAX_CASES):
+    """Partition by complete class identities; never select only easier methods."""
+    assert discovered and max_cases > 0, "A complete discovered instrumentation inventory is required"
+    counts = {}
+    for cls, method in discovered:
+        assert re.fullmatch(r"[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)+", cls) and method, (
+            "Invalid instrumentation class or method identity")
+        counts[cls] = counts.get(cls, 0) + 1
+    shards, group, count = [], [], 0
+    # API22 historically needs a fresh process for the relay crypto provider.
+    for cls in sorted(counts, key=lambda name: (name != RELAY_CONTRACT, name)):
+        isolated = cls in ISOLATED_INSTRUMENTATION_CLASSES or counts[cls] >= max_cases
+        if group and (isolated or count + counts[cls] > max_cases):
+            shards.append(tuple(group))
+            group, count = [], 0
+        if isolated:
+            shards.append((cls,))
+        else:
+            group.append(cls)
+            count += counts[cls]
+    if group:
+        shards.append(tuple(group))
+    assert {cls for shard in shards for cls in shard} == set(counts)
+    return shards
+
+
+def validate_instrumentation_shards(result):
+    assert "runner" not in result and "runner_relay" not in result, "Mixed instrumentation evidence layouts"
+    discovered = instrumentation_cases(result.get("runner_discovery", ""))
+    shards = result.get("runner_shards")
+    assert isinstance(shards, list) and shards and not result.get("failed_shards"), (
+        "Complete successful instrumentation shards are required")
+    executed, covered_classes, checkpoints = set(), set(), set()
+    for shard in shards:
+        assert isinstance(shard, dict), "Invalid instrumentation shard"
+        selector = shard.get("selector", "")
+        assert isinstance(selector, str), "Invalid instrumentation class selector"
+        classes = selector.split(",")
+        assert classes and all(classes) and len(classes) == len(set(classes)), "Duplicate shard class"
+        assert covered_classes.isdisjoint(classes), "Duplicate class across instrumentation shards"
+        expected = {case for case in discovered if case[0] in classes}
+        assert expected and {case[0] for case in expected} == set(classes), "Unknown or empty shard class"
+        actual = instrumentation_cases(shard.get("runner", ""))
+        assert actual == expected and executed.isdisjoint(actual), "Missing or duplicate methods in instrumentation shard"
+        checkpoint = shard.get("checkpoint")
+        assert type(checkpoint) is int and checkpoint > 0 and checkpoint not in checkpoints, (
+            "Missing or duplicate instrumentation coverage checkpoint")
+        checkpoints.add(checkpoint)
+        covered_classes.update(classes)
+        executed.update(actual)
+    assert executed == discovered, "Instrumentation shards must match the complete discovered test suite"
+    return checkpoints
 
 
 def validate_full_instrumentation(result):
+    if "runner_shards" in result:
+        return validate_instrumentation_shards(result)
     runner = result.get("runner", "")
     if "runner_discovery" not in result and "runner_relay" not in result:
         validate_instrumentation_output(runner, require_all=True)
@@ -787,7 +861,8 @@ class Suite:
         self.results.append({"test":"C++ unit concurrency and timing", "passed":True,"cases":cases})
         print(f"PASS C++ unit tests ({cases} cases, UBSan)", flush=True)
 
-    def run_instrumentation(self, transcript, test_class=None, network=None, *, exclude_class=None, discover_only=False):
+    def run_instrumentation(self, transcript, test_class=None, network=None, *, exclude_class=None, discover_only=False,
+                            timeout_override=None):
         checkpoint = self.args.coverage and not discover_only
         if checkpoint:
             self.adb("shell", "run-as", self.package, "rm", "-f", "files/coverage/android.ec", "files/coverage/native.profraw")
@@ -806,7 +881,8 @@ class Suite:
         command.append(self.package+".test/androidx.test.runner.AndroidJUnitRunner")
         # Stream progress so a timeout/nonzero exit preserves the last started
         # test without turning partial execution into passing evidence.
-        timeout = getattr(self.args, "instrumentation_timeout", 900)
+        timeout = (getattr(self.args, "instrumentation_timeout", 900)
+                   if timeout_override is None else timeout_override)
         if timeout <= 0:
             raise ValueError("Instrumentation timeout must be positive")
         with transcript.open("wb") as progress:
@@ -827,26 +903,81 @@ class Suite:
     def instrumentation(self, api=None):
         self.install_apk(self.args.test_apk)
         result = {"test":"Android socket integration", "passed":True}
-        discovery = None
-        if api == 22 and self.args.coverage and not self.args.test_class:
-            # Isolate the old Android provider's crypto finalizers from the long UI run.
-            discovered_output = self.run_instrumentation(
-                self.out/"instrumentation-discovery.txt", discover_only=True)
-            if any(cls == RELAY_CONTRACT for cls, _ in instrumentation_cases(discovered_output)):
-                discovery = discovered_output
-        if discovery is not None:
-            result["runner_discovery"] = discovery
-            result["runner_relay"] = self.run_instrumentation(
-                self.out/"instrumentation-relay.txt", RELAY_CONTRACT)
-            self.adb("shell", "am", "force-stop", self.package)
-            result["runner"] = self.run_instrumentation(
-                self.out/"instrumentation.txt", exclude_class=RELAY_CONTRACT)
-            validate_full_instrumentation(result)
+        if api is not None and self.args.coverage and not self.args.test_class:
+            self.sharded_instrumentation(result)
         else:
             result["runner"] = self.run_instrumentation(self.out/"instrumentation.txt", self.args.test_class)
         if self.args.test_class:
             result["test_class"] = self.args.test_class
         self.results.append(result)
+
+    def sharded_instrumentation(self, result):
+        # Preserve one absolute deadline for the complete instrumentation
+        # suite. A hung class is also bounded independently, preserving its
+        # raw log and allowing later classes to produce diagnostic evidence.
+        timeout = getattr(self.args, "instrumentation_timeout", 900)
+        assert timeout > 0, "Instrumentation timeout must be positive"
+        deadline = time.monotonic() + timeout
+        result["runner_discovery"] = self.run_instrumentation(
+            self.out/"instrumentation-discovery.txt", discover_only=True,
+            timeout_override=min(timeout, 180))
+        discovered = instrumentation_cases(result["runner_discovery"])
+        shards = plan_instrumentation_shards(discovered)
+        result["runner_shards"] = []
+        failed = []
+        progress = [
+            {"selector": ",".join(classes), "expected": sum(cls in classes for cls, _ in discovered),
+             "transcript": f"instrumentation-shard-{index:02d}.txt", "state": "pending"}
+            for index, classes in enumerate(shards, 1)
+        ]
+        progress_path = self.out/"instrumentation-shards.json"
+
+        def save_progress():
+            progress_path.write_text(json.dumps(progress, indent=2)+"\n", encoding="utf-8")
+
+        save_progress()
+        for entry in progress:
+            selector = entry["selector"]
+            path = self.out/entry["transcript"]
+            remaining = int(deadline-time.monotonic())
+            if remaining <= 0:
+                entry.update(state="not-run", error="Complete instrumentation deadline exhausted")
+                failed.append(entry.copy())
+                save_progress()
+                continue
+            try:
+                # Every shard gets a fresh target process, but the APKs,
+                # emulator and preferences remain the same. Do not clear data.
+                self.adb("shell", "am", "force-stop", self.package)
+                self.adb("shell", "am", "force-stop", self.package+".test")
+                remaining = int(deadline-time.monotonic())
+                if remaining <= 0:
+                    raise TimeoutError("Complete instrumentation deadline exhausted during process reset")
+                entry["state"] = "running"
+                save_progress()
+                before = self.checkpoint
+                output = self.run_instrumentation(
+                    path, selector, timeout_override=min(remaining, INSTRUMENTATION_SHARD_TIMEOUT))
+                classes = set(selector.split(","))
+                expected = {case for case in discovered if case[0] in classes}
+                assert instrumentation_cases(output) == expected, "Shard did not execute exactly its discovered methods"
+                assert self.checkpoint == before+1, "Shard did not capture its own coverage checkpoint"
+                result["runner_shards"].append({"selector": selector, "runner": output,
+                                                "checkpoint": self.checkpoint})
+                entry.update(state="passed", checkpoint=self.checkpoint)
+                print(f"PASS instrumentation shard {selector}: {len(expected)} methods", flush=True)
+            except Exception as failure:
+                entry.update(state="failed", error=f"{type(failure).__name__}: {str(failure)[:1200]}")
+                failed.append(entry.copy())
+                print(f"FAIL instrumentation shard {selector}: {entry['error']}", flush=True)
+            finally:
+                save_progress()
+        if failed:
+            result.update(passed=False, failed_shards=failed)
+            self.results.append(result)
+            raise AssertionError(f"{len(failed)} of {len(shards)} instrumentation shards failed or did not run; "
+                                 f"see {progress_path}")
+        validate_full_instrumentation(result)
 
     def diagnostic_networks(self, api):
         selection = BASE + "NetworkDiagnosticsContractTest#publicReportMatchesTheDefaultAndroidNetwork"

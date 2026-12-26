@@ -46,9 +46,18 @@ def validate_snapshots(snapshots):
         if runner.get("test_class") is not None:
             raise ValueError("Snapshot must contain the full Android instrumentation suite, without --test-class")
         try:
-            validate_full_instrumentation(runner)
+            checkpoints = validate_full_instrumentation(runner)
         except AssertionError as error:
             raise ValueError("Snapshot instrumentation contains missing, failed or skipped tests") from error
+        # A sharded run must include the exact raw JVM/native checkpoint
+        # from each successful process; having only another shard's data is
+        # not enough even when all method transcripts are green.
+        if checkpoints is not None:
+            for checkpoint in checkpoints:
+                for suffix in ("android.ec", "native.profraw"):
+                    profile = snapshot/f"{checkpoint}-{suffix}"
+                    if not profile.is_file() or not profile.stat().st_size:
+                        raise ValueError(f"Snapshot is missing instrumentation shard checkpoint {profile.name}")
         if not list(snapshot.glob("*.ec")) or not list(snapshot.glob("*.profraw")):
             raise ValueError("Snapshot is missing raw Android or native execution data")
         if manifest.get("archived_mappings"):

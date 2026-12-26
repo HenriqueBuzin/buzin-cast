@@ -16,7 +16,7 @@ from zipfile import ZipFile
 
 from test_emulator import (
     COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, RELAY_CONTRACT, Suite, UiUnavailable,
-    validate_full_instrumentation, validate_instrumentation_output,
+    instrumentation_cases, plan_instrumentation_shards, validate_full_instrumentation, validate_instrumentation_output,
 )
 from run_android_coverage import (
     COMPILED_MANIFEST, archive_compiled_inputs, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment,
@@ -397,45 +397,142 @@ class CoverageAutomationTest(unittest.TestCase):
             run.assert_called_once_with(suite.out / "instrumentation.txt", selection)
             self.assertEqual(selection, suite.results[0]["test_class"])
 
-    def test_api22_relay_and_remaining_runs_match_discovery_without_counting_discovery_as_execution(self):
+    @staticmethod
+    def case_transcript(*cases):
+        output = []
+        for cls, test in cases:
+            for status in (1, 0):
+                output.extend((f"INSTRUMENTATION_STATUS: class={cls}", f"INSTRUMENTATION_STATUS: test={test}",
+                               f"INSTRUMENTATION_STATUS_CODE: {status}"))
+        return "\n".join([*output, f"OK ({len(cases)} tests)"])
+
+    def test_legacy_api22_split_evidence_remains_readable_without_counting_discovery(self):
         relay = (RELAY_CONTRACT, "rejectsPairing")
         remaining = ("example.ReceiverContract", "startsReceiver")
+        transcript = self.case_transcript
+        result = {"runner_discovery": transcript(relay, remaining),
+                  "runner_relay": transcript(relay), "runner": transcript(remaining)}
+        validate_full_instrumentation(result)
+        with self.assertRaisesRegex(AssertionError, "complete discovered test suite"):
+            validate_full_instrumentation({**result, "runner": transcript((remaining[0], "differentTest"))})
+        with self.assertRaisesRegex(AssertionError, "[Dd]uplicate"):
+            validate_full_instrumentation({**result, "runner_discovery": transcript(relay, remaining, remaining)})
 
-        def transcript(*cases):
-            output = []
-            for cls, test in cases:
-                for status in (1, 0):
-                    output.extend((f"INSTRUMENTATION_STATUS: class={cls}", f"INSTRUMENTATION_STATUS: test={test}",
-                                   f"INSTRUMENTATION_STATUS_CODE: {status}"))
-            return "\n".join([*output, f"OK ({len(cases)} tests)"])
+    def test_instrumentation_start_and_completion_must_have_the_same_identity(self):
+        first = ("example.ReceiverContract", "one")
+        second = ("example.ReceiverContract", "two")
+        transcript = self.case_transcript(first, second)
+        self.assertEqual({first, second}, instrumentation_cases(transcript))
+        # Counts alone are still 2 starts and 2 completions.
+        forged = transcript.replace("test=one", "test=unexpected", 1)
+        with self.assertRaises(AssertionError):
+            instrumentation_cases(forged)
+        duplicated_start = transcript.replace("test=two", "test=one", 1)
+        with self.assertRaisesRegex(AssertionError, "[Dd]uplicate"):
+            instrumentation_cases(duplicated_start)
 
+    def test_class_shards_are_complete_deterministic_and_isolate_lifecycle_tests(self):
+        brand = "io.github.jqssun.airplay.BrandLaunchContractTest"
+        cases = {(RELAY_CONTRACT, "relay"), (brand, "signal")}
+        cases |= {(f"example.Contract{cls}", f"test{method}") for cls in range(4) for method in range(3)}
+        plan = plan_instrumentation_shards(cases, max_cases=6)
+        self.assertEqual((RELAY_CONTRACT,), plan[0])
+        self.assertIn((brand,), plan)
+        self.assertEqual({cls for cls, _ in cases}, {cls for shard in plan for cls in shard})
+        self.assertEqual(len({cls for cls, _ in cases}), sum(len(shard) for shard in plan))
+        self.assertEqual(plan, plan_instrumentation_shards(list(reversed(sorted(cases))), max_cases=6))
+        for shard in plan:
+            self.assertLessEqual(sum(cls in shard for cls, _ in cases), 6)
+
+    def test_complete_coverage_shards_match_discovery_and_keep_each_checkpoint(self):
+        relay = (RELAY_CONTRACT, "rejectsPairing")
+        remaining = ("example.ReceiverContract", "startsReceiver")
+        transcript = self.case_transcript
+        for api in (22, 25, 37):
+            with self.subTest(api=api), TemporaryDirectory() as directory:
+                suite = self.instrumentation_fixture(directory, coverage=True)
+                def run(path, selector=None, *, discover_only=False, timeout_override=None):
+                    self.assertGreater(timeout_override, 0)
+                    self.assertLessEqual(timeout_override, 900)
+                    if discover_only:
+                        return transcript(relay, remaining)
+                    suite.checkpoint += 1
+                    return transcript(relay if selector == RELAY_CONTRACT else remaining)
+                with patch.object(suite, "run_instrumentation", side_effect=run) as mocked:
+                    suite.instrumentation(api)
+                self.assertEqual(3, mocked.call_count)
+                self.assertEqual(RELAY_CONTRACT, mocked.call_args_list[1].args[1])
+                self.assertEqual(remaining[0], mocked.call_args_list[2].args[1])
+                self.assertEqual(2, suite.adb.call_args_list.count(call("shell", "am", "force-stop", suite.package)))
+                result, = suite.results
+                self.assertTrue(result["passed"])
+                self.assertEqual({1, 2}, validate_full_instrumentation(result))
+                progress = json.loads((suite.out/"instrumentation-shards.json").read_text())
+                self.assertEqual(["passed", "passed"], [entry["state"] for entry in progress])
+                self.assertEqual([1, 2], [entry["checkpoint"] for entry in progress])
+                with self.assertRaisesRegex(AssertionError, "complete discovered test suite"):
+                    validate_full_instrumentation({**result, "runner_shards": result["runner_shards"][:1]})
+                first, second = result["runner_shards"]
+                with self.assertRaisesRegex(AssertionError, "[Dd]uplicate"):
+                    validate_full_instrumentation({**result, "runner_shards": [first, {**second, "checkpoint": 1}]})
+                with self.assertRaisesRegex(AssertionError, "[Mm]issing or duplicate methods"):
+                    validate_full_instrumentation({**result, "runner_shards": [first, {**second, "runner": transcript(relay)}]})
+
+    def test_shard_timeout_preserves_partial_log_and_runs_remaining_classes_without_acceptance(self):
+        relay = (RELAY_CONTRACT, "rejectsPairing")
+        remaining = ("example.ReceiverContract", "startsReceiver")
+        transcript = self.case_transcript
         with TemporaryDirectory() as directory:
-            suite = self.instrumentation_fixture(directory, coverage=True)
-            replies = [transcript(relay, remaining), transcript(relay), transcript(remaining)]
-            with patch.object(suite, "run_instrumentation", side_effect=replies) as run:
-                suite.instrumentation(22)
-            self.assertEqual([
-                call(suite.out/"instrumentation-discovery.txt", discover_only=True),
-                call(suite.out/"instrumentation-relay.txt", RELAY_CONTRACT),
-                call(suite.out/"instrumentation.txt", exclude_class=RELAY_CONTRACT),
-            ], run.call_args_list)
-            suite.adb.assert_any_call("shell", "am", "force-stop", suite.package)
+            suite = self.instrumentation_fixture(directory, 3600, coverage=True)
+            partial = "INSTRUMENTATION_STATUS: test=still_running\nINSTRUMENTATION_STATUS_CODE: 1\n"
+            def run(path, selector=None, *, discover_only=False, timeout_override=None):
+                if discover_only:
+                    return transcript(relay, remaining)
+                if selector == RELAY_CONTRACT:
+                    path.write_text(partial)
+                    raise subprocess.TimeoutExpired(["adb", "instrument"], timeout_override)
+                suite.checkpoint += 1
+                path.write_text(transcript(remaining))
+                return transcript(remaining)
+            with patch.object(suite, "run_instrumentation", side_effect=run):
+                with self.assertRaisesRegex(AssertionError, "1 of 2 instrumentation shards"):
+                    suite.instrumentation(28)
+            self.assertEqual(partial, (suite.out/"instrumentation-shard-01.txt").read_text())
             result, = suite.results
-            self.assertEqual(replies, [result[key] for key in ("runner_discovery", "runner_relay", "runner")])
-            with self.assertRaisesRegex(AssertionError, "complete discovered test suite"):
-                validate_full_instrumentation({**result, "runner": transcript((remaining[0], "differentTest"))})
-            with self.assertRaisesRegex(AssertionError, "duplicate"):
-                validate_full_instrumentation({**result, "runner_discovery": transcript(relay, remaining, remaining)})
+            self.assertFalse(result["passed"])
+            self.assertEqual(1, len(result["failed_shards"]))
+            self.assertEqual(remaining[0], result["runner_shards"][0]["selector"])
+            self.assertEqual(1, suite.checkpoint)
+            with self.assertRaises(AssertionError):
+                validate_full_instrumentation(result)
+            progress = json.loads((suite.out/"instrumentation-shards.json").read_text())
+            self.assertEqual(["failed", "passed"], [entry["state"] for entry in progress])
 
+    def test_merging_sharded_evidence_requires_every_own_jvm_and_native_profile(self):
+        first = ("example.OneContract", "one")
+        second = ("example.TwoContract", "two")
+        transcript = self.case_transcript
+        identity = {key: "a"*64 for key in IDENTITY_KEYS}
+        identity["class_counts"] = {"app": 1}
+        result = {"test":"Android socket integration", "passed":True,
+                  "runner_discovery":transcript(first, second),
+                  "runner_shards":[{"selector":first[0],"runner":transcript(first),"checkpoint":1},
+                                   {"selector":second[0],"runner":transcript(second),"checkpoint":2}]}
+        results = [result] + [{"test":name,"passed":True} for name in COVERAGE_REQUIRED_RESULTS - {result["test"]}]
         with TemporaryDirectory() as directory:
-            older = self.instrumentation_fixture(directory, coverage=True)
-            with patch.object(older, "run_instrumentation", return_value=transcript(remaining)) as run:
-                older.instrumentation(22)
-            self.assertEqual([
-                call(older.out/"instrumentation-discovery.txt", discover_only=True),
-                call(older.out/"instrumentation.txt", None),
-            ], run.call_args_list)
-            self.assertNotIn("runner_relay", older.results[0])
+            root = Path(directory)
+            (root/"manifest.json").write_text(json.dumps({"variant":"compat","emulator_api":22,**identity}))
+            (root/"results.json").write_text(json.dumps(results))
+            for index in (1, 2):
+                for suffix in ("android.ec", "native.profraw"):
+                    (root/f"{index}-{suffix}").write_bytes(b"raw fixture")
+            validate_snapshots([root])
+            (root/"2-native.profraw").unlink()
+            with self.assertRaisesRegex(ValueError, "missing instrumentation shard checkpoint 2-native.profraw"):
+                validate_snapshots([root])
+            (root/"2-native.profraw").touch()
+            with self.assertRaisesRegex(ValueError, "missing instrumentation shard checkpoint 2-native.profraw"):
+                validate_snapshots([root])
 
     def test_system_ui_popup_is_reported_as_an_emulator_failure_only_when_focused(self):
         with TemporaryDirectory() as directory:
