@@ -618,6 +618,22 @@ class ServiceAudioStateContractTest {
             assertEquals(SessionPhase.PLAYING, session.phase)
             assertEquals(2, service.connectionCount.value)
 
+            // A native reset notification is diagnostic; it must not tear down
+            // the shared audio state before the corresponding disconnect.
+            val originalLog = service.logCallback
+            val resetLogs = mutableListOf<String>()
+            try {
+                service.logCallback = { resetLogs += it }
+                service.onConnectionReset(17)
+                assertEquals(listOf("Connection reset: 17"), resetLogs)
+                assertEquals(2, service.connectionCount.value)
+                assertEquals(session, service.sessionSnapshot())
+                assertEquals("Shared audio", service.trackInfo.value.title)
+                assertTrue(mediaSession.isActive)
+            } finally {
+                service.logCallback = originalLog
+            }
+
             service.onConnectionDestroy()
             assertEquals(1, service.connectionCount.value)
             assertEquals(session, service.sessionSnapshot())

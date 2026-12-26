@@ -4390,3 +4390,69 @@ All 73 local coverage-automation checks passed again. The six new
 Android contracts and the ControlServer production corrections are
 awaiting the next sealed CI matrix; the historical probe data cannot
 certify their coverage or their execution.
+
+### Reconstructed official historical coverage (normal)
+
+[Diagnostic run](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51958017547)
+completed successfully after explicitly initializing the Android SDK on the
+hosted runner. Both the full matrix coverage job and the standalone diagnostic
+now initialize the SDK before invoking sdkmanager. The diagnostic artifact
+17916097104 was downloaded and matched SHA-256
+`50ecafa0c659517f92a5a91182cc1cf228ae17abfdf06f678da6638d7adbbd72`.
+It contains the actual JaCoCo XML, LLVM coverage JSON, exact counters and
+strict acceptance result for source commit `c291bbfa1ee8f71f02eda0e5865d406580259592`
+from run #747, normal APIs 25, 29, 33, 34 and 35. **This is not coverage
+certification for the current main commit.**
+
+| JVM counter | Covered / total | Percent |
+|---|---:|---:|
+| Instructions | 85721 / 88033 | 97.3737% |
+| Branches | 5427 / 6041 | 89.8361% |
+| Lines | 8542 / 8648 | 98.7743% |
+| Complexity | 4712 / 5225 | 90.1818% |
+| Methods | 2348 / 2402 | 97.7519% |
+| Classes | 317 / 317 | 100% |
+
+| Native counter | Covered / total | Percent |
+|---|---:|---:|
+| Branches | 908 / 908 | 100% |
+| Functions | 203 / 203 | 100% |
+| Instantiations | 205 / 205 | 100% |
+| Lines | 1745 / 1745 | 100% |
+| MC/DC | 171 / 171 | 100% |
+| Regions | 1494 / 1494 | 100% |
+
+The strict gate returned 1: five of eleven required APIs contributed and the
+JVM counters contain misses. The source run has since passed API28 normal
+and API25 DE/AT; these newer artifacts were not included in the diagnostic.
+API30 DE/AT failed two relay-touch tests with the same clipping/locator
+symptoms described above; the 515-test transcript was checksum-verified
+and the existing fixes await validation on the latest full matrix.
+
+Largest missed instruction counts in the actual report:
+
+| Source file | Missed instructions | Missed branches | Missed lines |
+|---|---:|---:|---:|
+| MirrorRelay.kt | 365 | 41 | 4 |
+| MainScreen.kt | 220 | 83 | 7 |
+| CastV2Receiver.kt | 213 | 32 | 11 |
+| AirPlayService.kt | 184 | 67 | 14 |
+| ControlServer.kt | 181 | 22 | 6 |
+| FCastReceiver.kt | 170 | 24 | 3 |
+| MainActivity.kt | 152 | 32 | 14 |
+| VideoRenderer.kt | 95 | 14 | 17 |
+| SettingsScreen.kt | 19 | 96 | 0 |
+
+Some of these protocol gaps are the subject of the newer tests above;
+API37 network permission and API22 compatibility paths require their
+specific emulator evidence. The official target remains all twelve
+metrics for each of four editions with all 28 API replays for the same
+commit, without synthetic coverage or exclusions to hide implementation.
+
+The audio mini-player contract exercises a real Media3 silence playlist:
+next/previous, play/pause, opening the row separately from its nested
+buttons and disabled navigation with no media. The shared audio-session
+contract now also checks that a connection-reset notification emits its
+exact diagnostic and preserves session ownership before the corresponding
+disconnect. Both are unverified against Android until the new CI run.
+All 78 Python coverage-tool regressions passed locally.
