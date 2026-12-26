@@ -60,6 +60,19 @@ public class LegacyMediaSettingsTest {
         assertEquals(80,result.cushionMs);assertEquals(99,result.percentile);assertEquals(30,result.fps);
         assertTrue(result.allowNewConnections);assertFalse(result.requirePin);
     }
+    @Test public void manualCushionCannotSilentlyTurnAdaptiveModeBackOn() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("audio_auto_buffer",false);settings.put("audio_cushion_ms",0);
+        assertEquals(40,read(settings).cushionMs);
+        settings.put("audio_cushion_ms",1);assertEquals(1,read(settings).cushionMs);
+        settings.put("audio_cushion_ms",1000);assertEquals(1000,read(settings).cushionMs);
+    }
+    @Test public void validatesModernResolutionKeysWithoutPromisingUnsupportedHardware() {
+        for(String value:new String[]{"auto","portrait","landscape","1280x720","3840x2160","99999x99999"})
+            assertTrue(LegacyMediaSettings.validResolution(value));
+        for(String value:new String[]{"0x720","1280x0","-1x720","100000x720","junk","1280x720x60"})
+            assertFalse(LegacyMediaSettings.validResolution(value));
+    }
     @Test public void unknownHardwareKeepsConservativeFallbackWithoutResettingStoredProfile() {
         Map<String,Object> settings=Collections.<String,Object>singletonMap("experience_profile","Jogos");
         ReceiverOptions result=LegacyMediaSettings.options(settings,

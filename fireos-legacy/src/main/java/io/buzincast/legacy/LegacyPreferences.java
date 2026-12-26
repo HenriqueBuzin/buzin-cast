@@ -29,6 +29,41 @@ final class LegacyPreferences {
         return ReceiverOptions.validName(value)?value:"Buzin Cast";
     }
     int port() { int value=preferences.getInt("server_port",7000); return value>0 && value<=65535?value:7000; }
+    String resolution() {
+        ReceiverOptions effective=options();
+        String value=LegacyMediaSettings.string(preferences.getAll(),"resolution",effective.width+"x"+effective.height);
+        return LegacyMediaSettings.validResolution(value)?value:effective.width+"x"+effective.height;
+    }
+    void resolution(String value) {
+        if(!LegacyMediaSettings.validResolution(value))throw new IllegalArgumentException("Invalid resolution");
+        preferences.edit().putString("resolution",value).apply();
+    }
+    int maxFps() {return Math.max(1,LegacyMediaSettings.integer(preferences.getAll(),"max_fps",options().fps));}
+    void maxFps(int value) {
+        if(value<1)throw new IllegalArgumentException("Invalid FPS");
+        preferences.edit().putInt("max_fps",value).apply();
+    }
+    boolean audioAutoBuffer() {
+        java.util.Map<String,?> values=preferences.getAll();
+        return LegacyMediaSettings.bool(values,"audio_auto_buffer",LegacyMediaSettings.plan(values,capabilities).getAutoBuffer());
+    }
+    int audioCushion() {
+        java.util.Map<String,?> values=preferences.getAll();
+        return LegacyMediaSettings.bounded(values,"audio_cushion_ms",LegacyMediaSettings.plan(values,capabilities).getCushionMs(),1,1000);
+    }
+    void audioCushion(int value) {
+        if(value<1 || value>1000)throw new IllegalArgumentException("Invalid audio cushion");
+        preferences.edit().putInt("audio_cushion_ms",value).apply();
+    }
+    int audioAdaptiveStep() {
+        java.util.Map<String,?> values=preferences.getAll();
+        return LegacyMediaSettings.bounded(values,"audio_adaptive_step",LegacyMediaSettings.plan(values,capabilities).getAdaptiveStep(),0,LegacyProfiles.PERCENTILES.length-1);
+    }
+    void audioAdaptiveStep(int value) {
+        if(value<0 || value>=LegacyProfiles.PERCENTILES.length)throw new IllegalArgumentException("Invalid adaptive step");
+        preferences.edit().putInt("audio_adaptive_step",value).apply();
+    }
+    boolean autoFullscreen() {return preferences.getBoolean("auto_fullscreen",true);}
     boolean autoStart() { return preferences.getBoolean("auto_start",true); }
     boolean background() {return preferences.getBoolean("run_in_background",true);}
     boolean fcast() {return preferences.getBoolean("fcast_enabled",false);}

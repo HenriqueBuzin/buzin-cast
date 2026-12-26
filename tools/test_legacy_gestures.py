@@ -25,6 +25,7 @@ def main():
     parser.add_argument('--metadata',action='store_true',help='Also exercise synthetic native metadata/art/progress packets and save a render of the actual native Views; implies --controls.')
     parser.add_argument('--system-media',action='store_true',help='Also verify platform metadata, audio focus, background media keys and three native mirror teardown/recovery cycles; implies --metadata.')
     parser.add_argument('--url-service',action='store_true',help='Verify native-to-URL handoff, platform playback, UI/media controls, HTTP failure and receiver recovery.')
+    parser.add_argument('--media-settings',action='store_true',help='Exercise legacy media settings with decode output and preserved fullscreen surface.')
     parser.add_argument('--discovery',action='store_true',help='Verify USB-only discovery without USB, listener retirement and automatic launch settings.')
     parser.add_argument('--fcast',action='store_true',help='Verify shared production FCast transport: TCP v2, DNS-SD/TXT, HTTP playback, controls and lifecycle.')
     parser.add_argument('--dlna',action='store_true',help='Verify shared DLNA SOAP playback, photos and lifecycle on API17.')
@@ -51,9 +52,9 @@ def main():
         with ZipFile(path) as archive:
             if not {'AndroidManifest.xml','classes.dex'}.issubset(archive.namelist()) or archive.testzip() is not None:
                 parser.error('APK is incomplete or corrupt: '+str(path))
-    if sum((args.url_service,args.discovery,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
-    if args.device_sdk==22 and (args.metadata or args.system_media or not any((args.controls,args.discovery,args.dlna,args.fcast,args.recording,args.download))):
-        parser.error('API22 supports the core preview scenarios: controls, discovery, DLNA, FCast, recording, download.')
+    if sum((args.url_service,args.discovery,args.media_settings,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
+    if args.device_sdk==22 and (args.metadata or args.system_media or not any((args.controls,args.discovery,args.media_settings,args.dlna,args.fcast,args.recording,args.download))):
+        parser.error('API22 supports the core preview scenarios: controls, discovery, media settings, DLNA, FCast, recording, download.')
     if args.system_media:args.metadata=True
     if args.metadata:args.controls=True
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -81,6 +82,7 @@ def main():
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
+    if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and AVC preview/fullscreen on one surface; not physical decoder/orientation parity'
     if args.discovery:report['scope']=f'API{actual_sdk} real RTSP launch policy and USB-only no-fallback listener retirement/restoration on emulator; not actual USB tether or interface isolation validation'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
     if args.dlna:report['scope']=f'Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API{actual_sdk}; not physical sender interoperability'
@@ -173,6 +175,7 @@ def main():
         adb('logcat','-c')
         options=['-e','checks','download' if args.download else 'recording' if args.recording else 'native_url' if args.native_url else 'dlna' if args.dlna else 'fcast' if args.fcast else 'url' if args.url_service else 'system' if args.system_media else 'metadata' if args.metadata else 'controls'] if args.controls or args.url_service or args.fcast or args.dlna or args.native_url or args.recording or args.download else []
         if args.download_case_timeout is not None:options+=['-e','download_case_timeout',args.download_case_timeout]
+        if args.media_settings:options=['-e','checks','media_settings']
         if args.discovery:options=['-e','checks','discovery']
         if args.approval:options=['-e','checks','approval']
         if args.castv2:options=['-e','checks','castv2']
@@ -192,6 +195,7 @@ def main():
         if 'INSTRUMENTATION_RESULT: status=pass' not in result or 'INSTRUMENTATION_CODE: -1' not in result:
             raise AssertionError('Instrumentation did not pass; inspect instrumentation.txt')
         expected=('download=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'download=mp4_hls_dash_multiperiod_bframes_cancel_local_library') if args.download else ('recording=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'recording=native_h264_pcm_mkv_local_play_export_delete') if args.recording else 'native_url=native_http_play_info_rate_seek_stop_and_lifecycle' if args.native_url else 'dlna=shared_soap_playback_photos_and_lifecycle' if args.dlna else 'fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle' if args.fcast else 'url_service=native_handoff_http_controls_error_recovery_and_cleanup' if args.url_service else 'controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement' if args.controls else 'gestures=touch_and_dpad_across_receiver_restart'
+        if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen'
         if args.discovery:expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
         if args.approval:expected='approval=native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants'
         if args.pin:expected='pin=native_srp_proofs_ui_txt_background_disabled_and_stop'
@@ -340,7 +344,7 @@ def main():
                 raise AssertionError('Test APK did not run mirror transition checks')
             report['mirror_modes']='three headless encoded-packet/native RTSP teardown cycles; metadata isolation, duck/transient/permanent audio focus without music commands, explicit Play focus recovery, fresh audio metadata, same native receiver; not decoded video or a real sender'
             report['system_media']='platform client metadata/artwork ownership, audio focus duck/loss/gain, real background media keys, launcher return, unregister and no RTSP resurrection after stop'
-        report['status']='pass';report['download_lifecycle_or_restricted_gate' if args.download else 'recording_lifecycle_or_restricted_gate' if args.recording else 'native_http_url_callbacks_playback_lifecycle' if args.native_url else 'dlna_soap_photos_lifecycle' if args.dlna else 'fcast_transport_discovery_playback_lifecycle' if args.fcast else 'url_service_handoff_http_controls_recovery' if args.url_service else 'sender_control_native_dns_http_touch_keys' if args.controls else 'usb_no_fallback_wire_listener_retirement_and_launch_policy' if args.discovery else 'touch_and_dpad_across_receiver_restart']='pass'
+        report['status']='pass';report['download_lifecycle_or_restricted_gate' if args.download else 'recording_lifecycle_or_restricted_gate' if args.recording else 'native_http_url_callbacks_playback_lifecycle' if args.native_url else 'dlna_soap_photos_lifecycle' if args.dlna else 'fcast_transport_discovery_playback_lifecycle' if args.fcast else 'url_service_handoff_http_controls_recovery' if args.url_service else 'sender_control_native_dns_http_touch_keys' if args.controls else 'usb_no_fallback_wire_listener_retirement_and_launch_policy' if args.discovery else 'media_settings_runtime' if args.media_settings else 'touch_and_dpad_across_receiver_restart']='pass'
         if args.approval:
             report.pop('touch_and_dpad_across_receiver_restart',None)
             report['connection_approval_transports_ui_lifecycle']='pass'

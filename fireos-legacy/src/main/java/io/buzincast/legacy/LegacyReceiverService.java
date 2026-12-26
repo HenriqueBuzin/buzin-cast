@@ -324,6 +324,10 @@ public final class LegacyReceiverService extends Service {
                 pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();pinCode=null;
                 if(session!=null)stopNative();
             } else if(wanted())approval.open();
+            if(session!=null && !stopping) {
+                io.buzincast.fireos3probe.ReceiverOptions options=prefs.options();
+                session.configureAudioBuffer(options.cushionMs,options.percentile);
+            }
         }
         else if(Intent.ACTION_MEDIA_BUTTON.equals(action)) {
             Object event=intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);

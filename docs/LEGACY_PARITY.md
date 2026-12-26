@@ -21,7 +21,7 @@ quando disponíveis, também devem ser comparadas por execução, não apenas fo
 | Configurações e migração | Mesmas chaves, defaults, controles, comportamento, reinício e persistência; preservar valores de versões anteriores | Em andamento |
 | AirPlay | Espelhamento, ALAC/AAC, fotos, URL/FCUP, metadados, controle, PIN/consentimento, troca de remetente | Implementação parcial com testes; equivalência ponta a ponta pendente |
 | Descoberta e rede | Modos de descoberta, USB exclusivo, seleção de interfaces, recuperação, protocolos adicionais | Seleção USB sem fallback implementada; isolamento real e equivalência de todas as interfaces pendentes |
-| Vídeo e áudio | Resolução explícita/automática/orientação, FPS, codecs anunciados, latência, SDR, volume, buffering, atraso, opções avançadas | Perfis e resolução efetiva parcial; opções e capacidade real pendentes |
+| Vídeo e áudio | Resolução explícita/automática/orientação, FPS, codecs anunciados, latência, SDR, volume, buffering, atraso, opções avançadas | Resolução/FPS explícitos, buffering configurável e tela cheia manual/automática implementados; orientação dinâmica, demais opções e validação real pendentes |
 | Interface | Navegação TV, foco e controle remoto, layout, abas, estados, configurações, idiomas e recursos acessíveis | Comparação visual e funcional por tela pendente |
 | FCast, DLNA, Cast V2 e Miracast | Comportamentos, controles e limites iguais aos da versão correspondente | Comparação de cenários e emissores físicos pendente |
 | Relay, download e gravação | Mesmas funções na edição geral; mesmas restrições DE/AT, inclusive por acesso direto | Testes parciais; equivalência integral pendente |
@@ -67,6 +67,25 @@ reais nas duas versões e nos dispositivos-alvo.
   desativar os quatro ouvintes na ausência de USB e restaurar a rede normal
   com as preferências preservadas. Não substitui teste de USB físico.
 
+### Configurações de mídia e apresentação
+
+- Resolução explícita e FPS persistem e chegam à configuração nativa após
+  reiniciar o receptor. A tela distingue o valor solicitado do modo efetivo
+  quando a capacidade detectada do dispositivo limita a escolha. Os valores
+  simbólicos migrados permanecem intactos; seleção dinâmica de orientação
+  ainda não implementada.
+- O buffer ALAC/AAC manual e o percentil adaptativo usam as mesmas chaves de
+  preferências; uma alteração reconfigura o decodificador de áudio no próximo
+  pacote, reintroduzindo a latência inicial sem reiniciar a sessão RTSP.
+- O espelhamento respeita a opção de abertura em tela cheia. A prévia e a tela
+  cheia mantêm a mesma TextureView/Surface; Voltar retorna à prévia do fluxo.
+  Caso a área da prévia esteja parcialmente fora da tela, o vídeo fica coberto
+  para não sobrepor outras linhas da interface.
+- O cenário `media_settings` exige API17/API22 nas duas edições, com fluxo
+  AVC/ALAC sintético passando pelo decodificador real; verifica o tamanho/FPS
+  nativo, mudança de buffer sem reinício RTSP e transições na mesma Surface.
+  Comparação visual, latência percebida e hardware real continuam pendentes.
+
 ### Evidência CI de regressão
 
 No run 51956406833, a edição geral passou os 14 cenários anteriores e
@@ -76,5 +95,8 @@ teste de encerramento de um frame recebido incompleto. O teste agora exige
 EOF/reset de transporte dentro do prazo, remoção do cliente anterior e
 handshake/ping de um novo cliente; não aceita um socket mantido aberto.
 A correção ainda precisa passar no CI, assim como os novos cenários.
+No run 51957860448, a edição DE/AT não chegou a compilar por falha na
+resolução do plugin Gradle Kotlin 2.4.21; a edição Geral compilou. Não é
+evidência de regressão funcional nem aprovação da edição regional.
 
 A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).

@@ -269,6 +269,7 @@ public final class LegacyReceiverSession {
         queue.url.update(token,positionMs/1000.0,durationMs/1000.0,rate,ready,buffering);
     }
     public void finishUrl(long token) {queue.url.finish(token);}
+    public void configureAudioBuffer(int cushionMs,int percentile) {audioPlayer.configureBuffer(cushionMs,percentile);}
     public void audioFocusGain(float gain) {audioPlayer.focusGain=Math.max(0,Math.min(1,gain));}
     public void control(LegacyDacp.Command command,LegacyDacp.Completion completion) {
         LegacyDacp current=controls;

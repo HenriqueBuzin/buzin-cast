@@ -12,7 +12,11 @@ final class LegacyAudioPlayer {
     private final AudioPacketQueue queue;
     private final boolean muted;
     private final AudioPlaybackClock clock;
-    private final int cushionMs,percentile;
+    private static final class BufferConfig {
+        final int cushionMs,percentile;
+        BufferConfig(int cushionMs,int percentile) {this.cushionMs=cushionMs;this.percentile=percentile;}
+    }
+    private volatile BufferConfig bufferConfig;
     volatile long decodedSamples, writtenFrames, playedFrames;
     volatile int playEvents;
     volatile int tunedCushionMs;
@@ -31,12 +35,20 @@ final class LegacyAudioPlayer {
     LegacyAudioPlayer(AudioPacketQueue queue,boolean muted,AudioPlaybackClock clock,ReceiverOptions options,Runnable outputChanged) {
         this.queue = queue; this.muted = muted; this.clock = clock;
         this.outputChanged=outputChanged;
-        cushionMs=options==null?20:options.cushionMs;percentile=options==null?95:options.percentile;
+        bufferConfig=new BufferConfig(options==null?20:options.cushionMs,options==null?95:options.percentile);
     }
 
+    void configureBuffer(int cushionMs,int percentile) {
+        if(cushionMs<0 || cushionMs>1000 || percentile<1 || percentile>100)
+            throw new IllegalArgumentException("Invalid legacy buffer configuration");
+        BufferConfig current=bufferConfig;
+        if(current.cushionMs!=cushionMs || current.percentile!=percentile)
+            bufferConfig=new BufferConfig(cushionMs,percentile);
+    }
     void run(StopSignal stop) throws Exception {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         LegacyAudioDecoder decoder = null;
+        BufferConfig applied=null;
         AudioTrack track = null;
         int generation = -1;
         short[] pcm = new short[882]; // 10 ms stereo
@@ -64,8 +76,19 @@ final class LegacyAudioPlayer {
                         packet = budget == 7 ? null : queue.take(0); continue;
                     }
                     if (packet.generation != generation) { pending = packet; break; }
+                    BufferConfig requested=bufferConfig;
+                    if(decoder!=null && (applied.cushionMs!=requested.cushionMs || applied.percentile!=requested.percentile)) {
+                        // Like the current engine, apply new jitter policy on
+                        // the encoded-packet owner thread. No RTSP restart or
+                        // cross-thread native decoder mutation.
+                        decoder.close();decoder=null;
+                        if(track!=null) {release(track);track=null;output(false);}
+                        writtenFrames=playedFrames=decodedSamples=0;
+                        firstSignalFrame=-1;signalled=false;clock.reset();
+                    }
                     if (decoder == null) {
-                        decoder = new LegacyAudioDecoder(packet.codec, packet.spf,cushionMs,percentile);
+                        decoder = new LegacyAudioDecoder(packet.codec, packet.spf,requested.cushionMs,requested.percentile);
+                        applied=requested;
                         track = createTrack();
                         track.setStereoVolume(0, 0); // apply sender volume before the first PCM write
                         lastGain = 0;

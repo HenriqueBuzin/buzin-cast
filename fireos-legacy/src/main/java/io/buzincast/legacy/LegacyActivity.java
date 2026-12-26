@@ -17,6 +17,7 @@ import android.graphics.Canvas;
 import android.graphics.Matrix;
 import android.graphics.Paint;
 import android.graphics.RectF;
+import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
 import android.net.Uri;
 import android.os.Build;
@@ -79,14 +80,16 @@ public final class LegacyActivity extends Activity {
         if(this.foreground && this.service!=null) {mediaState=this.service.mediaState();refreshMediaUi();}
     };
     private LegacyPreferences prefs;
-    private FrameLayout root,pane;
+    private FrameLayout root,pane,videoLayer,previewFrame;
+    private LinearLayout previewPanel;
+    private final LegacyPresentation presentation=new LegacyPresentation();
     private LinearLayout shell,sidebar;
     private TextureView texture;
     private LegacyReceiverService service;
     private LegacyReceiverService.State receiverState;
     private TextureTarget textureTarget;
     private final Object serviceOwner=new Object();
-    private boolean bound,videoDismissed;
+    private boolean bound;
     private TextView receiverStatus,receiverLabel,diagnosticView;
     private Button receiverToggle;
     private boolean toggleFilled;
@@ -95,7 +98,7 @@ public final class LegacyActivity extends Activity {
             service=((LegacyReceiverService.LocalBinder)binder).service();startIfNeeded();
         }
         @Override public void onServiceDisconnected(ComponentName component) {
-            service=null;running=busy=video=false;urlState=null;controlState=LegacyDacp.inactive();mediaState=LegacyMedia.inactive();shell.setVisibility(View.VISIBLE);refreshReceiverUi();refreshUrlUi();updateAwake();
+            service=null;presentation.reset();running=busy=video=false;receiverState=null;urlState=null;controlState=LegacyDacp.inactive();mediaState=LegacyMedia.inactive();shell.setVisibility(View.VISIBLE);refreshReceiverUi();refreshUrlUi();layoutVideo();updateAwake();
         }
     };
     private LegacyCalibrationView calibration;
@@ -120,7 +123,13 @@ public final class LegacyActivity extends Activity {
         desired=state==null?prefs.autoStart():state.getBoolean("desired");
         subtitleRequest=state==null?0:state.getLong("subtitle_request");
         root=new FrameLayout(this);root.setBackgroundColor(BG);
-        texture=new TextureView(this);root.addView(texture,new FrameLayout.LayoutParams(-1,-1));
+        // Keep one attached TextureView for the entire Activity: entering and
+        // leaving fullscreen only moves/resizes its root-level layer.
+        videoLayer=new FrameLayout(this);videoLayer.setBackgroundColor(0xff000000);
+        texture=new TextureView(this);videoLayer.addView(texture,new FrameLayout.LayoutParams(-1,-1));
+        root.addView(videoLayer,new FrameLayout.LayoutParams(-1,-1));
+        root.getViewTreeObserver().addOnGlobalLayoutListener(this::layoutVideo);
+        root.getViewTreeObserver().addOnScrollChangedListener(this::layoutVideo);
         texture.setSurfaceTextureListener(new TextureView.SurfaceTextureListener() {
             @Override public void onSurfaceTextureAvailable(SurfaceTexture surface,int width,int height) { textureTarget=new TextureTarget(surface);startIfNeeded();fitVideo(); }
             @Override public void onSurfaceTextureSizeChanged(SurfaceTexture surface,int width,int height) { fitVideo(); }
@@ -169,7 +178,12 @@ public final class LegacyActivity extends Activity {
         if(calibration!=null) {finishCalibration(false);return;}
         if(!modals.isEmpty()) {modals.peekLast().dismiss();return;}
         if(urlState!=null && service!=null) {service.stopUrl();return;}
-        if (video) { videoDismissed=true;video=false;shell.setVisibility(View.VISIBLE);updateAwake();return; }
+        if (video) {
+            presentation.exit();video=false;shell.setVisibility(View.VISIBLE);
+            refreshMediaUi();layoutVideo();updateAwake();
+            View enter=shell.findViewWithTag("video-fullscreen");if(enter!=null && enter.isShown())enter.requestFocus();
+            return;
+        }
         if (!destination.equals("overview")) { destination="overview";render();return; }
         super.onBackPressed();
     }
@@ -205,9 +219,9 @@ public final class LegacyActivity extends Activity {
             urlState=state.url;
             error=state.failure==null?null:getString(state.urlError?R.string.error_label:R.string.error_starting_server);
             events.clear();events.addAll(state.events);
-            if(!state.video)videoDismissed=false;
-            video=state.video && !videoDismissed;videoWidth=state.width;videoHeight=state.height;
-            shell.setVisibility(video?View.GONE:View.VISIBLE);refreshReceiverUi();refreshUrlUi();refreshCaptureUi();refreshDownloadUi();refreshRelayUi();fitVideo();updateAwake();
+            video=presentation.update(state.video,state.url!=null,state.pin!=null,prefs.autoFullscreen());
+            videoWidth=state.width;videoHeight=state.height;
+            shell.setVisibility(video?View.GONE:View.VISIBLE);refreshReceiverUi();refreshUrlUi();refreshCaptureUi();refreshDownloadUi();refreshRelayUi();layoutVideo();fitVideo();updateAwake();
             refreshApproval(state.approval);
             if(state.approval==null || state.pin==null)refreshPin(state.pin);
         });
@@ -369,8 +383,10 @@ public final class LegacyActivity extends Activity {
     private void refreshMediaUi() {
         if(root!=null)root.removeCallbacks(mediaTick);
         if(mediaPanel==null)return;
-        mediaPanel.setVisibility(mediaState.active?View.VISIBLE:View.GONE);
-        connectionSteps.setVisibility(mediaState.active?View.GONE:View.VISIBLE);
+        boolean mirror=presentation.mirroring();
+        if(previewPanel!=null)previewPanel.setVisibility(mirror?View.VISIBLE:View.GONE);
+        mediaPanel.setVisibility(!mirror && mediaState.active?View.VISIBLE:View.GONE);
+        connectionSteps.setVisibility(!mirror && !mediaState.active?View.VISIBLE:View.GONE);
         trackTitle.setText(mediaState.track.title.isEmpty()?getString(R.string.waiting_for_playback):mediaState.track.title);
         trackArtist.setText(mediaState.track.artist);trackAlbum.setText(mediaState.track.album);
         trackTime.setText("\u202a"+clock(mediaState.positionMs)+" / "+clock(mediaState.durationMs)+"\u202c");
@@ -382,8 +398,48 @@ public final class LegacyActivity extends Activity {
         if(foreground && mediaState.active && mediaState.playing && mediaState.durationMs>0)root.postDelayed(mediaTick,500);
     }
     private void updateAwake() {
-        if (calibration!=null || (video && prefs.keepScreenOn())) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+        if (calibration!=null || (foreground && receiverState!=null && receiverState.video && prefs.keepScreenOn())) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
         else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+    }
+    @android.annotation.SuppressLint("RtlHardcoded")
+    private void layoutVideo() {
+        if(videoLayer==null || root==null || shell==null)return;
+        int width=-1,height=-1,left=0,top=0;
+        if(!video) {
+            Rect visible=new Rect();
+            // An overlay preview is only visible when its entire reserved area
+            // is on screen. Avoid covering other scroll content on API17.
+            if(previewFrame==null || !presentation.mirroring() || !previewFrame.isShown() ||
+                    !previewFrame.getGlobalVisibleRect(visible) || visible.width()!=previewFrame.getWidth() ||
+                    visible.height()!=previewFrame.getHeight() || visible.isEmpty()) {
+                videoAboveShell(false);return;
+            }
+            int[] slot=new int[2],window=new int[2];
+            previewFrame.getLocationInWindow(slot);root.getLocationInWindow(window);
+            left=slot[0]-window[0];top=slot[1]-window[1];
+            width=previewFrame.getWidth();height=previewFrame.getHeight();
+        }
+        FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)videoLayer.getLayoutParams();
+        if(params.width!=width || params.height!=height || params.leftMargin!=left || params.topMargin!=top) {
+            FrameLayout.LayoutParams next=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
+            next.leftMargin=left;next.topMargin=top;videoLayer.setLayoutParams(next);
+        }
+        videoAboveShell(true);fitVideo();
+    }
+    private void videoAboveShell(boolean above) {
+        if((root.indexOfChild(videoLayer)>root.indexOfChild(shell))==above)return;
+        // Keep the original surface alive, including when it is covered by the
+        // settings page. API17 bringToFront changes drawing order, not parents.
+        if(above)videoLayer.bringToFront();else shell.bringToFront();
+        if(urlControls!=null)urlControls.bringToFront();
+        if(urlCaption!=null)urlCaption.bringToFront();
+        if(calibration!=null)calibration.bringToFront();
+        for(Modal modal:modals)modal.layer.bringToFront();
+        root.requestLayout();root.invalidate();
+    }
+    private void enterFullscreen() {
+        if(!presentation.enter())return;
+        video=true;shell.setVisibility(View.GONE);layoutVideo();updateAwake();
     }
     private void fitVideo() {
         int w=texture.getWidth(),h=texture.getHeight();if(w==0||h==0||videoWidth==0||videoHeight==0)return;
@@ -400,9 +456,9 @@ public final class LegacyActivity extends Activity {
         sidebar=column(this);sidebar.setPadding(dp(this,12),dp(this,20),dp(this,12),dp(this,12));sidebar.setBackgroundColor(0xff080f18);
         shell.addView(sidebar,new LinearLayout.LayoutParams(dp(this,172),-1));
         pane=new FrameLayout(this);pane.setBackground(new GradientDrawableCompat());shell.addView(pane,new LinearLayout.LayoutParams(0,-1,1));
-        root.addView(shell,1,new FrameLayout.LayoutParams(-1,-1));
+        root.addView(shell,0,new FrameLayout.LayoutParams(-1,-1));
         if(!modals.isEmpty() || calibration!=null)shell.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
-        render();shell.setVisibility(video?View.GONE:View.VISIBLE);
+        render();shell.setVisibility(video?View.GONE:View.VISIBLE);layoutVideo();
     }
     private void render() {
         if(pane==null)return;
@@ -411,7 +467,7 @@ public final class LegacyActivity extends Activity {
         downloadStatus=null;downloadLibrary=null;downloadCancel=null;downloadFilesKey=null;
         receiverStatus=receiverLabel=diagnosticView=null;receiverToggle=null;
         senderControls=null;
-        root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=null;shownArtwork=null;
+        root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFrame=null;shownArtwork=null;
         View previous=getCurrentFocus();if(previous!=null && previous.getTag() instanceof String)lastFocus=(String)previous.getTag();
         sidebar.removeAllViews();
         nav("overview",R.string.tab_overview);nav("tools",R.string.tab_tools);nav("settings",R.string.tab_settings);
@@ -423,6 +479,7 @@ public final class LegacyActivity extends Activity {
         else if(destination.equals("tools"))tools();
         else diagnostics(false);
         View focused=shell.findViewWithTag(lastFocus);if(focused!=null && focused.isEnabled())focused.requestFocus();
+        layoutVideo();
     }
     private void nav(String key,int label) {
         Button button=button(this,label,false,()-> {destination=key;render();});button.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
@@ -471,7 +528,15 @@ public final class LegacyActivity extends Activity {
         trackArtist=text(this,"",14,MINT,false);trackArtist.setMaxLines(1);trackArtist.setTag("track-artist");mediaPanel.addView(trackArtist);
         trackAlbum=text(this,"",13,MUTED,false);trackAlbum.setMaxLines(1);trackAlbum.setTag("track-album");mediaPanel.addView(trackAlbum);
         trackTime=text(this,"",12,MUTED,false);trackTime.setTag("track-time");mediaPanel.addView(trackTime);
-        right.addView(mediaPanel,new FrameLayout.LayoutParams(-1,-2));refreshMediaUi();
+        right.addView(mediaPanel,new FrameLayout.LayoutParams(-1,-2));
+        previewPanel=column(this);previewPanel.setTag("video-preview-panel");
+        previewPanel.setPadding(dp(this,12),dp(this,12),dp(this,12),dp(this,12));
+        previewPanel.setBackground(shape(this,PANEL,0xff25333e,1,18));
+        previewFrame=new FrameLayout(this);previewFrame.setTag("video-preview");previewFrame.setBackgroundColor(0xff000000);
+        addSpaced(previewPanel,previewFrame,200);
+        Button fullscreen=button(this,R.string.cd_fullscreen,false,this::enterFullscreen);fullscreen.setTag("video-fullscreen");
+        addSpaced(previewPanel,fullscreen,48);
+        right.addView(previewPanel,new FrameLayout.LayoutParams(-1,-2));refreshMediaUi();
         page.addView(columns);
         senderControls=column(this);senderControls.setVisibility(controlState.ready?View.VISIBLE:View.GONE);
         LinearLayout transport=new LinearLayout(this);
@@ -510,6 +575,17 @@ public final class LegacyActivity extends Activity {
         toggle(body,R.string.setting_run_in_background,R.string.setting_run_in_background_desc,"run_in_background",prefs.background());
         toggle(body,R.string.setting_boot_auto_start,R.string.setting_boot_auto_start_desc,"boot_auto_start",prefs.bootAutoStart());
         toggle(body,R.string.setting_network_recovery,R.string.setting_network_recovery_desc,"network_recovery",prefs.networkRecovery());
+        toggle(body,R.string.setting_auto_fullscreen,R.string.setting_auto_fullscreen_desc,"auto_fullscreen",prefs.autoFullscreen());
+        io.buzincast.fireos3probe.ReceiverOptions media=prefs.options();
+        String size=media.width+"x"+media.height;
+        String requested=prefs.resolution();
+        LinearLayout resolution=row(this,getString(R.string.setting_resolution),
+            effectiveLabel(resolutionLabel(requested),size)+" · "+getString(R.string.setting_resolution_desc),this::resolutionDialog);
+        resolution.setTag("resolution");addSpaced(body,resolution,-2);
+        LinearLayout fps=row(this,getString(R.string.setting_max_fps),effectiveLabel(String.valueOf(prefs.maxFps()),String.valueOf(media.fps))+
+            " · "+getString(R.string.setting_max_fps_desc),()->numberDialog(R.string.setting_max_fps,"max-fps",prefs.maxFps(),
+                new int[]{24,30,60,120},prefs::maxFps,this::restart));
+        fps.setTag("max_fps");addSpaced(body,fps,-2);
         toggle(body,R.string.setting_keep_screen_on,R.string.setting_keep_screen_on_desc,"keep_screen_on",prefs.keepScreenOn());
         toggle(body,R.string.setting_fcast,R.string.setting_fcast_desc,"fcast_enabled",prefs.fcast());
         toggle(body,R.string.setting_dlna,R.string.setting_dlna_desc,"dlna_enabled",prefs.dlna());
@@ -526,6 +602,111 @@ public final class LegacyActivity extends Activity {
         toggle(body,R.string.setting_approve_connections,R.string.setting_approve_connections_desc,"approve_connections",prefs.approveConnections());
         toggle(body,R.string.setting_require_pin,R.string.setting_require_pin_desc,"require_pin",prefs.requirePin());
         toggle(body,R.string.setting_developer_options,R.string.setting_developer_options_desc,"developer_options",prefs.advanced());
+        if(prefs.advanced()) {
+            toggle(body,R.string.setting_audio_auto_buffer,R.string.setting_audio_auto_buffer_desc,"audio_auto_buffer",prefs.audioAutoBuffer());
+            if(prefs.audioAutoBuffer()) {
+                LinearLayout adaptive=row(this,getString(R.string.setting_audio_auto_buffer),adaptiveLabel(prefs.audioAdaptiveStep()),this::audioAdaptiveDialog);
+                adaptive.setTag("audio_adaptive_step");addSpaced(body,adaptive,-2);
+            } else {
+                LinearLayout cushion=row(this,getString(R.string.setting_audio_cushion_ms),
+                    prefs.audioCushion()+" ms · "+getString(R.string.setting_audio_cushion_ms_desc),
+                    ()->numberDialog(R.string.setting_audio_cushion_ms,"audio-cushion",prefs.audioCushion(),
+                        new int[]{20,40,80,150},prefs::audioCushion,this::configureMedia));
+                cushion.setTag("audio_cushion_ms");addSpaced(body,cushion,-2);
+            }
+        }
+    }
+    private static String effectiveLabel(String requested,String effective) {
+        return effective.equals(requested)?effective:requested+" → "+effective;
+    }
+    private String resolutionLabel(String value) {
+        if(value.equals("auto"))return getString(R.string.chip_auto);
+        if(value.equals("portrait"))return getString(R.string.chip_device_portrait);
+        if(value.equals("landscape"))return getString(R.string.chip_device_landscape);
+        return value;
+    }
+    private String adaptiveLabel(int step) {
+        return getString(R.string.audio_adaptive_value,LegacyProfiles.PERCENTILES[step],
+            getResources().getStringArray(R.array.audio_adaptive_step_names)[step]);
+    }
+    private void configureMedia() {
+        render();LegacyReceiverService.dispatch(this,LegacyReceiverService.CONFIGURE);
+    }
+    private void audioAdaptiveDialog() {
+        Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,-2);
+        addSpaced(outer,text(this,getString(R.string.setting_audio_auto_buffer),18,WHITE,true),-2);
+        Button current=null;
+        for(int i=0;i<LegacyProfiles.PERCENTILES.length;i++) {
+            final int step=i;Button option=button(this,R.string.setting_audio_auto_buffer,false,()-> {
+                prefs.audioAdaptiveStep(step);dialog.dismiss();configureMedia();
+            });
+            option.setText(adaptiveLabel(i));option.setTag("audio-adaptive-"+i);option.setSelected(i==prefs.audioAdaptiveStep());
+            addSpaced(outer,option,48);if(i==prefs.audioAdaptiveStep())current=option;
+        }
+        outer.addView(button(this,R.string.tv_edit_cancel,false,dialog::dismiss));show(dialog);
+        if(current!=null)current.requestFocus();
+    }
+    private EditText numberField(String tag,int value,int digits) {
+        EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(WHITE);input.setTextSize(18);
+        input.setInputType(InputType.TYPE_CLASS_NUMBER);input.setSelectAllOnFocus(true);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(digits)});
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);input.setText(String.valueOf(value));input.setTag(tag);
+        return input;
+    }
+    // Modal editors keep the same platform keyboard dismissal as the port/name fields.
+    private void showMediaEditor(Modal dialog,View focus) {
+        show(dialog);dialog.keyboard=true;
+        getWindow().clearFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN);
+        focus.requestFocus();
+    }
+    private interface NumberSetting {void set(int value);}
+    private void numberDialog(int title,String tag,int value,int[] presets,NumberSetting setting,Runnable applied) {
+        Modal dialog=dialog();LinearLayout body=dialogBody(dialog,-2);
+        addSpaced(body,text(this,getString(title),20,WHITE,true),-2);
+        LinearLayout choices=new LinearLayout(this);Button first=null;
+        for(int preset:presets) {
+            Button option=button(this,title,false,()-> {setting.set(preset);dialog.dismiss();applied.run();});
+            option.setTag(tag+"-"+preset);option.setText(String.valueOf(preset));option.setSelected(value==preset);
+            choices.addView(option,new LinearLayout.LayoutParams(0,dp(this,48),1));if(first==null)first=option;
+        }
+        addSpaced(body,choices,-2);
+        EditText input=numberField(tag+"-input",value,10);addSpaced(body,input,54);
+        Button save=button(this,R.string.tv_edit_save,true,()-> {
+            try {setting.set(Integer.parseInt(input.getText().toString()));dialog.dismiss();applied.run();}
+            catch(IllegalArgumentException invalid) {input.setError(getString(R.string.error_label));}
+        });save.setTag(tag+"-save");addSpaced(body,save,48);
+        body.addView(button(this,R.string.tv_edit_cancel,false,dialog::dismiss));
+        showMediaEditor(dialog,first==null?input:first);
+    }
+    private void resolutionDialog() {
+        Modal dialog=dialog();LinearLayout body=dialogBody(dialog,-2);
+        addSpaced(body,text(this,getString(R.string.setting_resolution),20,WHITE,true),-2);
+        LinearLayout choices=new LinearLayout(this);Button first=null;
+        for(String preset:new String[]{"1280x720","1920x1080","3840x2160"}) {
+            Button option=button(this,R.string.setting_resolution,false,()-> {prefs.resolution(preset);dialog.dismiss();restart();});
+            option.setText(preset);option.setTag("resolution-"+preset);option.setSelected(preset.equals(prefs.resolution()));
+            choices.addView(option,new LinearLayout.LayoutParams(0,dp(this,48),1));if(first==null)first=option;
+        }
+        addSpaced(body,choices,-2);
+        io.buzincast.fireos3probe.ReceiverOptions live=prefs.options();
+        String[] requested=prefs.resolution().split("x");
+        int w=live.width,h=live.height;
+        if(requested.length==2) {w=Integer.parseInt(requested[0]);h=Integer.parseInt(requested[1]);}
+        LinearLayout fields=new LinearLayout(this),widthColumn=column(this),heightColumn=column(this);
+        fields.addView(widthColumn,new LinearLayout.LayoutParams(0,-2,1));fields.addView(heightColumn,new LinearLayout.LayoutParams(0,-2,1));
+        widthColumn.addView(text(this,getString(R.string.setting_resolution_width),13,MUTED,false));
+        heightColumn.addView(text(this,getString(R.string.setting_resolution_height),13,MUTED,false));
+        EditText width=numberField("resolution-width",w,5),height=numberField("resolution-height",h,5);
+        addSpaced(widthColumn,width,54);addSpaced(heightColumn,height,54);addSpaced(body,fields,-2);
+        Button save=button(this,R.string.tv_edit_save,true,()-> {
+            try {
+                prefs.resolution(Integer.parseInt(width.getText().toString())+"x"+Integer.parseInt(height.getText().toString()));
+                dialog.dismiss();restart();
+            } catch(IllegalArgumentException invalid) {width.setError(getString(R.string.error_label));}
+        });save.setTag("resolution-save");addSpaced(body,save,48);
+        body.addView(button(this,R.string.tv_edit_cancel,false,dialog::dismiss));
+        showMediaEditor(dialog,first==null?width:first);
     }
     private void toggle(LinearLayout body,int title,int detail,String key,boolean value) {
         LinearLayout row=row(this,getString(title)+" \u00b7 "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {

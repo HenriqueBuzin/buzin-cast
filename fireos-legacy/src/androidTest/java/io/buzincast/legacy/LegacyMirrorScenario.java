@@ -67,7 +67,7 @@ final class LegacyMirrorScenario {
                 throw new AssertionError("Mode switching restarted the native receiver");
         }
     }
-    private static void teardownMirror(int port) throws Exception {
+    static void teardownMirror(int port) throws Exception {
         // Binary plist {streams:[{type:110}]}, the native mirror TEARDOWN path.
         byte[] body=Base64.decode("YnBsaXN0MDDRAQJXc3RyZWFtc6ED0QQFVHR5cGUQbggLExUYHQAAAAAAAAEBAAAAAAAAAAYAAAAAAAAAAAAAAAAAAAAf",Base64.DEFAULT);
         try(Socket socket=new Socket("127.0.0.1",port)) {
