@@ -19,7 +19,7 @@ export const germanCopy = {
   mediaCapabilitiesCount: '{0}: {1} gemeldete Ergebnisse',
   mediaCapabilitiesFailed: 'Die Codecs konnten auf diesem Gerät nicht abgefragt werden.',
   testPlayback: 'Wiedergabe testen',
-  aboutDetails: 'Buzin Cast 0.6.0 • Vega OS 2.0 • Henrique Buzin. Der Test des Empfangs auf einem echten Gerät steht noch aus.',
+  aboutDetails: 'Buzin Cast 0.6.0 • {0} • Henrique Buzin. Der Test des Empfangs auf einem echten Gerät steht noch aus.',
   receiverNameShown: 'Angezeigter Empfängername',
   editReceiverName: 'Den auf anderen Geräten angezeigten Namen bearbeiten',
   saveReceiverName: 'Empfängernamen speichern',

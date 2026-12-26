@@ -1,0 +1,148 @@
+#!/usr/bin/env python3
+"""Verify Buzin Cast touch and remote focus on a Vega Virtual Device."""
+import argparse
+import json
+from pathlib import Path
+import re
+import subprocess
+import time
+from urllib.request import ProxyHandler, Request, build_opener
+import xml.etree.ElementTree as ET
+
+ROOT = Path(__file__).resolve().parents[1]
+TOOLKIT_FLAG = '/tmp/automation-toolkit.enable'
+
+
+def center(button):
+    x, y, width, height = (int(button[key]) for key in ('x', 'y', 'width', 'height'))
+    if min(width, height) <= 0:
+        raise RuntimeError('Button has no visible touch area')
+    return x + width // 2, y + height // 2
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument('--serial', required=True)
+    parser.add_argument('--edition', choices=('general', 'deat'), default='general')
+    parser.add_argument('--expect-os', required=True)
+    parser.add_argument('--vpkg', type=Path, required=True)
+    parser.add_argument('--appium-port', type=int, default=4723)
+    parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-touch-checks')
+    args = parser.parse_args()
+    if not re.fullmatch(r'emulator-\d+', args.serial):
+        parser.error('Only the VVD is allowed')
+    if not args.vpkg.is_file():
+        parser.error('The VPKG must exist')
+    if not 1 <= args.appium_port <= 65535:
+        parser.error('--appium-port must be between 1 and 65535')
+
+    package = 'com.buzincast.tv' if args.edition == 'general' else 'com.buzincast.tv.deat'
+    component = package + '.main'
+    args.output.mkdir(parents=True, exist_ok=True)
+    report = {'edition': args.edition, 'osVersion': None, 'physicalValidation': False, 'checks': {}}
+    session = None
+    enabled_toolkit = False
+    local_http = build_opener(ProxyHandler({}))
+
+    def shell(*command):
+        result = subprocess.run(['vega', 'exec', 'vda', '-s', args.serial, 'shell', *command],
+                                text=True, capture_output=True, timeout=15)
+        if result.returncode:
+            raise RuntimeError(result.stderr or result.stdout)
+        return result.stdout
+
+    def appium(path, body=None, method=None):
+        request = Request(f'http://127.0.0.1:{args.appium_port}{path}',
+                          data=json.dumps(body).encode() if body is not None else None,
+                          headers={'Content-Type': 'application/json'}, method=method)
+        with local_http.open(request, timeout=20) as response:
+            return json.load(response)['value']
+
+    def wait_for(step, predicate):
+        deadline = time.monotonic() + 6
+        while True:
+            tree = ET.fromstring(appium(f'/session/{session}/source'))
+            app = tree.find(f".//app[@appName='{package}']")
+            buttons = {} if app is None else {
+                element.findtext('.//text'): element.attrib
+                for element in app.findall(".//*[@role='button']") if element.findtext('.//text')
+            }
+            if app is not None and predicate(buttons, app):
+                (args.output / f'{step}.xml').write_text(ET.tostring(app, encoding='unicode'))
+                report['checks'][step] = True
+                return buttons
+            if time.monotonic() >= deadline:
+                if app is not None:
+                    (args.output / 'last-observation.xml').write_text(ET.tostring(app, encoding='unicode'))
+                raise RuntimeError(f'App did not reach the expected screen or focus state for {step}')
+            time.sleep(0.2)
+
+    def key(name):
+        shell('inputd-cli', 'button_press', f'KEY_{name}')
+
+    def touch(button):
+        shell('inputd-cli', 'touch', *(str(value) for value in center(button)), 'short')
+
+    def flag(buttons, name, attribute):
+        return buttons.get(name, {}).get(attribute) == 'true'
+
+    try:
+        version = re.search(r'^OS_VERSION="?([\d.]+)"?\s*$', shell('cat', '/etc/os-release'), re.M)
+        report['osVersion'] = version[1] if version else None
+        if report['osVersion'] != args.expect_os:
+            raise RuntimeError(f'Expected Vega OS {args.expect_os}, found {report["osVersion"]}')
+        enabled_toolkit = shell(f'if test -e {TOOLKIT_FLAG}; then echo existing; '
+                                f'else touch {TOOLKIT_FLAG} && echo enabled; fi').strip() == 'enabled'
+        if component in shell('vlcm', 'list', '--app-id', component):
+            shell('vlcm', 'terminate-app', '--pkg-id', package)
+        launch = subprocess.run(['vega', 'run-app', str(args.vpkg.resolve()), component, '-d', args.serial],
+                                capture_output=True, text=True, timeout=120)
+        if launch.returncode:
+            raise RuntimeError(launch.stderr or launch.stdout)
+        session = appium('/session', {'capabilities': {'alwaysMatch': {
+            'platformName': 'Kepler', 'appium:automationName': 'automation-toolkit/JSON-RPC',
+            'kepler:device': f'vda://{args.serial}', 'kepler:appURL': component,
+        }, 'firstMatch': [{}]}})['sessionId']
+        catalog = json.loads((ROOT / 'vega/src/i18n/navigation.json').read_text())
+        menus = [(labels['receive'], labels['media'], labels['about']) for labels in catalog.values()]
+        buttons = wait_for('home', lambda b, _: any(
+            set(names) <= b.keys() and flag(b, names[0], 'focused') and flag(b, names[0], 'selected')
+            for names in menus))
+        _, media, about = next(names for names in menus if set(names) <= buttons.keys())
+        touch(buttons[media])
+        wait_for('touch_opens_media', lambda b, _: flag(b, media, 'selected') and not flag(b, media, 'focused'))
+        key('BACK')
+        buttons = wait_for('remote_back_restores_media', lambda b, _: flag(b, media, 'selected') and flag(b, media, 'focused'))
+        direction = 'RIGHT' if center(buttons[about])[0] > center(buttons[media])[0] else 'LEFT'
+        key(direction)
+        buttons = wait_for('remote_focus_keeps_selection', lambda b, _: flag(b, media, 'selected') and flag(b, about, 'focused'))
+        start = center(buttons[about])
+        end = center(buttons[media])
+        shell('inputd-cli', 'swipe', *(str(value) for value in (*start, *end)))
+        time.sleep(0.3)
+        buttons = wait_for('swipe_keeps_selection', lambda b, _: flag(b, media, 'selected') and flag(b, about, 'focused'))
+        touch(buttons[about])
+        wait_for('touch_opens_about', lambda b, _: flag(b, about, 'selected') and not flag(b, media, 'selected'))
+        os_label = f'• Vega OS {report["osVersion"]} •'
+        wait_for('about_reports_os_version', lambda _, app: any(os_label in (text.text or '') for text in app.iter('text')))
+        key('BACK')
+        wait_for('remote_back_restores_about', lambda b, _: flag(b, about, 'selected') and flag(b, about, 'focused'))
+        report['passed'] = True
+    except Exception as error:
+        report.update(passed=False, error=str(error))
+        raise
+    finally:
+        try:
+            if session:
+                appium(f'/session/{session}', method='DELETE')
+        finally:
+            try:
+                if enabled_toolkit:
+                    shell('rm', '-f', TOOLKIT_FLAG)
+            finally:
+                (args.output / 'result.json').write_text(json.dumps(report, indent=2) + '\n')
+    print(json.dumps(report, indent=2))
+
+
+if __name__ == '__main__':
+    main()

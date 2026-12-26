@@ -23,6 +23,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {
     supportsMediaSaving: jest.fn(() => true),
+    getVegaOsVersion: jest.fn(() => '1.1'),
     getVideoMargin: jest.fn(() => 2),
     setVideoMargin: jest.fn(),
     recordMediaCapabilities: jest.fn(),
@@ -91,7 +92,7 @@ test('separa o diagnóstico de rede e permite voltar ao menu', () => {
   expect(screen.queryByRole('button', {name: 'Espelhamento AirPlay'})).toBeNull();
   fireEvent.press(screen.getByRole('button', {name: 'Voltar'}));
   fireEvent.press(screen.getByRole('button', {name: 'Sobre'}));
-  expect(screen.getByText(/Buzin Cast 0.6.0/)).toBeTruthy();
+  expect(screen.getByText(/Buzin Cast 0\.6\.0 • Vega OS 1\.1 •/)).toBeTruthy();
 });
 
 test('Voltar fecha a página interna e permite sair a partir do início', () => {

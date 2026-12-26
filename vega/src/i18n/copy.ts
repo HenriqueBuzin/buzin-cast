@@ -17,7 +17,7 @@ export const localizedCopy = {
   mediaCapabilitiesCount: ['{0}: {1} result(s) reported', '{0}: {1} resultado(s) informado(s)'],
   mediaCapabilitiesFailed: ['Could not check codecs on this device.', 'Não foi possível consultar os codecs neste dispositivo.'],
   testPlayback: ['Test playback', 'Testar reprodução'],
-  aboutDetails: ['Buzin Cast 0.6.0 • Vega OS 2.0 • Henrique Buzin. Receiver testing on a physical device is pending.', 'Buzin Cast 0.6.0 • Vega OS 2.0 • Henrique Buzin. Validação de recepção em aparelho físico pendente.'],
+  aboutDetails: ['Buzin Cast 0.6.0 • {0} • Henrique Buzin. Receiver testing on a physical device is pending.', 'Buzin Cast 0.6.0 • {0} • Henrique Buzin. Validação de recepção em aparelho físico pendente.'],
   receiverNameShown: ['Name shown to senders', 'Nome mostrado aos emissores'],
   editReceiverName: ['Edit the name shown to senders', 'Edita o nome exibido aos emissores'],
   saveReceiverName: ['Save the receiver name', 'Salva o nome do receptor'],

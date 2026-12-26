@@ -271,6 +271,24 @@ fim, reabertura e segundo plano. Os relatórios do sandbox
 sem mídia ou endereços. O runner `build/<arquitetura>-release/bin/buzin-network-probe`
 é um artefato separado e não integra o VPKG.
 
+### Toque e foco no VVD
+
+Inicie o Appium com o driver Vega e o `vda` do SDK correspondente ao simulador.
+Use um servidor local na porta 4723 ou indique a porta com `--appium-port`.
+O teste lê a árvore de acessibilidade pelo Appium e usa as coordenadas dos
+botões para enviar toque, arrasto e comandos do controle pelo `inputd-cli`.
+[Instalação do Appium para Vega](https://developer.amazon.com/docs/vega/2.0/appium-install).
+
+```sh
+python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 \
+  --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg
+```
+
+Passe `--edition deat` para a edição regional. Para os candidatos 1.1 e 1.2,
+use o SDK e o pacote correspondentes e ajuste `--expect-os`. O teste verifica
+a seleção enquanto o foco muda, o arrasto sem ativação, a restauração do foco
+com Voltar e a versão do sistema exibida em Sobre.
+
 ## Trabalho restante
 
 Recepção com emissores reais, sincronismo e sessões longas precisam de

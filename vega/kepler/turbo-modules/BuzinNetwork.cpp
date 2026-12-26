@@ -29,6 +29,15 @@ BuzinNetwork::BuzinNetwork() : audio([] {return std::make_unique<AirPlayAudioPla
 #endif
   }) {}
 BuzinNetwork::~BuzinNetwork() noexcept = default;
+std::string BuzinNetwork::getVegaOsVersion() {
+  static const std::regex versionLine(R"vega(^OS_VERSION=(?:"([0-9]+\.[0-9]+(?:\.[0-9]+)?)"|([0-9]+\.[0-9]+(?:\.[0-9]+)?))$)vega");
+  std::ifstream release("/etc/os-release");
+  for (std::string line; std::getline(release, line);) {
+    std::smatch match;
+    if (std::regex_match(line, match, versionLine)) return match[1].matched ? match[1].str() : match[2].str();
+  }
+  return {};
+}
 std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/receiver-name"); }
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
 double BuzinNetwork::startAirPlayUrl() {return startAirPlayReceiver(false);}

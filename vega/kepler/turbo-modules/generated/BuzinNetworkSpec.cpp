@@ -19,6 +19,7 @@ BuzinNetworkSpec::~BuzinNetworkSpec() = default;
 
 void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& methodAggregator) const noexcept {
   methodAggregator.addMethod("getReport", &BuzinNetworkSpec::getReport);
+  methodAggregator.addMethod("getVegaOsVersion", &BuzinNetworkSpec::getVegaOsVersion);
   methodAggregator.addMethod("getReceiverName", &BuzinNetworkSpec::getReceiverName);
   methodAggregator.addMethod("setReceiverName", &BuzinNetworkSpec::setReceiverName);
   methodAggregator.addMethod("startAirPlayUrl", &BuzinNetworkSpec::startAirPlayUrl);

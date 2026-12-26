@@ -60,6 +60,7 @@ function AppNavigation() {
   const [report, setReport] = useState<Record<typeof networkFields[number], boolean> | 'error' | null>(null);
   const [mediaReport, setMediaReport] = useState<Record<typeof codecFields[number][1], number> | 'error' | null>(null);
   const [mediaSaving] = useState(() => Network.supportsMediaSaving());
+  const osVersion = page === 'about' ? Network.getVegaOsVersion() : '';
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -244,7 +245,7 @@ function AppNavigation() {
               ? t('networkDiagnosticsHelp')
               : page === 'media'
               ? t('mediaCapabilitiesHelp')
-              : t('aboutDetails')}
+              : t('aboutDetails', osVersion ? `Vega OS ${osVersion}` : 'Vega OS')}
           </Text>
           {page === 'status' &&
             action(

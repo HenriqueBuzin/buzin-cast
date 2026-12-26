@@ -23,6 +23,12 @@ Vega OS 1.1 ou 1.2 nas duas edições. Veja as
 mais antigo. As notas do SDK 0.21 já exigem OS 1.1. A documentação atual não
 descreve OS 1.0. Não anunciar suporte a 1.0 sem SDK que compile e meio de testar.
 
+Nas duas edições ARM64, o teste de toque e controle passou nos VVDs 1.1,
+1.2 e 2.0. Um toque abriu Mídia e Sobre. Mover o foco com o controle e
+arrastar preservou a seleção. Voltar restaurou o foco à opção aberta.
+Sobre exibiu a versão do sistema de cada simulador.
+[Como repetir o teste](../vega/README.md#toque-e-foco-no-vvd).
+
 ## Por que são duas linhas
 
 - O runtime React Native 0.83 só existe a partir do OS 1.2. Um app 0.83 não pode
