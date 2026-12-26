@@ -63,6 +63,10 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.5+8'
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          cmdline-tools-version: '14742923'
+          log-accepted-android-sdk-licenses: false
       - name: Install pinned native toolchains
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -71,7 +75,7 @@ jobs:
           # The shared app supplies the native patch tasks. Its own NDK is
           # configured as well, but the API17 runtime builds with r23c.
           ndk="$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)"
-          sdkmanager "ndk;23.2.8568313" "ndk;$ndk" "platforms;android-37.0" "build-tools;37.0.0"
+          sdkmanager "ndk;23.2.8568313" "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
       - name: Check legacy release gate
         run: python3 -m unittest discover -s tools -p 'test_check_legacy_release.py' -v
       - name: Build and check API17 preview
