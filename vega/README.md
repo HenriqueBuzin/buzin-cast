@@ -62,6 +62,11 @@ downloads** reproduz, exporta e exclui os arquivos salvos.
 O nome do receptor pode ser editado em Configurações e é preservado no sandbox.
 Ele será usado no próximo anúncio FCast, AirPlay, DLNA ou Cast V2.
 
+**Configurações → Calibrar bordas** mostra quatro guias com a mesma margem
+usada na reprodução. No controle, esquerda amplia a imagem e direita reduz.
+Soltar OK salva a margem. Voltar ou Cancelar descarta o rascunho. Os botões
+também aceitam toque, e o foco volta a **Calibrar bordas** ao fechar a tela.
+
 O menu permanece visível nas páginas de consulta/configurações e mantém a
 seleção destacada enquanto o foco está no conteúdo. Voltar restaura o último
 item no início. Os botões solicitam foco nativo na ativação concluída. No

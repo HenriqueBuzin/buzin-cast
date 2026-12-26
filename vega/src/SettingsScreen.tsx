@@ -7,9 +7,10 @@ import type {Message} from './i18n/locale';
 import {experienceProfiles, isExperienceProfile} from './experienceProfiles';
 import type {ExperienceProfile} from './experienceProfiles';
 
-export default function SettingsScreen({onBack, onCalibration}: {
+export default function SettingsScreen({onBack, onCalibration, focusCalibration = false}: {
   onBack: () => void;
   onCalibration: () => void;
+  focusCalibration?: boolean;
 }) {
   const t = useText();
   const [name, setName] = useState(() => {
@@ -28,7 +29,7 @@ export default function SettingsScreen({onBack, onCalibration}: {
       return isExperienceProfile(saved) ? saved : 'default';
     } catch {return null;}
   });
-  const [focus, setFocus] = useState('name');
+  const [focus, setFocus] = useState(focusCalibration ? 'calibration' : 'name');
   const actions = [
     {id: 'save', label: t('save'), hint: t('saveReceiverName'), onPress: saveName},
     {id: 'calibration', label: t('calibrate'), hint: t('calibrateHint'), onPress: onCalibration},
@@ -118,7 +119,7 @@ export default function SettingsScreen({onBack, onCalibration}: {
             key={id}
             role="button"
             accessibilityHint={hint}
-            hasTVPreferredFocus={id === 'save'}
+            hasTVPreferredFocus={id === (focusCalibration ? 'calibration' : 'save')}
             onFocus={() => setFocus(id)}
             onBlur={() => setFocus('')}
             style={[styles.button, focus === id && styles.focused]}

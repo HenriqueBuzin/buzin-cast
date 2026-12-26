@@ -29,6 +29,11 @@ arrastar preservou a seleção. Voltar restaurou o foco à opção aberta.
 Sobre exibiu a versão do sistema de cada simulador.
 [Como repetir o teste](../vega/README.md#toque-e-foco-no-vvd).
 
+A calibração de imagem passou pelo controle e por toque na edição geral dos
+três VVDs e na DE/AT do 2.0. Os ensaios verificaram o ajuste do rascunho, o
+cancelamento, a gravação ao soltar OK, o retorno do foco a Configurações e a
+reprodução local após a calibração.
+
 ## Por que são duas linhas
 
 - O runtime React Native 0.83 só existe a partir do OS 1.2. Um app 0.83 não pode

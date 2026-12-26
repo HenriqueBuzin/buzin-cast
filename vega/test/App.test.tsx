@@ -2,6 +2,20 @@ import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
 import App from '../src/App';
 
+type KeyPhase = 'PRESSED' | 'RELEASED';
+const mockInputHandlers = new Map<string, (event: {phase: KeyPhase}) => boolean>();
+const mockAddInputListener = (key: string, handler: (event: {phase: KeyPhase}) => boolean) => {
+  mockInputHandlers.set(key, handler);
+  return {remove: () => mockInputHandlers.delete(key)};
+};
+const remoteKey = (name: string, phase: KeyPhase, handled = true) => {
+  act(() => expect(mockInputHandlers.get(name)?.({phase})).toBe(handled));
+};
+jest.mock('@amazon-devices/react-native-kepler', () => ({
+  UserInputEventName: {Left: 'LEFT', Right: 'RIGHT', Select: 'SELECT', Back: 'BACK'},
+  useAddUserInputListenerCallback: () => mockAddInputListener,
+}));
+
 jest.mock('../src/PlaybackScreen', () => () => null);
 jest.mock('../src/FCastScreen', () => ({protocol = 'fcast'}: {protocol?: string}) => {
   const {Text} = jest.requireActual('react-native');
@@ -33,7 +47,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
     ),
   },
 }));
-import {BackHandler, I18nManager} from 'react-native';
+import {I18nManager} from 'react-native';
 // eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Type only for the locale test double.
 import type {I18nManagerStatic} from '@amazon-devices/react-native-kepler';
 import Network from '../src/turbo-modules/BuzinNetwork';
@@ -96,90 +110,72 @@ test('separa o diagnóstico de rede e permite voltar ao menu', () => {
 });
 
 test('Voltar fecha a página interna e permite sair a partir do início', () => {
-  let onBack: (() => boolean | null | undefined) | undefined;
-  const remove = jest.fn();
-  const listener = jest
-    .spyOn(BackHandler, 'addEventListener')
-    .mockImplementation((_event, callback) => {
-      onBack = callback;
-      return {remove};
-    });
   const screen = render(<App />);
-  expect(onBack?.()).toBe(false);
+  remoteKey('BACK', 'RELEASED', false);
   fireEvent.press(screen.getByRole('button', {name: 'Sobre'}));
-  act(() => {
-    expect(onBack?.()).toBe(true);
-  });
+  remoteKey('BACK', 'PRESSED');
+  expect(screen.getByText(/Vega OS 1\.1/)).toBeTruthy();
+  remoteKey('BACK', 'RELEASED');
   expect(screen.getByRole('button', {name: 'Receber'})).toBeTruthy();
   screen.unmount();
-  expect(remove).toHaveBeenCalled();
-  listener.mockRestore();
+  expect(mockInputHandlers.size).toBe(0);
 });
 
 test('abre os receptores pelo menu principal e restaura a opção usada ao voltar', () => {
-  let onBack: (() => boolean | null | undefined) | undefined;
-  const listener = jest.spyOn(BackHandler, 'addEventListener')
-    .mockImplementation((_event, callback) => {
-      onBack = callback;
-      return {remove: jest.fn()};
-    });
-  try {
-    const screen = render(<App />);
-    const option = (name: string) => screen.getByRole('button', {name});
-    fireEvent.press(option('Receber'));
-    expect(option('Espelhamento AirPlay').props.hasTVPreferredFocus).toBe(true);
-    for (const [name, protocol] of [
-      ['Espelhamento AirPlay', 'mirror'],
-      ['Áudio AirPlay', 'audio'],
-      ['AirPlay por URL', 'airplay'],
-      ['DLNA', 'dlna'],
-      ['FCast', 'fcast'],
-      ['Cast V2', 'castv2'],
-      ['Retransmissão Buzin', 'relay'],
-    ]) {
-      fireEvent.press(option(name));
-      expect(screen.getByText(protocol)).toBeTruthy();
-      act(() => expect(onBack?.()).toBe(true));
-      expect(option(name).props.hasTVPreferredFocus).toBe(true);
-      expect(option(name).props.accessibilityState.selected).toBe(true);
-    }
-    act(() => expect(onBack?.()).toBe(true));
-    expect(option('Receber').props.hasTVPreferredFocus).toBe(true);
-    screen.unmount();
-  } finally {
-    listener.mockRestore();
+  const screen = render(<App />);
+  const option = (name: string) => screen.getByRole('button', {name});
+  fireEvent.press(option('Receber'));
+  expect(option('Espelhamento AirPlay').props.hasTVPreferredFocus).toBe(true);
+  for (const [name, protocol] of [
+    ['Espelhamento AirPlay', 'mirror'],
+    ['Áudio AirPlay', 'audio'],
+    ['AirPlay por URL', 'airplay'],
+    ['DLNA', 'dlna'],
+    ['FCast', 'fcast'],
+    ['Cast V2', 'castv2'],
+    ['Retransmissão Buzin', 'relay'],
+  ]) {
+    fireEvent.press(option(name));
+    expect(screen.getByText(protocol)).toBeTruthy();
+    remoteKey('BACK', 'RELEASED');
+    expect(option(name).props.hasTVPreferredFocus).toBe(true);
+    expect(option(name).props.accessibilityState.selected).toBe(true);
   }
+  remoteKey('BACK', 'RELEASED');
+  expect(option('Receber').props.hasTVPreferredFocus).toBe(true);
 });
 
-test('calibra da tela de configurações e persiste somente ao salvar', () => {
-  let onBack: (() => boolean | null | undefined) | undefined;
-  const listener = jest.spyOn(BackHandler, 'addEventListener')
-    .mockImplementation((_event, callback) => {
-      onBack = callback;
-      return {remove: jest.fn()};
-    });
-  try {
-    const screen = render(<App />);
-    const press = (name: string) => fireEvent.press(screen.getByRole('button', {name}));
-    press('Configurações');
-    press('Calibrar bordas');
-    press('Aumentar');
-    expect(screen.getByText('Margem de 3% em cada borda')).toBeTruthy();
-    act(() => expect(onBack?.()).toBe(true));
-    expect(Network.setVideoMargin).not.toHaveBeenCalled();
-    press('Calibrar bordas');
-    expect(screen.getByText('Margem de 2% em cada borda')).toBeTruthy();
-    press('Diminuir');
-    jest.mocked(Network.setVideoMargin).mockImplementationOnce(() => {throw new Error('disk full');});
-    press('Salvar margem');
-    expect(screen.getByRole('alert')).toBeTruthy();
-    press('Salvar margem');
-    expect(Network.setVideoMargin).toHaveBeenLastCalledWith(1);
-    expect(screen.getByRole('button', {name: 'Calibrar bordas'})).toBeTruthy();
-    screen.unmount();
-  } finally {
-    listener.mockRestore();
-  }
+test('calibra com controle e toque, descarta com Voltar e salva ao soltar OK', () => {
+  const screen = render(<App />);
+  const press = (name: string) => fireEvent.press(screen.getByRole('button', {name}));
+  press('Configurações');
+  press('Calibrar bordas');
+  remoteKey('RIGHT', 'PRESSED');
+  remoteKey('RIGHT', 'RELEASED');
+  expect(screen.getByText('Margem de 3% em cada borda')).toBeTruthy();
+  press('Aumentar');
+  remoteKey('BACK', 'PRESSED');
+  expect(screen.getByText('Margem de 4% em cada borda')).toBeTruthy();
+  remoteKey('BACK', 'RELEASED');
+  expect(Network.setVideoMargin).not.toHaveBeenCalled();
+  expect([...mockInputHandlers.keys()]).toEqual(['BACK']);
+  expect(screen.getByRole('button', {name: 'Calibrar bordas'}).props.hasTVPreferredFocus).toBe(true);
+  press('Calibrar bordas');
+  expect(screen.getByText('Margem de 2% em cada borda')).toBeTruthy();
+  remoteKey('LEFT', 'PRESSED');
+  remoteKey('LEFT', 'RELEASED');
+  remoteKey('SELECT', 'RELEASED');
+  remoteKey('SELECT', 'PRESSED');
+  expect(Network.setVideoMargin).not.toHaveBeenCalled();
+  jest.mocked(Network.setVideoMargin).mockImplementationOnce(() => {throw new Error('disk full');});
+  remoteKey('SELECT', 'RELEASED');
+  expect(screen.getByRole('alert')).toBeTruthy();
+  press('Salvar margem');
+  expect(Network.setVideoMargin).toHaveBeenLastCalledWith(1);
+  expect(screen.getByRole('button', {name: 'Calibrar bordas'}).props.hasTVPreferredFocus).toBe(true);
+  expect([...mockInputHandlers.keys()]).toEqual(['BACK']);
+  remoteKey('BACK', 'RELEASED');
+  expect(screen.getByRole('button', {name: 'Configurações'}).props.hasTVPreferredFocus).toBe(true);
 });
 
 test('exibe o resultado do módulo e informa uma falha nativa ao usuário', () => {

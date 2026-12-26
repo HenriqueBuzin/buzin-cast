@@ -130,7 +130,6 @@ export const portugueseShared = {
   approvalHelp: 'Pede confirmação na TV antes de aceitar uma conexão',
   audioUnknown: 'Faixa desconhecida',
   calibrate: 'Calibrar bordas',
-  calibrationHelp: 'Ajuste até enxergar toda a moldura na TV.',
   downloadAction: 'Baixar vídeo',
   downloads: 'Biblioteca de downloads',
   downloadsEmpty: 'Nenhum vídeo baixado.',

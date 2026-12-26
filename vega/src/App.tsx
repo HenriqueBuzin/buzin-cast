@@ -1,5 +1,7 @@
 import TvButton from './TvButton';
-import React, {useCallback, useEffect, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+// eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Supported by both Vega React Native runtimes.
+import {UserInputEventName, useAddUserInputListenerCallback} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {getMediaReport} from './mediaCapabilities';
 import PlaybackScreen from './PlaybackScreen';
@@ -10,7 +12,6 @@ import CalibrationScreen from './CalibrationScreen';
 import AirPlayAudioScreen from './AirPlayAudioScreen';
 import {LocaleProvider, useText} from './i18n/LocaleProvider';
 import {
-  BackHandler,
   Image,
   StyleSheet,
   Text,
@@ -51,7 +52,15 @@ function AppNavigation() {
   const goLibrary = useCallback(() => setPage('recordings'), []);
   const goDownloads = useCallback(() => setPage('downloads'), []);
   const goMedia = useCallback(() => setPage('media'), []);
-  const goSettings = useCallback(() => setPage('settings'), []);
+  const [focusCalibration, setFocusCalibration] = useState(false);
+  const goSettings = useCallback(() => {
+    setFocusCalibration(false);
+    setPage('settings');
+  }, []);
+  const finishCalibration = useCallback(() => {
+    setFocusCalibration(true);
+    setPage('settings');
+  }, []);
   const goReceivers = useCallback(() => setPage('receivers'), []);
   const [savedVideo, setSavedVideo] = useState<{title: string; url: string}>();
   const [selected, setSelected] = useState('receivers');
@@ -61,35 +70,38 @@ function AppNavigation() {
   const [mediaReport, setMediaReport] = useState<Record<typeof codecFields[number][1], number> | 'error' | null>(null);
   const [mediaSaving] = useState(() => Network.supportsMediaSaving());
   const osVersion = page === 'about' ? Network.getVegaOsVersion() : '';
+  const addInputListener = useAddUserInputListenerCallback();
+  const currentPage = useRef(page);
+  useLayoutEffect(() => {
+    currentPage.current = page;
+  }, [page]);
 
   useEffect(() => {
-    const subscription = BackHandler.addEventListener(
-      'hardwareBackPress',
-      () => {
-        if (page === 'home') {
-          return false;
-        }
-        if (page === 'calibration') {
-          goSettings();
-        } else if (receivers.some(id => id === page)) {
-          goReceivers();
-        } else if (page === 'download') {
-          goDownloads();
-        } else if (page === 'recording') {
-          goLibrary();
-        } else if (page === 'downloads' || page === 'recordings') {
-          goMedia();
-        } else {
-          goHome();
-        }
-        return true;
-      },
-    );
+    // Share the root Back subscription across routes and calibration.
+    const subscription = addInputListener(UserInputEventName.Back, ({phase}) => {
+      const activePage = currentPage.current;
+      if (activePage === 'home') {return false;}
+      if (phase !== 'RELEASED') {return true;}
+      if (activePage === 'calibration') {
+        finishCalibration();
+      } else if (receivers.some(id => id === activePage)) {
+        goReceivers();
+      } else if (activePage === 'download') {
+        goDownloads();
+      } else if (activePage === 'recording') {
+        goLibrary();
+      } else if (activePage === 'downloads' || activePage === 'recordings') {
+        goMedia();
+      } else {
+        goHome();
+      }
+      return true;
+    });
     return () => subscription.remove();
-  }, [goDownloads, goHome, goLibrary, goMedia, goReceivers, goSettings, page]);
+  }, [addInputListener, finishCalibration, goDownloads, goHome, goLibrary, goMedia, goReceivers]);
 
   if (page === 'calibration') {
-    return <CalibrationScreen onBack={goSettings} />;
+    return <CalibrationScreen onBack={finishCalibration} />;
   }
 
   if (page === 'airplayAudio') {
@@ -229,7 +241,7 @@ function AppNavigation() {
       </View>
       {page === 'settings' ? (
         <View style={styles.settings}>
-          <SettingsScreen onBack={goHome} onCalibration={() => setPage('calibration')} />
+          <SettingsScreen onBack={goHome} onCalibration={() => setPage('calibration')} focusCalibration={focusCalibration} />
         </View>
       ) : page !== 'home' && (
         <View style={styles.panel}>
