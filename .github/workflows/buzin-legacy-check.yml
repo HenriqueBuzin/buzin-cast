@@ -1,0 +1,114 @@
+name: Buzin Cast - APKs antigos API17
+
+on:
+  workflow_dispatch:
+  pull_request:
+    paths: &legacy_paths
+      - 'fireos-legacy/**'
+      - 'fireos3-runtime/**'
+      - 'fireos3-probe/**'
+      - 'app/src/main/**'
+      - 'app/src/androidTest/assets/playback/**'
+      - 'app/build.gradle.kts'
+      - 'receiver-core/**'
+      - 'dlna-domain/**'
+      - 'gradle/**'
+      - 'gradlew'
+      - 'gradle.properties'
+      - 'build.gradle.kts'
+      - 'settings.gradle.kts'
+      - '.gitmodules'
+      - 'tools/check*legacy_release.py'
+      - 'tools/test_check_legacy_release.py'
+      - 'tools/check_fireos_release.py'
+      - 'tools/test_legacy_*.py'
+      - 'tools/install_cmake.py'
+      - '.github/workflows/buzin-legacy-check.yml'
+  push:
+    branches: [main]
+    paths: *legacy_paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  legacy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - edition: general
+            no-download: 'false'
+            build-dir: fireos-legacy/build
+            package: com.buzincast.tv.legacy.preview
+          - edition: nodownload
+            no-download: 'true'
+            build-dir: fireos-legacy/build-nodownload
+            package: com.buzincast.tv.deat.legacy.preview
+    env:
+      APK_BUILD: ${{ matrix.build-dir }}
+      PACKAGE: ${{ matrix.package }}
+      NO_DOWNLOAD: ${{ matrix.no-download }}
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25.0.5+8'
+      - name: Install pinned native toolchains
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          python3 tools/install_cmake.py
+          # The shared app supplies the native patch tasks. Its own NDK is
+          # configured as well, but the API17 runtime builds with r23c.
+          ndk="$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)"
+          sdkmanager "ndk;23.2.8568313" "ndk;$ndk" "platforms;android-37.0" "build-tools;37.0.0"
+      - name: Check legacy release gate
+        run: python3 -m unittest discover -s tools -p 'test_check_legacy_release.py' -v
+      - name: Build and check API17 preview
+        run: |
+          bash ./gradlew -PbuzinFireOsLegacy=true "-PbuzinNoDownload=$NO_DOWNLOAD" \
+            :fireos3-runtime:testDebugUnitTest :fireos3-runtime:lintDebug \
+            :fireos-legacy:testDebugUnitTest :fireos-legacy:lintDebug \
+            :fireos-legacy:assembleDebug :fireos-legacy:assembleDebugAndroidTest --console=plain
+      - name: Enable KVM and prepare legacy UI checks
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+          python3 -m pip install Pillow
+      - name: Exercise API17 preview on emulator
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 17
+          arch: x86
+          target: google_apis
+          profile: tv_720p
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -skin 1280x720 -dpi-device 160
+          script: |
+            mkdir -p build/legacy-ci
+            python3 tools/test_legacy_app.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --apk "$APK_BUILD/outputs/apk/debug/fireos-legacy-debug.apk" --package "$PACKAGE" --locales en --about-only --output build/legacy-ci/about
+            python3 tools/test_legacy_gestures.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --apk "$APK_BUILD/outputs/apk/debug/fireos-legacy-debug.apk" --test-apk "$APK_BUILD/outputs/apk/androidTest/debug/fireos-legacy-debug-androidTest.apk" --package "$PACKAGE" --controls --output build/legacy-ci/controls
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: legacy-api17-${{ matrix.edition }}-preview
+          path: |
+            ${{ matrix.build-dir }}/outputs/apk/
+            ${{ matrix.build-dir }}/reports/lint-results-debug.*
+            ${{ matrix.build-dir }}/test-results/testDebugUnitTest/
+            fireos3-runtime/build/reports/lint-results-debug.*
+            fireos3-runtime/build/test-results/testDebugUnitTest/
+            build/legacy-ci/
+          if-no-files-found: warn
+          retention-days: 7
