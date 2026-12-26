@@ -1,0 +1,128 @@
+package io.buzincast.legacy;
+
+import android.app.Activity;
+import android.app.Instrumentation;
+import android.os.SystemClock;
+import io.buzincast.fireos3probe.LegacyReceiverSession;
+import io.buzincast.fireos3probe.ReceiverOptions;
+import java.io.ByteArrayOutputStream;
+import java.io.DataOutputStream;
+import java.net.DatagramPacket;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.MulticastSocket;
+import java.net.NetworkInterface;
+import java.net.SocketTimeoutException;
+import javax.jmdns.impl.DNSIncoming;
+import javax.jmdns.impl.DNSRecord;
+import static io.buzincast.legacy.LegacyApprovalScenario.*;
+
+/** Compare sender-facing DNS-SD and native server-info after actual settings changes. */
+final class LegacyAdvertisementScenario {
+    private static final long URL=1L|(1L<<4), MIRROR=1L<<7, AUDIO=1L<<9, MASK=URL|MIRROR|AUDIO;
+    private static void click(Instrumentation runner,Activity activity,String tag) {
+        ui(runner,()->LegacyRecordingScenario.click(activity,tag));
+    }
+    private static LegacyReceiverSession session(Instrumentation runner,LegacyReceiverService service) {
+        return (LegacyReceiverSession)read(runner,service,"session");
+    }
+    private static LegacyReceiverSession change(Instrumentation runner,Activity activity,LegacyReceiverService service,String tag) throws Exception {
+        LegacyReceiverSession old=session(runner,service);
+        click(runner,activity,tag);
+        long deadline=SystemClock.elapsedRealtime()+30000;
+        while(SystemClock.elapsedRealtime()<deadline) {
+            LegacyReceiverSession live=session(runner,service);
+            if(live!=null && live!=old && (Boolean)read(runner,service,"running") && old.isClosed())return live;
+            SystemClock.sleep(25);
+        }
+        throw new AssertionError("Receiver was not replaced after "+tag);
+    }
+    private static ReceiverOptions options(Instrumentation runner,LegacyReceiverSession session) {
+        return (ReceiverOptions)read(runner,session,"options");
+    }
+    private static void discover(LegacyReceiverSession session,long expected,boolean audio) throws Exception {
+        InetAddress ip=InetAddress.getByName(session.localAddress());
+        int port=session.listeningPort(),id=0xB018;
+        ByteArrayOutputStream bytes=new ByteArrayOutputStream();
+        DataOutputStream query=new DataOutputStream(bytes);
+        query.writeShort(id);query.writeShort(0);query.writeShort(2);query.writeShort(0);query.writeShort(0);query.writeShort(0);
+        for(String type:new String[]{"_airplay._tcp.local","_raop._tcp.local"}) {
+            for(String label:type.split("\\.")) {byte[] value=label.getBytes("US-ASCII");query.writeByte(value.length);query.write(value);}
+            query.writeByte(0);query.writeShort(12);query.writeShort(1);
+        }
+        byte[] payload=bytes.toByteArray();
+        boolean airplaySrv=false,airplayTxt=false,airplayPtr=false,raopSrv=false,raopPtr=false;
+        try(MulticastSocket client=new MulticastSocket(new InetSocketAddress(ip,0))) {
+            client.setNetworkInterface(NetworkInterface.getByInetAddress(ip));
+            client.setTimeToLive(255);client.setLoopbackMode(false);client.setSoTimeout(1000);
+            long deadline=SystemClock.elapsedRealtime()+8000;
+            while(SystemClock.elapsedRealtime()<deadline) {
+                client.send(new DatagramPacket(payload,payload.length,InetAddress.getByName("224.0.0.251"),5353));
+                byte[] buffer=new byte[9000];DatagramPacket packet=new DatagramPacket(buffer,buffer.length);
+                try {client.receive(packet);}catch(SocketTimeoutException retry){continue;}
+                if(packet.getLength()<12 || (buffer[0]&255)!=(id>>8) || (buffer[1]&255)!=(id&255))continue;
+                DNSIncoming incoming=new DNSIncoming(packet);
+                if(!incoming.isResponse())continue;
+                for(DNSRecord record:incoming.getAllAnswers()) {
+                    if(record instanceof DNSRecord.Service) {
+                        boolean samePort=((DNSRecord.Service)record).getPort()==port;
+                        airplaySrv|=samePort && record.getName().endsWith("._airplay._tcp.local.");
+                        raopSrv|=samePort && record.getName().endsWith("._raop._tcp.local.");
+                    } else if(record instanceof DNSRecord.Pointer) {
+                        String alias=((DNSRecord.Pointer)record).getAlias();
+                        airplayPtr|=alias.endsWith("._airplay._tcp.local.");
+                        raopPtr|=alias.endsWith("._raop._tcp.local.");
+                    } else if(record instanceof DNSRecord.Text && record.getName().endsWith("._airplay._tcp.local.")) {
+                        String features=record.getServiceInfo(false).getPropertyString("features");
+                        if(features!=null) {
+                            long bits=Long.parseLong(features.split(",")[0].substring(2),16)&MASK;
+                            if(bits!=expected)throw new AssertionError("Wrong wire TXT features: "+Long.toHexString(bits)+" expected "+Long.toHexString(expected));
+                            airplayTxt=true;
+                        }
+                    }
+                }
+                if(!audio && (raopSrv || raopPtr))throw new AssertionError("Hidden RAOP service still answers on the wire");
+                if(audio && airplaySrv && airplayTxt && airplayPtr && raopSrv && raopPtr)return;
+                // For absence, spend the entire bounded query window checking
+                // for stale or accidentally registered RAOP announcements.
+            }
+        }
+        if(!airplaySrv || !airplayTxt || !airplayPtr || audio && !(raopSrv && raopPtr))
+            throw new AssertionError("Incomplete DNS-SD response: AirPlay "+airplaySrv+"/"+airplayTxt+"/"+airplayPtr+" RAOP "+raopSrv+"/"+raopPtr);
+    }
+    private static void serverInfo(LegacyReceiverSession session,long expected) throws Exception {
+        long actual=LegacyNativeUrlScenario.serverInfoFeatures(session.listeningPort()).longValue()&MASK;
+        if(actual!=expected)throw new AssertionError("Native /server-info flags differ from DNS-SD");
+    }
+    static void check(Instrumentation runner,Activity activity) throws Exception {
+        LegacyReceiverService service=(LegacyReceiverService)read(runner,activity,"service");
+        LegacyPreferences prefs=new LegacyPreferences(activity);
+        LegacyReceiverSession live=session(runner,service);
+        discover(live,MASK,true);serverInfo(live,MASK);
+        click(runner,activity,"nav-settings");click(runner,activity,"developer_options");
+        live=change(runner,activity,service,"advertise_audio");
+        if(prefs.advertiseAudio() || options(runner,live).advertiseAudio)throw new AssertionError("Audio setting not persisted/applied");
+        discover(live,URL|MIRROR,false);serverInfo(live,URL|MIRROR);
+        live=change(runner,activity,service,"advertise_mirroring");
+        if(prefs.advertiseMirroring() || options(runner,live).advertiseMirroring)throw new AssertionError("Mirror setting not persisted/applied");
+        discover(live,URL,false);serverInfo(live,URL);
+        live=change(runner,activity,service,"advertise_video");
+        if(prefs.advertiseVideo() || options(runner,live).advertiseVideo)throw new AssertionError("Video setting not persisted/applied");
+        discover(live,0,false);
+        live=change(runner,activity,service,"overscanned");
+        if(!prefs.overscanned() || !options(runner,live).overscanned)throw new AssertionError("Overscan setting not persisted/applied");
+        live=change(runner,activity,service,"audio_latency_ms");
+        if(prefs.audioLatencyMs()!=250 || options(runner,live).audioLatencyMs!=250)throw new AssertionError("Reported latency default not applied");
+        click(runner,activity,"audio-latency-value");
+        live=change(runner,activity,service,"audio-delay-500");
+        if(prefs.audioLatencyMs()!=500 || options(runner,live).audioLatencyMs!=500)throw new AssertionError("Reported latency override not applied");
+        live=change(runner,activity,service,"audio_latency_ms");
+        if(prefs.audioLatencyMs()!=-1 || options(runner,live).audioLatencyMs!=-1)throw new AssertionError("Native latency default not restored");
+        live=change(runner,activity,service,"advertise_audio");
+        discover(live,AUDIO,true);
+        live=change(runner,activity,service,"advertise_mirroring");
+        live=change(runner,activity,service,"advertise_video");
+        discover(live,MASK,true);serverInfo(live,MASK);
+        if(!options(runner,live).overscanned || options(runner,live).audioLatencyMs!=-1)throw new AssertionError("Independent preferences were overwritten");
+    }
+}

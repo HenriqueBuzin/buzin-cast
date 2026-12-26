@@ -10,6 +10,7 @@ from pathlib import Path
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
 INSTRUMENTATION = {
+    "advertisement": "advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings",
     "media_settings": "media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen",
     "discovery": "discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy",
     "controls": "controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement",
@@ -101,6 +102,8 @@ def check(apk, test_apk, package, evidence):
             else:
                 if (item.get("test_apk_sha256"), item.get("instrumentation_result")) != (test_hash, scenarios[scenario]):
                     raise ValueError("Wrong instrumentation APK or scenario")
+                if scenario == "advertisement" and item.get("advertisement_runtime") != "pass":
+                    raise ValueError("Missing wire advertisement evidence")
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":
                     raise ValueError("Missing native media settings evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":

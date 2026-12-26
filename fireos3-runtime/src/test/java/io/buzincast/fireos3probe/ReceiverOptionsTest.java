@@ -23,6 +23,16 @@ public class ReceiverOptionsTest {
         assertThrows(IllegalArgumentException.class,()->new ReceiverOptions("TV",7000,1280,720,30,false,-1,95));
         assertThrows(IllegalArgumentException.class,()->new ReceiverOptions("TV",7000,1280,720,30,false,20,101));
     }
+    @Test public void senderOptionsRemainIndependentWithBoundedReportedLatency() {
+        ReceiverOptions defaults=new ReceiverOptions("TV",7000);
+        assertTrue(defaults.advertiseVideo);assertTrue(defaults.advertiseMirroring);assertTrue(defaults.advertiseAudio);
+        assertFalse(defaults.overscanned);assertEquals(-1,defaults.audioLatencyMs);
+        ReceiverOptions hidden=new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,false,true,false,true,0);
+        assertFalse(hidden.advertiseVideo);assertTrue(hidden.advertiseMirroring);assertFalse(hidden.advertiseAudio);
+        assertTrue(hidden.overscanned);assertEquals(0,hidden.audioLatencyMs);
+        assertThrows(IllegalArgumentException.class,()->new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,true,true,true,false,-2));
+        assertThrows(IllegalArgumentException.class,()->new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,true,true,true,false,1001));
+    }
     @Test public void rejectsBlankAndControlCharacters() {
         assertFalse(ReceiverOptions.validName("")); assertFalse(ReceiverOptions.validName("\u2003"));
         assertFalse(ReceiverOptions.validName("TV\nRoom")); assertFalse(ReceiverOptions.validName(null));

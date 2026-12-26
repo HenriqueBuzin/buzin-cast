@@ -63,6 +63,15 @@ final class LegacyPreferences {
         if(value<0 || value>=LegacyProfiles.PERCENTILES.length)throw new IllegalArgumentException("Invalid adaptive step");
         preferences.edit().putInt("audio_adaptive_step",value).apply();
     }
+    boolean advertiseVideo() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_video",true);}
+    boolean advertiseMirroring() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_mirroring",true);}
+    boolean advertiseAudio() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_audio",true);}
+    boolean overscanned() {return LegacyMediaSettings.bool(preferences.getAll(),"overscanned",false);}
+    int audioLatencyMs() {return LegacyMediaSettings.bounded(preferences.getAll(),"audio_latency_ms",-1,-1,1000);}
+    void audioLatencyMs(int value) {
+        if(value< -1 || value>1000)throw new IllegalArgumentException("Invalid audio delay");
+        preferences.edit().putInt("audio_latency_ms",value).apply();
+    }
     boolean autoFullscreen() {return preferences.getBoolean("auto_fullscreen",true);}
     boolean autoStart() { return preferences.getBoolean("auto_start",true); }
     boolean background() {return preferences.getBoolean("run_in_background",true);}

@@ -169,7 +169,9 @@ public final class LegacyReceiverSession {
                 handle = NativeReceiver.startNetworkReceiver(new File(context.getFilesDir(), "receiver.key").getAbsolutePath(),
                         queue, identity, network.address.getHostAddress(), network.prefix,
                         options == null ? null : options.name, options == null ? 0 : options.port,
-                        options == null ? 1280 : options.width,options == null ? 720 : options.height,options == null ? 30 : options.fps,options!=null && options.requirePin,options==null || options.allowNewConnections);
+                        options == null ? 1280 : options.width,options == null ? 720 : options.height,options == null ? 30 : options.fps,options!=null && options.requirePin,options==null || options.allowNewConnections,
+                        options==null || options.advertiseVideo,options==null || options.advertiseMirroring,options==null || options.advertiseAudio,
+                        options!=null && options.overscanned,options==null?-1:options.audioLatencyMs);
                 if (handle == 0) throw new IOException("Native video receiver could not start");
                 port = NativeReceiver.receiverPort(handle);
                 video = NativeReceiver.receiverTxt(handle, true);

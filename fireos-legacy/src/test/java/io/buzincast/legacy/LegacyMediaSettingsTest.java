@@ -73,6 +73,22 @@ public class LegacyMediaSettingsTest {
         for(String value:new String[]{"0x720","1280x0","-1x720","100000x720","junk","1280x720x60"})
             assertFalse(LegacyMediaSettings.validResolution(value));
     }
+    @Test public void advertisementOptionsAndLatencyUseModernPreferenceKeys() {
+        Map<String,Object> settings=new HashMap<>();
+        ReceiverOptions defaults=read(settings);
+        assertTrue(defaults.advertiseVideo);assertTrue(defaults.advertiseMirroring);assertTrue(defaults.advertiseAudio);
+        assertFalse(defaults.overscanned);assertEquals(-1,defaults.audioLatencyMs);
+        settings.put("advertise_video",false);settings.put("advertise_mirroring",false);settings.put("advertise_audio",false);
+        settings.put("overscanned",true);settings.put("audio_latency_ms",0);
+        ReceiverOptions hidden=read(settings);
+        assertFalse(hidden.advertiseVideo);assertFalse(hidden.advertiseMirroring);assertFalse(hidden.advertiseAudio);
+        assertTrue(hidden.overscanned);assertEquals(0,hidden.audioLatencyMs);
+        settings.put("audio_latency_ms",1000);assertEquals(1000,read(settings).audioLatencyMs);
+        settings.put("audio_latency_ms",1001);assertEquals(-1,read(settings).audioLatencyMs);
+        settings.put("audio_latency_ms",-2);assertEquals(-1,read(settings).audioLatencyMs);
+        settings.put("advertise_audio","bad");assertTrue(read(settings).advertiseAudio);
+        assertFalse(read(settings).advertiseVideo);
+    }
     @Test public void unknownHardwareKeepsConservativeFallbackWithoutResettingStoredProfile() {
         Map<String,Object> settings=Collections.<String,Object>singletonMap("experience_profile","Jogos");
         ReceiverOptions result=LegacyMediaSettings.options(settings,

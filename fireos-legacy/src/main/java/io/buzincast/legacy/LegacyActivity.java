@@ -586,6 +586,7 @@ public final class LegacyActivity extends Activity {
             " · "+getString(R.string.setting_max_fps_desc),()->numberDialog(R.string.setting_max_fps,"max-fps",prefs.maxFps(),
                 new int[]{24,30,60,120},prefs::maxFps,this::restart));
         fps.setTag("max_fps");addSpaced(body,fps,-2);
+        restartToggle(body,R.string.setting_overscanned,R.string.setting_overscanned_desc,"overscanned",prefs.overscanned());
         toggle(body,R.string.setting_keep_screen_on,R.string.setting_keep_screen_on_desc,"keep_screen_on",prefs.keepScreenOn());
         toggle(body,R.string.setting_fcast,R.string.setting_fcast_desc,"fcast_enabled",prefs.fcast());
         toggle(body,R.string.setting_dlna,R.string.setting_dlna_desc,"dlna_enabled",prefs.dlna());
@@ -603,6 +604,19 @@ public final class LegacyActivity extends Activity {
         toggle(body,R.string.setting_require_pin,R.string.setting_require_pin_desc,"require_pin",prefs.requirePin());
         toggle(body,R.string.setting_developer_options,R.string.setting_developer_options_desc,"developer_options",prefs.advanced());
         if(prefs.advanced()) {
+            restartToggle(body,R.string.setting_advertise_video,R.string.setting_advertise_video_desc,"advertise_video",prefs.advertiseVideo());
+            restartToggle(body,R.string.setting_advertise_mirroring,R.string.setting_advertise_mirroring_desc,"advertise_mirroring",prefs.advertiseMirroring());
+            restartToggle(body,R.string.setting_advertise_audio,R.string.setting_advertise_audio_desc,"advertise_audio",prefs.advertiseAudio());
+            boolean delayEnabled=prefs.audioLatencyMs()>=0;
+            LinearLayout delay=row(this,getString(R.string.setting_audio_delay)+" · "+getString(delayEnabled?R.string.chip_on:R.string.chip_off),
+                getString(R.string.setting_audio_delay_desc),()-> {prefs.audioLatencyMs(delayEnabled?-1:250);restart();});
+            delay.setTag("audio_latency_ms");addSpaced(body,delay,-2);
+            if(delayEnabled) {
+                LinearLayout value=row(this,getString(R.string.setting_audio_delay),getString(R.string.audio_delay_value,prefs.audioLatencyMs()),
+                    ()->numberDialog(R.string.setting_audio_delay,"audio-delay",prefs.audioLatencyMs(),new int[]{0,250,500,1000},
+                        amount->{if(amount<0)throw new IllegalArgumentException("Invalid audio delay");prefs.audioLatencyMs(amount);},this::restart));
+                value.setTag("audio-latency-value");addSpaced(body,value,-2);
+            }
             toggle(body,R.string.setting_audio_auto_buffer,R.string.setting_audio_auto_buffer_desc,"audio_auto_buffer",prefs.audioAutoBuffer());
             if(prefs.audioAutoBuffer()) {
                 LinearLayout adaptive=row(this,getString(R.string.setting_audio_auto_buffer),adaptiveLabel(prefs.audioAdaptiveStep()),this::audioAdaptiveDialog);
@@ -707,6 +721,11 @@ public final class LegacyActivity extends Activity {
         });save.setTag("resolution-save");addSpaced(body,save,48);
         body.addView(button(this,R.string.tv_edit_cancel,false,dialog::dismiss));
         showMediaEditor(dialog,first==null?width:first);
+    }
+    private void restartToggle(LinearLayout body,int title,int detail,String key,boolean value) {
+        LinearLayout row=row(this,getString(title)+" · "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {
+            prefs.bool(key,!value);restart();
+        });row.setTag(key);addSpaced(body,row,-2);
     }
     private void toggle(LinearLayout body,int title,int detail,String key,boolean value) {
         LinearLayout row=row(this,getString(title)+" \u00b7 "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {

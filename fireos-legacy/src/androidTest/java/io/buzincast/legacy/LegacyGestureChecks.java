@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class LegacyGestureChecks extends Instrumentation {
     private Activity activity;
     void activeActivity(Activity current) {activity=current;}
-    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp,discovery,mediaSettings;
+    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp,discovery,mediaSettings,advertisement;
     private String downloadCaseTimeout;
     @Override public void onCreate(Bundle arguments) {
         androidx.multidex.MultiDex.installInstrumentation(getContext(),getTargetContext());
@@ -38,6 +38,7 @@ public final class LegacyGestureChecks extends Instrumentation {
         castV2=arguments!=null && "castv2".equals(arguments.getString("checks"));
         https=arguments!=null && "https".equals(arguments.getString("checks"));
         relay=arguments!=null && "relay".equals(arguments.getString("checks"));
+        advertisement=arguments!=null && "advertisement".equals(arguments.getString("checks"));
         mediaSettings=arguments!=null && "media_settings".equals(arguments.getString("checks"));
         discovery=arguments!=null && "discovery".equals(arguments.getString("checks"));
         relayApp=arguments!=null && "relay_app".equals(arguments.getString("checks"));
@@ -61,7 +62,10 @@ public final class LegacyGestureChecks extends Instrumentation {
             activity=startActivitySync(new Intent().setClassName(getTargetContext(),"io.buzincast.legacy.LegacyActivity")
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             awaitReceiver(true);
-            if(mediaSettings) {
+            if(advertisement) {
+                LegacyAdvertisementScenario.check(this,activity);
+                result.putString("advertisement","wire_dnssd_and_native_info_advertisement_restart_and_sender_settings");
+            } else if(mediaSettings) {
                 LegacyMediaSettingsScenario.check(this,activity);
                 result.putString("media_settings","manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen");
             } else if(discovery) {

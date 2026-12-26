@@ -86,6 +86,23 @@ reais nas duas versões e nos dispositivos-alvo.
   nativo, mudança de buffer sem reinício RTSP e transições na mesma Surface.
   Comparação visual, latência percebida e hardware real continuam pendentes.
 
+### Anúncios e parâmetros AirPlay
+
+- Os três anúncios (vídeo URL, espelhamento, áudio) usam as mesmas chaves
+  e defaults da versão atual. São aplicados antes de registrar os TXT
+  nativos e do início da descoberta; desativar áudio retira o anúncio RAOP,
+  desativar vídeo retira os bits URL/HLS e bloqueia o callback de URL,
+  e desativar espelhamento retira seu bit de descoberta. Desativar anúncio
+  de áudio/espelhamento não é uma política de firewall para conexões diretas.
+- O overscan e o atraso de áudio anunciado ao emissor usam os valores de
+  preferência da versão atual e as mesmas opções UxPlay (`overscanned`,
+  `audio_delay_micros`). O valor -1 preserva o default nativo; zero é uma
+  substituição válida. Não é uma alteração do buffer de reprodução local.
+- O cenário `advertisement` consulta DNS-SD via rede, confronta os bits
+  de `/server-info`, testa a remoção/restauração do RAOP, a troca de sessão
+  e os valores aplicados de overscan/latência nos quatro alvos. Ainda é
+  necessário medir o comportamento de overscan e atraso no emissor físico.
+
 ### Evidência CI de regressão
 
 No run 51956406833, a edição geral passou os 14 cenários anteriores e
@@ -96,7 +113,8 @@ EOF/reset de transporte dentro do prazo, remoção do cliente anterior e
 handshake/ping de um novo cliente; não aceita um socket mantido aberto.
 A correção ainda precisa passar no CI, assim como os novos cenários.
 No run 51957860448, a edição DE/AT não chegou a compilar por falha na
-resolução do plugin Gradle Kotlin 2.4.21; a edição Geral compilou. Não é
+resolução do plugin Gradle Kotlin 2.4.21; a edição Geral concluiu o job
+com sucesso em ambas as APIs. Não é
 evidência de regressão funcional nem aprovação da edição regional.
 
 A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).

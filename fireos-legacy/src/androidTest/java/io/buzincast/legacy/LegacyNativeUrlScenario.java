@@ -41,6 +41,13 @@ final class LegacyNativeUrlScenario {
     }
     private static boolean ready(String xml) {return Pattern.compile("<key>readyToPlay</key>\\s*(?:<true\\s*/>|<integer>1</integer>)").matcher(xml).find();}
     private static void idle(Instrumentation runner,LegacyReceiverService service) throws Exception {await(()->read(runner,service,"urlPlayer")==null && !(Boolean)read(runner,service,"urlRequested"));}
+    static java.math.BigInteger serverInfoFeatures(int port) throws Exception {
+        try(Wire wire=new Wire(port)) {
+            String info=wire.request("GET","/server-info","").body;
+            Matcher value=Pattern.compile("<key>features</key>\\s*<integer>([^<]+)</integer>").matcher(info);
+            if(!value.find())throw new AssertionError("Missing native features");return new java.math.BigInteger(value.group(1));
+        }
+    }
     static void check(Instrumentation runner,Activity activity) throws Exception {
         AtomicReference<LegacyReceiverService> owner=new AtomicReference<>();await(()-> {owner.set((LegacyReceiverService)read(runner,activity,"service"));return owner.get()!=null;});
         LegacyReceiverService service=owner.get();LegacyReceiverSession initial=(LegacyReceiverSession)read(runner,service,"session");int port=initial.listeningPort();
