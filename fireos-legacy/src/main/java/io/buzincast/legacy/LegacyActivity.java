@@ -575,6 +575,7 @@ public final class LegacyActivity extends Activity {
         toggle(body,R.string.setting_run_in_background,R.string.setting_run_in_background_desc,"run_in_background",prefs.background());
         toggle(body,R.string.setting_boot_auto_start,R.string.setting_boot_auto_start_desc,"boot_auto_start",prefs.bootAutoStart());
         toggle(body,R.string.setting_network_recovery,R.string.setting_network_recovery_desc,"network_recovery",prefs.networkRecovery());
+        displaySettings(body);
         toggle(body,R.string.setting_auto_fullscreen,R.string.setting_auto_fullscreen_desc,"auto_fullscreen",prefs.autoFullscreen());
         io.buzincast.fireos3probe.ReceiverOptions media=prefs.options();
         String size=media.width+"x"+media.height;
@@ -635,6 +636,32 @@ public final class LegacyActivity extends Activity {
     }
     private static String effectiveLabel(String requested,String effective) {
         return effective.equals(requested)?effective:requested+" → "+effective;
+    }
+    private String marginLabel(int percent) {
+        return percent==0?getString(R.string.chip_auto):percent+"%";
+    }
+    private void displaySettings(LinearLayout body) {
+        addSpaced(body,text(this,getString(R.string.section_display),18,WHITE,true),-2);
+        Button calibrate=button(this,R.string.setting_calibrate_corners,false,()->calibrate(prefs.margin()));
+        calibrate.setTag("calibration");addSpaced(body,calibrate,48);
+        int selected=prefs.margin();
+        TextView label=text(this,getString(R.string.setting_tv_margin)+" · "+marginLabel(selected),15,WHITE,true);
+        label.setTag("tv-margin-value");addSpaced(body,label,-2);
+        addSpaced(body,text(this,getString(R.string.setting_tv_margin_desc),12,MUTED,false),-2);
+        LinearLayout choices=new LinearLayout(this);
+        for(int percent:new int[]{0,2,3,5,8}) {
+            Button option=button(this,R.string.setting_tv_margin,false,()-> {
+                prefs.margin(percent);fitVideo();
+                // Do not CONFIGURE/restart the service for presentation-only changes.
+                render();
+                View selection=shell.findViewWithTag("tv-margin-"+percent);if(selection!=null)selection.requestFocus();
+            });
+            option.setTag("tv-margin-"+percent);option.setText(marginLabel(percent));option.setSelected(selected==percent);
+            option.setMinWidth(0);option.setMinimumWidth(0);option.setPadding(dp(this,4),0,dp(this,4),0);
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(this,48),1);
+            size.setMarginEnd(dp(this,4));choices.addView(option,size);
+        }
+        addSpaced(body,choices,-2);
     }
     private String resolutionLabel(String value) {
         if(value.equals("auto"))return getString(R.string.chip_auto);
@@ -911,6 +938,8 @@ public final class LegacyActivity extends Activity {
         if(save)prefs.margin(calibration.margin());
         root.removeView(calibration);calibration=null;
         shell.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
+        // A saved custom margin must immediately update the Settings label and selection.
+        if(save && destination.equals("settings"))render();
         View previous=shell.findViewWithTag("calibration");if(previous!=null)previous.requestFocus();
         fitVideo();updateAwake();
     }

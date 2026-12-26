@@ -96,7 +96,7 @@ final class LegacyPreferences {
     void serviceRequested(boolean value) {preferences.edit().putBoolean("legacy_service_requested",value).apply();}
     boolean keepScreenOn() { return preferences.getBoolean("keep_screen_on",true); }
     boolean advanced() { return preferences.getBoolean("developer_options",false); }
-    int margin() { return Math.max(0,Math.min(10,preferences.getInt("tv_margin",2))); }
+    int margin() { return Math.max(0,Math.min(10,LegacyMediaSettings.integer(preferences.getAll(),"tv_margin",2))); }
     void margin(int value) {
         if(value<0 || value>10)throw new IllegalArgumentException("Invalid TV margin");
         preferences.edit().putInt("tv_margin",value).apply();

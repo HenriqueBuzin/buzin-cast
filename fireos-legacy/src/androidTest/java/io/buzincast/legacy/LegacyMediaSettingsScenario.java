@@ -3,6 +3,11 @@ package io.buzincast.legacy;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.os.SystemClock;
+import android.graphics.Matrix;
+import android.graphics.RectF;
+import android.view.KeyEvent;
+import android.view.TextureView;
+import android.widget.TextView;
 import android.view.View;
 import android.widget.FrameLayout;
 import io.buzincast.fireos3probe.LegacyReceiverSession;
@@ -56,6 +61,38 @@ final class LegacyMediaSettingsScenario {
         });
         return result.get();
     }
+    private static boolean fitted(Instrumentation runner,Activity activity,int percent) {
+        AtomicBoolean result=new AtomicBoolean();
+        ui(runner,()-> {
+            try {
+                TextureView texture=(TextureView)LegacyRecordingScenario.field(activity,"texture");
+                int width=texture.getWidth(),height=texture.getHeight();
+                int sourceWidth=(Integer)LegacyRecordingScenario.field(activity,"videoWidth");
+                int sourceHeight=(Integer)LegacyRecordingScenario.field(activity,"videoHeight");
+                if(width<=0 || height<=0 || sourceWidth<=0 || sourceHeight<=0)return;
+                // Inspect the platform texture's real matrix, not just the saved preference.
+                Matrix matrix=texture.getTransform(new Matrix());
+                RectF fitted=new RectF(0,0,width,height);matrix.mapRect(fitted);
+                double safe=1-2*percent/100.0;
+                double scale=Math.min(width*safe/sourceWidth,height*safe/sourceHeight);
+                int w=Math.max(1,(int)(sourceWidth*scale)),h=Math.max(1,(int)(sourceHeight*scale));
+                result.set(Math.abs(fitted.left-(width-w)/2)<=1 && Math.abs(fitted.top-(height-h)/2)<=1
+                    && Math.abs(fitted.width()-w)<=1 && Math.abs(fitted.height()-h)<=1);
+            } catch(Exception failure) {throw new AssertionError(failure);}
+        });
+        return result.get();
+    }
+    private static void marginLabel(Instrumentation runner,Activity activity,String suffix,String selected) {
+        ui(runner,()-> {
+            View root=activity.findViewById(android.R.id.content);
+            TextView label=(TextView)root.findViewWithTag("tv-margin-value");
+            if(label==null || !label.getText().toString().endsWith(suffix))throw new AssertionError("Missing current margin: "+suffix);
+            for(int percent:new int[]{0,2,3,5,8}) {
+                String tag="tv-margin-"+percent;View chip=root.findViewWithTag(tag);
+                if(chip==null || chip.isSelected()!=tag.equals(selected))throw new AssertionError("Incorrect selected margin: "+tag);
+            }
+        });
+    }
     private static void frames(Method video,LegacyReceiverSession session,byte[] frame,int count) throws Exception {
         long base=System.currentTimeMillis()*1_000_000L;
         for(int i=0;i<count;i++) {video.invoke(session,frame,base+i*33_333_333L);SystemClock.sleep(65);}
@@ -108,6 +145,9 @@ final class LegacyMediaSettingsScenario {
         click(runner,activity,"audio_auto_buffer");click(runner,activity,"audio_adaptive_step");click(runner,activity,"audio-adaptive-4");
         if(!prefs.audioAutoBuffer() || prefs.options().percentile!=99 || session(runner,service)!=current)
             throw new AssertionError("Adaptive buffer preference was not applied independently");
+        click(runner,activity,"tv-margin-0");
+        if(prefs.margin()!=0 || session(runner,service)!=current)throw new AssertionError("Auto fit restarted receiver or did not persist");
+        marginLabel(runner,activity,activity.getString(R.string.chip_auto),"tv-margin-0");
         click(runner,activity,"auto_fullscreen");click(runner,activity,"nav-overview");
         if(prefs.autoFullscreen())throw new AssertionError("Automatic fullscreen was not disabled");
         Object surface=read(runner,activity,"textureTarget");
@@ -117,9 +157,26 @@ final class LegacyMediaSettingsScenario {
         frames(video,current,frame,36);
         await(()->preview(runner,activity,surface));
         if((Boolean)read(runner,activity,"video"))throw new AssertionError("Disabled automatic fullscreen hid navigation");
+        await(()->fitted(runner,activity,0));
+        click(runner,activity,"nav-settings");click(runner,activity,"tv-margin-8");
+        marginLabel(runner,activity,"8%","tv-margin-8");
+        click(runner,activity,"nav-overview");frames(video,current,frame,4);
+        await(()->preview(runner,activity,surface) && fitted(runner,activity,8));
+        click(runner,activity,"nav-settings");click(runner,activity,"calibration");
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER);
+        if(prefs.margin()!=7)throw new AssertionError("Settings calibration did not save custom margin");
+        marginLabel(runner,activity,"7%",null);
+        click(runner,activity,"calibration");runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        ui(runner,activity::onBackPressed);
+        if(prefs.margin()!=7)throw new AssertionError("Cancelling calibration overwrote saved margin");
+        marginLabel(runner,activity,"7%",null);
+        click(runner,activity,"nav-overview");frames(video,current,frame,4);
+        await(()->preview(runner,activity,surface) && fitted(runner,activity,7));
+        if(session(runner,service)!=current)throw new AssertionError("Margin adjustment replaced the receiver");
         click(runner,activity,"video-fullscreen");
-        await(()->fullscreen(runner,activity,surface));
-        ui(runner,activity::onBackPressed);await(()->preview(runner,activity,surface));
+        await(()->fullscreen(runner,activity,surface) && fitted(runner,activity,7));
+        ui(runner,activity::onBackPressed);await(()->preview(runner,activity,surface) && fitted(runner,activity,7));
         frames(video,current,frame,12);
         if((Boolean)read(runner,activity,"video") || session(runner,service)!=current)
             throw new AssertionError("Manual exit re-entered fullscreen or restarted AirPlay");
