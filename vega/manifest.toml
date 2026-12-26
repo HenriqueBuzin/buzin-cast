@@ -17,7 +17,15 @@ target = "2.0"
 id = "com.buzincast.tv.main"
 runtime-module = "/com.amazon.kepler.runtime.react_native_kepler_4@IReactNativeKepler_0"
 launch-type = "singleton"
-categories = ["com.amazon.category.main"]
+categories = ["com.amazon.category.main", "com.amazon.category.kepler.media"]
+
+[[extras]]
+key = "interface.provider"
+component-id = "com.buzincast.tv.main"
+
+[[extras.value.application.interface]]
+interface_name = "com.amazon.kepler.media.IMediaPlaybackServer"
+command_options = ["Next", "Previous"]
 
 # Required by the documented W3C media pipeline, including shared buffers.
 [needs]

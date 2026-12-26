@@ -81,7 +81,9 @@ desenvolvimento RTP/UDP com AES-CBC, NTP, duplicatas e liberação das portas.
 Esse ensaio usa chaves públicas de teste. A descoberta usa `_raop._tcp.local`,
 e a tela oferece conexão manual pela porta da sessão. Quando o emissor oferece
 DACP, o controle da TV pode reproduzir, pausar, trocar de faixa e ajustar o
-volume. Esses comandos passaram com um emissor de teste no VVD. Negociação
+volume. A tecla **Reproduzir/Pausar** do Fire TV também funciona com o áudio
+em segundo plano quando essa opção está ligada. Esses comandos passaram
+com um emissor de teste no VVD. Negociação
 completa e emissores Apple reais ainda precisam de validação.
 
 **Configurações → Áudio AirPlay em segundo plano** mantém o receptor ativo

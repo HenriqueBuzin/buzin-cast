@@ -77,6 +77,7 @@ public:
   virtual void stopAirPlayAudio() = 0;
   virtual std::string getAirPlayAudioState() = 0;
   virtual bool sendAirPlayAudioCommand(std::string action) = 0;
+  virtual bool sendAirPlayMediaCommand(std::string action, double session) = 0;
   virtual std::string pollAirPlayNowPlaying() = 0;
   virtual void stopAirPlayUrl() = 0;
   virtual std::string pollAirPlayCommand() = 0;

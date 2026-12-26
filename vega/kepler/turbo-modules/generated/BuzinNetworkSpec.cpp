@@ -63,6 +63,7 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("stopAirPlayAudio", &BuzinNetworkSpec::stopAirPlayAudio);
   methodAggregator.addMethod("getAirPlayAudioState", &BuzinNetworkSpec::getAirPlayAudioState);
   methodAggregator.addMethod("sendAirPlayAudioCommand", &BuzinNetworkSpec::sendAirPlayAudioCommand);
+  methodAggregator.addMethod("sendAirPlayMediaCommand", &BuzinNetworkSpec::sendAirPlayMediaCommand);
   methodAggregator.addMethod("pollAirPlayNowPlaying", &BuzinNetworkSpec::pollAirPlayNowPlaying);
   methodAggregator.addMethod("stopAirPlayUrl", &BuzinNetworkSpec::stopAirPlayUrl);
   methodAggregator.addMethod("pollAirPlayCommand", &BuzinNetworkSpec::pollAirPlayCommand);

@@ -4,6 +4,10 @@ import {AppState, AppStateStatus} from 'react-native';
 import {encode} from 'base-64';
 import AirPlayAudioScreen from '../src/AirPlayAudioScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
+jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: () => undefined}));
+jest.mock('../src/airPlayMediaControls', () => ({
+  createAirPlayMediaControls: () => ({update: jest.fn(), clear: jest.fn()}),
+}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   startAirPlayAudio: jest.fn(() => 7001), stopAirPlayAudio: jest.fn(),
   getAirPlayAudioBackground: jest.fn(() => false), setAirPlayAudioForeground: jest.fn(),

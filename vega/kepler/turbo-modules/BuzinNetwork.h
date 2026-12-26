@@ -73,6 +73,7 @@ public:
   void stopAirPlayAudio() override;
   std::string getAirPlayAudioState() override;
   bool sendAirPlayAudioCommand(std::string action) override;
+  bool sendAirPlayMediaCommand(std::string action, double session) override;
   std::string pollAirPlayNowPlaying() override;
   void stopAirPlayUrl() override;
   std::string pollAirPlayCommand() override;

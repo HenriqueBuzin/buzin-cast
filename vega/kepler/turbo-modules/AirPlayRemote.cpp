@@ -21,7 +21,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 using namespace std::chrono_literals;
 constexpr std::string_view Actions[] = {
-  "play", "pause", "previtem", "nextitem", "volumedown", "volumeup",
+  "play", "pause", "playpause", "previtem", "nextitem", "volumedown", "volumeup",
 };
 
 struct Sender {
@@ -199,11 +199,11 @@ void AirPlayRemote::stop() noexcept {
   if (impl->worker.joinable()) impl->worker.join();
 }
 
-bool AirPlayRemote::send(std::string_view action) {
+bool AirPlayRemote::send(std::string_view action, uint64_t generation) {
   const auto* command = std::find(std::begin(Actions), std::end(Actions), action);
   if (command == std::end(Actions)) return false;
   std::lock_guard lock(impl->mutex);
-  if (!impl->port || impl->commands.size() >= 8) return false;
+  if (!impl->port || impl->commands.size() >= 8 || (generation && generation != impl->generation.load())) return false;
   impl->commands.push_back(*command);
   impl->failed = false;
   impl->changed.notify_one();
@@ -212,5 +212,5 @@ bool AirPlayRemote::send(std::string_view action) {
 
 AirPlayRemote::State AirPlayRemote::state() const {
   std::lock_guard lock(impl->mutex);
-  return {impl->port != 0, impl->failed};
+  return {impl->port != 0, impl->failed, impl->generation.load()};
 }

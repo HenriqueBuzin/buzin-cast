@@ -41,6 +41,7 @@ def main():
     parser.add_argument('--background', action='store_true', help='Keep the audio receiver active across Home and return')
     parser.add_argument('--restore', action='store_true', help='Reopen the audio receiver after terminating the app process')
     parser.add_argument('--dacp', action='store_true', help='Check controls against a synthetic AirPlay audio sender')
+    parser.add_argument('--media-keys', action='store_true', help='Check the system Play/Pause key across Home and return')
     parser.add_argument('--dacp-probe', type=Path, help='Supply the matching architecture sender probe separately')
     parser.add_argument('--output', type=Path, default=Path('build/vega-airplay-audio'))
     args = parser.parse_args()
@@ -52,6 +53,8 @@ def main():
         parser.error('--profiles requires --video')
     if args.dacp and args.video:
         parser.error('--dacp requires the audio receiver')
+    if args.media_keys and not (args.dacp and args.background):
+        parser.error('--media-keys requires --dacp and --background')
     if args.background and args.video:
         parser.error('--background requires the audio receiver')
     if args.restore and not args.background:
@@ -229,8 +232,22 @@ def main():
             if action == 'volumedown':
                 observation(lambda value: value.get('remoteFailed') is True)
         observation(lambda value: value.get('remoteReady') is True and value.get('remoteFailed') is False)
+        if args.media_keys:
+            instance = activity('VISIBLE')
+            press_tv('PLAYPAUSE')
+            expected.append(f'playpause {token}')
+            wait_sender(lambda lines: lines[-len(expected):] == expected)
+            press_tv('HOMEPAGE')
+            if activity('NOT_VISIBLE') != instance:
+                raise RuntimeError('Home replaced the receiver process')
+            press_tv('PLAYPAUSE')
+            expected.append(f'playpause {token}')
+            wait_sender(lambda lines: lines[-len(expected):] == expected)
+            return_from_home(instance)
+            report['mediaKeyWorkedAcrossHome'] = True
         lines = dacp_log.read_text().splitlines()
-        if lines[1:] != [f'{action} {742300 + previous}' for previous in range(cycle) for action in actions] + expected:
+        prior_actions = actions + (['playpause', 'playpause'] if args.media_keys else [])
+        if lines[1:] != [f'{action} {742300 + previous}' for previous in range(cycle) for action in prior_actions] + expected:
             raise RuntimeError('DACP delivered an unexpected command, session token or order')
         return {'commands': actions, 'failedCommandReported': True, 'unrelatedSocketPreservedOwner': True}
 

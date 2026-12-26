@@ -71,8 +71,10 @@ def stage_legacy_runtime(project):
 
 def check_identity(manifest, app, package_id):
     interactive, = manifest['components']['interactive']
+    providers = [extra['component-id'] for extra in manifest.get('extras', [])
+                 if extra.get('key') == 'interface.provider']
     if (manifest['package']['id'] != package_id or interactive['id'] != f'{package_id}.main'
-            or app['name'] != f'{package_id}.main'):
+            or app['name'] != f'{package_id}.main' or providers != [f'{package_id}.main']):
         raise RuntimeError(f'Expected {package_id} with matching manifest and React component IDs')
 
 
@@ -100,7 +102,7 @@ def stage_edition(workspace, package_id, os_min):
     check_identity(manifest, app, GENERAL_ID)
     if package_id == REGIONAL_ID:
         manifest_text = re.sub(
-            rf'(^id\s*=\s*"){re.escape(GENERAL_ID)}(\.main)?"',
+            rf'(^(?:id|component-id)\s*=\s*"){re.escape(GENERAL_ID)}(\.main)?"',
             lambda match: match[1] + package_id + (match[2] or '') + '"',
             manifest_text, flags=re.MULTILINE)
         app['name'] = f'{package_id}.main'

@@ -6,7 +6,7 @@
 
 class AirPlayRemote {
 public:
-  struct State {bool ready; bool failed;};
+  struct State {bool ready; bool failed; uint64_t generation;};
 
   AirPlayRemote();
   ~AirPlayRemote();
@@ -14,7 +14,7 @@ public:
   void update(uint32_t local, uint32_t peer, const char* id, const char* token);
   void reset() noexcept;
   void stop() noexcept;
-  bool send(std::string_view action);
+  bool send(std::string_view action, uint64_t generation = 0);
   State state() const;
 
 private:

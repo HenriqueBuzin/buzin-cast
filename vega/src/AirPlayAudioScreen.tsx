@@ -1,5 +1,7 @@
-import React, {useEffect, useState} from 'react';
+import React, {useEffect, useMemo, useState} from 'react';
 import {AppState, Image, StyleSheet, Text, View} from 'react-native';
+// eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Available in both Vega React Native runtimes.
+import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
@@ -7,12 +9,15 @@ import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 import {updateNowPlaying} from './airPlayNowPlaying';
 import type {NowPlaying} from './airPlayNowPlaying';
+import {createAirPlayMediaControls} from './airPlayMediaControls';
+import type {AirPlayAudioPhase} from './airPlayMediaControls';
 
 type Snapshot = {
-  phase: 'waiting' | 'preparing' | 'playing' | 'stopped' | 'error';
+  phase: AirPlayAudioPhase;
   seconds: number;
   advertising?: boolean;
   remoteReady?: boolean;
+  remoteSession?: number;
   remoteFailed?: boolean;
 };
 
@@ -42,6 +47,8 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const [track, setTrack] = useState<NowPlaying>({});
   const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
   const [queueFailed, setQueueFailed] = useState(false);
+  const component = useComponentInstance();
+  const mediaControls = useMemo(() => createAirPlayMediaControls(component), [component]);
   useEffect(() => {
     let stopped = false;
     let started = false;
@@ -97,6 +104,11 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   }, [backgroundEnabled, onBack]);
   const trackVisible = snapshot.phase !== 'error' && !!(track.title || track.artist || track.album || track.artwork || track.progress);
   const remoteVisible = snapshot.remoteReady === true && !approval && snapshot.phase !== 'error';
+  const mediaSession = remoteVisible ? snapshot.remoteSession : undefined;
+  useEffect(() => () => mediaControls.clear(), [mediaControls]);
+  useEffect(() => {
+    mediaControls.update(mediaSession, snapshot.phase, track);
+  }, [mediaControls, mediaSession, snapshot.phase, track]);
   return (
     <View style={[styles.screen, remoteVisible && styles.withControls]}>
       <Text style={styles.title}>{t('experimental', t('airplayAudio'))}</Text>

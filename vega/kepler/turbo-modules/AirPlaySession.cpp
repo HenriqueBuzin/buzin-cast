@@ -342,7 +342,7 @@ void AirPlaySession::stop() noexcept {
 void AirPlaySession::setApprovalPromptAvailable(bool available) {impl->approval.setPromptAvailable(available);}
 std::string AirPlaySession::pollApproval() {return impl->approval.poll();}
 AirPlayRemote::State AirPlaySession::remoteState() const {return impl->remote.state();}
-bool AirPlaySession::sendAudioCommand(std::string_view action) {return impl->remote.send(action);}
+bool AirPlaySession::sendAudioCommand(std::string_view action, uint64_t generation) {return impl->remote.send(action, generation);}
 std::string AirPlaySession::pollNowPlaying() {
   Impl::NowPlaying update;
   {

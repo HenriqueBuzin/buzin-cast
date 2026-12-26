@@ -40,7 +40,7 @@ public:
   std::string pollApproval();
   std::string pollNowPlaying();
   AirPlayRemote::State remoteState() const;
-  bool sendAudioCommand(std::string_view action);
+  bool sendAudioCommand(std::string_view action, uint64_t generation = 0);
   void answerApproval(double requestId, bool allow);
   bool poll(AirPlayEvent& event);
   double volumeDb() const;

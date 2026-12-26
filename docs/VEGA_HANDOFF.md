@@ -112,6 +112,18 @@ Em um pacote de teste separado, o relógio do player nativo continuou
 avançando em segundo plano com amostras AAC sintéticas entregues ao worker
 de áudio. A recepção com um emissor Apple em Fire TV física segue pendente.
 
+O Buzin publica no Vega Media Controls uma sessão para o emissor DACP
+ativo. A tecla Reproduzir/Pausar alterna a reprodução, inclusive após
+apertar Home com a opção de segundo plano ligada. O controle do sistema
+também pode solicitar reprodução, pausa e troca de faixa. A sessão de
+controle é removida quando o emissor se desconecta ou o receptor encerra.
+[Vega Media Controls](https://developer.amazon.com/docs/vega/2.0/media-controls-get-started)
+
+O ensaio `tools/test_vega_airplay_audio.py --dacp --background --media-keys`
+injeta a tecla Reproduzir/Pausar na tela do receptor e em Home. O emissor
+sintético verifica os comandos recebidos e confirma que eles pertencem à
+sessão que estava conectada.
+
 ## Inicialização junto com o Fire TV
 
 No Fire OS, a opção usa o evento `BOOT_COMPLETED` para iniciar o receptor

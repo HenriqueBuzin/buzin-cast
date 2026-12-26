@@ -192,6 +192,11 @@ void BuzinNetwork::stopAirPlayAudio() {
 }
 std::string BuzinNetwork::pollAirPlayNowPlaying() {return airplay.pollNowPlaying();}
 bool BuzinNetwork::sendAirPlayAudioCommand(std::string action) {return airplay.sendAudioCommand(action);}
+bool BuzinNetwork::sendAirPlayMediaCommand(std::string action, double session) {
+  constexpr double maxSafeInteger = 9007199254740991;
+  if (!(session >= 1 && session <= maxSafeInteger && session == std::floor(session))) return false;
+  return airplay.sendAudioCommand(action, static_cast<uint64_t>(session));
+}
 std::string BuzinNetwork::getAirPlayAudioState() {
   const auto state = audio.state();
   const auto remote = airplay.remoteState();
@@ -201,6 +206,7 @@ std::string BuzinNetwork::getAirPlayAudioState() {
     << ",\"volumeDb\":" << state.volumeDb << ",\"dropped\":" << state.dropped << ",\"flushes\":" << state.flushes
     << ",\"released\":" << (state.released ? "true" : "false")
     << ",\"remoteReady\":" << (remote.ready ? "true" : "false")
+    << ",\"remoteSession\":" << (remote.ready ? remote.generation : 0)
     << ",\"remoteFailed\":" << (remote.failed ? "true" : "false")
     << ",\"advertising\":" << (airplay.advertising() ? "true" : "false") << "}";
   // Drain non-media transport notifications in this audio-only mode.
