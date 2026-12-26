@@ -16,7 +16,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
-import java.util.concurrent.Executors
+import java.util.concurrent.ConcurrentHashMap
 
 /**
  * HTTP control plane: device description, SCPDs, SOAP control endpoints and
@@ -40,6 +40,9 @@ class ControlServer(
 
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var running = false
+    // Track accepted sockets before submitting their workers. A queued request
+    // has no running finally block when shutdownNow() discards it.
+    private val clients: MutableMap<Socket, Boolean> = ConcurrentHashMap()
     // Buzin Cast: bound concurrent LAN requests and close excess connections.
     private val workers = java.util.concurrent.ThreadPoolExecutor(
         4, 4, 30, java.util.concurrent.TimeUnit.SECONDS,
@@ -64,6 +67,12 @@ class ControlServer(
         runCatching { socket?.close() }
         socket = null
         workers.shutdownNow()
+        clients.keys.forEach(::closeClient)
+    }
+
+    private fun closeClient(client: Socket) {
+        runCatching { client.close() }
+        clients.remove(client)
     }
 
     private fun bind(candidate: Int): ServerSocket? = try {
@@ -84,10 +93,16 @@ class ControlServer(
                 if (running) Log.w(TAG, "accept failed: ${e.javaClass.simpleName}")
                 break
             }
+            clients[client] = true
+            // Stop may have raced accept() before this socket was registered.
+            if (!running) {
+                closeClient(client)
+                break
+            }
             try {
                 workers.execute { serve(client) }
             } catch (_: java.util.concurrent.RejectedExecutionException) {
-                client.close()
+                closeClient(client)
             }
         }
     }
@@ -110,8 +125,11 @@ class ControlServer(
                 client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                 return
             }
-            val bodyLength = headers["content-length"]?.toIntOrNull() ?: 0
-            if (bodyLength !in 0..MAX_BODY || headers.containsKey("transfer-encoding")) {
+            val lengthHeader = headers["content-length"]
+            val declaredLength = lengthHeader?.toIntOrNull()
+            val bodyLength = declaredLength ?: 0
+            if ((lengthHeader != null && declaredLength == null) ||
+                bodyLength !in 0..MAX_BODY || headers.containsKey("transfer-encoding")) {
                 respond(client, Status.BAD_REQUEST, TEXT, "unsupported request body".toByteArray())
                 return
             }
@@ -128,6 +146,15 @@ class ControlServer(
                 return
             }
             val body = readBody(input, bodyLength)
+            if (body == null) {
+                if (method == "POST" && path.startsWith("/ctl/")) {
+                    val fault = io.leancast.domain.upnp.SoapResponses.fault(402, "Invalid Args")
+                    respond(client, Status.BAD_REQUEST, XML, fault.toByteArray(Charsets.UTF_8))
+                } else {
+                    respond(client, Status.BAD_REQUEST, TEXT, "incomplete request body".toByteArray())
+                }
+                return
+            }
 
             val response = dispatch(method, path, headers, body)
             Log.i(
@@ -138,7 +165,7 @@ class ControlServer(
         } catch (e: Exception) {
             Log.d(TAG, "request failed: ${e.javaClass.simpleName}: ${e.message}")
         } finally {
-            runCatching { client.close() }
+            closeClient(client)
         }
     }
 
@@ -269,16 +296,16 @@ class ControlServer(
         }
     }
 
-    private fun readBody(input: InputStream, length: Int): String {
+    private fun readBody(input: InputStream, length: Int): String? {
         if (length <= 0) return ""
         val buffer = ByteArray(length)
         var read = 0
         while (read < length) {
             val n = input.read(buffer, read, length - read)
-            if (n < 0) break
+            if (n < 0) return null
             read += n
         }
-        return String(buffer, 0, read, Charsets.UTF_8)
+        return String(buffer, Charsets.UTF_8)
     }
 
     private fun respond(

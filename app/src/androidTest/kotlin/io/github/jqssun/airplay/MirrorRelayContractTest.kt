@@ -18,6 +18,7 @@ import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
@@ -133,6 +134,88 @@ class MirrorRelayContractTest {
         assertTrue(packets.isEmpty())
         peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
         await("Recovered receiver did not finish") { endings.get() == 1 }
+    }
+
+    @Test fun listenerSurvivesAnIdleAcceptTimeoutAndRejectsTheWrongPairingKey() {
+        val receiver = relay()
+        receiver.listen()
+        val listening = receiver.state.value
+        assertTrue(listening.listening)
+        // The listener's accept timeout is one second; expiry of one idle
+        // poll must not consume the pairing attempt or close the listener.
+        SystemClock.sleep(1_250)
+        assertEquals(listening, receiver.state.value)
+
+        val wrongCode = (if (listening.code[0] == 'A') "B" else "A") + listening.code.substring(1)
+        withRelayHandshake(listening.copy(code = wrongCode)) { socket, channel ->
+            channel.send("hello".toByteArray())
+            assertEquals("A peer with a different key was authorized", -1, socket.getInputStream().read())
+        }
+        assertEquals(listening, receiver.state.value)
+        assertEquals(0, endings.get())
+        assertTrue(packets.isEmpty())
+        peer(receiver) { channel -> channel.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
+        await("A valid pairing was rejected after the wrong key") { endings.get() == 1 }
+        assertEquals(context.getString(R.string.relay_ended), receiver.state.value.message)
+    }
+
+    @Test fun stoppingAnAuthenticatedReceiverClosesThePeerAndEndsExactlyOnce() {
+        val receiver = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        receiver.listen()
+        withRelayHandshake(receiver.state.value) { socket, channel ->
+            channel.send("hello".toByteArray())
+            assertArrayEquals("ready".toByteArray(), channel.receive())
+            await("Receiver did not authenticate") { receiver.state.value.receiving }
+            val worker = Thread.getAllStackTraces().keys.single {
+                it.name == "buzin-relay-listen" && it !in previousThreads
+            }
+            receiver.stop()
+            socket.soTimeout = 5_000
+            try {
+                assertEquals("Stopping the receiver kept its authenticated peer connected", -1, socket.getInputStream().read())
+            } catch (_: SocketException) {
+                // TCP reset is another valid way to close the accepted peer.
+            }
+            worker.join(5_000)
+            assertFalse("The stopped listener worker survived", worker.isAlive)
+            assertEquals(MirrorRelay.State(), receiver.state.value)
+            assertEquals(1, endings.get())
+            receiver.stop()
+            assertEquals("Stopping again delivered a second end callback", 1, endings.get())
+        }
+        assertTrue(packets.isEmpty())
+    }
+
+    @Test fun replacingAListenerWhileAwaitingProofClosesTheOldPeerAndPreservesTheNewSession() {
+        val receiver = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        receiver.listen()
+        withRelayHandshake(receiver.state.value) { socket, _ ->
+            // The salt is already read, so the old worker owns the accepted
+            // socket and is waiting for the authenticated pairing proof.
+            val worker = Thread.getAllStackTraces().keys.single {
+                it.name == "buzin-relay-listen" && it !in previousThreads
+            }
+            receiver.listen()
+            val replacement = receiver.state.value
+            assertTrue(replacement.listening)
+            assertTrue(replacement.port > 0)
+            socket.soTimeout = 5_000
+            try {
+                assertEquals(-1, socket.getInputStream().read())
+            } catch (_: SocketException) {
+                // TCP reset also proves that the previous peer was closed.
+            }
+            worker.join(5_000)
+            assertFalse("The previous listener still owns its accepted peer", worker.isAlive)
+            assertEquals("The previous listener changed the replacement state", replacement, receiver.state.value)
+            assertEquals(0, endings.get())
+            assertTrue(packets.isEmpty())
+        }
+        peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
+        await("The replacement listener could not authenticate") { endings.get() == 1 }
+        assertEquals(context.getString(R.string.relay_ended), receiver.state.value.message)
     }
 
     @Test fun busyReceiverRejectsBeforeSendingPairingSalt() {
@@ -346,6 +429,52 @@ class MirrorRelayContractTest {
                     !sender.state.value.sending && sender.state.value.message == context.getString(R.string.relay_ended)
                 }
             }
+        }
+    }
+
+    @Test fun senderReportsAnAbortedAuthenticatedTransportAndCanReconnect() {
+        val address = localAddress()
+        val code = "ABCDEFGHIJKL"
+        val sender = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        ServerSocket(0, 1, address).use { server ->
+            server.soTimeout = 10_000
+            sender.connect(requireNotNull(address.hostAddress), server.localPort, code)
+            lateinit var worker: Thread
+            server.accept().use { socket ->
+                socket.soTimeout = 15_000
+                val channel = senderChannel(socket, code)
+                channel.send("ready".toByteArray())
+                await("Sender did not authenticate") { sender.state.value.sending }
+                worker = Thread.getAllStackTraces().keys.single {
+                    it.name == "buzin-relay-send" && it !in previousThreads
+                }
+                // Reset the authenticated TCP transport rather than providing
+                // a normal End packet. The real sender must report a failure.
+                socket.setSoLinger(true, 0)
+            }
+            sender.offer(MirrorPacket.Video(byteArrayOf(0, 0, 0, 1, 5), 1, 640, 480, false))
+            val failedPrefix = context.getString(R.string.relay_send_failed, "")
+            await("The aborted transport did not end with a failure") {
+                !sender.state.value.sending && sender.state.value.message.startsWith(failedPrefix)
+            }
+            worker.join(5_000)
+            assertFalse("The failed sender survived its disconnected peer", worker.isAlive)
+
+            sender.connect(requireNotNull(address.hostAddress), server.localPort, code)
+            server.accept().use { socket ->
+                socket.soTimeout = 15_000
+                val channel = senderChannel(socket, code)
+                channel.send("ready".toByteArray())
+                await("The sender could not reconnect after a transport failure") { sender.state.value.sending }
+                sender.offer(MirrorPacket.End)
+                val packet = generateSequence(channel::receive).take(5).first { it.isNotEmpty() }
+                assertEquals(MirrorPacket.End, MirrorPacketCodec.decode(packet))
+                await("The replacement session did not end normally") {
+                    !sender.state.value.sending && sender.state.value.message == context.getString(R.string.relay_ended)
+                }
+            }
+            assertTrue(packets.isEmpty())
         }
     }
 

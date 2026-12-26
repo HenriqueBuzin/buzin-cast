@@ -4343,3 +4343,50 @@ missing report nor rounded-up percentages can indicate acceptance.
 All 73 local coverage automation regressions passed, including three
 summary-specific cases. The Android contracts await fresh CI execution;
 their coverage gain remains unmeasured.
+
+### Probe-based triage of the verified normal API subset
+
+The five completed normal runtime artifacts for APIs 25, 29, 33, 34 and
+35 and the normal seal from run #747 were downloaded and individually
+SHA-256 checked. The existing sealed-evidence validator restored and
+matched all five snapshots, including the required test transcripts and
+network diagnostics. Across 80 Android execution profiles, the raw
+JaCoCo probe data was OR-merged by class ID and probe count. The archived
+class binaries matched 453 executed class IDs, with zero name/ID
+mismatches. This is a diagnostic subset of `c291bbf`: probe counts
+include compiler-generated paths that the official JaCoCo report may
+filter, and are **not** instruction, line or branch coverage percentages.
+
+| Class | Unhit / recorded probes |
+|---|---:|
+| MainScreenKt | 438/3796 |
+| SettingsScreenKt | 385/2845 |
+| VideoControlsKt | 150/1078 |
+| MirrorRelay | 121/356 |
+| ControlServer | 65/333 |
+
+The new MirrorRelay contracts exercise real idle accept polling followed
+by a wrong-key rejection and a correct authenticated peer; stopping an
+authenticated receiver with exactly one end callback; replacing a
+listener during pairing without a stale worker overwriting the new
+session; and reconnecting after an authenticated TCP transport is reset.
+
+Inspection of ControlServer also identified two concrete lifecycle and
+framing defects. Accepted sockets queued behind the four HTTP workers
+were not explicitly closed when shutdown discarded their tasks, and
+an incomplete request body could still reach the SOAP router even when
+its declared HTTP length was larger. The server now tracks and closes
+all accepted sockets, including queue rejection and concurrent stop,
+rejects invalid Content-Length values and rejects premature body EOF
+before dispatch, preserving the SOAP Invalid Args fault for control
+requests. A real-socket contract fills the 32-slot queue, verifies excess
+client rejection and closes all clients on stop. A second sends complete
+SOAP XML with a deliberately incomplete HTTP length, verifies that no
+playback action happened, then verifies the identical correctly framed
+request succeeds. Existing framing cases now also check malformed and
+overflowed length headers.
+
+All 73 local coverage-automation checks passed again. The six new
+Android contracts and the ControlServer production corrections are
+awaiting the next sealed CI matrix; the historical probe data cannot
+certify their coverage or their execution.

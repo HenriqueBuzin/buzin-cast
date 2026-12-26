@@ -1,5 +1,6 @@
 package io.github.jqssun.airplay
 
+import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.leancast.app.ControlServer
@@ -15,6 +16,10 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.net.InetSocketAddress
 import java.net.Socket
+import java.net.SocketException
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
 import java.util.concurrent.atomic.AtomicReference
 
@@ -114,6 +119,8 @@ class DlnaControlBoundaryContractTest {
     @Test fun rejectsUnsupportedBodyFramingWithoutReachingPlayback() = withServer { server, session ->
         for (header in listOf(
             "Content-Length: -1",
+            "Content-Length: invalid",
+            "Content-Length: 2147483648",
             "Content-Length: 262145",
             "Content-Length: 0\r\nTransfer-Encoding: chunked",
         )) {
@@ -142,6 +149,94 @@ class DlnaControlBoundaryContractTest {
         assertNull(session.currentUri)
         assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
         assertDescriptionAvailable(server)
+    }
+
+    @Test fun fullyFormedXmlWithIncompleteHttpFramingCannotStartPlayback() {
+        val player = TestPlayer()
+        withServer(player = player) { server, session ->
+            val urn = "urn:schemas-upnp-org:service:AVTransport:1"
+            val uri = "http://example.test/movie.mp4"
+            val body = """<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">""" +
+                """<s:Body><u:SetAVTransportURI xmlns:u="$urn"><InstanceID>0</InstanceID>""" +
+                """<CurrentURI>$uri</CurrentURI></u:SetAVTransportURI></s:Body></s:Envelope>"""
+            val header = "SOAPAction: $urn#SetAVTransportURI"
+
+            // The XML is complete, but the sender promised more HTTP body
+            // bytes and then half-closed its connection. It must not load.
+            val incomplete = exchange(server,
+                "POST /ctl/avt HTTP/1.1\r\nHost: 127.0.0.1\r\n$header\r\n" +
+                    "Content-Length: ${body.toByteArray(Charsets.UTF_8).size + 1}\r\n\r\n$body")
+            assertStatus(400, incomplete)
+            assertTrue(incomplete, "<errorCode>402</errorCode>" in incomplete)
+            assertEquals(0, player.attempts.get())
+            assertNull(session.currentUri)
+            assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+
+            val incompleteGet = exchange(server,
+                "GET /desc.xml HTTP/1.1\r\nHost: 127.0.0.1\r\nContent-Length: 2\r\n\r\nx")
+            assertStatus(400, incompleteGet)
+            assertEquals("incomplete request body", incompleteGet.substringAfter("\r\n\r\n"))
+
+            // The exact same complete XML with the correct length is valid.
+            assertStatus(200, request(server, "POST", "/ctl/avt", "$header\r\n", body))
+            assertEquals(1, player.attempts.get())
+            assertEquals(uri, player.played.get())
+            assertEquals(TransportState.TRANSITIONING, session.state)
+            assertDescriptionAvailable(server)
+        }
+    }
+
+    @Test fun overloadedControlServerRejectsExcessClientsAndClosesItsQueuedConnectionsOnStop() {
+        val entered = CountDownLatch(4)
+        val release = CountDownLatch(1)
+        val descriptions = AtomicInteger()
+        val clients = mutableListOf<Socket>()
+        withServer(describe = {
+            descriptions.incrementAndGet()
+            entered.countDown()
+            check(release.await(30, TimeUnit.SECONDS))
+            description()
+        }) { server, _ ->
+            val workers = ControlServer::class.java.getDeclaredField("workers").apply { isAccessible = true }
+                .get(server) as ThreadPoolExecutor
+            fun connect(sendRequest: Boolean): Socket = Socket().also { socket ->
+                clients += socket
+                socket.connect(InetSocketAddress("127.0.0.1", server.boundPort), 5_000)
+                socket.soTimeout = 5_000
+                if (sendRequest) socket.getOutputStream().write(
+                    "GET /desc.xml HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n".toByteArray(Charsets.US_ASCII))
+            }
+            fun assertClosed(socket: Socket) {
+                try {
+                    assertEquals("The control server retained an accepted connection", -1, socket.getInputStream().read())
+                } catch (_: SocketException) {
+                    // Queued sockets may be reset by the OS if they have unread requests.
+                }
+            }
+            try {
+                repeat(4) { connect(true) }
+                assertTrue("The four workers did not begin their requests", entered.await(5, TimeUnit.SECONDS))
+                repeat(32) { connect(true) }
+                val deadline = SystemClock.elapsedRealtime() + 5_000
+                while (workers.queue.size != 32) {
+                    assertTrue("The bounded queue did not fill", SystemClock.elapsedRealtime() < deadline)
+                    SystemClock.sleep(10)
+                }
+                val excess = connect(false)
+                assertClosed(excess)
+                assertEquals(4, descriptions.get())
+                assertEquals(32, workers.queue.size)
+
+                server.stop()
+                clients.forEach(::assertClosed)
+                assertTrue("The stopped request pool still has queued jobs", workers.queue.isEmpty())
+                assertTrue("The HTTP workers survived stop", workers.awaitTermination(5, TimeUnit.SECONDS))
+                assertEquals("A discarded queued request reached the description provider", 4, descriptions.get())
+            } finally {
+                release.countDown()
+                clients.forEach { runCatching { it.close() } }
+            }
+        }
     }
 
     @Test fun rejectsUnsafeGenaCallbacksBeforeBuildingAnyEvent() {
