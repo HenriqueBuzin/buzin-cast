@@ -131,7 +131,7 @@ public final class LegacyReceiverSession {
                 System.arraycopy(data,0,packet,sps.length+pps.length,data.length);
                 sink.video(packet,pts,config.width,config.height);
             }
-        }, playbackClock,options!=null && options.lowLatency);
+        }, playbackClock,options!=null && options.lowLatency,options!=null && options.scheduledOutputBufferRelease);
         worker = new Thread(this::run, "fireos3-live-receiver");
     }
 

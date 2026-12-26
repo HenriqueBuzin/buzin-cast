@@ -77,6 +77,17 @@ public class LegacyMediaSettingsTest {
         settings.put("oboe_buffer_frames","4096");assertEquals(0,read(settings).outputBufferFrames);
         assertEquals("4096",settings.get("oboe_buffer_frames"));
     }
+    @Test public void alignedFramePacingDefaultsOffAndPreservesStoredPreference() {
+        Map<String,Object> settings=new HashMap<>();
+        assertFalse(read(settings).scheduledOutputBufferRelease);
+        settings.put("scheduled_output_buffer_release",true);
+        assertTrue(read(settings).scheduledOutputBufferRelease);
+        settings.put("scheduled_output_buffer_release",false);
+        assertFalse(read(settings).scheduledOutputBufferRelease);
+        settings.put("scheduled_output_buffer_release","true");
+        assertFalse(read(settings).scheduledOutputBufferRelease);
+        assertEquals("true",settings.get("scheduled_output_buffer_release"));
+    }
     @Test public void validatesModernResolutionKeysWithoutPromisingUnsupportedHardware() {
         for(String value:new String[]{"auto","portrait","landscape","1280x720","3840x2160","99999x99999"})
             assertTrue(LegacyMediaSettings.validResolution(value));

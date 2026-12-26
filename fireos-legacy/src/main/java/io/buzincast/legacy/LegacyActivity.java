@@ -666,6 +666,9 @@ public final class LegacyActivity extends Activity {
             idle.setTag("idle_preview");addSpaced(body,idle,-2);
             diagnosticToggle(body,R.string.setting_debug_overlay,R.string.setting_debug_overlay_desc,"debug_enabled",prefs.debugEnabled());
             diagnosticToggle(body,R.string.setting_benchmark_log,R.string.setting_benchmark_log_desc,"benchmark_log",prefs.benchmarkLog());
+            restartToggle(body,R.string.setting_scheduled_output_buffer_release,
+                android.os.Build.VERSION.SDK_INT>=21?R.string.setting_scheduled_output_buffer_release_desc:R.string.legacy_software_frame_pacing_desc,
+                "scheduled_output_buffer_release",prefs.scheduledOutputBufferRelease());
             restartToggle(body,R.string.setting_advertise_video,R.string.setting_advertise_video_desc,"advertise_video",prefs.advertiseVideo());
             restartToggle(body,R.string.setting_advertise_mirroring,R.string.setting_advertise_mirroring_desc,"advertise_mirroring",prefs.advertiseMirroring());
             restartToggle(body,R.string.setting_advertise_audio,R.string.setting_advertise_audio_desc,"advertise_audio",prefs.advertiseAudio());

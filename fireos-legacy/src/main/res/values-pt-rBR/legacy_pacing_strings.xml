@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_software_frame_pacing_desc">Sincronizar cada quadro por software usando o relógio de reprodução (agendamento nativo de VSYNC indisponível neste dispositivo).</string>
+</resources>

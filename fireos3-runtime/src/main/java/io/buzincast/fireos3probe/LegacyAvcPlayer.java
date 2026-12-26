@@ -23,7 +23,10 @@ final class LegacyAvcPlayer {
     private final VideoFrameQueue queue;
     private final Listener listener;
     private final AudioPlaybackClock clock;
-    private final boolean lowLatency;
+    private final boolean lowLatency,alignedRelease;
+    private final LegacyFramePacing pacing=new LegacyFramePacing();
+    private long releaseNs;
+    volatile int nativeScheduledFrames,softwarePacedFrames;
     volatile int waitedFrames, droppedFrames, renderedFrames;
     volatile long lastDelayNs = AudioPlaybackClock.UNKNOWN;
     volatile long lastRenderedPtsNs = AudioPlaybackClock.UNKNOWN;
@@ -51,8 +54,11 @@ final class LegacyAvcPlayer {
         this(surface,queue,listener,clock,false);
     }
     LegacyAvcPlayer(Surface surface,VideoFrameQueue queue,Listener listener,AudioPlaybackClock clock,boolean lowLatency) {
+        this(surface,queue,listener,clock,lowLatency,false);
+    }
+    LegacyAvcPlayer(Surface surface,VideoFrameQueue queue,Listener listener,AudioPlaybackClock clock,boolean lowLatency,boolean alignedRelease) {
         setSurface(surface,null);this.queue = queue; this.listener = listener; this.clock = clock;
-        this.lowLatency=lowLatency;
+        this.lowLatency=lowLatency;this.alignedRelease=alignedRelease;
     }
 
     void setSurface(Surface surface,Runnable whenReleased) {
@@ -175,10 +181,17 @@ final class LegacyAvcPlayer {
                         Pending pending = timestamps.remove(output.presentationTimeUs);
                         if (pending == null) throw new IllegalStateException("H.264 output has no source timestamp");
                         sourcePts = pending.pts;lastDecodeDelayNs=System.nanoTime()-pending.queuedNs;
-                        render = readyToRender(sourcePts,stop) && !outputChanged();
+                        render = readyToRender(sourcePts,stop) && !outputChanged() && !stop.stopped() && generation==queue.generation();
                     }
                 }
-                finally { codec.releaseOutputBuffer(index, render); }
+                finally {
+                    if(render && alignedRelease && LegacyFramePacing.nativeTimestampSupported(android.os.Build.VERSION.SDK_INT)) {
+                        Api21.release(codec,index,releaseNs);nativeScheduledFrames++;
+                    } else {
+                        codec.releaseOutputBuffer(index,render);
+                        if(render && alignedRelease)softwarePacedFrames++;
+                    }
+                }
                 if(frame)queue.stats.output(generation,render,System.nanoTime());
                 if (frame && !render) droppedFrames++;
                 if (render) {
@@ -196,6 +209,7 @@ final class LegacyAvcPlayer {
         long started = System.nanoTime();
         long unknownSince=0;
         boolean waited = false;
+        long lead=LegacyFramePacing.leadNs(alignedRelease,android.os.Build.VERSION.SDK_INT);
         while (!stop.stopped() && generation == queue.generation() && !outputChanged()) {
             long now = System.nanoTime(), delay = clock.delayNs(ptsNs, now);
             lastDelayNs = delay;
@@ -208,18 +222,34 @@ final class LegacyAvcPlayer {
                     if(!waited) {waitedFrames++;waited=true;}
                     Thread.sleep(2);continue;
                 }
+                if(!alignedRelease)return true;
+                delay=pacing.videoDelay(ptsNs,now);lastDelayNs=delay;
+            } else {
+                unknownSince=0;
+                if(alignedRelease)pacing.reset();
+            }
+            if (delay < -LegacyFramePacing.MAX_LATE_NS || delay > LegacyFramePacing.MAX_EARLY_NS ||
+                    now-started > LegacyFramePacing.MAX_EARLY_NS) return false;
+            if (delay <= lead) {
+                if(alignedRelease)releaseNs=now+Math.max(0,delay);
                 return true;
             }
-            unknownSince=0;
-            if (delay < -150000000L || delay > 250000000L || now-started > 250000000L) return false;
-            if (delay <= 8000000L) return true;
             if (!waited) { waitedFrames++; waited=true; }
-            Thread.sleep(Math.min(5, Math.max(1, (delay-8000000L)/1000000L)));
+            Thread.sleep(Math.min(5, Math.max(1, (delay-lead)/1000000L)));
         }
         return false;
     }
 
+    // Isolate the API21 overload from the API17 class verifier.
+    @android.annotation.TargetApi(21)
+    private static final class Api21 {
+        static void release(MediaCodec codec,int index,long timestampNs) {
+            codec.releaseOutputBuffer(index,timestampNs);
+        }
+    }
+
     private void releaseCodec() {
+        pacing.reset();
         MediaCodec previous = codec;
         codec = null; inputs = null; timestamps.clear(); nextTokenUs=1000;
         if (previous != null) previous.release();

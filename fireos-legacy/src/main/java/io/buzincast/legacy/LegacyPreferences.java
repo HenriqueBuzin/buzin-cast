@@ -109,6 +109,7 @@ final class LegacyPreferences {
     void serviceRequested(boolean value) {preferences.edit().putBoolean("legacy_service_requested",value).apply();}
     boolean keepScreenOn() { return preferences.getBoolean("keep_screen_on",true); }
     boolean advanced() { return preferences.getBoolean("developer_options",false); }
+    boolean scheduledOutputBufferRelease() {return LegacyMediaSettings.bool(preferences.getAll(),"scheduled_output_buffer_release",false);}
     boolean idlePreview() {return LegacyMediaSettings.bool(preferences.getAll(),"idle_preview",false);}
     boolean debugEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"debug_enabled",false);}
     boolean benchmarkLog() {return LegacyMediaSettings.bool(preferences.getAll(),"benchmark_log",false);}

@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_software_frame_pacing_desc">Time each decoded frame in software using the playback clock (native VSYNC scheduling is unavailable on this device).</string>
+</resources>

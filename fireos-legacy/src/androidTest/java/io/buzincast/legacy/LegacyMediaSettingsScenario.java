@@ -193,7 +193,7 @@ final class LegacyMediaSettingsScenario {
         if(applied.width!=1280 || applied.height!=720 || applied.fps!=24 || prefs.maxFps()!=24)
             throw new AssertionError("Effective supported resolution/FPS did not reach the receiver");
         click(runner,activity,"developer_options");
-        if(prefs.debugEnabled() || prefs.benchmarkLog())throw new AssertionError("Diagnostics must default to off");
+        if(prefs.debugEnabled() || prefs.benchmarkLog() || prefs.scheduledOutputBufferRelease() || applied.scheduledOutputBufferRelease)throw new AssertionError("Diagnostics must default to off");
         click(runner,activity,"debug_enabled");click(runner,activity,"benchmark_log");
         if(!prefs.debugEnabled() || !prefs.benchmarkLog())throw new AssertionError("Diagnostics preferences did not persist");
         Object idleSurface=read(runner,activity,"textureTarget");
@@ -345,5 +345,29 @@ final class LegacyMediaSettingsScenario {
         await(()->current.connectionCount()==0 && idlePreview(runner,activity,surface,false));
         if(session(runner,service)!=current || read(runner,activity,"textureTarget")!=surface || surface!=idleSurface)
             throw new AssertionError("Preview/fullscreen transitions did not preserve the original surface and receiver");
+        click(runner,activity,"nav-settings");click(runner,activity,"scheduled_output_buffer_release");
+        LegacyReceiverSession paced=replacement(runner,service,current);
+        if(!prefs.scheduledOutputBufferRelease() || !((ReceiverOptions)read(runner,paced,"options")).scheduledOutputBufferRelease)
+            throw new AssertionError("Frame pacing preference did not reach the live decoder");
+        click(runner,activity,"nav-overview");
+        Object videoPlayer=read(runner,paced,"videoPlayer");
+        frames(video,paced,frame,12);
+        boolean nativeSchedule=android.os.Build.VERSION.SDK_INT>=21;
+        await(()->(Integer)read(runner,videoPlayer,"renderedFrames")>0 &&
+            (Integer)read(runner,videoPlayer,nativeSchedule?"nativeScheduledFrames":"softwarePacedFrames")>0);
+        if((Integer)read(runner,videoPlayer,nativeSchedule?"softwarePacedFrames":"nativeScheduledFrames")!=0)
+            throw new AssertionError("Wrong frame release backend for API level");
+        // Feed real AVC data with source intervals larger than arrival intervals.
+        // This exercises the video-only source clock and bounded waits.
+        long base=System.currentTimeMillis()*1_000_000L;
+        for(int i=0;i<12;i++) {video.invoke(paced,frame,base+i*100_000_000L);SystemClock.sleep(45);}
+        await(()->(Integer)read(runner,videoPlayer,"waitedFrames")>0);
+        if((Boolean)read(runner,activity,"video"))ui(runner,activity::onBackPressed);
+        LegacyMirrorScenario.teardownMirror(paced.listeningPort());
+        await(()->!paced.mirroring() && !((LegacyPresentation)read(runner,activity,"presentation")).mirroring());
+        click(runner,activity,"nav-settings");click(runner,activity,"scheduled_output_buffer_release");
+        LegacyReceiverSession unpaced=replacement(runner,service,paced);
+        if(prefs.scheduledOutputBufferRelease() || ((ReceiverOptions)read(runner,unpaced,"options")).scheduledOutputBufferRelease)
+            throw new AssertionError("Frame pacing did not switch off");
     }
 }

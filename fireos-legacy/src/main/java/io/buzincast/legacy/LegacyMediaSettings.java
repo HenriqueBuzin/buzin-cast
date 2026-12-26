@@ -47,7 +47,8 @@ final class LegacyMediaSettings {
             bool(settings,"advertise_video",true),bool(settings,"advertise_mirroring",true),bool(settings,"advertise_audio",true),
             bool(settings,"overscanned",false),bounded(settings,"audio_latency_ms",-1,-1,1000),
             bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true),
-            bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES));
+            bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES),
+            bool(settings,"scheduled_output_buffer_release",false));
     }
     static QualityPlan plan(Map<String,?> settings,DeviceCapabilities capabilities) {
         try {return LegacyProfiles.choose(string(settings,"experience_profile",LegacyProfiles.KEYS[0]),capabilities);}

@@ -83,6 +83,15 @@ reais nas duas versões e nos dispositivos-alvo.
   cheia mantêm a mesma TextureView/Surface; Voltar retorna à prévia do fluxo.
   Caso a área da prévia esteja parcialmente fora da tela, o vídeo fica coberto
   para não sobrepor outras linhas da interface.
+- O alinhamento de quadros usa `scheduled_output_buffer_release`, desligado
+  por padrão e aplicado após reinício. Com áudio, usa o relógio PCM existente;
+  sem áudio ancora timestamps de vídeo no relógio monotônico, com
+  reancoragem em saltos e espera máxima de 250 ms. API21+ usa o timestamp
+  de liberação do MediaCodec; API17 espera por software e usa a liberação
+  compatível original (não oferece agendamento nativo de VSYNC). O cenário
+  de mídia verifica a preferência, a saída real AVC, o backend selecionado,
+  a espera por timestamps e a desativação. Não comprova precisão de VSYNC
+  ou latência percebida no painel físico; elas continuam pendentes.
 - O cenário `media_settings` exige API17/API22 nas duas edições, com fluxo
   AVC/ALAC sintético passando pelo decodificador real; verifica o tamanho/FPS
   nativo, mudança de buffer sem reinício RTSP e transições na mesma Surface.

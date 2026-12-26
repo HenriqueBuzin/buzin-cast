@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_software_frame_pacing_desc">Decodierte Frames per Software anhand der Wiedergabeuhr takten (native VSYNC-Planung ist auf diesem Gerät nicht verfügbar).</string>
+</resources>
