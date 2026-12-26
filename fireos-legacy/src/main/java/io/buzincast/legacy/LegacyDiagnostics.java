@@ -23,7 +23,7 @@ final class LegacyDiagnostics {
             .append("kbps jitter=").append(video.jitterUs).append("us frames=").append(video.frames)
             .append(" rendered=").append(video.rendered).append(" dropped=").append(video.drops).append(" codec=H.264 res=").append(width).append('x').append(height);
         if(audio!=null)line.append(" audio=").append(audio.codec).append(" backlog=").append(audio.backlogMs)
-            .append("ms cushion=").append(audio.cushionMs).append("ms trim=").append(audio.trims)
+            .append("ms decoder=").append(audio.decoderBackend).append(" cushion=").append(audio.cushionMs).append("ms trim=").append(audio.trims)
             .append(" drop=").append(audio.drops).append(" sil=").append(audio.silences)
             .append(" ur=").append(audio.underruns).append(" decodeMeanUs=").append(audio.decodeMeanUs)
             .append(" decodeMaxUs=").append(audio.decodeMaxUs).append(" held=").append(audio.decodeHeld);
@@ -42,7 +42,7 @@ final class LegacyDiagnostics {
         }
         if(audio!=null) {
             value.append(context.getString(R.string.debug_section_audio).toUpperCase(Locale.getDefault())).append('\n')
-                .append(context.getString(R.string.debug_audio,audio.codec,receiverVolume,senderVolume)).append('\n')
+                .append(context.getString(R.string.debug_audio,audio.codec+(audio.decoderBackend.isEmpty()?"":" · "+audio.decoderBackend),receiverVolume,senderVolume)).append('\n')
                 .append(context.getString(R.string.debug_audio_buffer,audio.backlogMs,audio.cushionMs)).append('\n')
                 // API17 has no hardware xrun metric; do not substitute an invented count.
                 .append("trim=").append(audio.trims).append(" drop=").append(audio.drops).append(" sil=").append(audio.silences)

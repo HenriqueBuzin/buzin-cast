@@ -48,7 +48,11 @@ final class LegacyMediaSettings {
             bool(settings,"overscanned",false),bounded(settings,"audio_latency_ms",-1,-1,1000),
             bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true),
             bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES),
-            bool(settings,"scheduled_output_buffer_release",false));
+            bool(settings,"scheduled_output_buffer_release",false),audioDecoderPolicy(settings));
+    }
+    static io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoderPolicy(Map<String,?> settings) {
+        return new io.buzincast.fireos3probe.LegacyAudioDecoderPolicy(
+            bool(settings,"force_sw_alac",true),bool(settings,"force_sw_aac",false));
     }
     static QualityPlan plan(Map<String,?> settings,DeviceCapabilities capabilities) {
         try {return LegacyProfiles.choose(string(settings,"experience_profile",LegacyProfiles.KEYS[0]),capabilities);}

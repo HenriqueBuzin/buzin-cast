@@ -13,6 +13,8 @@ import android.view.View;
 import android.widget.FrameLayout;
 import io.buzincast.fireos3probe.LegacyReceiverSession;
 import io.buzincast.fireos3probe.ReceiverOptions;
+import io.buzincast.fireos3probe.LegacyAudioDecoderPolicy;
+import io.buzincast.fireos3probe.LegacyAudioStats;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -127,6 +129,79 @@ final class LegacyMediaSettingsScenario {
         });
         if(session(runner,service)!=current)throw new AssertionError("Hardware output replaced the RTSP receiver");
     }
+    private static void decoderLabel(Instrumentation runner,Activity activity,String tag,boolean requested) {
+        ui(runner,()-> {
+            android.widget.LinearLayout row=(android.widget.LinearLayout)activity.findViewById(android.R.id.content).findViewWithTag(tag);
+            if(row==null)throw new AssertionError("Missing codec setting "+tag);
+            String label=((TextView)row.getChildAt(1)).getText().toString();
+            String on=activity.getString(R.string.chip_on),off=activity.getString(R.string.chip_off);
+            if(!label.startsWith(requested?on+" · ":off+" → "+on+" · ") ||
+                    !label.contains(activity.getString(R.string.legacy_software_audio_required)))
+                throw new AssertionError("Requested/effective distinction missing: "+label);
+        });
+    }
+    private static boolean softwareAudio(Instrumentation runner,LegacyReceiverSession current,Object player,String codec) {
+        LegacyAudioStats stats=current.audioStats();
+        long[] counters=(long[])read(runner,player,"diagnostics");
+        return current.audioActive() && stats!=null && codec.equals(stats.codec) &&
+            "FFmpeg".equals(stats.decoderBackend) && counters!=null && counters[0]>0 && counters[1]>100 &&
+            (Long)read(runner,player,"playedFrames")>0;
+    }
+    private static void checkDecoderPreference(Instrumentation runner,Activity activity,LegacyReceiverService service,
+            LegacyReceiverSession current,LegacyPreferences prefs,Object player,int codec,String codecLabel) throws Exception {
+        String key=codec==2?"force_sw_alac":"force_sw_aac";
+        boolean first=prefs.audioDecoderPolicy().requestedSoftware(codec);
+        decoderLabel(runner,activity,key,first);
+        await(()->softwareAudio(runner,current,player,codecLabel));
+        int output=(Integer)read(runner,player,"outputGeneration");
+        long samples=(Long)read(runner,player,"decodedSamples"),played=(Long)read(runner,player,"playedFrames");
+        for(boolean requested:new boolean[]{!first,first}) {
+            click(runner,activity,key);
+            if(prefs.audioDecoderPolicy().requestedSoftware(codec)!=requested ||
+                    prefs.options().audioDecoderPolicy.requestedSoftware(codec)!=requested)
+                throw new AssertionError("Decoder preference did not persist independently");
+            decoderLabel(runner,activity,key,requested);
+            LegacyAudioDecoderPolicy active=(LegacyAudioDecoderPolicy)read(runner,player,"decoderPolicy");
+            if(active.requestedSoftware(codec)!=requested || !active.effectiveSoftware(codec))
+                throw new AssertionError("Unsafe or stale effective decoder policy");
+            final long previous=samples,previousPlayed=played;
+            await(()->softwareAudio(runner,current,player,codecLabel) &&
+                (Long)read(runner,player,"decodedSamples")>previous && (Long)read(runner,player,"playedFrames")>=previousPlayed);
+            if(session(runner,service)!=current || (Integer)read(runner,player,"outputGeneration")!=output)
+                throw new AssertionError("An ineffective codec change interrupted PCM output or RTSP");
+            samples=(Long)read(runner,player,"decodedSamples");played=(Long)read(runner,player,"playedFrames");
+        }
+    }
+    private static void aacDecoderPreferences(Instrumentation runner,Activity activity,LegacyReceiverService service,
+            LegacyReceiverSession current,LegacyPreferences prefs,Object player,Method audio,JSONArray fixtures) throws Exception {
+        for(int n=1;n<fixtures.length();n++) {
+            JSONObject fixture=fixtures.getJSONObject(n);
+            int codec=fixture.getInt("codec"),spf=fixture.getInt("samplesPerFrame");
+            if(codec!=4 && codec!=8)throw new AssertionError("Missing AAC fixture");
+            JSONArray packets=fixture.getJSONArray("packets");byte[][] data=new byte[packets.length()][];
+            for(int i=0;i<data.length;i++)data[i]=android.util.Base64.decode(packets.getString(i),android.util.Base64.DEFAULT);
+            await(()->!current.audioActive());
+            click(runner,activity,"nav-settings");
+            AtomicBoolean sending=new AtomicBoolean(true);
+            FutureTask<Void> sender=new FutureTask<>(()-> {
+                long base=System.currentTimeMillis()*1_000_000L;
+                for(int i=0;sending.get();i++) {
+                    audio.invoke(current,data[i%data.length],codec,i==0?spf:0,base+i*spf*1_000_000_000L/44100,-12f,i==0,false);
+                    SystemClock.sleep(spf*1000L/44100);
+                }
+                return null;
+            });
+            try(Socket peer=LegacyDiscoveryScenario.options(current.listeningPort())) {
+                await(()->current.connectionCount()>0);
+                new Thread(sender,"media-settings-aac").start();
+                try {checkDecoderPreference(runner,activity,service,current,prefs,player,codec,codec==4?"AAC-LC":"AAC-ELD");}
+                finally {sending.set(false);sender.get(5,java.util.concurrent.TimeUnit.SECONDS);}
+                await(()->!current.audioActive());
+            }
+            await(()->current.connectionCount()==0);
+            click(runner,activity,"nav-overview");
+        }
+    }
     private static void idleSetting(Instrumentation runner,Activity activity) {
         click(runner,activity,"nav-settings");click(runner,activity,"idle_preview");click(runner,activity,"nav-overview");
     }
@@ -216,10 +291,12 @@ final class LegacyMediaSettingsScenario {
         if(session(runner,service)!=current)throw new AssertionError("Preview setting restarted receiver");
         click(runner,activity,"nav-settings");click(runner,activity,"audio_auto_buffer");
         if(prefs.audioAutoBuffer())throw new AssertionError("Manual audio mode was not saved");
-        byte[] packet;
+        byte[] packet;JSONArray fixtures;
         try(InputStream input=runner.getContext().getAssets().open("audio_samples.json");ByteArrayOutputStream output=new ByteArrayOutputStream()) {
             LegacyRecordingScenario.copy(input,output);
-            JSONObject fixture=new JSONArray(output.toString("UTF-8")).getJSONObject(0);
+            fixtures=new JSONArray(output.toString("UTF-8"));
+            if(fixtures.length()!=4)throw new AssertionError("Missing AAC/ALAC fixtures");
+            JSONObject fixture=fixtures.getJSONObject(0);
             packet=android.util.Base64.decode(fixture.getJSONArray("packets").getString(0),android.util.Base64.DEFAULT);
         }
         Method audio=current.getClass().getDeclaredMethod("replayAudio",byte[].class,int.class,int.class,long.class,float.class,boolean.class,boolean.class);
@@ -272,6 +349,9 @@ final class LegacyMediaSettingsScenario {
                 if(prefs.lowLatency() || (Long)read(runner,player,"decodedSamples")<decoded ||
                     Math.abs((Integer)read(runner,player,"tunedCushionMs")-80)>1)
                     throw new AssertionError("PCM reallocation reset the independent decoder or jitter timeline");
+                if(!prefs.audioDecoderPolicy().forceSwAlac || prefs.audioDecoderPolicy().forceSwAac)
+                    throw new AssertionError("Software preference defaults differ from current app");
+                checkDecoderPreference(runner,activity,service,current,prefs,player,2,"ALAC");
             } finally {
                 feeding.set(false);sender.get(5,java.util.concurrent.TimeUnit.SECONDS);
             }
@@ -279,6 +359,7 @@ final class LegacyMediaSettingsScenario {
             await(()->!current.audioActive() && idlePreview(runner,activity,idleSurface,true));
         }
         await(()->current.connectionCount()==0 && idlePreview(runner,activity,idleSurface,false));
+        aacDecoderPreferences(runner,activity,service,current,prefs,player,audio,fixtures);
         click(runner,activity,"nav-settings");
         click(runner,activity,"audio_auto_buffer");click(runner,activity,"audio_adaptive_step");click(runner,activity,"audio-adaptive-4");
         if(!prefs.audioAutoBuffer() || prefs.options().percentile!=99 || session(runner,service)!=current)

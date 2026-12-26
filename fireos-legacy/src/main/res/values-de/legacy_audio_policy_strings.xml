@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_software_audio_required">FFmpeg-Softwaredecoder für diese ältere Laufzeit erforderlich; die gespeicherte Einstellung bleibt erhalten.</string>
+</resources>

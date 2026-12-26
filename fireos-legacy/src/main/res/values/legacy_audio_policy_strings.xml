@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_software_audio_required">FFmpeg software decoder required by this legacy runtime; the saved preference is preserved.</string>
+</resources>

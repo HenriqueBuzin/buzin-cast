@@ -643,6 +643,8 @@ public final class LegacyActivity extends Activity {
                 new int[]{24,30,60,120},prefs::maxFps,this::restart));
         fps.setTag("max_fps");addSpaced(body,fps,-2);
         restartToggle(body,R.string.setting_overscanned,R.string.setting_overscanned_desc,"overscanned",prefs.overscanned());
+        audioDecoderSetting(body,R.string.setting_sw_alac,"force_sw_alac",2);
+        audioDecoderSetting(body,R.string.setting_sw_aac,"force_sw_aac",4);
         toggle(body,R.string.setting_sync_client_volume,R.string.setting_sync_client_volume_desc,"sync_client_volume",prefs.syncClientVolume());
         toggle(body,R.string.setting_keep_screen_on,R.string.setting_keep_screen_on_desc,"keep_screen_on",prefs.keepScreenOn());
         toggle(body,R.string.setting_fcast,R.string.setting_fcast_desc,"fcast_enabled",prefs.fcast());
@@ -697,6 +699,16 @@ public final class LegacyActivity extends Activity {
             }
             audioOutputSettings(body);
         }
+    }
+    private void audioDecoderSetting(LinearLayout body,int title,String key,int codec) {
+        io.buzincast.fireos3probe.LegacyAudioDecoderPolicy policy=prefs.audioDecoderPolicy();
+        boolean requested=policy.requestedSoftware(codec),effective=policy.effectiveSoftware(codec);
+        LinearLayout row=row(this,getString(title),
+            effectiveLabel(getString(requested?R.string.chip_on:R.string.chip_off),getString(effective?R.string.chip_on:R.string.chip_off))+
+            " · "+getString(R.string.legacy_software_audio_required),()-> {
+                prefs.bool(key,!requested);render();if(service!=null)service.refreshAudioDecoderPolicy();
+            });
+        row.setTag(key);addSpaced(body,row,-2);
     }
     private String outputBufferLabel(int requested,boolean lowLatency) {
         String value=requested==0?getString(R.string.chip_auto):String.valueOf(requested);

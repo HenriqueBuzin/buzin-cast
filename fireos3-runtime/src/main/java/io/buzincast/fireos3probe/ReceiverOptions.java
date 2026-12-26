@@ -10,6 +10,7 @@ public final class ReceiverOptions {
     /** Zero selects the legacy automatic AudioTrack allocation. */
     public final int outputBufferFrames;
     public final boolean scheduledOutputBufferRelease;
+    public final LegacyAudioDecoderPolicy audioDecoderPolicy;
     public final boolean lowLatency,requirePin,allowNewConnections,usbOnly;
     public final boolean advertiseVideo,advertiseMirroring,advertiseAudio,overscanned;
     /** Compressed codec offers, independent of actual decoder and direct RTSP admission. */
@@ -56,6 +57,17 @@ public final class ReceiverOptions {
                            boolean requirePin,boolean allowNewConnections,boolean usbOnly,boolean advertiseVideo,
                            boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
                            boolean alacEnabled,boolean aacEnabled,int outputBufferFrames,boolean scheduledOutputBufferRelease) {
+        this(name,port,width,height,fps,lowLatency,cushionMs,percentile,requirePin,allowNewConnections,usbOnly,
+            advertiseVideo,advertiseMirroring,advertiseAudio,overscanned,audioLatencyMs,alacEnabled,aacEnabled,
+            outputBufferFrames,scheduledOutputBufferRelease,LegacyAudioDecoderPolicy.DEFAULT);
+    }
+    public ReceiverOptions(String name,int port,int width,int height,int fps,boolean lowLatency,int cushionMs,int percentile,
+                           boolean requirePin,boolean allowNewConnections,boolean usbOnly,boolean advertiseVideo,
+                           boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
+                           boolean alacEnabled,boolean aacEnabled,int outputBufferFrames,boolean scheduledOutputBufferRelease,
+                           LegacyAudioDecoderPolicy audioDecoderPolicy) {
+        if (audioDecoderPolicy==null)throw new IllegalArgumentException("Missing audio decoder policy");
+        this.audioDecoderPolicy=audioDecoderPolicy;
         if (!validName(name) || port < 1 || port > 65535) throw new IllegalArgumentException("Invalid receiver configuration");
         if(width<16 || width>4096 || height<16 || height>4096 || fps<1 || fps>240 ||
                 cushionMs<0 || cushionMs>1000 || percentile<1 || percentile>100 || audioLatencyMs< -1 || audioLatencyMs>1000 || !LegacyAudioOutputPolicy.validRequest(outputBufferFrames))

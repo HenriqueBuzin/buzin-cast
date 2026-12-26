@@ -83,6 +83,18 @@ reais nas duas versões e nos dispositivos-alvo.
   cheia mantêm a mesma TextureView/Surface; Voltar retorna à prévia do fluxo.
   Caso a área da prévia esteja parcialmente fora da tela, o vídeo fica coberto
   para não sobrepor outras linhas da interface.
+- As preferências de decodificador `force_sw_alac` (ligada por padrão) e
+  `force_sw_aac` (desligada) são armazenadas independentemente do anúncio
+  de codecs. O modo efetivo na API17/API22 é sempre o FFmpeg embarcado,
+  assim como na versão atual abaixo da API23 (o factory NDK pode falhar).
+  O frontend distingue valor solicitado e efetivo, e a alteração não
+  reinicia a sessão, decodificador ou AudioTrack. O runtime rejeita uma
+  solicitação nativa inconsistente que tente desativar o software, e
+  informa o backend realmente criado nas estatísticas. PCM cru continua
+  usando o decoder PCM, não FFmpeg. `media_settings` exige reprodução real
+  de ALAC, AAC-LC e AAC-ELD (480/512 amostras), mudança independente de
+  preferências, áudio contínuo e a mesma sessão/saída. Não promete
+  decodificação por hardware nos aparelhos antigos nem mede latência física.
 - O alinhamento de quadros usa `scheduled_output_buffer_release`, desligado
   por padrão e aplicado após reinício. Com áudio, usa o relógio PCM existente;
   sem áudio ancora timestamps de vídeo no relógio monotônico, com

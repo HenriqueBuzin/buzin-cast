@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_software_audio_required">Decodificador FFmpeg por software obrigatório neste ambiente legado; a preferência salva é preservada.</string>
+</resources>

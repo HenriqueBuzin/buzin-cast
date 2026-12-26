@@ -17,6 +17,7 @@ final class LegacyAudioPlayer {
         BufferConfig(int cushionMs,int percentile) {this.cushionMs=cushionMs;this.percentile=percentile;}
     }
     private volatile BufferConfig bufferConfig;
+    private volatile LegacyAudioDecoderPolicy decoderPolicy;
     private static final class OutputConfig {
         final int frames;final boolean lowLatency;
         OutputConfig(int frames,boolean lowLatency) {this.frames=frames;this.lowLatency=lowLatency;}
@@ -46,6 +47,7 @@ final class LegacyAudioPlayer {
     LegacyAudioPlayer(AudioPacketQueue queue,boolean muted,AudioPlaybackClock clock,ReceiverOptions options,Runnable outputChanged) {
         this.queue = queue; this.muted = muted; this.clock = clock;
         this.outputChanged=outputChanged;
+        decoderPolicy=options==null?LegacyAudioDecoderPolicy.DEFAULT:options.audioDecoderPolicy;
         bufferConfig=new BufferConfig(options==null?20:options.cushionMs,options==null?95:options.percentile);
         outputConfig=new OutputConfig(options==null?0:options.outputBufferFrames,options!=null && options.lowLatency);
     }
@@ -56,6 +58,12 @@ final class LegacyAudioPlayer {
         BufferConfig current=bufferConfig;
         if(current.cushionMs!=cushionMs || current.percentile!=percentile)
             bufferConfig=new BufferConfig(cushionMs,percentile);
+    }
+    void configureDecoderPolicy(LegacyAudioDecoderPolicy policy) {
+        if(policy==null)throw new IllegalArgumentException("Missing audio decoder policy");
+        // The effective backend is unchanged. Preserve PCM timing, jitter
+        // history and the active decoder when only the requested value changes.
+        decoderPolicy=policy;
     }
     void configureOutput(int frames,boolean lowLatency) {
         if(!LegacyAudioOutputPolicy.validRequest(frames))throw new IllegalArgumentException("Invalid hardware buffer frames");
@@ -119,7 +127,8 @@ final class LegacyAudioPlayer {
                         firstSignalFrame=-1;signalled=false;clock.reset();
                     }
                     if (decoder == null) {
-                        decoder = new LegacyAudioDecoder(packet.codec, packet.spf,requested.cushionMs,requested.percentile);
+                        decoder = new LegacyAudioDecoder(packet.codec,packet.spf,requested.cushionMs,requested.percentile,
+                            decoderPolicy.effectiveSoftware(packet.codec));
                         applied=requested;
                         diagnosticCodec=packet.codec;stream(true);
                     }

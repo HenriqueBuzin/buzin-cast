@@ -41,7 +41,7 @@ final class AudioSelfTest {
                     pts += spf * 1000000000L / 44100;
                 }
                 long[] stats = decoder.stats();
-                if (stats[0] < spf * 2L || stats[1] < 100 || stats[1] > 16000)
+                if (stats[0] < spf * 2L || stats[1] < 100 || stats[1] > 16000 || stats.length<12 || stats[11]!=2)
                     throw new IOException("Invalid decoded audio: " + ct + ": " + stats[0] + "/" + stats[1]);
                 // A peak counter alone cannot prove the shared timeline was populated.
                 boolean audiblePcm = false;

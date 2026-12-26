@@ -80,6 +80,7 @@ final class LegacyPreferences {
         java.util.Map<String,?> settings=preferences.getAll();
         return LegacyMediaSettings.bool(settings,"low_latency",LegacyMediaSettings.plan(settings,capabilities).getLowLatency());
     }
+    io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoderPolicy() {return LegacyMediaSettings.audioDecoderPolicy(preferences.getAll());}
     boolean syncClientVolume() {return LegacyMediaSettings.bool(preferences.getAll(),"sync_client_volume",true);}
     boolean alacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"alac_enabled",false);}
     boolean aacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"aac_enabled",true);}

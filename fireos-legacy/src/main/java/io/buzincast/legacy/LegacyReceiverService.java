@@ -242,6 +242,11 @@ public final class LegacyReceiverService extends Service {
             relayActive?playback.height:height,clients,receiverVolume,senderVolume);
     }
     void refreshDiagnostics() {if(!destroyed)publish();}
+    void refreshAudioDecoderPolicy() {
+        if(destroyed)return;
+        if(session!=null && !stopping)session.configureAudioDecoderPolicy(prefs.audioDecoderPolicy());
+        publish();
+    }
     void refreshAudioOutput() {
         if(destroyed)return;
         if(session!=null && !stopping)session.configureAudioOutput(prefs.outputBufferFrames(),prefs.lowLatency());
@@ -430,6 +435,7 @@ public final class LegacyReceiverService extends Service {
                 io.buzincast.fireos3probe.ReceiverOptions options=prefs.options();
                 session.configureAudioBuffer(options.cushionMs,options.percentile);
                 session.configureAudioOutput(options.outputBufferFrames,options.lowLatency);
+                session.configureAudioDecoderPolicy(options.audioDecoderPolicy);
             }
         }
         else if(Intent.ACTION_MEDIA_BUTTON.equals(action)) {

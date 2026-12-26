@@ -3,6 +3,10 @@
 #include "legacy_airplay_pcm.h"
 #include <new>
 
+#ifndef BUZIN_SOFTWARE_AUDIO_ONLY
+#error "Legacy audio must not depend on the platform NDK codec factory"
+#endif
+
 // Raw AirPlay PCM uses the same production timeline and tap as compressed audio.
 // LegacyAudio remains its single, serialized owner.
 class LegacyRawPcmDecoder final : public Decoder {
@@ -34,6 +38,7 @@ struct LegacyAudio {
     std::vector<int16_t> pcm;
     int64_t decodedSamples = 0;
     int peak = 0;
+    int decoderBackend = 0; // 1 = raw PCM, 2 = bundled FFmpeg
     PcmTimelineClock clock{44100, 2};
     std::vector<int64_t> timing;
 
@@ -47,18 +52,24 @@ struct LegacyAudio {
 };
 
 extern "C" JNIEXPORT jlong JNICALL
-Java_io_buzincast_fireos3probe_LegacyAudioDecoder_create(JNIEnv *, jclass, jint ct, jint spf,jint cushionMs,jint percentile) {
+Java_io_buzincast_fireos3probe_LegacyAudioDecoder_create(JNIEnv *, jclass, jint ct, jint spf,jint cushionMs,jint percentile,jboolean software) {
     if(cushionMs<0 || cushionMs>1000 || percentile<1 || percentile>100)return 0;
     if ((ct == legacy_airplay_pcm::codec && !legacy_airplay_pcm::valid_format(spf)) ||
         (ct == CT_ALAC && spf != 352) ||
         (ct == CT_AAC_LC && spf != 960 && spf != 1024) ||
         (ct == CT_AAC_ELD && spf != 480 && spf != 512)) return 0;
     auto audio = std::make_unique<LegacyAudio>(cushionMs,percentile);
-    if (ct == legacy_airplay_pcm::codec)
+    if (ct == legacy_airplay_pcm::codec) {
         audio->decoder = std::make_unique<LegacyRawPcmDecoder>(audio->timeline, audio->latency);
-    else
+        audio->decoderBackend = 1;
+    } else {
+        // The Java policy must keep the effective mode software-only. Reject
+        // inconsistent callers instead of silently changing the selected backend.
+        if (!software) return 0;
         audio->decoder = makeDecoder(ct, spf, 44100, 2, audio->timeline, audio->latency,
-                                     audio->log, true, false, false);
+                                     audio->log, software, false, false);
+        if (audio->decoder) audio->decoderBackend = 2;
+    }
     return audio->decoder ? reinterpret_cast<jlong>(audio.release()) : 0;
 }
 
@@ -106,7 +117,7 @@ Java_io_buzincast_fireos3probe_LegacyAudioDecoder_statistics(JNIEnv *env, jclass
     const auto decode = audio->latency.debugInfo();
     const jlong values[] = {audio->decodedSamples, audio->peak,buffer.tunedCushionMs,
         buffer.backlogMs,buffer.metrics.trims,buffer.metrics.drops,buffer.metrics.silences,
-        buffer.metrics.underruns,decode.meanUs,decode.maxUs,decode.held};
+        buffer.metrics.underruns,decode.meanUs,decode.maxUs,decode.held,audio->decoderBackend};
     constexpr jsize count = sizeof(values) / sizeof(values[0]);
     jlongArray result = env->NewLongArray(count);
     if (result) env->SetLongArrayRegion(result, 0, count, values);

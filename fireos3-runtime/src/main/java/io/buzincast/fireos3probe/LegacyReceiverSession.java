@@ -305,6 +305,7 @@ public final class LegacyReceiverSession {
         }
     }
     public void configureAudioBuffer(int cushionMs,int percentile) {audioPlayer.configureBuffer(cushionMs,percentile);}
+    public void configureAudioDecoderPolicy(LegacyAudioDecoderPolicy policy) {audioPlayer.configureDecoderPolicy(policy);}
     public void configureAudioOutput(int frames,boolean lowLatency) {audioPlayer.configureOutput(frames,lowLatency);}
     /** Negative gain selects the standalone probe's original raw-dB path. */
     public void clientVolumeGain(float gain) {audioPlayer.clientGain=gain<0?-1:Math.min(1,gain);}

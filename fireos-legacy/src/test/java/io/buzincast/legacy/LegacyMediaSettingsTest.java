@@ -77,6 +77,24 @@ public class LegacyMediaSettingsTest {
         settings.put("oboe_buffer_frames","4096");assertEquals(0,read(settings).outputBufferFrames);
         assertEquals("4096",settings.get("oboe_buffer_frames"));
     }
+    @Test public void softwareDecoderPreferencesMatchModernDefaultsWithoutChangingEffectiveBackend() {
+        Map<String,Object> settings=new HashMap<>();
+        assertTrue(read(settings).audioDecoderPolicy.forceSwAlac);
+        assertFalse(read(settings).audioDecoderPolicy.forceSwAac);
+        for(boolean alac:new boolean[]{false,true})for(boolean aac:new boolean[]{false,true}) {
+            settings.put("force_sw_alac",alac);settings.put("force_sw_aac",aac);
+            Map<String,Object> before=new HashMap<>(settings);
+            io.buzincast.fireos3probe.LegacyAudioDecoderPolicy policy=read(settings).audioDecoderPolicy;
+            assertEquals(alac,policy.requestedSoftware(2));assertEquals(aac,policy.requestedSoftware(4));
+            assertEquals(aac,policy.requestedSoftware(8));
+            for(int codec:new int[]{2,4,8})assertTrue(policy.effectiveSoftware(codec));
+            assertFalse(policy.effectiveSoftware(1));assertEquals(before,settings);
+        }
+        settings.put("force_sw_alac","false");settings.put("force_sw_aac",1);
+        assertTrue(read(settings).audioDecoderPolicy.forceSwAlac);
+        assertFalse(read(settings).audioDecoderPolicy.forceSwAac);
+        assertEquals("false",settings.get("force_sw_alac"));assertEquals(1,settings.get("force_sw_aac"));
+    }
     @Test public void alignedFramePacingDefaultsOffAndPreservesStoredPreference() {
         Map<String,Object> settings=new HashMap<>();
         assertFalse(read(settings).scheduledOutputBufferRelease);
