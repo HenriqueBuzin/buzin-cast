@@ -126,9 +126,11 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
             } }
         }
         filesMatching("**/CastV2Receiver.kt") {
+            // Strip both reviewed modern TLS methods: API17 uses its own
+            // persisted identity and native TLS context, not AndroidKeyStore.
             var replacingTls = false
             filter { line: String -> when {
-                line == "    private fun tls(): SSLContext {" -> {
+                line == "    internal fun tlsKeyManager(): X509KeyManager {" -> {
                     replacingTls = true
                     "    private fun tls(): io.buzincast.fireos3probe.LegacyNativeTls = io.buzincast.fireos3probe.LegacyTlsIdentity.nativeContext(context)"
                 }
@@ -174,13 +176,13 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
             relay.split("    private val alive = AtomicBoolean(false)").size == 2 &&
             relay.contains("import io.github.jqssun.airplay.R")) { "Review API17 relay crypto/resource/queue bindings: shared source changed" }
         val cast = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/discovery/CastV2Receiver.kt").readText().replace("\r\n", "\n")
-        listOf("    private fun tls(): SSLContext {", "    @Synchronized override fun start() {").forEach {
+        listOf("    internal fun tlsKeyManager(): X509KeyManager {", "    @Synchronized override fun start() {").forEach {
             check(cast.split(it).size == 2) { "Review the API17 Cast TLS binding: upstream source changed" }
         }
-        val tlsSection = cast.substring(cast.indexOf("    private fun tls(): SSLContext {"), cast.indexOf("    @Synchronized override fun start() {"))
+        val tlsSection = cast.substring(cast.indexOf("    internal fun tlsKeyManager(): X509KeyManager {"), cast.indexOf("    @Synchronized override fun start() {"))
         val tlsHash = MessageDigest.getInstance("SHA-256").digest(tlsSection.toByteArray(Charsets.UTF_8))
             .joinToString("") { "%02x".format(it) }
-        check(tlsHash == "0c336e18a5d5dedcd355e89fef5d0ca11d4ad2fc81a66ef7cac926d0e8de7257") {
+        check(tlsHash == "d7fc9bcf9d700534828cc7f3229c8aa49982fde361a4dcc4c593342f36fd6def") {
             "Review the API17 Cast TLS binding: upstream identity policy changed"
         }
         val source = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/media/PhotoActivity.kt").readText().replace("\r\n", "\n")

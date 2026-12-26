@@ -56,9 +56,13 @@ class LegacyBindingSourceTest(unittest.TestCase):
 
     def test_cast_tls_identity_policy_still_matches_reviewed_source(self):
         source = (SHARED / "discovery/CastV2Receiver.kt").read_text()
-        start, end = "    private fun tls(): SSLContext {", "    @Synchronized override fun start() {"
+        start, end = "    internal fun tlsKeyManager(): X509KeyManager {", "    @Synchronized override fun start() {"
         for anchor in (start, end):
             self.assertEqual(1, source.count(anchor))
+        prefix, suffix = source[:source.index(start)], source[source.index(end):]
+        self.assertNotIn("tlsKeyManager(", prefix + suffix, "Modern key manager escaped the replaced platform section")
+        self.assertIn('line == "' + start + '"', BINDINGS)
+        self.assertIn("LegacyTlsIdentity.nativeContext(context)", BINDINGS)
         tls = source[source.index(start):source.index(end)]
         self.assertEqual(reviewed_hash("tlsHash"), hashlib.sha256(tls.encode()).hexdigest(),
                          "Review change to shared Cast TLS identity before rebinding")

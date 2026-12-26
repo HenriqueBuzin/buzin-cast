@@ -82,6 +82,8 @@ public final class LegacyActivity extends Activity {
     private LegacyPreferences prefs;
     private FrameLayout root,pane,videoLayer,previewFrame;
     private LinearLayout previewPanel;
+    private Button previewFullscreen;
+    private TextView idleCover;
     private final LegacyPresentation presentation=new LegacyPresentation();
     private LinearLayout shell,sidebar;
     private TextureView texture;
@@ -127,6 +129,12 @@ public final class LegacyActivity extends Activity {
         // leaving fullscreen only moves/resizes its root-level layer.
         videoLayer=new FrameLayout(this);videoLayer.setBackgroundColor(0xff000000);
         texture=new TextureView(this);videoLayer.addView(texture,new FrameLayout.LayoutParams(-1,-1));
+        // Never expose a retained frame from a previous sender during the
+        // connecting state. The original decoder Surface remains attached.
+        idleCover=text(this,getString(R.string.waiting_for_playback),14,MUTED,false);
+        idleCover.setTag("idle-preview-cover");idleCover.setBackgroundColor(0xff000000);
+        idleCover.setGravity(Gravity.CENTER);idleCover.setVisibility(View.GONE);
+        videoLayer.addView(idleCover,new FrameLayout.LayoutParams(-1,-1));
         root.addView(videoLayer,new FrameLayout.LayoutParams(-1,-1));
         root.getViewTreeObserver().addOnGlobalLayoutListener(this::layoutVideo);
         root.getViewTreeObserver().addOnScrollChangedListener(this::layoutVideo);
@@ -168,6 +176,7 @@ public final class LegacyActivity extends Activity {
         if(!config.locale.equals(displayLocale)) {
             while(!modals.isEmpty())modals.peekLast().dismiss();
             finishCalibration(false);displayLocale=config.locale;
+            idleCover.setText(getString(R.string.waiting_for_playback));
         }
         buildShell();fitVideo();refreshUrlUi();
     }
@@ -380,13 +389,25 @@ public final class LegacyActivity extends Activity {
         if(diagnosticView!=null)diagnosticView.setText(diagnosticText(true));
     }
     private static String clock(long millis) {long seconds=Math.max(0,millis)/1000;return String.format(Locale.US,"%d:%02d",seconds/60,seconds%60);}
+    private boolean audioPresentation() {
+        return mediaState.active || receiverState!=null && receiverState.connections>0 && receiverState.audioActive && !receiverState.alternatePlayback;
+    }
+    private boolean idleScreenPreview() {
+        return receiverState!=null && receiverState.connections>0 && presentation.idlePreview(prefs.idlePreview(),running,
+            receiverState.connections,audioPresentation(),receiverState.alternatePlayback,
+            receiverState.pin!=null || receiverState.approval!=null);
+    }
     private void refreshMediaUi() {
         if(root!=null)root.removeCallbacks(mediaTick);
         if(mediaPanel==null)return;
-        boolean mirror=presentation.mirroring();
-        if(previewPanel!=null)previewPanel.setVisibility(mirror?View.VISIBLE:View.GONE);
-        mediaPanel.setVisibility(!mirror && mediaState.active?View.VISIBLE:View.GONE);
-        connectionSteps.setVisibility(!mirror && !mediaState.active?View.VISIBLE:View.GONE);
+        boolean mirror=presentation.mirroring(),idle=idleScreenPreview(),audio=audioPresentation();
+        if(previewPanel!=null)previewPanel.setVisibility(mirror || idle?View.VISIBLE:View.GONE);
+        if(previewFullscreen!=null) {
+            if(!mirror && previewFullscreen.hasFocus()) {View nav=shell.findViewWithTag("nav-overview");if(nav!=null)nav.requestFocus();}
+            previewFullscreen.setVisibility(mirror?View.VISIBLE:View.GONE);
+        }
+        mediaPanel.setVisibility(!mirror && audio?View.VISIBLE:View.GONE);
+        connectionSteps.setVisibility(!mirror && !idle && !audio?View.VISIBLE:View.GONE);
         trackTitle.setText(mediaState.track.title.isEmpty()?getString(R.string.waiting_for_playback):mediaState.track.title);
         trackArtist.setText(mediaState.track.artist);trackAlbum.setText(mediaState.track.album);
         trackTime.setText("\u202a"+clock(mediaState.positionMs)+" / "+clock(mediaState.durationMs)+"\u202c");
@@ -405,14 +426,15 @@ public final class LegacyActivity extends Activity {
     private void layoutVideo() {
         if(videoLayer==null || root==null || shell==null)return;
         int width=-1,height=-1,left=0,top=0;
+        boolean idle=!video && idleScreenPreview();
         if(!video) {
             Rect visible=new Rect();
             // An overlay preview is only visible when its entire reserved area
             // is on screen. Avoid covering other scroll content on API17.
-            if(previewFrame==null || !presentation.mirroring() || !previewFrame.isShown() ||
+            if(previewFrame==null || !(presentation.mirroring() || idle) || !previewFrame.isShown() ||
                     !previewFrame.getGlobalVisibleRect(visible) || visible.width()!=previewFrame.getWidth() ||
                     visible.height()!=previewFrame.getHeight() || visible.isEmpty()) {
-                videoAboveShell(false);return;
+                idleCover.setVisibility(View.GONE);videoAboveShell(false);return;
             }
             int[] slot=new int[2],window=new int[2];
             previewFrame.getLocationInWindow(slot);root.getLocationInWindow(window);
@@ -424,6 +446,7 @@ public final class LegacyActivity extends Activity {
             FrameLayout.LayoutParams next=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
             next.leftMargin=left;next.topMargin=top;videoLayer.setLayoutParams(next);
         }
+        idleCover.setVisibility(idle?View.VISIBLE:View.GONE);
         videoAboveShell(true);fitVideo();
     }
     private void videoAboveShell(boolean above) {
@@ -467,7 +490,7 @@ public final class LegacyActivity extends Activity {
         downloadStatus=null;downloadLibrary=null;downloadCancel=null;downloadFilesKey=null;
         receiverStatus=receiverLabel=diagnosticView=null;receiverToggle=null;
         senderControls=null;
-        root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFrame=null;shownArtwork=null;
+        root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFullscreen=null;previewFrame=null;shownArtwork=null;
         View previous=getCurrentFocus();if(previous!=null && previous.getTag() instanceof String)lastFocus=(String)previous.getTag();
         sidebar.removeAllViews();
         nav("overview",R.string.tab_overview);nav("tools",R.string.tab_tools);nav("settings",R.string.tab_settings);
@@ -534,8 +557,8 @@ public final class LegacyActivity extends Activity {
         previewPanel.setBackground(shape(this,PANEL,0xff25333e,1,18));
         previewFrame=new FrameLayout(this);previewFrame.setTag("video-preview");previewFrame.setBackgroundColor(0xff000000);
         addSpaced(previewPanel,previewFrame,200);
-        Button fullscreen=button(this,R.string.cd_fullscreen,false,this::enterFullscreen);fullscreen.setTag("video-fullscreen");
-        addSpaced(previewPanel,fullscreen,48);
+        previewFullscreen=button(this,R.string.cd_fullscreen,false,this::enterFullscreen);previewFullscreen.setTag("video-fullscreen");
+        addSpaced(previewPanel,previewFullscreen,48);
         right.addView(previewPanel,new FrameLayout.LayoutParams(-1,-2));refreshMediaUi();
         page.addView(columns);
         senderControls=column(this);senderControls.setVisibility(controlState.ready?View.VISIBLE:View.GONE);
@@ -606,6 +629,9 @@ public final class LegacyActivity extends Activity {
         toggle(body,R.string.setting_require_pin,R.string.setting_require_pin_desc,"require_pin",prefs.requirePin());
         toggle(body,R.string.setting_developer_options,R.string.setting_developer_options_desc,"developer_options",prefs.advanced());
         if(prefs.advanced()) {
+            LinearLayout idle=row(this,getString(R.string.setting_idle_preview)+" · "+getString(prefs.idlePreview()?R.string.chip_on:R.string.chip_off),
+                getString(R.string.setting_idle_preview_desc),()-> {prefs.bool("idle_preview",!prefs.idlePreview());render();});
+            idle.setTag("idle_preview");addSpaced(body,idle,-2);
             restartToggle(body,R.string.setting_advertise_video,R.string.setting_advertise_video_desc,"advertise_video",prefs.advertiseVideo());
             restartToggle(body,R.string.setting_advertise_mirroring,R.string.setting_advertise_mirroring_desc,"advertise_mirroring",prefs.advertiseMirroring());
             restartToggle(body,R.string.setting_advertise_audio,R.string.setting_advertise_audio_desc,"advertise_audio",prefs.advertiseAudio());

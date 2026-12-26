@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.os.SystemClock;
 import android.graphics.Matrix;
+import android.graphics.drawable.ColorDrawable;
 import android.graphics.RectF;
 import android.view.KeyEvent;
 import android.view.TextureView;
@@ -15,6 +16,7 @@ import io.buzincast.fireos3probe.ReceiverOptions;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import java.net.Socket;
 import org.json.JSONArray;
 import org.json.JSONObject;
 import java.util.concurrent.FutureTask;
@@ -47,6 +49,46 @@ final class LegacyMediaSettingsScenario {
             } catch(Exception failure) {throw new AssertionError(failure);}
         });
         return result.get();
+    }
+    private static boolean idlePreview(Instrumentation runner,Activity activity,Object target,boolean expected) {
+        if(expected && !preview(runner,activity,target))return false;
+        AtomicBoolean result=new AtomicBoolean();
+        ui(runner,()-> {
+            try {
+                View root=activity.findViewById(android.R.id.content);
+                View panel=root.findViewWithTag("video-preview-panel"),cover=root.findViewWithTag("idle-preview-cover");
+                View fullscreen=root.findViewWithTag("video-fullscreen");
+                TextureView texture=(TextureView)LegacyRecordingScenario.field(activity,"texture");
+                if(panel==null || cover==null || fullscreen==null)return;
+                if(expected) {
+                    FrameLayout layer=(FrameLayout)cover.getParent();
+                    result.set(panel.isShown() && cover.isShown() && !fullscreen.isShown() &&
+                        layer.indexOfChild(cover)>layer.indexOfChild(texture) &&
+                        cover.getWidth()==layer.getWidth() && cover.getHeight()==layer.getHeight() &&
+                        cover.getBackground() instanceof ColorDrawable &&
+                        ((ColorDrawable)cover.getBackground()).getColor()==0xff000000);
+                } else {
+                    FrameLayout layer=(FrameLayout)cover.getParent();
+                    View shell=(View)LegacyRecordingScenario.field(activity,"shell");
+                    FrameLayout container=(FrameLayout)layer.getParent();
+                    result.set(!panel.isShown() && !cover.isShown() &&
+                        container.indexOfChild(layer)<container.indexOfChild(shell) &&
+                        LegacyRecordingScenario.field(activity,"textureTarget")==target);
+                }
+            } catch(Exception failure) {throw new AssertionError(failure);}
+        });
+        return result.get();
+    }
+    private static boolean shown(Instrumentation runner,Activity activity,String tag) {
+        AtomicBoolean result=new AtomicBoolean();
+        ui(runner,()-> {
+            View view=activity.findViewById(android.R.id.content).findViewWithTag(tag);
+            result.set(view!=null && view.isShown());
+        });
+        return result.get();
+    }
+    private static void idleSetting(Instrumentation runner,Activity activity) {
+        click(runner,activity,"nav-settings");click(runner,activity,"idle_preview");click(runner,activity,"nav-overview");
     }
     private static boolean fullscreen(Instrumentation runner,Activity activity,Object target) {
         AtomicBoolean result=new AtomicBoolean();
@@ -110,7 +152,26 @@ final class LegacyMediaSettingsScenario {
         ReceiverOptions applied=(ReceiverOptions)read(runner,current,"options");
         if(applied.width!=1280 || applied.height!=720 || applied.fps!=24 || prefs.maxFps()!=24)
             throw new AssertionError("Effective supported resolution/FPS did not reach the receiver");
-        click(runner,activity,"developer_options");click(runner,activity,"audio_auto_buffer");
+        click(runner,activity,"developer_options");
+        Object idleSurface=read(runner,activity,"textureTarget");
+        if(idleSurface==null || prefs.idlePreview())throw new AssertionError("Idle preview default/initial surface mismatch");
+        // OPTIONS opens a real native RTSP peer without audio/video packets.
+        click(runner,activity,"nav-overview");
+        try(Socket peer=LegacyDiscoveryScenario.options(current.listeningPort())) {
+            await(()->current.connectionCount()>0);
+            await(()->idlePreview(runner,activity,idleSurface,false));
+            idleSetting(runner,activity);
+            if(!prefs.idlePreview())throw new AssertionError("Idle preview did not persist");
+            await(()->idlePreview(runner,activity,idleSurface,true));
+            idleSetting(runner,activity);
+            if(prefs.idlePreview())throw new AssertionError("Idle preview did not disable");
+            await(()->idlePreview(runner,activity,idleSurface,false));
+            idleSetting(runner,activity);
+            await(()->idlePreview(runner,activity,idleSurface,true));
+        }
+        await(()->current.connectionCount()==0 && idlePreview(runner,activity,idleSurface,false));
+        if(session(runner,service)!=current)throw new AssertionError("Preview setting restarted receiver");
+        click(runner,activity,"nav-settings");click(runner,activity,"audio_auto_buffer");
         if(prefs.audioAutoBuffer())throw new AssertionError("Manual audio mode was not saved");
         byte[] packet;
         try(InputStream input=runner.getContext().getAssets().open("audio_samples.json");ByteArrayOutputStream output=new ByteArrayOutputStream()) {
@@ -130,18 +191,27 @@ final class LegacyMediaSettingsScenario {
             }
             return null;
         });
-        new Thread(sender,"media-settings-audio").start();
-        try {
-            await(()->current.audioActive() && Math.abs((Integer)read(runner,player,"tunedCushionMs")-40)<=1);
-            click(runner,activity,"audio_cushion_ms");
-            if(!current.audioActive())throw new AssertionError("Audio stopped before buffer adjustment");
-            click(runner,activity,"audio-cushion-80");
-            await(()->current.audioActive() && Math.abs((Integer)read(runner,player,"tunedCushionMs")-80)<=1);
-            if(session(runner,service)!=current || prefs.audioCushion()!=80)throw new AssertionError("Buffer change replaced the AirPlay receiver");
-        } finally {
-            feeding.set(false);sender.get(5,java.util.concurrent.TimeUnit.SECONDS);
+        try(Socket peer=LegacyDiscoveryScenario.options(current.listeningPort())) {
+            await(()->current.connectionCount()>0);
+            new Thread(sender,"media-settings-audio").start();
+            try {
+                await(()->current.audioActive() && Math.abs((Integer)read(runner,player,"tunedCushionMs")-40)<=1);
+                click(runner,activity,"nav-overview");
+                await(()->idlePreview(runner,activity,idleSurface,false) && shown(runner,activity,"now-playing"));
+                click(runner,activity,"nav-settings");
+                click(runner,activity,"audio_cushion_ms");
+                if(!current.audioActive())throw new AssertionError("Audio stopped before buffer adjustment");
+                click(runner,activity,"audio-cushion-80");
+                await(()->current.audioActive() && Math.abs((Integer)read(runner,player,"tunedCushionMs")-80)<=1);
+                if(session(runner,service)!=current || prefs.audioCushion()!=80)throw new AssertionError("Buffer change replaced the AirPlay receiver");
+            } finally {
+                feeding.set(false);sender.get(5,java.util.concurrent.TimeUnit.SECONDS);
+            }
+            click(runner,activity,"nav-overview");
+            await(()->!current.audioActive() && idlePreview(runner,activity,idleSurface,true));
         }
-        await(()->!current.audioActive());
+        await(()->current.connectionCount()==0 && idlePreview(runner,activity,idleSurface,false));
+        click(runner,activity,"nav-settings");
         click(runner,activity,"audio_auto_buffer");click(runner,activity,"audio_adaptive_step");click(runner,activity,"audio-adaptive-4");
         if(!prefs.audioAutoBuffer() || prefs.options().percentile!=99 || session(runner,service)!=current)
             throw new AssertionError("Adaptive buffer preference was not applied independently");
@@ -186,7 +256,13 @@ final class LegacyMediaSettingsScenario {
         await(()->fullscreen(runner,activity,surface));
         ui(runner,activity::onBackPressed);
         LegacyMirrorScenario.teardownMirror(current.listeningPort());await(()->!current.mirroring() && !((LegacyPresentation)read(runner,activity,"presentation")).mirroring());
-        if(session(runner,service)!=current || read(runner,activity,"textureTarget")!=surface)
-            throw new AssertionError("Fullscreen transitions did not preserve the original surface and receiver");
+        // After actual AVC frames, a new waiting peer must see the opaque cover,
+        // not the last frame left in the still-attached TextureView.
+        try(Socket peer=LegacyDiscoveryScenario.options(current.listeningPort())) {
+            await(()->current.connectionCount()>0 && idlePreview(runner,activity,surface,true));
+        }
+        await(()->current.connectionCount()==0 && idlePreview(runner,activity,surface,false));
+        if(session(runner,service)!=current || read(runner,activity,"textureTarget")!=surface || surface!=idleSurface)
+            throw new AssertionError("Preview/fullscreen transitions did not preserve the original surface and receiver");
     }
 }

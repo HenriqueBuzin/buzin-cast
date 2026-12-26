@@ -12,6 +12,12 @@ final class LegacyPresentation {
         return urlActive && hasVideo || fullscreen;
     }
     boolean mirroring() {return mirroring;}
+    // Match the TV welcome/connecting distinction: a listener without peers
+    // still shows the welcome screen, and audio/URL/PIN take precedence.
+    boolean idlePreview(boolean enabled,boolean running,int connections,boolean audio,
+                        boolean alternatePlayback,boolean challenge) {
+        return enabled && running && connections>0 && !mirroring && !audio && !alternatePlayback && !challenge;
+    }
     boolean enter() {if(!mirroring)return false;fullscreen=true;return true;}
     void exit() {fullscreen=false;}
     void reset() {mirroring=fullscreen=false;}

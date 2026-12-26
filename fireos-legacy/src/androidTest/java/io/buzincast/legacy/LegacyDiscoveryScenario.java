@@ -41,7 +41,7 @@ final class LegacyDiscoveryScenario {
         }
         return (Boolean)read(runner,current.get(),"foreground") && read(runner,current.get(),"service")==owner;
     }
-    private static Socket options(int port) throws IOException {
+    static Socket options(int port) throws IOException {
         Socket socket=new Socket("127.0.0.1",port);
         try {
             socket.setSoTimeout(3000);

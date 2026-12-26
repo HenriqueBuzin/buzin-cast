@@ -46,9 +46,9 @@ public final class LegacyReceiverService extends Service {
     private static final String CHANNEL="buzin-legacy-receiver";
     interface Observer { void changed(State state); }
     static final class State {
-        final boolean desired,running,busy,video,networkWaiting,audioSuppressed;
+        final boolean desired,running,busy,video,networkWaiting,audioSuppressed,audioActive,alternatePlayback;
         final String name,address,pin;
-        final int port,width,height;
+        final int port,width,height,connections;
         final Exception failure;
         final List<String> events;
         final LegacyDacp.State controls;
@@ -64,6 +64,10 @@ public final class LegacyReceiverService extends Service {
             io.buzincast.fireos3probe.LegacyRelayPlayback relay=service.relay==null?null:service.relay.playback();
             video=relay!=null && !relay.closed?relay.decodedFrames>0:url==null?service.video:url.width>0 && url.height>0;
             audioSuppressed=service.systemMedia.suppressed();
+            LegacyReceiverSession receiver=service.stopping?null:service.session;
+            connections=receiver==null?0:receiver.connectionCount();
+            audioActive=receiver!=null && receiver.audioActive();
+            alternatePlayback=service.urlRequested || service.relay!=null && service.relay.receiving();
             networkWaiting=service.wanted() && service.reconnect.initialized() && !service.reconnect.online();
             name=service.name;failure=urlError?service.urlFailure:service.failure;
             width=relay!=null && !relay.closed?relay.width:url==null?service.width:url.width;height=relay!=null && !relay.closed?relay.height:url==null?service.height:url.height;

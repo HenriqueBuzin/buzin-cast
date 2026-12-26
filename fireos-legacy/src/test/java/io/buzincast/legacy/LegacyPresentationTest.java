@@ -24,6 +24,22 @@ public class LegacyPresentationTest {
         assertTrue(p.update(true,false,false,true));
         p.reset();assertFalse(p.mirroring());assertFalse(p.enter());
     }
+    @Test public void idlePreviewRequiresLivePeerAndNeverOverridesPlaybackOrChallenge() {
+        LegacyPresentation p=new LegacyPresentation();
+        assertTrue(p.idlePreview(true,true,1,false,false,false));
+        assertTrue(p.idlePreview(true,true,2,false,false,false));
+        assertFalse(p.idlePreview(false,true,1,false,false,false));
+        assertFalse(p.idlePreview(true,false,1,false,false,false));
+        assertFalse(p.idlePreview(true,true,0,false,false,false));
+        assertFalse(p.idlePreview(true,true,1,true,false,false));
+        assertFalse(p.idlePreview(true,true,1,false,true,false));
+        assertFalse(p.idlePreview(true,true,1,false,false,true));
+        assertFalse(p.enter());
+        p.update(true,false,false,false);
+        assertFalse(p.idlePreview(true,true,1,false,false,false));
+        p.update(false,false,false,false);
+        assertTrue(p.idlePreview(true,true,1,false,false,false));
+    }
     @Test public void connectionWithPinDoesNotAutoEnterAfterDismissal() {
         LegacyPresentation p=new LegacyPresentation();
         assertFalse(p.update(true,false,true,true));
