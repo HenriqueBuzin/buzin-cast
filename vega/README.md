@@ -86,6 +86,10 @@ em segundo plano quando essa opção está ligada. Esses comandos passaram
 com um emissor de teste no VVD. Negociação
 completa e emissores Apple reais ainda precisam de validação.
 
+Com um vídeo aberto, a tecla **Reproduzir/Pausar** também funciona na amostra
+local, na biblioteca e em AirPlay por URL, DLNA, FCast e Cast V2. A pausa e a
+retomada são refletidas no estado consultado pelo emissor.
+
 **Configurações → Áudio AirPlay em segundo plano** mantém o receptor ativo
 ao apertar Home. Se o Vega encerrar o processo, abrir o app novamente restaura
 o receptor e permite ao emissor reconectar. Use **Desativar e voltar** para

@@ -1,5 +1,6 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system player. */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackRequest, PlaybackSnapshot} from './playbackSession';
 import {dlnaConnectionInfo, DlnaFault, DlnaRequest, DlnaService, formatDlnaTime, isDlnaPhoto, parseDlnaTime, routeDlna} from './dlnaProtocol';
@@ -20,6 +21,7 @@ export function createDlnaReceiver(
   onListening: (port: number) => void,
   onPhoto: (photo: DlnaPhotoView | null) => void,
   onApproval: (request: ConnectionApprovalRequest | null) => void,
+  component?: IComponentInstance,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -311,7 +313,7 @@ export function createDlnaReceiver(
     if (closed) {return;}
     if (!serving && state.state === 'error') {fail(); return;}
     if (active && uri?.kind === 'player') {snapshot = state; onChange(state); publishEvents();}
-  }, null);
+  }, null, {component});
 
   return {
     attachSurface(current: number, handle: string) {

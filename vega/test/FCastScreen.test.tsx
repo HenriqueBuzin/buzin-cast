@@ -4,6 +4,8 @@ import FCastScreen from '../src/FCastScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => null}));
+jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: () => undefined}));
+jest.mock('../src/playbackSession', () => ({MAX_NETWORK_RETRIES: 3}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   supportsMediaSaving: jest.fn(),
 }}));

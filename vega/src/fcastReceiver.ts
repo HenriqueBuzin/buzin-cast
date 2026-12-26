@@ -1,5 +1,6 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system player selected by the SDK resolver. */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
@@ -11,6 +12,7 @@ export function createFCastReceiver(
   onFailure: () => void,
   onListening?: () => void,
   onApproval?: (request: ConnectionApprovalRequest | null) => void,
+  component?: IComponentInstance,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -192,6 +194,7 @@ export function createFCastReceiver(
       publish();
     },
     null,
+    {component},
   );
   poll = setInterval(() => {
     if (!listening) {

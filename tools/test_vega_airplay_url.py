@@ -90,6 +90,7 @@ def main():
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
     parser.add_argument('--volume', action='store_true', help='Verify RTSP gain and mute reach the active Vega player')
     parser.add_argument('--approval', action='store_true', help='Approve the actual HTTP play request with TV controls')
+    parser.add_argument('--media-key', action='store_true', help='Pause and resume on-demand video with the system media key')
     parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, *VP8_FIXTURES, 'opus'],
                         help='Save the active on-demand video and verify its MP4')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-airplay-url')
@@ -98,6 +99,8 @@ def main():
     component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
+    if args.media_key and args.live:
+        parser.error('--media-key requires on-demand video')
     if args.https_fixture is not None:
         if args.media_file is not None or args.download:
             parser.error('--https-fixture cannot be combined with --media-file or --download')
@@ -355,7 +358,10 @@ def main():
         except (RuntimeError, json.JSONDecodeError):
             result['videoQuality'] = {'available': False}
         if not args.live:
-            request('POST', '/rate?value=0')
+            if args.media_key:
+                shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
+            else:
+                request('POST', '/rate?value=0')
             paused = wait(lambda value: value.get('rate') == 0 and value.get('duration', 0) > 0)
             time.sleep(0.5)
             held = info()
@@ -429,8 +435,13 @@ def main():
                 request('POST', '/scrub?position=3')
                 result['checks']['seek'] = wait(lambda value: abs(value.get('position', 0) - 3) < 0.4)
                 resume_at = 3.3
-            request('POST', '/rate?value=1')
+            if args.media_key:
+                shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
+            else:
+                request('POST', '/rate?value=1')
             result['checks']['resumed'] = wait(lambda value: value.get('rate', 0) > 0 and value.get('position', 0) > resume_at)
+            if args.media_key:
+                result['checks']['mediaKey'] = True
             request('POST', '/stop')
             result['checks']['stopped'] = wait(lambda value: value.get('rate') == 0 and value.get('duration') == 0)
         if server is not None and not any(value['body'] for value in media_requests):

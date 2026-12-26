@@ -1,5 +1,6 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- Native OS 2.0 player. */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
@@ -17,6 +18,7 @@ export function createAirPlayReceiver(
   onPin?: (pin: string) => void,
   onApproval?: (request: ConnectionApprovalRequest | null) => void,
   onRelay?: (status: RelayView) => void,
+  component?: IComponentInstance,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -107,7 +109,7 @@ export function createAirPlayReceiver(
     if (closed) {return;}
     if (!port && state.state === 'error') {fail(); return;}
     if (ownsMedia) {snapshot = state; onChange(state); publish();}
-  }, null);
+  }, null, mode === 'url' ? {component} : undefined);
   poll = setInterval(() => {
     if (!port) {return;}
     try {

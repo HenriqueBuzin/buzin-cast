@@ -3,6 +3,7 @@ import TvButton from './TvButton';
 import React, {useEffect, useRef, useState} from 'react';
 import {AppState, StyleSheet, Text, View} from 'react-native';
 import {KeplerVideoSurfaceView} from '@amazon-devices/react-native-w3cmedia';
+import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import {SubtitleButton, SubtitleCaption, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSubtitles';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import VideoViewport from './VideoViewport';
@@ -13,6 +14,8 @@ export default function PlaybackScreen({onBack, recording}: {
   recording?: {title: string; url: string};
 }) {
   const t = useText();
+  // The SDK can return a fresh object on each render for the same component.
+  const component = useRef(useComponentInstance()).current;
   const session = useRef<ReturnType<typeof createPlaybackSession> | null>(null);
   const [ready, setReady] = useState(false);
   const [focused, setFocused] = useState('pause');
@@ -27,7 +30,7 @@ export default function PlaybackScreen({onBack, recording}: {
     const request = recording
       ? {url: recording.url.replace(/^file:\/\/(?=\/)/, ''), headers: {}, position: 0, speed: 1, recoverNetwork: false}
       : undefined;
-    const active = createPlaybackSession(() => setReady(true), setSnapshot, request);
+    const active = createPlaybackSession(() => setReady(true), setSnapshot, request, {component, title: recording?.title});
     session.current = active;
     const listener = AppState.addEventListener('change', (state) => {
       if (state !== 'active') {
@@ -39,7 +42,7 @@ export default function PlaybackScreen({onBack, recording}: {
       session.current = null;
       active.stop();
     };
-  }, [onBack, recording]);
+  }, [component, onBack, recording]);
   const labels = {
     loading: recording ? t('loadingRecording') : t('loadingSample'),
     playing: t('playing'),

@@ -15,6 +15,7 @@ def main():
     parser.add_argument("--vpkg", type=Path, required=True)
     parser.add_argument("--edition", choices=("general", "deat"), default="general")
     parser.add_argument("--expect-os", help="Versão esperada do Vega OS no VVD, por exemplo 1.2")
+    parser.add_argument("--media-key", action="store_true", help="Pausa e retoma a amostra com a tecla de mídia do sistema")
     parser.add_argument("--output", type=Path, default=Path("build/vega-checks"))
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
@@ -155,19 +156,22 @@ def main():
         app_shell("rm", "-f", "/data/playback-state.json")
         shell("inputd-cli", "button_press", "KEY_ENTER")
         playing = wait_playback(lambda value: value["state"] == "playing" and value["seconds"] >= 0.5)
-        shell("inputd-cli", "button_press", "KEY_ENTER")
+        toggle = "KEY_PLAYPAUSE" if args.media_key else "KEY_ENTER"
+        shell("inputd-cli", "button_press", toggle)
         paused = wait_playback(lambda value: value["state"] == "paused")
         time.sleep(0.5)
         held = playback()
         if held["state"] != "paused" or abs(held["seconds"] - paused["seconds"]) > 0.25:
             raise RuntimeError(f"Pausa não manteve o relógio: {paused}, {held}")
-        shell("inputd-cli", "button_press", "KEY_ENTER")
+        shell("inputd-cli", "button_press", toggle)
         resumed = wait_playback(lambda value: value["state"] == "playing" and value["seconds"] > held["seconds"] + 0.3)
         shell("inputd-cli", "button_press", "KEY_BACK")
         released = wait_playback(lambda value: value["state"] == "released")
         report["checks"]["localPlayback"] = {
             "playing": playing, "paused": held, "resumed": resumed, "released": released,
         }
+        if args.media_key:
+            report["checks"]["localPlaybackMediaKey"] = True
         def listening_ports():
             output = shell("netstat", "-ltn")
             return set(re.findall(r"^tcp\s+\d+\s+\d+\s+(?:0\.0\.0\.0|\*):(\d+)\s+\S+\s+LISTEN", output, re.M))

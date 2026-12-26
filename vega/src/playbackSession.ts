@@ -1,7 +1,11 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system player selected by the SDK resolver; validated with doctor and VVD. */
 import {MediaError, VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import {Action, PlaybackStatus} from '@amazon-devices/kepler-media-controls';
+import {MediaId} from '@amazon-devices/kepler-media-types';
+import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createAdaptivePlayback} from './adaptivePlayback';
+import {allocateMediaControlId, createMediaControlProvider, mediaTime} from './mediaControlProvider';
 
 export type PlaybackState =
   | 'loading'
@@ -22,6 +26,12 @@ export type PlaybackRequest = {
   mimeType?: string;
   autoplay?: boolean;
   recoverNetwork?: boolean;
+};
+
+type PlaybackControls = {
+  component?: IComponentInstance;
+  title?: string;
+  onPlayingChange?: (playing: boolean) => void;
 };
 
 // A quick Back/reopen must wait for the previous native decoder to be released.
@@ -48,6 +58,7 @@ export function createPlaybackSession(
   onReady: (player: VideoPlayer) => void,
   onChange: (snapshot: PlaybackSnapshot) => void,
   request?: PlaybackRequest | null,
+  controls?: PlaybackControls,
 ) {
   const previousRelease = releaseBarrier;
   let player: VideoPlayer | undefined;
@@ -76,6 +87,12 @@ export function createPlaybackSession(
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
   let cancelHttpCheck: (() => void) | undefined;
   let recovering = false;
+  let mediaSessionId = 0;
+  let mediaObservation = '';
+  const component = controls?.component;
+  const mediaControls = component && createMediaControlProvider(component, {
+    play: () => setPlaying(true), pause: () => setPlaying(false), toggle: togglePause,
+  });
   function observe() {
     if (!timer) {
       timer = setInterval(() => {
@@ -94,6 +111,7 @@ export function createPlaybackSession(
     cancelRetry();
     retryAttempt = 0;
     currentSource = source;
+    if (mediaControls) {mediaSessionId = allocateMediaControlId();}
     position = source.position || undefined;
     speed = source.speed;
     autoplay = source.autoplay !== false;
@@ -168,6 +186,46 @@ export function createPlaybackSession(
     try {Network.recordVideoPlaybackQuality(total, dropped, !!surface);} catch { /* Diagnostics must not interrupt playback. */ }
   }
 
+  function clearMediaControls() {
+    mediaObservation = '';
+    mediaControls?.clear();
+  }
+
+  function publishMediaControls() {
+    if (!mediaControls || !component) {return;}
+    if (!surface || !hasSource || !mediaSessionId || snapshot.state === 'ended' || snapshot.state === 'error') {
+      clearMediaControls();
+      return;
+    }
+    const status = snapshot.state === 'playing' ? PlaybackStatus.PLAYING :
+      snapshot.state === 'paused' || !autoplay ? PlaybackStatus.PAUSED : PlaybackStatus.BUFFERING;
+    try {
+      const duration = player?.duration;
+      const hasVideo = (player?.videoWidth ?? 0) > 0;
+      const playbackSpeed = status === PlaybackStatus.PLAYING ? speed : 0;
+      const observation = `${mediaSessionId}:${status}:${Math.floor(snapshot.seconds)}:${duration}:${hasVideo}:${playbackSpeed}`;
+      if (observation === mediaObservation) {return;}
+      mediaObservation = observation;
+      const mediaId = new MediaId(String(mediaSessionId), component.name);
+      mediaControls.publish({
+        id: {id: mediaSessionId},
+        playbackState: {
+          playbackStatus: status, playbackSpeed,
+          position: {position: mediaTime(snapshot.seconds), updatedAtTime: mediaTime(Date.now() / 1000)},
+        },
+        mediaInfo: {
+          id: mediaId, hasVideo, availableAudioTracks: [], availableTextTracks: [],
+          duration: duration !== undefined && Number.isFinite(duration) && duration > 0 ? mediaTime(duration) : undefined,
+        },
+        capabilities: {
+          actions: [Action.PLAY, Action.PAUSE, Action.TOGGLE_PLAY_PAUSE],
+          speeds: [], ratings: [], forwardSkipSteps: [], backwardSkipSteps: [],
+        },
+        controls: [],
+      }, {mediaId, title: controls?.title, artwork: []});
+    } catch {clearMediaControls();}
+  }
+
   function publish(state = snapshot.state) {
     if (closed || (failed && state !== 'error')) {
       return;
@@ -189,6 +247,7 @@ export function createPlaybackSession(
       snapshot = {...snapshot, state: 'error'};
     }
     recordQuality();
+    publishMediaControls();
     onChange(snapshot);
   }
 
@@ -279,8 +338,10 @@ export function createPlaybackSession(
   }
 
   function setPlaying(value: boolean) {
+    if (closed) {return;}
     autoplay = value;
-    if (!closed && sourceReady && surface && player) {
+    controls?.onPlayingChange?.(value);
+    if (sourceReady && surface && player) {
       try {
         if (value) {play();}
         else {
@@ -288,6 +349,12 @@ export function createPlaybackSession(
           if (!recovering) {publish('paused');}
         }
       } catch {fail();}
+    }
+  }
+
+  function togglePause() {
+    if (!closed && initialized && player) {
+      setPlaying(recovering || !sourceReady ? !autoplay : player.paused);
     }
   }
 
@@ -347,6 +414,7 @@ export function createPlaybackSession(
     if (request) {
       load(request);
     } else if (request === undefined) {
+      if (mediaControls) {mediaSessionId = allocateMediaControlId();}
       player.volume = 0.15;
       sourceStarted = true;
       player.src = SAMPLE;
@@ -369,6 +437,7 @@ export function createPlaybackSession(
       sourceReady = false;
       currentSource = undefined;
       position = undefined;
+      clearMediaControls();
       adaptive?.stop().catch(() => {});
     },
     setVolume(value: number) {
@@ -395,6 +464,7 @@ export function createPlaybackSession(
       if (!closed && initialized && player && surface === handle) {
         player.clearSurfaceHandle(handle);
         surface = undefined;
+        clearMediaControls();
       }
     },
     setPlaying,
@@ -408,16 +478,13 @@ export function createPlaybackSession(
       speed = value;
       if (!closed && sourceReady && player) {player.playbackRate = value;}
     },
-    togglePause() {
-      if (!closed && initialized && player) {
-        setPlaying(recovering || !sourceReady ? !autoplay : player.paused);
-      }
-    },
+    togglePause,
     stop(): Promise<void> {
       if (closing) {
         return closing;
       }
       closed = true;
+      clearMediaControls();
       cancelRetry();
       if (timer) {
         clearInterval(timer);

@@ -6,6 +6,7 @@ import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
 import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState, StyleSheet, Text, View} from 'react-native';
 import {KeplerVideoSurfaceView} from '@amazon-devices/react-native-w3cmedia';
+import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import {createCastV2Receiver} from './castV2Receiver';
 import {createFCastReceiver} from './fcastReceiver';
 import {createAirPlayReceiver, RelayView} from './airplayReceiver';
@@ -24,6 +25,7 @@ type Protocol = 'fcast' | 'castv2' | 'airplay' | 'mirror' | 'relay' | 'dlna';
 
 export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () => void; protocol?: Protocol}) {
   const t = useText();
+  const component = useRef(useComponentInstance()).current;
   const titles: Record<Protocol, string> = {
     fcast: t('experimental', 'FCast v2'),
     castv2: t('experimental', 'Cast V2'),
@@ -54,12 +56,12 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
       const onFailure = () => setFailed(true);
       const onListening = (activePort?: number) => {setPort(activePort || 46899); setListening(true);};
       receiver.current = protocol === 'fcast'
-        ? createFCastReceiver(setToken, setSnapshot, onFailure, onListening, setApproval)
+        ? createFCastReceiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
         : protocol === 'castv2'
-        ? createCastV2Receiver(setToken, setSnapshot, onFailure, onListening, setApproval)
+        ? createCastV2Receiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
         : protocol === 'dlna'
-        ? createDlnaReceiver(setToken, setSnapshot, onFailure, onListening, setPhoto, setApproval)
-        : createAirPlayReceiver(setToken, setSnapshot, onFailure, onListening, protocol === 'relay' || protocol === 'mirror' ? protocol : 'url', setPin, setApproval, setRelay);
+        ? createDlnaReceiver(setToken, setSnapshot, onFailure, onListening, setPhoto, setApproval, component)
+        : createAirPlayReceiver(setToken, setSnapshot, onFailure, onListening, protocol === 'relay' || protocol === 'mirror' ? protocol : 'url', setPin, setApproval, setRelay, component);
     } catch {
       setFailed(true);
     }
@@ -73,7 +75,7 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
       receiver.current?.stop();
       receiver.current = null;
     };
-  }, [onBack, protocol]);
+  }, [component, onBack, protocol]);
   return (
     <View style={styles.screen}>
       <Text style={styles.title}>{titles[protocol]}</Text>

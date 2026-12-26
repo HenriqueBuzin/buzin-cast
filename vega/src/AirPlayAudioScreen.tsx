@@ -1,4 +1,4 @@
-import React, {useEffect, useMemo, useState} from 'react';
+import React, {useEffect, useMemo, useRef, useState} from 'react';
 import {AppState, Image, StyleSheet, Text, View} from 'react-native';
 // eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Available in both Vega React Native runtimes.
 import {useComponentInstance} from '@amazon-devices/react-native-kepler';
@@ -47,7 +47,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const [track, setTrack] = useState<NowPlaying>({});
   const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
   const [queueFailed, setQueueFailed] = useState(false);
-  const component = useComponentInstance();
+  const component = useRef(useComponentInstance()).current;
   const mediaControls = useMemo(() => createAirPlayMediaControls(component), [component]);
   useEffect(() => {
     let stopped = false;

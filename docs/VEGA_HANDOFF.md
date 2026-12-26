@@ -124,6 +124,19 @@ injeta a tecla Reproduzir/Pausar na tela do receptor e em Home. O emissor
 sintético verifica os comandos recebidos e confirma que eles pertencem à
 sessão que estava conectada.
 
+## Tecla de reprodução em vídeo
+
+A sessão de mídia de vídeo usa os mesmos comandos de reprodução da tela e
+dos receptores. **Reproduzir/Pausar** atua na amostra local, na biblioteca e
+em AirPlay por URL, DLNA, FCast e Cast V2. O emissor recebe o estado atualizado
+da reprodução. Ao fechar a mídia ou sair da tela, o Vega libera a sessão de
+controle. Espelhamento e retransmissão continuam no fluxo ao vivo.
+
+Os testes `tools/test_vega.py`, `tools/test_vega_airplay_url.py`,
+`tools/test_vega_dlna.py`, `tools/test_vega_fcast.py` e
+`tools/test_vega_cast_v2.py` aceitam `--media-key` para verificar o relógio
+na pausa e o avanço depois da retomada com a tecla do sistema.
+
 ## Inicialização junto com o Fire TV
 
 No Fire OS, a opção usa o evento `BOOT_COMPLETED` para iniciar o receptor

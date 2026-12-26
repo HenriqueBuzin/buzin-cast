@@ -1,10 +1,17 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- Native player is replaced by a controllable lifecycle double. */
 /* global globalThis */
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import type {IMediaControlHandlerAsync} from '@amazon-devices/kepler-media-controls';
 import {createPlaybackSession} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import {createAdaptivePlayback} from '../src/adaptivePlayback';
 jest.mock('../src/adaptivePlayback', () => ({createAdaptivePlayback: jest.fn()}));
+const mockMediaServer = {setHandlerForComponent: jest.fn(), updateMediaSessionStates: jest.fn()};
+jest.mock('@amazon-devices/kepler-media-controls', () => ({
+  MediaControlServerComponentAsync: {getOrMakeServer: () => mockMediaServer},
+  Action: {PLAY: 'play', PAUSE: 'pause', TOGGLE_PLAY_PAUSE: 'toggle'},
+  PlaybackStatus: {PLAYING: 'PLAYING', PAUSED: 'PAUSED', BUFFERING: 'BUFFERING'},
+}));
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({
   VideoPlayer: jest.fn(),
@@ -80,6 +87,37 @@ test('aguarda a superfície, controla pausa e libera o player uma única vez', a
   expect(Network.recordPlaybackState).toHaveBeenLastCalledWith('released', 1.5);
   session.attachSurface('late-surface');
   expect(player.play).toHaveBeenCalledTimes(2);
+});
+
+test('a tecla do sistema pausa a fonte ativa e libera os controles ao parar', async () => {
+  jest.useFakeTimers();
+  const player = fakePlayer();
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let ready!: () => void;
+  const opened = new Promise<void>(resolve => {ready = resolve;});
+  const onPlayingChange = jest.fn();
+  const component = {name: 'com.buzincast.tv.main', id: 'component', type: 0};
+  const session = createPlaybackSession(ready, jest.fn(), null, {component, onPlayingChange});
+  await opened;
+  expect(mockMediaServer.setHandlerForComponent).not.toHaveBeenCalled();
+  await session.load({url: 'https://example.com/sample.mp4', headers: {}, position: 0, speed: 1});
+  expect(mockMediaServer.setHandlerForComponent).not.toHaveBeenCalled();
+  session.attachSurface('surface-1');
+  player.listeners.get('playing')?.();
+  const handler: IMediaControlHandlerAsync = mockMediaServer.setHandlerForComponent.mock.calls[0][0];
+  const [playing] = await handler.handleGetSessionState();
+  expect(playing.playbackState.playbackStatus).toBe('PLAYING');
+  await handler.handleTogglePlayPause(playing.id);
+  expect(onPlayingChange).toHaveBeenLastCalledWith(false);
+  expect(player.pause).toHaveBeenCalledTimes(1);
+  player.paused = true;
+  await handler.handleTogglePlayPause(playing.id);
+  expect(onPlayingChange).toHaveBeenLastCalledWith(true);
+  expect(player.play).toHaveBeenCalledTimes(2);
+  session.clearSource();
+  expect(mockMediaServer.updateMediaSessionStates).toHaveBeenLastCalledWith([]);
+  await expect(handler.handlePlay(playing.id)).rejects.toThrow('control unavailable');
+  await session.stop();
 });
 
 test('preserva o volume do AirPlay durante a troca assíncrona de fonte', async () => {

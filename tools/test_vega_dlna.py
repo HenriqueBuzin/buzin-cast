@@ -27,6 +27,7 @@ def main():
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--jpeg', type=Path, help='Optional JPEG fixture for the extensionless DIDL resource')
     parser.add_argument('--approval', action='store_true', help='Verify approval via TV remote input')
+    parser.add_argument('--media-key', action='store_true', help='Pause and resume video with the system media key')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-dlna')
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
@@ -292,7 +293,10 @@ def main():
         assert notification(rcs_sid, last_change('Mute', '1')) > 0
         subscription('UNSUBSCRIBE', 'rcs', {'SID': rcs_sid})
         subscription('SUBSCRIBE', 'rcs', {'SID': rcs_sid}, 412)
-        soap('avt', 'Pause')
+        if args.media_key:
+            shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
+        else:
+            soap('avt', 'Pause')
         wait(lambda: transport('PAUSED_PLAYBACK'))
         assert notification(avt_sid, last_change('TransportState', 'PAUSED_PLAYBACK')) > 0
         paused = seconds()
@@ -300,8 +304,13 @@ def main():
         assert seconds() == paused
         soap('avt', 'Seek', Unit='REL_TIME', Target='00:00:03')
         wait(lambda: seconds() == 3)
-        soap('avt', 'Play', Speed=1)
+        if args.media_key:
+            shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
+        else:
+            soap('avt', 'Play', Speed=1)
         wait(lambda: transport('PLAYING') and seconds() >= 4)
+        if args.media_key:
+            result['mediaKey'] = True
         soap('avt', 'Stop')
         assert transport('STOPPED')
         soap('avt', 'Play', Speed=1)

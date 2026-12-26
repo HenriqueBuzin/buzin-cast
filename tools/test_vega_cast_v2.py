@@ -100,6 +100,7 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--vpkg", required=True, type=Path)
     parser.add_argument("--approval", action="store_true")
+    parser.add_argument("--media-key", action="store_true", help="Pause and resume video with the system media key")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial) or not args.vpkg.is_file():
         parser.error("Supply an emulator-N and a built Vega package")
@@ -232,14 +233,20 @@ def main():
             assert observed("PAUSED")["currentTime"] < 0.25
             cast.command("media", transport, "PLAY", **session)
             observed("PLAYING", 0.75)
-            cast.command("media", transport, "PAUSE", **session)
+            if args.media_key:
+                key("PLAYPAUSE")
+            else:
+                cast.command("media", transport, "PAUSE", **session)
             paused = observed("PAUSED")
             assert abs(observed("PAUSED")["currentTime"] - paused["currentTime"]) < 0.25
             seek = cast.command("media", transport, "SEEK", currentTime=3, **session)["status"][0]
             assert abs(seek["currentTime"] - 3) < 0.25
             volume = cast.command("receiver", RECEIVER, "SET_VOLUME", volume={"level": 0.35, "muted": True})
             assert volume["status"]["volume"] == {"level": 0.35, "muted": True}
-            cast.command("media", transport, "PLAY", **session)
+            if args.media_key:
+                key("PLAYPAUSE")
+            else:
+                cast.command("media", transport, "PLAY", **session)
             observed("PLAYING", 3.5)
             invalid = cast.command("media", transport, "LOAD", media=dict(media, contentId="file:///invalid"))
             assert invalid["type"] == "INVALID_REQUEST"
@@ -254,6 +261,7 @@ def main():
                 pass
             assert not component("if test -f /data/cast-v2-port.json; then cat /data/cast-v2-port.json; fi")
         print(json.dumps({"passed": True, "physicalValidation": False, "transport": "TLS",
+                          "mediaKey": args.media_key,
                           "tvApproval": args.approval, "checks": ["heartbeat", "auth-unavailable", "launch", "load-paused",
                                      "play", "pause", "seek", "volume", "invalid-url", "stop", "back"]}))
     finally:

@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--media", choices=("mp4", "hls", "dash"), default="mp4")
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--approval", action="store_true", help="Exercise the TV approval flow")
+    parser.add_argument("--media-key", action="store_true", help="Pause and resume video with the system media key")
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument("--recover", action="store_true", help="Keep the HTTP source offline until Vega starts a new load")
     recovery.add_argument("--recovery-off", action="store_true", help="Disable recovery with the remote and verify the first MP4 error is final")
@@ -292,7 +293,10 @@ def main():
             send(1, request)
             result["checks"]["recoveryOffRequiresNewPlay"] = True
         result["checks"]["playing"] = until(6, lambda b: b["state"] == 1 and b["time"] >= 1)
-        send(2)
+        if args.media_key:
+            press("PLAYPAUSE")
+        else:
+            send(2)
         paused = until(6, lambda b: b["state"] == 2)
         held = until(6, lambda b: b["state"] == 2)
         if abs(held["time"] - paused["time"]) > 0.25:
@@ -303,8 +307,13 @@ def main():
         send(8, {"volume": 0.35})
         result["checks"]["volume"] = until(7, lambda b: abs(b["volume"] - 0.35) < 0.01)
         send(10, {"speed": 1.25})
-        send(3)
+        if args.media_key:
+            press("PLAYPAUSE")
+        else:
+            send(3)
         result["checks"]["resumed"] = until(6, lambda b: b["state"] == 1 and b["time"] > 3.3 and b["speed"] == 1.25)
+        if args.media_key:
+            result["checks"]["mediaKey"] = True
         for invalid in [dict(request, url="file:///data/private.mp4"),
                         dict(request, headers={"Host": "invalid"}),
                         dict(request, content="inline manifest")]:

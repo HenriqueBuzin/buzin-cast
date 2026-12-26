@@ -1,5 +1,6 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system player selected by the SDK resolver. */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
@@ -12,6 +13,7 @@ export function createCastV2Receiver(
   onFailure: () => void,
   onListening: (port: number) => void,
   onApproval: (request: ConnectionApprovalRequest | null) => void,
+  component?: IComponentInstance,
 ) {
   let client = 0;
   let sessionId = '';
@@ -148,6 +150,7 @@ export function createCastV2Receiver(
         }
       },
       null,
+      {component, onPlayingChange: playing => {wantsPlay = playing;}},
     );
   }
   function receiverCommand(source: string, body: Record<string, unknown>, requestId?: number) {

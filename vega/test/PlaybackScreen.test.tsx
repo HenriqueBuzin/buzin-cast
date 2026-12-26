@@ -5,10 +5,13 @@ import PlaybackScreen from '../src/PlaybackScreen';
 import {createPlaybackSession, PlaybackSnapshot} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import {encode} from 'base-64';
+// eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- The SDK hook is replaced by a component test double.
+import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({
   KeplerVideoSurfaceView: () => null,
 }));
+jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: jest.fn()}));
 jest.mock('../src/playbackSession', () => ({createPlaybackSession: jest.fn()}));
 
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
@@ -48,10 +51,15 @@ test.each([
     });
   const back = jest.fn();
   const recording = path ? {title, url: `file://${path}`} : undefined;
+  const component = {id: 'test', name: 'com.buzincast.tv.main', type: 0};
+  jest.mocked(useComponentInstance).mockImplementation(() => ({...component}));
+  const callsBefore = jest.mocked(createPlaybackSession).mock.calls.length;
   const screen = render(<PlaybackScreen onBack={back} recording={recording} />);
+  expect(jest.mocked(createPlaybackSession).mock.calls.length).toBe(callsBefore + 1);
   expect(createPlaybackSession).toHaveBeenLastCalledWith(
     expect.any(Function), expect.any(Function),
     path ? {url: path, headers: {}, position: 0, speed: 1, recoverNetwork: false} : undefined,
+    {component, title: path ? title : undefined},
   );
   fireEvent.press(screen.getByRole('button', {name: 'Pausar'}));
   expect(session.togglePause).toHaveBeenCalledTimes(1);
