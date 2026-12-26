@@ -19,6 +19,7 @@ export interface BuzinNetwork extends KeplerTurboModule {
   startRelaySender: (host: string, port: number, code: string) => void;
   getRelaySenderState: () => string;
   stopRelaySender: () => void;
+  supportsMediaSaving: () => boolean;
   getMirrorRecordingState: () => string;
   startMirrorRecording: () => void;
   stopMirrorRecording: () => void;

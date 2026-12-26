@@ -5,6 +5,21 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 find_package(turbomoduleAPI CONFIG REQUIRED)
+
+# The package identity selects the edition for both C++ and the React UI.
+set(_manifest "${CMAKE_CURRENT_SOURCE_DIR}/manifest.toml")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${_manifest}")
+file(STRINGS "${_manifest}" _package_id REGEX "^id[ \t]*=[ \t]*\"com\\.buzincast\\.tv(\\.deat)?\"[ \t]*$")
+list(LENGTH _package_id _package_id_count)
+if(NOT _package_id_count EQUAL 1)
+  message(FATAL_ERROR "Expected exactly one Buzin Cast package identity in manifest.toml")
+endif()
+if(_package_id MATCHES "\\.deat\"")
+  set(BUZIN_MEDIA_SAVING OFF)
+else()
+  set(BUZIN_MEDIA_SAVING ON)
+endif()
+
 kepler_add_turbo_module_library(BuzinNetwork SHARED
   kepler/turbo-modules/generated/BuzinNetworkSpec.cpp
   kepler/turbo-modules/BuzinNetwork.cpp
@@ -12,12 +27,12 @@ kepler_add_turbo_module_library(BuzinNetwork SHARED
   kepler/turbo-modules/FCastTransport.cpp
   kepler/turbo-modules/CastV2Transport.cpp
   kepler/turbo-modules/RelayReceiver.cpp
-  kepler/turbo-modules/RecordingExport.cpp
   kepler/turbo-modules/SubtitleUpload.cpp
   kepler/turbo-modules/DlnaTransport.cpp
   kepler/turbo-modules/MdnsDiscovery.cpp
   kepler/turbo-modules/NetworkProbe.cpp
   kepler/AutoLinkInit.cpp)
+target_compile_definitions(BuzinNetwork PRIVATE BUZIN_MEDIA_SAVING=$<BOOL:${BUZIN_MEDIA_SAVING}>)
 target_link_options(BuzinNetwork PRIVATE "LINKER:--no-undefined" "LINKER:-z,defs")
 apmf_add_idl_import_library(BuzinMediaIdl PACKAGES com.amazon.kepler.w3cmedia)
 target_link_libraries(BuzinNetwork PRIVATE BuzinMediaIdl)
@@ -41,7 +56,11 @@ include(cmake/AirPlayCore.cmake)
 include(cmake/AlacDecoder.cmake)
 apmf_add_idl_import_library(BuzinAudioIdl PACKAGES com.amazon.kepler.audio)
 target_sources(BuzinNetwork PRIVATE kepler/turbo-modules/AlacAudioPlayer.cpp)
-target_link_libraries(BuzinNetwork PRIVATE BuzinAudioIdl BuzinAlacDecoder BuzinVideoOutput BuzinMediaDownload)
+target_link_libraries(BuzinNetwork PRIVATE BuzinAudioIdl BuzinAlacDecoder BuzinVideoOutput)
+if(BUZIN_MEDIA_SAVING)
+  target_sources(BuzinNetwork PRIVATE kepler/turbo-modules/RecordingExport.cpp)
+  target_link_libraries(BuzinNetwork PRIVATE BuzinMediaDownload)
+endif()
 target_sources(BuzinNetwork PRIVATE kepler/turbo-modules/ProtocolProbe.cpp
   kepler/turbo-modules/AirPlaySession.cpp
   kepler/turbo-modules/AirPlayRemote.cpp
@@ -63,11 +82,13 @@ add_executable(buzin-msse-probe kepler/msse_probe_main.cpp
 target_link_libraries(buzin-msse-probe PRIVATE BuzinMediaIdl BuzinAirPlayCore BuzinAudioIdl BuzinAlacDecoder)
 install(TARGETS buzin-msse-probe RUNTIME DESTINATION bin)
 
-# Development-only H.264/MSSE/mux/loopback probe, excluded from the VPKG.
-add_executable(buzin-msse-video-probe kepler/msse_video_probe_main.cpp
-  kepler/probes/MsseVideoPlayer.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp kepler/AirPlayMirrorProbe.cpp)
-target_link_libraries(buzin-msse-video-probe PRIVATE BuzinMediaIdl BuzinVideoOutput BuzinAirPlayCore)
-install(TARGETS buzin-msse-video-probe RUNTIME DESTINATION bin)
+# This development-only probe also exercises the general edition's recorder.
+if(BUZIN_MEDIA_SAVING)
+  add_executable(buzin-msse-video-probe kepler/msse_video_probe_main.cpp
+    kepler/probes/MsseVideoPlayer.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp kepler/AirPlayMirrorProbe.cpp)
+  target_link_libraries(buzin-msse-video-probe PRIVATE BuzinMediaIdl BuzinVideoOutput BuzinAirPlayCore)
+  install(TARGETS buzin-msse-video-probe RUNTIME DESTINATION bin)
+endif()
 
 # Development-only BZCAST02 receiver with the production media pipeline.
 add_executable(buzin-relay-receiver-probe test/RelayReceiverProbe.cpp

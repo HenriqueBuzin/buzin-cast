@@ -19,7 +19,6 @@ from vega_receiver_navigation import open_receiver
 from legacy_download_timing import check_audio_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
-COMPONENT = 'com.buzincast.tv.main'
 DEFAULT_MEDIA_FILE = ROOT / 'vega/assets/raw/media/playback-sample.mp4'
 VORBIS_FIXTURES = {
     'vorbis': 'avc-vorbis.mkv',
@@ -83,6 +82,7 @@ def check_video_conversion(original, converted):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
+    parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--media-file', type=Path, help='Use a custom source for playback or a codec conversion test')
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
@@ -92,14 +92,18 @@ def main():
                         help='Save the active on-demand video and verify its MP4')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-airplay-url')
     args = parser.parse_args()
+    package_id = 'com.buzincast.tv.deat' if args.edition == 'deat' else 'com.buzincast.tv'
+    component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
+    if args.edition == 'deat' and args.download:
+        parser.error('The DE/AT edition has no download tests')
     if args.download == 'opus' and (args.media_file is None or args.media_file.suffix.lower() != '.mkv'):
         parser.error('--download opus requires --media-file pointing to a Matroska fixture with Opus audio')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history = []
-    result = {'physicalValidation': False, 'liveStartupOnly': args.live, 'checks': {}}
+    result = {'physicalValidation': False, 'edition': args.edition, 'liveStartupOnly': args.live, 'checks': {}}
     forwards = []
     saved_approval = None
     client = None
@@ -200,17 +204,17 @@ def main():
         return run('exec', 'vda', '-s', args.serial, 'shell', *command)
 
     def download_files():
-        files = shell('-c', COMPONENT, 'if test -d /data/downloads; then ls /data/downloads; fi')
+        files = shell('-c', component, 'if test -d /data/downloads; then ls /data/downloads; fi')
         return set(re.findall(r'^Download-\d{13,}-[A-Za-z0-9]{6}\.mp4$', files, re.M))
 
     def partial_download_exists():
-        files = shell('-c', COMPONENT, 'ls -a /data/downloads')
+        files = shell('-c', component, 'ls -a /data/downloads')
         return bool(re.search(r'^\.download-\d{13,}-[A-Za-z0-9]{6}$', files, re.M))
 
     def wait_native_playback(predicate, label):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            state = json.loads(shell('-c', COMPONENT, 'cat', '/data/playback-state.json'))
+            state = json.loads(shell('-c', component, 'cat', '/data/playback-state.json'))
             if predicate(state):
                 return state
             time.sleep(0.1)
@@ -268,23 +272,23 @@ def main():
         devices = run('exec', 'vda', 'devices')
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
-        if COMPONENT in shell('vlcm', 'list', '--app-id', COMPONENT):
-            shell('vlcm', 'terminate-app', '--pkg-id', 'com.buzincast.tv')
-        run('run-app', str(args.vpkg.resolve()), COMPONENT, '-d', args.serial, timeout=120)
+        if component in shell('vlcm', 'list', '--app-id', component):
+            shell('vlcm', 'terminate-app', '--pkg-id', package_id)
+        run('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
         if args.approval:
-            saved = shell('-c', COMPONENT, 'if test -f /data/dlna-approval; then cat /data/dlna-approval; fi')
+            saved = shell('-c', component, 'if test -f /data/dlna-approval; then cat /data/dlna-approval; fi')
             if saved not in ('', '0', '1'):
                 raise RuntimeError('Unexpected approval preference')
             saved_approval = saved
-            shell('-c', COMPONENT, 'printf 1 > /data/dlna-approval')
+            shell('-c', component, 'printf 1 > /data/dlna-approval')
         log_output = (args.output / 'receiver-stream.log').open('w')
-        log_stream = subprocess.Popen([sdk, 'exec', 'vda', '-s', args.serial, 'shell', 'loggingctl', 'log', '-f', '-v', 'com.buzincast.tv'], stdout=log_output, stderr=subprocess.STDOUT)
-        shell('-c', COMPONENT, 'rm', '-f', '/data/airplay-port.json')
+        log_stream = subprocess.Popen([sdk, 'exec', 'vda', '-s', args.serial, 'shell', 'loggingctl', 'log', '-f', '-v', package_id], stdout=log_output, stderr=subprocess.STDOUT)
+        shell('-c', component, 'rm', '-f', '/data/airplay-port.json')
         open_receiver(shell, 'url')
         port = None
         for _ in range(30):
             try:
-                port = json.loads(shell('-c', COMPONENT, 'cat', '/data/airplay-port.json'))['port']
+                port = json.loads(shell('-c', component, 'cat', '/data/airplay-port.json'))['port']
                 break
             except (RuntimeError, json.JSONDecodeError):
                 time.sleep(0.5)
@@ -326,7 +330,7 @@ def main():
             result['checks']['volume'] = set_volume(1, -18, 10 ** (-18 / 20))
             result['checks']['muted'] = set_volume(2, -144, 0)
         try:
-            result['videoQuality'] = json.loads(shell('-c', COMPONENT, 'cat', '/data/video-quality.json'))
+            result['videoQuality'] = json.loads(shell('-c', component, 'cat', '/data/video-quality.json'))
         except (RuntimeError, json.JSONDecodeError):
             result['videoQuality'] = {'available': False}
         if not args.live:
@@ -369,7 +373,7 @@ def main():
                     raise RuntimeError('The TV download action did not publish exactly one MP4')
                 name = next(iter(created_downloads))
                 downloaded = args.output / 'downloaded.mp4'
-                binary = subprocess.run([sdk, 'exec', 'vda', '-s', args.serial, 'shell', '-c', COMPONENT,
+                binary = subprocess.run([sdk, 'exec', 'vda', '-s', args.serial, 'shell', '-c', component,
                                          'base64', f'/data/downloads/{name}'], check=True, capture_output=True, timeout=30)
                 downloaded.write_bytes(base64.b64decode(binary.stdout))
                 probe = subprocess.run(['ffprobe', '-v', 'error', '-show_streams', '-show_format', '-of', 'json', str(downloaded)],
@@ -419,17 +423,20 @@ def main():
                 lambda state: state['state'] == 'playing' and state['seconds'] > 0.4, 'converted download playback')
             shell('inputd-cli', 'button_press', 'KEY_BACK')
             wait_native_playback(lambda state: state['state'] == 'released', 'release from the download player')
+        if args.edition == 'deat':
+            shell('-c', component, 'test ! -e /data/downloads && test ! -e /data/recordings')
+            result['checks']['noMediaStorageCreated'] = True
         result['mediaRequests'] = media_requests
         result['passed'] = True
         print(json.dumps(result, indent=2))
     except Exception as error:
         result.update(passed=False, error=str(error), mediaRequests=media_requests)
         try:
-            result['playbackDiagnostic'] = json.loads(shell('-c', COMPONENT, 'cat', '/data/playback-state.json'))
+            result['playbackDiagnostic'] = json.loads(shell('-c', component, 'cat', '/data/playback-state.json'))
         except Exception:
             pass
         try:
-            (args.output / 'receiver.log').write_text(shell('loggingctl', 'log', '-v', 'com.buzincast.tv'))
+            (args.output / 'receiver.log').write_text(shell('loggingctl', 'log', '-v', package_id))
         except Exception:
             pass
         raise
@@ -438,12 +445,12 @@ def main():
         if before_downloads is not None:
             try:
                 for name in download_files() - before_downloads:
-                    shell('-c', COMPONENT, 'rm', '-f', f'/data/downloads/{name}')
+                    shell('-c', component, 'rm', '-f', f'/data/downloads/{name}')
             except (RuntimeError, subprocess.TimeoutExpired) as cleanup_error:
                 result['downloadCleanupError'] = str(cleanup_error)
         if saved_approval is not None:
             restore = f'printf {saved_approval} > /data/dlna-approval' if saved_approval else 'rm -f /data/dlna-approval'
-            shell('-c', COMPONENT, restore)
+            shell('-c', component, restore)
         if log_stream:
             log_stream.terminate()
             try:
@@ -466,7 +473,7 @@ def main():
         server.server_close()
         if result.get('passed') is False:
             try:
-                shell('vlcm', 'terminate-app', '--pkg-id', 'com.buzincast.tv')
+                shell('vlcm', 'terminate-app', '--pkg-id', package_id)
             except RuntimeError:
                 pass
         (args.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')

@@ -17,6 +17,7 @@ import VideoViewport from './VideoViewport';
 import {MAX_NETWORK_RETRIES} from './playbackSession';
 import DlnaPhotoViewer from './DlnaPhotoViewer';
 import DownloadButton from './DownloadButton';
+import Network from './turbo-modules/BuzinNetwork';
 
 const titles = {
   fcast: 'FCast v2 experimental',
@@ -41,6 +42,7 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
   const [pin, setPin] = useState('');
   const [relay, setRelay] = useState<RelayView | null>(null);
   const [focus, setFocus] = useState('back');
+  const [mediaSaving] = useState(() => Network.supportsMediaSaving());
   const movePhoto = useCallback((delta: -1 | 1) => receiver.current?.navigatePhoto?.(delta), []);
   const subtitleMedia = protocol !== 'mirror' && protocol !== 'relay' && !photo && snapshot && ['playing', 'paused'].includes(snapshot.state) ? token : null;
   const subtitles = usePlaybackSubtitles(subtitleMedia);
@@ -166,8 +168,8 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
       {protocol === 'mirror' && listening && !failed && <RelaySenderControls disabled={!!approval} />}
       {subtitleMedia !== null && <SubtitleNotice link={subtitles.link} message={subtitles.message} />}
       <View style={styles.actions}>
-        {protocol === 'mirror' && listening && !failed && <RecordingButton disabled={!!approval} />}
-        {protocol === 'airplay' && listening && !failed && (
+        {mediaSaving && protocol === 'mirror' && listening && !failed && <RecordingButton disabled={!!approval} />}
+        {mediaSaving && protocol === 'airplay' && listening && !failed && (
           <DownloadButton
             blocked={!!approval}
             url={snapshot && ['playing', 'paused'].includes(snapshot.state) ? receiver.current?.getDownloadUrl?.() : undefined}

@@ -12,7 +12,6 @@ import subprocess
 import time
 from vega_receiver_navigation import open_receiver
 
-COMPONENT = 'com.buzincast.tv.main'
 
 
 def txt_fields(record):
@@ -34,13 +33,17 @@ def txt_fields(record):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
+    parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--vpkg', required=True, type=Path)
     parser.add_argument('--video', action='store_true', help='Test video worker ownership; no Apple media negotiation or rendering proof')
     parser.add_argument('--profiles', action='store_true', help='Select all mirror profiles with the TV control and verify RTSP /info')
     parser.add_argument('--approval', action='store_true', help='Check TV approval before RTSP dispatch')
     parser.add_argument('--dacp', action='store_true', help='Check controls against a synthetic AirPlay audio sender')
+    parser.add_argument('--dacp-probe', type=Path, help='Supply the matching architecture sender probe separately')
     parser.add_argument('--output', type=Path, default=Path('build/vega-airplay-audio'))
     args = parser.parse_args()
+    package_id = 'com.buzincast.tv.deat' if args.edition == 'deat' else 'com.buzincast.tv'
+    component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only VVD is allowed')
     if args.profiles and not args.video:
@@ -51,7 +54,7 @@ def main():
     sdk = shutil.which('vega')
     history, cycles, forwards = [], [], []
     mode = 'video' if args.video else 'audio'
-    report = {'passed': False, 'physicalValidation': False, 'mode': mode, 'mediaNegotiation': False, 'visualValidation': False}
+    report = {'passed': False, 'physicalValidation': False, 'edition': args.edition, 'mode': mode, 'mediaNegotiation': False, 'visualValidation': False}
     client = None
     saved_approval = None
     saved_profile = None
@@ -81,7 +84,7 @@ def main():
         last = None
         while time.monotonic() < deadline:
             try:
-                last = json.loads(shell('-c', COMPONENT, 'cat', f'/data/airplay-{mode}-state.json'))
+                last = json.loads(shell('-c', component, 'cat', f'/data/airplay-{mode}-state.json'))
                 if predicate(last):
                     return last
             except (RuntimeError, json.JSONDecodeError):
@@ -190,7 +193,7 @@ def main():
         for _ in range(index):
             press_tv('RIGHT')
         press_tv('ENTER')
-        saved = shell('-c', COMPONENT, 'cat', '/data/experience-profile')
+        saved = shell('-c', component, 'cat', '/data/experience-profile')
         if saved != profile:
             raise RuntimeError(f'TV control did not save the selected profile {profile}')
         press_tv('BACK')
@@ -201,26 +204,26 @@ def main():
         devices = run('exec', 'vda', 'devices')
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
-        if COMPONENT in shell('vlcm', 'list', '--app-id', COMPONENT):
-            shell('vlcm', 'terminate-app', '--pkg-id', 'com.buzincast.tv')
-        run('run-app', str(args.vpkg.resolve()), COMPONENT, '-d', args.serial, timeout=120)
+        if component in shell('vlcm', 'list', '--app-id', component):
+            shell('vlcm', 'terminate-app', '--pkg-id', package_id)
+        run('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
         if args.dacp:
-            probe = args.vpkg.parent / 'bin/buzin-dacp-sender-probe'
-            command = [sdk, 'exec', 'vda', '-s', args.serial, 'shell', '-T', '-c', COMPONENT]
+            probe = args.dacp_probe or args.vpkg.parent / 'bin/buzin-dacp-sender-probe'
+            command = [sdk, 'exec', 'vda', '-s', args.serial, 'shell', '-T', '-c', component]
             subprocess.run([*command, f'cat > {dacp_probe}'], input=probe.read_bytes(), check=True, timeout=20)
-            shell('-c', COMPONENT, 'chmod', '700', dacp_probe)
+            shell('-c', component, 'chmod', '700', dacp_probe)
             with dacp_log.open('w') as output, (args.output / 'dacp-sender.stderr.log').open('w') as errors:
                 dacp_sender = subprocess.Popen([*command, dacp_probe], stdin=subprocess.PIPE,
                                                stdout=output, stderr=errors)
             wait_sender(lambda lines: lines == ['ready'])
         if args.approval:
-            saved = shell('-c', COMPONENT, 'if test -f /data/dlna-approval; then cat /data/dlna-approval; fi')
+            saved = shell('-c', component, 'if test -f /data/dlna-approval; then cat /data/dlna-approval; fi')
             if saved not in ('', '0', '1'):
                 raise RuntimeError('Unexpected approval preference')
             saved_approval = saved
-            shell('-c', COMPONENT, 'printf 1 > /data/dlna-approval')
+            shell('-c', component, 'printf 1 > /data/dlna-approval')
         if args.profiles:
-            saved = shell('-c', COMPONENT, 'if test -f /data/experience-profile; then cat /data/experience-profile; fi')
+            saved = shell('-c', component, 'if test -f /data/experience-profile; then cat /data/experience-profile; fi')
             if saved and saved not in profiles:
                 raise RuntimeError('Unexpected existing experience profile')
             saved_profile = saved
@@ -234,7 +237,7 @@ def main():
                     press_tv('BACK')
                     receiver_menu_open = False
                 choose_profile(cycle, profile)
-            shell('-c', COMPONENT, 'rm', '-f', f'/data/airplay-{mode}-port.json', f'/data/airplay-{mode}-state.json')
+            shell('-c', component, 'rm', '-f', f'/data/airplay-{mode}-port.json', f'/data/airplay-{mode}-state.json')
             if receiver_menu_open:
                 press_tv('ENTER')
             else:
@@ -244,7 +247,7 @@ def main():
             port = None
             while time.monotonic() < deadline:
                 try:
-                    listener = json.loads(shell('-c', COMPONENT, 'cat', f'/data/airplay-{mode}-port.json'))
+                    listener = json.loads(shell('-c', component, 'cat', f'/data/airplay-{mode}-port.json'))
                     port = listener['port']
                     break
                 except (RuntimeError, json.JSONDecodeError):
@@ -383,13 +386,13 @@ def main():
             except subprocess.TimeoutExpired:
                 dacp_sender.terminate()
                 dacp_sender.wait(timeout=3)
-            shell('-c', COMPONENT, 'rm', '-f', dacp_probe)
+            shell('-c', component, 'rm', '-f', dacp_probe)
         if saved_approval is not None:
             restore = f'printf {saved_approval} > /data/dlna-approval' if saved_approval else 'rm -f /data/dlna-approval'
-            shell('-c', COMPONENT, restore)
+            shell('-c', component, restore)
         if saved_profile is not None:
             restore = f'printf {saved_profile} > /data/experience-profile' if saved_profile else 'rm -f /data/experience-profile'
-            shell('-c', COMPONENT, restore)
+            shell('-c', component, restore)
         for port in forwards:
             try:
                 run('device', 'stop-port-forwarding', '-d', args.serial, '--port', str(port), '--forward', 'true')

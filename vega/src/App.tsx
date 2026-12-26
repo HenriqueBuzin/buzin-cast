@@ -42,6 +42,7 @@ export default function App() {
   const [focused, setFocused] = useState('receivers');
   const [report, setReport] = useState('');
   const [mediaReport, setMediaReport] = useState('');
+  const [mediaSaving] = useState(() => Network.supportsMediaSaving());
 
   useEffect(() => {
     const subscription = BackHandler.addEventListener(
@@ -296,8 +297,8 @@ export default function App() {
               () => setPage('playback'),
               true,
             )}
-          {page === 'media' && action('recordings', 'Biblioteca de gravações', goLibrary, false)}
-          {page === 'media' && action('downloads', 'Biblioteca de downloads', goDownloads, false)}
+          {page === 'media' && mediaSaving && action('recordings', 'Biblioteca de gravações', goLibrary, false)}
+          {page === 'media' && mediaSaving && action('downloads', 'Biblioteca de downloads', goDownloads, false)}
           {action('back', 'Voltar', goHome, page === 'about')}
         </View>
       )}

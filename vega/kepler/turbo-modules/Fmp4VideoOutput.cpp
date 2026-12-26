@@ -1,7 +1,9 @@
 #include "Fmp4VideoOutput.h"
 #include "AirPlayAudioFormat.h"
 #include "H264Fmp4Muxer.h"
+#if BUZIN_MEDIA_SAVING
 #include "MirrorRecording.h"
+#endif
 #include "RelaySender.h"
 #include <mutex>
 #include <stdexcept>
@@ -60,22 +62,28 @@ std::string Fmp4VideoOutput::start(int width, int height, const std::vector<uint
 void Fmp4VideoOutput::appendAudio(const std::vector<uint8_t>& sample, int64_t ptsUs) {
   const auto run = impl->active();
   run->mux->appendAudio(sample, ptsUs);
+#if BUZIN_MEDIA_SAVING
   if (impl->recording) impl->recording->audio(sample, ptsUs);
+#endif
   if (impl->relay) impl->relay->audio(run->audioSamples, sample, ptsUs);
 }
 void Fmp4VideoOutput::append(const std::vector<uint8_t>& sample, int64_t pts, int64_t dts, int64_t duration) {
   const auto run = impl->active();
   run->mux->append(sample,pts,dts,duration);
+#if BUZIN_MEDIA_SAVING
   if (impl->recording) {
     impl->recording->video(run->width, run->height, run->parameters, run->audioSamples,
                           sample, pts, dts, duration);
   }
+#endif
   if (impl->relay) impl->relay->video(run->width, run->height, run->parameters, sample, pts);
 }
 void Fmp4VideoOutput::finish() {
   const auto run = impl->active();
   run->mux->finish();
+#if BUZIN_MEDIA_SAVING
   if (impl->recording) impl->recording->endSource();
+#endif
   if (impl->relay) impl->relay->endSource();
   run->stream.finish();
 }
@@ -90,7 +98,9 @@ void Fmp4VideoOutput::stop() noexcept {
     run->stream.cancel();
     // Cancellation wakes any output callback before the owner destroys its mux.
     run->mux.reset();
+#if BUZIN_MEDIA_SAVING
     if (impl->recording) impl->recording->endSource();
+#endif
     if (impl->relay) impl->relay->endSource();
     run->stream.stop();
   }

@@ -1701,6 +1701,24 @@ de cada sessão, o tratamento de HTTP 403 e a liberação após TEARDOWN e após
 desconexão. O relatório é de controle e ciclo de vida no VVD. A transmissão
 com emissores Apple físicos exige um teste à parte.
 
+### Edição regional DE/AT do Vega
+
+```sh
+python3 tools/build_vega_deat.py --build-number 2
+python3 tools/test_vega_airplay_url.py --serial emulator-5554 --edition deat \
+  --vpkg build/vega-deat/buzincast_deat_aarch64.vpkg --output build/vega-deat-url
+python3 tools/test_vega_airplay_audio.py --serial emulator-5554 --edition deat --video \
+  --vpkg build/vega-deat/buzincast_deat_aarch64.vpkg --output build/vega-deat-video
+```
+
+O build verifica os identificadores do VPKG e o módulo nativo antes de
+publicar os arquivos no diretório de saída. O teste por URL verifica os
+controles do player e confirma que a edição regional não cria os diretórios
+de downloads ou gravações. Os testes Jest comparam as ações de mídia e
+espelhamento das duas edições. Para testar também o fluxo de controle do
+emissor na edição regional, use `--dacp --dacp-probe
+vega/build/aarch64-release/bin/buzin-dacp-sender-probe` no runner de áudio.
+
 ### Transporte RTP de áudio Vega — 18 de novembro de 2026
 
 Com build concluído e VVD ativo:

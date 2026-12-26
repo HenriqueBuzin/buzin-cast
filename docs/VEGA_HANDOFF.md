@@ -115,6 +115,26 @@ teste e verificou a remoção dos controles após TEARDOWN e desconexão. Uma
 consulta de descoberta em outro socket não alterou a sessão. O uso com
 iPhone, iPad ou Mac em uma Fire TV Vega física segue pendente.
 
+## Edição DE/AT do Vega
+
+A edição geral usa `com.buzincast.tv`. O script `tools/build_vega_deat.py`
+gera a edição regional `com.buzincast.tv.deat` com os mesmos fontes em uma
+pasta de build separada. A identidade do pacote seleciona quais módulos
+nativos são compilados. A edição DE/AT mantém recepção, reprodução e
+retransmissão ao vivo. As bibliotecas, o download, a gravação e a
+exportação de arquivos dessas bibliotecas ficam na edição geral.
+
+O SDK validou os pacotes das duas edições em ARM64, ARMv7 e x86_64.
+No VVD ARM64, o pacote DE/AT abriu o AirPlay por URL, reproduziu a amostra,
+executou pausa, busca e retomada e encerrou a sessão sem criar diretórios
+de download ou gravação. O espelhamento recusou comandos de mídia sem PIN,
+e os controles DACP do áudio passaram com o emissor de teste. A retransmissão
+Buzin recebeu vídeo H.264 e áudio PCM, gerou um fluxo H.264/AAC decodificável
+e avançou o relógio no player da edição regional. Na edição geral, os testes
+baixaram MP4, converteram VP8, abriram uma gravação pela biblioteca e
+iniciaram a exportação. A distribuição pela loja e a validação em Fire TV
+Vega físico seguem pendentes.
+
 ## Download de vídeos AirPlay no Vega
 
 **Receber → AirPlay por URL → Baixar vídeo** salva um MP4

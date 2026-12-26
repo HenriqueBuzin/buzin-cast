@@ -7,6 +7,8 @@ gravação. Compilação e validação em macOS ou Ubuntu nativo.
 
 Este arquivo descreve o plano. Hoje só existe a linha `vega/`, com mínimo 2.0.
 Nenhum build para OS 1.x foi feito ou testado.
+As edições geral e DE/AT do OS 2.0 usam os mesmos fontes e geram VPKGs
+separados. Veja as [instruções de build](../vega/README.md#edições-geral-e-deat).
 
 ## Matriz
 

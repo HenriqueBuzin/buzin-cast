@@ -21,9 +21,13 @@ constexpr auto NetworkRecoveryPath = "/data/network-recovery";
 }
 
 BuzinNetwork::BuzinNetwork() : audio([] {return std::make_unique<AirPlayAudioPlayer>();}),
-  recording("/data/recordings"),
-  downloads("/data/downloads"),
-  video([this] {return std::make_unique<Fmp4VideoOutput>(&recording, &relaySender);}) {}
+  video([this] {
+#if BUZIN_MEDIA_SAVING
+    return std::make_unique<Fmp4VideoOutput>(&recording, &relaySender);
+#else
+    return std::make_unique<Fmp4VideoOutput>(nullptr, &relaySender);
+#endif
+  }) {}
 BuzinNetwork::~BuzinNetwork() noexcept = default;
 std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/receiver-name"); }
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
@@ -44,6 +48,8 @@ double BuzinNetwork::startAirPlayVideo(double width, double height, double fps) 
     static_cast<int>(width), static_cast<int>(height), static_cast<int>(fps), cushion,
   });
 }
+bool BuzinNetwork::supportsMediaSaving() {return BUZIN_MEDIA_SAVING;}
+#if BUZIN_MEDIA_SAVING
 std::string BuzinNetwork::getMirrorRecordingState() {return recording.state();}
 void BuzinNetwork::startMirrorRecording() {
   if (!videoModeActive) throw std::runtime_error("Open AirPlay mirroring before recording");
@@ -82,6 +88,27 @@ void BuzinNetwork::removeMediaDownload(std::string name) {downloads.remove(name)
 std::string BuzinNetwork::startDownloadExport(std::string name) {
   return recordingExport.start(name, downloads.path(name));
 }
+#else
+namespace {
+[[noreturn]] void savingUnavailable() {throw std::logic_error("Media saving is unavailable in this edition");}
+}
+std::string BuzinNetwork::getMirrorRecordingState() {savingUnavailable();}
+void BuzinNetwork::startMirrorRecording() {savingUnavailable();}
+void BuzinNetwork::stopMirrorRecording() {savingUnavailable();}
+std::string BuzinNetwork::listMirrorRecordings() {savingUnavailable();}
+std::string BuzinNetwork::getMirrorRecordingUrl(std::string) {savingUnavailable();}
+void BuzinNetwork::removeMirrorRecording(std::string) {savingUnavailable();}
+std::string BuzinNetwork::startRecordingExport(std::string) {savingUnavailable();}
+std::string BuzinNetwork::getRecordingExportState() {savingUnavailable();}
+void BuzinNetwork::stopRecordingExport() {savingUnavailable();}
+void BuzinNetwork::startMediaDownload(std::string) {savingUnavailable();}
+void BuzinNetwork::cancelMediaDownload() {savingUnavailable();}
+std::string BuzinNetwork::getMediaDownloadState() {savingUnavailable();}
+std::string BuzinNetwork::listMediaDownloads() {savingUnavailable();}
+std::string BuzinNetwork::getMediaDownloadUrl(std::string) {savingUnavailable();}
+void BuzinNetwork::removeMediaDownload(std::string) {savingUnavailable();}
+std::string BuzinNetwork::startDownloadExport(std::string) {savingUnavailable();}
+#endif
 
 std::string BuzinNetwork::startRelayReceiver() {
   const auto endpoint = relayReceiver.start();
@@ -181,7 +208,9 @@ void BuzinNetwork::stopAirPlayUrl() {
   std::remove("/data/airplay-video-port.json");
   if (videoModeActive) {
     videoModeActive = false;
+#if BUZIN_MEDIA_SAVING
     recording.stop();
+#endif
     relaySender.stop();
     getAirPlayVideoState();
   }

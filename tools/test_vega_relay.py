@@ -20,7 +20,6 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from test_vega_local_video import AirPlayResponse
 from test_vega_msse_video import make_fixture
 
-COMPONENT = 'com.buzincast.tv.main'
 PREFIX = '/data/buzin-relay-probe'
 
 
@@ -87,10 +86,13 @@ def media_packets(directory):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
+    parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--runner', type=Path, required=True)
     parser.add_argument('--output', type=Path, default=Path('build/vega-relay-checks'))
     args = parser.parse_args()
+    package_id = 'com.buzincast.tv.deat' if args.edition == 'deat' else 'com.buzincast.tv'
+    component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the Vega virtual device is allowed')
     args.output.mkdir(parents=True, exist_ok=True)
@@ -104,7 +106,7 @@ def main():
         return vega('exec', 'vda', '-s', args.serial, 'shell', '-T', *command, data=data)
 
     def sandbox(*command, data=None):
-        return shell('-c', COMPONENT, *command, data=data)
+        return shell('-c', component, *command, data=data)
 
     def key(value):
         shell('inputd-cli', 'button_press', 'KEY_' + value)
@@ -161,9 +163,9 @@ def main():
             client.send(b'\x03')
 
     assert re.search(rf'^{re.escape(args.serial)}\s+device\b', vega('exec', 'vda', 'devices'), re.M)
-    if COMPONENT in shell('vlcm', 'list', '--app-id', COMPONENT):
-        shell('vlcm', 'terminate-app', '--pkg-id', 'com.buzincast.tv')
-    vega('run-app', str(args.vpkg.resolve()), COMPONENT, '-d', args.serial, timeout=120)
+    if component in shell('vlcm', 'list', '--app-id', component):
+        shell('vlcm', 'terminate-app', '--pkg-id', package_id)
+    vega('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
     probe_files = [PREFIX + suffix for suffix in ('-url', '-state', '-endpoint.json')]
     producer = None
     try:
@@ -186,7 +188,7 @@ def main():
                 forward(control)
             with (args.output / f'probe-{int(use_player)}.log').open('w') as log:
                 producer = subprocess.Popen(['vega', 'exec', 'vda', '-s', args.serial, 'shell', '-T', '-c',
-                                             COMPONENT, PREFIX], stdin=subprocess.DEVNULL,
+                                             component, PREFIX], stdin=subprocess.DEVNULL,
                                             stdout=log, stderr=subprocess.STDOUT)
                 endpoint = wait(lambda: json.loads(sandbox('cat', PREFIX + '-endpoint.json')))
                 port = int(endpoint['address'].rsplit(':', 1)[1])
@@ -233,7 +235,7 @@ def main():
             '-of', 'json', str(saved)], timeout=15))
         assert {track['codec_type']: track['codec_name'] for track in result['streams']} == {'audio': 'aac', 'video': 'h264'}
         subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(saved), '-f', 'null', '-'], check=True, timeout=15)
-        print(json.dumps({'passed': True, 'physicalValidation': False, 'wrongPairingCodeRejected': True,
+        print(json.dumps({'passed': True, 'physicalValidation': False, 'edition': args.edition, 'wrongPairingCodeRejected': True,
                           'relayUiLifecycle': True, 'decodedTracks': result['streams'], 'vegaPlayerClock': True}))
     finally:
         if producer:

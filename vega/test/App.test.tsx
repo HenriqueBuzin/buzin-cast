@@ -22,6 +22,7 @@ import {getMediaReport} from '../src/mediaCapabilities';
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {
+    supportsMediaSaving: jest.fn(() => true),
     getVideoMargin: jest.fn(() => 2),
     setVideoMargin: jest.fn(),
     recordMediaCapabilities: jest.fn(),
@@ -33,6 +34,15 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
 }));
 import {BackHandler} from 'react-native';
 import Network from '../src/turbo-modules/BuzinNetwork';
+
+test('mantém a amostra local e oculta as bibliotecas na edição regional', () => {
+  jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);
+  const screen = render(<App />);
+  fireEvent.press(screen.getByRole('button', {name: 'Mídia'}));
+  expect(screen.getByRole('button', {name: 'Testar reprodução'})).toBeTruthy();
+  expect(screen.queryByRole('button', {name: 'Biblioteca de gravações'})).toBeNull();
+  expect(screen.queryByRole('button', {name: 'Biblioteca de downloads'})).toBeNull();
+});
 
 test('abre no menu principal com Receber como ação preferida', () => {
   const screen = render(<App />);

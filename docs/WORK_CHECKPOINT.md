@@ -1,5 +1,12 @@
 # Retomada — 19 de novembro de 2026
 
+## Edição DE/AT do Vega
+
+`python3 tools/build_vega_deat.py` gera os pacotes regionais para Vega OS 2.0
+com identidade própria e sem download, gravação ou exportação da biblioteca.
+As duas edições compartilham o código de recepção e reprodução.
+Veja [Retomada Vega](VEGA_HANDOFF.md).
+
 ## Controle do emissor AirPlay no Vega
 
 A tela de áudio envia reprodução, pausa, troca de faixa e volume por DACP

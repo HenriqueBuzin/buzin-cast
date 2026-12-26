@@ -174,6 +174,24 @@ npm run build:app
 vega virtual-device start
 ```
 
+## Edições geral e DE/AT
+
+`npm run build:app` gera a edição geral (`com.buzincast.tv`) com download,
+gravação e as bibliotecas. Para a edição de Alemanha e Áustria, a partir da
+raiz do repositório após `npm ci` em `vega/`:
+
+```sh
+python3 tools/build_vega_deat.py --build-number 2
+```
+
+O comando usa os mesmos fontes em uma pasta de build separada e gera os
+VPKGs `build/vega-deat/buzincast_deat_<arquitetura>.vpkg`. Use `--target
+aarch64` para compilar só a arquitetura do simulador ARM64. O identificador
+da edição é `com.buzincast.tv.deat` e o componente é
+`com.buzincast.tv.deat.main`. Essa edição oferece recepção e reprodução,
+incluindo retransmissão ao vivo. Download, gravação e exportação de arquivos
+da biblioteca são exclusivos da edição geral.
+
 ## Teste no simulador
 
 Na raiz do repositório, com o VVD iniciado e o pacote compilado:

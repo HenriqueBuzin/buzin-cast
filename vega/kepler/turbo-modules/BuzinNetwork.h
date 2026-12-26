@@ -15,9 +15,11 @@
 #include "AirPlaySession.h"
 #include "AirPlayAudioWorker.h"
 #include "AirPlayVideoWorker.h"
+#if BUZIN_MEDIA_SAVING
 #include "MirrorRecording.h"
 #include "RecordingExport.h"
 #include "MediaDownload.h"
+#endif
 #include "RelayReceiver.h"
 #include "RelaySender.h"
 
@@ -37,6 +39,7 @@ public:
   double getVideoMargin() override;
   void setVideoMargin(double percent) override;
   double startAirPlayVideo(double width, double height, double fps) override;
+  bool supportsMediaSaving() override;
   std::string getMirrorRecordingState() override;
   void startMirrorRecording() override;
   void stopMirrorRecording() override;
@@ -104,9 +107,11 @@ public:
 private:
   double startAirPlayReceiver(bool audioMode, bool videoMode = false, AirPlayMirrorOptions options = {});
   AirPlayAudioWorker audio;
-  MirrorRecording recording;
+#if BUZIN_MEDIA_SAVING
+  MirrorRecording recording{"/data/recordings"};
   RecordingExport recordingExport;
-  MediaDownload downloads;
+  MediaDownload downloads{"/data/downloads"};
+#endif
   RelayReceiver relayReceiver;
   RelaySender relaySender;
   AirPlayVideoWorker video;

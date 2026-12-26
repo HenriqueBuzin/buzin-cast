@@ -6,7 +6,8 @@ Componentes do núcleo de protocolo incorporados nesta build Vega:
 - UxPlay 1.73.7, https://github.com/FDH2/UxPlay (GPL v3 e avisos internos).
 - RPiPlay crypto helpers: Florian Draschbacher, Jaslo Ziska (GPL v3).
 - HTTP/RAOP library: Juho Vähä-Herttua e contribuidores (LGPL 2.1+).
-- FFmpeg 9.0.2, https://ffmpeg.org (LGPL 3.0+ nesta build), áudio, MP4 e downloads.
+- FFmpeg 9.0.2, https://ffmpeg.org (LGPL 3.0+ nesta build), áudio e MP4.
+  Na edição geral, também é usado para downloads.
   Pinned source: app/src/main/cpp/third_party/ffmpeg; configure flags in
   vega/cmake/AlacDecoder.cmake. License: licenses/FFmpeg-LGPL-3.0.txt.
 - libplist 2.8.0, https://github.com/libimobiledevice/libplist (LGPL 2.1+).
@@ -14,8 +15,10 @@ Componentes do núcleo de protocolo incorporados nesta build Vega:
 - llhttp: licença MIT em licenses/llhttp-MIT.txt.
 - PlayFair: licença e créditos em licenses/playfair.txt.
 - OpenSSL 3.5.9 LTS, https://github.com/openssl/openssl (Apache 2.0).
-- libxml2 2.15.4, https://download.gnome.org/sources/libxml2/ (MIT).
-  DASH manifest parsing. License: licenses/libxml2-MIT.txt.
+- libxml2 2.15.4, https://download.gnome.org/sources/libxml2/ (MIT), usado pela
+  edição geral para ler manifestos DASH durante downloads. Licença: licenses/libxml2-MIT.txt.
+- OpenH264 2.7.0, https://github.com/cisco/openh264 (BSD-2-Clause), usado pela
+  edição geral para converter downloads VP8. Licença: licenses/OpenH264-BSD-2-Clause.txt.
 
 Licenças integrais em assets/raw/licenses.
 As fontes e alterações Buzin Cast estão em https://github.com/HenriqueBuzin/buzin-cast.
