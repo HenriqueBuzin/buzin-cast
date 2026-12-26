@@ -16,9 +16,15 @@ import subprocess
 import threading
 import time
 from vega_receiver_navigation import open_receiver
+from legacy_download_timing import check_audio_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = 'com.buzincast.tv.main'
+VORBIS_FIXTURES = {
+    'vorbis': 'avc-vorbis.mkv',
+    'vorbis-gap': 'avc-vorbis-gap.mkv',
+    'vorbis-offset': 'avc-vorbis-offset.mkv',
+}
 
 
 def main():
@@ -29,11 +35,14 @@ def main():
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
     parser.add_argument('--volume', action='store_true', help='Verify RTSP gain and mute reach the active Vega player')
     parser.add_argument('--approval', action='store_true', help='Approve the actual HTTP play request with TV controls')
-    parser.add_argument('--download', choices=['mp4', 'hls', 'dash'], help='Save the active on-demand video and verify its MP4')
+    parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, 'opus'],
+                        help='Save the active on-demand video and verify its MP4')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-airplay-url')
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
+    if args.download == 'opus' and args.media_file.suffix.lower() != '.mkv':
+        parser.error('--download opus requires --media-file pointing to a Matroska fixture with Opus audio')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history = []
@@ -52,8 +61,18 @@ def main():
     release_download = threading.Event()
 
     content = args.media_file.read_bytes()
-    location = {'hls': 'movie.m3u8', 'dash': 'movie.mpd'}.get(args.download, 'playback-sample.mp4')
     fixture_dir = ROOT / 'fireos3-probe/src/main/assets/download_formats'
+    vorbis_fixture = VORBIS_FIXTURES.get(args.download)
+    converted_fixture = fixture_dir / vorbis_fixture if vorbis_fixture else None
+    if args.download == 'opus':
+        converted_fixture = args.media_file
+        codec = subprocess.check_output([
+            'ffprobe', '-v', 'error', '-select_streams', 'a:0', '-show_entries',
+            'stream=codec_name', '-of', 'csv=p=0', str(converted_fixture),
+        ], text=True, timeout=10).strip()
+        if codec != 'opus':
+            parser.error('--download opus requires an Opus audio track')
+    location = converted_fixture.name if converted_fixture else {'hls': 'movie.m3u8', 'dash': 'movie.mpd'}.get(args.download, 'playback-sample.mp4')
     adaptive_types = {'.m3u8': 'application/vnd.apple.mpegurl', '.mpd': 'application/dash+xml',
                       '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment'}
 
@@ -69,6 +88,9 @@ def main():
             if filename == 'playback-sample.mp4':
                 source = content
                 content_type = 'video/mp4'
+            elif converted_fixture and filename == location:
+                source = converted_fixture.read_bytes()
+                content_type = 'video/x-matroska'
             elif args.download in {'hls', 'dash'} and re.fullmatch(r'[A-Za-z0-9.-]+', filename):
                 fixture = fixture_dir / filename
                 content_type = adaptive_types.get(fixture.suffix)
@@ -129,6 +151,15 @@ def main():
     def partial_download_exists():
         files = shell('-c', COMPONENT, 'ls -a /data/downloads')
         return bool(re.search(r'^\.download-\d{13,}-[A-Za-z0-9]{6}$', files, re.M))
+
+    def wait_native_playback(predicate, label):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            state = json.loads(shell('-c', COMPONENT, 'cat', '/data/playback-state.json'))
+            if predicate(state):
+                return state
+            time.sleep(0.1)
+        raise RuntimeError(f'Native player did not reach {label}: {state}')
 
     def request(method, path, body=b''):
         client.request(method, path, body, {'Content-Type': 'text/parameters', 'X-Apple-Session-ID': '00112233-4455-6677-8899-aabbccddeeff'})
@@ -294,23 +325,42 @@ def main():
                 subprocess.run(['ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', str(downloaded), '-f', 'null', '-'],
                                check=True, capture_output=True, timeout=30)
                 result['checks']['downloaded'] = {'input': args.download, 'codecs': codecs, 'duration': float(data['format']['duration'])}
-            request('POST', '/scrub?position=3')
-            result['checks']['seek'] = wait(lambda value: abs(value.get('position', 0) - 3) < 0.4)
+                if converted_fixture:
+                    def video_packet_hashes(file):
+                        packets = subprocess.check_output([
+                            'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_packets',
+                            '-show_data_hash', 'SHA256', '-show_entries', 'packet=data_hash',
+                            '-of', 'json', str(file)], timeout=20)
+                        return [packet['data_hash'] for packet in json.loads(packets)['packets']]
+
+                    original = video_packet_hashes(converted_fixture)
+                    if not original or original != video_packet_hashes(downloaded):
+                        raise RuntimeError('Audio conversion unexpectedly changed the H.264 packets')
+                    result['checks']['downloaded']['videoPacketsPreserved'] = len(original)
+                    result['checks']['downloaded']['audioPresentation'] = check_audio_presentation(
+                        downloaded, converted_fixture, 'ffmpeg', 'ffprobe', gap=args.download == 'vorbis-gap')
+            resume_at = held['position'] + 0.3
+            # The Matroska fixtures can seek to the previous keyframe on VVD.
+            # Precise remote seeking is checked with the indexed MP4 fixtures.
+            if not converted_fixture:
+                request('POST', '/scrub?position=3')
+                result['checks']['seek'] = wait(lambda value: abs(value.get('position', 0) - 3) < 0.4)
+                resume_at = 3.3
             request('POST', '/rate?value=1')
-            result['checks']['resumed'] = wait(lambda value: value.get('rate', 0) > 0 and value.get('position', 0) > 3.3)
+            result['checks']['resumed'] = wait(lambda value: value.get('rate', 0) > 0 and value.get('position', 0) > resume_at)
             request('POST', '/stop')
             result['checks']['stopped'] = wait(lambda value: value.get('rate') == 0 and value.get('duration') == 0)
         if not any(value['body'] for value in media_requests):
             raise RuntimeError('The system player did not request the media')
         shell('inputd-cli', 'button_press', 'KEY_BACK')
-        deadline = time.monotonic() + 5
-        while True:
-            result['checks']['released'] = json.loads(shell('-c', COMPONENT, 'cat', '/data/playback-state.json'))
-            if result['checks']['released']['state'] == 'released' or time.monotonic() >= deadline:
-                break
-            time.sleep(0.1)
-        if result['checks']['released']['state'] != 'released':
-            raise RuntimeError('Native player was not released')
+        result['checks']['released'] = wait_native_playback(lambda state: state['state'] == 'released', 'release')
+        if converted_fixture:
+            for key in ('BACK', 'RIGHT', 'ENTER', 'DOWN', 'DOWN', 'ENTER', 'ENTER'):
+                shell('inputd-cli', 'button_press', 'KEY_' + key)
+            result['checks']['convertedLibraryPlayback'] = wait_native_playback(
+                lambda state: state['state'] == 'playing' and state['seconds'] > 0.4, 'converted download playback')
+            shell('inputd-cli', 'button_press', 'KEY_BACK')
+            wait_native_playback(lambda state: state['state'] == 'released', 'release from the download player')
         result['mediaRequests'] = media_requests
         result['passed'] = True
         print(json.dumps(result, indent=2))

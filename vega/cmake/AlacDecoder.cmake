@@ -42,18 +42,21 @@ ExternalProject_Add(buzin_alac_ffmpeg
     --enable-network --disable-autodetect --disable-doc --disable-programs
     --enable-version3 --enable-openssl --enable-libxml2 --pkg-config-flags=--static
     --enable-protocol=http,https,tcp,tls,crypto
-    --enable-demuxer=mov,hls,dash,mpegts --enable-parser=h264,hevc,aac --enable-bsf=extract_extradata
-    --enable-avcodec --enable-decoder=alac,aac,h264 --enable-encoder=aac --enable-avformat --enable-muxer=mp4 --enable-static --disable-shared
+    --enable-demuxer=mov,hls,dash,mpegts,matroska --enable-parser=h264,hevc,aac --enable-bsf=extract_extradata
+    --enable-avcodec --enable-decoder=alac,aac,h264,vorbis,opus,flac,mp3,ac3,eac3 --enable-encoder=aac
+    --enable-swresample --enable-avformat --enable-muxer=mp4 --enable-static --disable-shared
   BUILD_COMMAND ${BUZIN_MAKE} -j2
     COMMAND ${BUZIN_MAKE} DESTDIR= install
   INSTALL_COMMAND ""
   BUILD_BYPRODUCTS "${_alac_prefix}/lib/libavcodec.a" "${_alac_prefix}/lib/libavutil.a" "${_alac_prefix}/lib/libavformat.a"
+    "${_alac_prefix}/lib/libswresample.a"
   LOG_CONFIGURE TRUE LOG_BUILD TRUE LOG_INSTALL TRUE)
 add_library(BuzinAlacDecoder STATIC
   kepler/turbo-modules/AlacDecoder.cpp kepler/turbo-modules/AacPcmDecoder.cpp)
 add_dependencies(BuzinAlacDecoder buzin_alac_ffmpeg)
 target_include_directories(BuzinAlacDecoder PRIVATE "${_alac_prefix}/include")
-target_link_libraries(BuzinAlacDecoder PUBLIC "${_alac_prefix}/lib/libavcodec.a" "${_alac_prefix}/lib/libavutil.a" m pthread)
+target_link_libraries(BuzinAlacDecoder PUBLIC "${_alac_prefix}/lib/libavcodec.a" "${_alac_prefix}/lib/libswresample.a"
+  "${_alac_prefix}/lib/libavutil.a" m pthread)
 
 add_library(BuzinVideoMuxer STATIC kepler/turbo-modules/H264Fmp4Muxer.cpp
   kepler/turbo-modules/AlacAacTranscoder.cpp
@@ -63,7 +66,8 @@ target_include_directories(BuzinVideoMuxer PRIVATE "${_alac_prefix}/include")
 target_link_libraries(BuzinVideoMuxer PUBLIC "${_alac_prefix}/lib/libavformat.a"
   BuzinAlacDecoder buzin_ssl "${_xml_prefix}/lib/libxml2.a")
 
-add_library(BuzinMediaDownload STATIC kepler/turbo-modules/MediaDownload.cpp)
+add_library(BuzinMediaDownload STATIC kepler/turbo-modules/MediaDownload.cpp
+  kepler/turbo-modules/DownloadAudio.cpp)
 add_dependencies(BuzinMediaDownload buzin_alac_ffmpeg)
 target_compile_definitions(BuzinMediaDownload PRIVATE _FILE_OFFSET_BITS=64)
 target_include_directories(BuzinMediaDownload PRIVATE "${_alac_prefix}/include")

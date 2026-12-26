@@ -54,6 +54,11 @@ avançando, pausa, busca, retomada, Stop e liberação ao Voltar. É ativado em
 sem descoberta ou PIN. Isso ainda não comprova recepção com iPhone/Mac, HLS por
 AirPlay ou espelhamento. Identidade/chave ficam apenas no sandbox.
 
+**Receber → AirPlay por URL → Baixar vídeo** salva mídia sob demanda em
+MP4. Preserva o vídeo compatível e converte áudio Vorbis ou Opus para
+AAC-LC quando necessário. **Mídia → Biblioteca de downloads** reproduz,
+exporta e exclui os arquivos salvos.
+
 O nome do receptor pode ser editado em Configurações e é preservado no sandbox.
 Ele será usado no próximo anúncio FCast, AirPlay, DLNA ou Cast V2.
 

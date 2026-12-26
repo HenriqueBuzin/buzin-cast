@@ -106,21 +106,31 @@ A recepção de uma faixa a partir de um emissor Apple físico segue pendente.
 
 **Receber → AirPlay por URL → Baixar vídeo** salva um MP4
 a partir de um vídeo sob demanda, enquanto o player estiver disponível.
-O worker remultiplexa o vídeo e o áudio compatíveis com MP4, usando
-HTTP(S) para MP4, HLS ou DASH. O botão informa progresso e permite
-cancelar. Um arquivo parcial só fica no sandbox durante o trabalho.
+O worker preserva as faixas compatíveis e converte áudio Vorbis ou Opus
+para AAC-LC. Aceita fontes HTTP(S) em MP4, HLS, DASH e Matroska com vídeo
+compatível. A conversão mantém o início da faixa e os intervalos de
+silêncio. Pode ajustar a frequência a até 48 kHz e reduzir áudio
+multicanal para estéreo. O botão informa progresso e cancela a operação.
+O arquivo parcial fica no sandbox durante o trabalho.
 
 **Mídia → Biblioteca de downloads** permite acompanhar ou cancelar o
 download, reproduzir o MP4, exportá-lo para outro aparelho na rede ou
-excluí-lo após confirmar. Conversão de codecs e validação em Fire TV
-Vega física seguem pendentes.
+excluí-lo após confirmar. A conversão de codecs de vídeo e a validação em
+uma Fire TV Vega física seguem pendentes.
 
 No VVD ARM64, `tools/test_vega_airplay_url.py --download` verificou MP4,
 HLS e DASH pelo controle. O FFmpeg decodificou por completo cada MP4
 gerado (H.264/AAC). O teste MP4 também cancelou uma requisição durante a
 transferência, verificou a limpeza do arquivo parcial e baixou novamente.
-Lint, TypeScript, 89 testes Jest e a validação ABI ARM64, ARMv7 e x86_64
-passaram.
+O teste `--download vorbis`, também com atraso inicial e intervalo de
+silêncio, reproduziu o resultado pela biblioteca e confirmou 120 pacotes
+H.264 idênticos aos da origem. Um Matroska sintético com Opus também
+passou pela conversão e pela reprodução na biblioteca. O teste aceita
+esse arquivo em `--download opus --media-file ARQUIVO.mkv`.
+A verificação independente no Mac conferiu
+a filtragem de 96 para 48 kHz e a distribuição dos seis canais para
+estéreo. Lint, TypeScript, 99 testes Jest e a validação ABI ARM64, ARMv7
+e x86_64 passaram.
 
 ## Controles de fotos DLNA no Vega
 

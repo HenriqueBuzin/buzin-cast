@@ -1,4 +1,5 @@
 #include "MediaDownload.h"
+#include "DownloadAudio.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -174,7 +175,7 @@ struct MediaDownload::Impl {
     return destination->index;
   }
 
-  void remux(const std::string& url, DownloadFile& file) {
+  void saveMp4(const std::string& url, DownloadFile& file) {
     Input input;
     if (!input.context) throw std::bad_alloc();
     input.context->interrupt_callback = {interrupted, this};
@@ -182,7 +183,7 @@ struct MediaDownload::Impl {
     input.context->io_open = openInput;
     AVDictionary* options = nullptr;
     // HLS inherits the whitelist when it opens its transport stream or AAC segments.
-    av_dict_set(&options, "format_whitelist", "mov,hls,dash,mpegts,aac", 0);
+    av_dict_set(&options, "format_whitelist", "mov,hls,dash,mpegts,aac,matroska,webm", 0);
     av_dict_set(&options, "max_reload", "1", 0);
     av_dict_set(&options, "max_streams", "64", 0);
     av_dict_set(&options, "enable_drefs", "0", 0);
@@ -203,7 +204,20 @@ struct MediaDownload::Impl {
     Output output;
     checked(avformat_alloc_output_context2(&output.context, nullptr, "mp4", nullptr));
     const int videoOut = track(input.context, output.context, video);
-    const int audioOut = track(input.context, output.context, audio);
+    std::unique_ptr<DownloadAudio> convertedAudio;
+    int audioOut = -1;
+    if (audio >= 0) {
+      const auto& source = *input.context->streams[audio];
+      const auto codec = source.codecpar->codec_id;
+      // Vorbis and Opus are common in Matroska/WebM. Use AAC for the MP4
+      // library even when a muxer is willing to store these tracks as-is.
+      if (codec == AV_CODEC_ID_VORBIS || codec == AV_CODEC_ID_OPUS ||
+          avformat_query_codec(output.context->oformat, codec, FF_COMPLIANCE_NORMAL) <= 0) {
+        convertedAudio = std::make_unique<DownloadAudio>(source, *output.context, [this] {return interrupted(this);});
+      } else {
+        audioOut = track(input.context, output.context, audio);
+      }
+    }
     auto buffer = static_cast<uint8_t*>(av_malloc(bufferSize));
     if (!buffer) throw std::bad_alloc();
     output.context->pb = avio_alloc_context(buffer, bufferSize, 1, &file, nullptr, DownloadFile::write, DownloadFile::seek);
@@ -224,8 +238,7 @@ struct MediaDownload::Impl {
       if (read == AVERROR_EOF) break;
       checked(read);
       const bool isVideo = packet->stream_index == video;
-      const int destination = isVideo ? videoOut : packet->stream_index == audio ? audioOut : -1;
-      if (destination >= 0) {
+      if (isVideo || packet->stream_index == audio) {
         if (packet->flags & AV_PKT_FLAG_CORRUPT) throw std::runtime_error("Incomplete source");
         const auto from = input.context->streams[packet->stream_index]->time_base;
         if (packet->pts != AV_NOPTS_VALUE) {
@@ -235,10 +248,15 @@ struct MediaDownload::Impl {
           progress = std::max(progress, std::clamp(elapsed, 0.0, static_cast<double>(duration)));
           percent = static_cast<int>(std::min(99.0, 100.0 * progress / duration));
         }
-        packet->stream_index = destination;
-        av_packet_rescale_ts(packet.get(), from, output.context->streams[destination]->time_base);
-        packet->pos = -1;
-        checked(av_interleaved_write_frame(output.context, packet.get()));
+        if (!isVideo && convertedAudio) {
+          convertedAudio->append(*packet);
+        } else {
+          const int destination = isVideo ? videoOut : audioOut;
+          packet->stream_index = destination;
+          av_packet_rescale_ts(packet.get(), from, output.context->streams[destination]->time_base);
+          packet->pos = -1;
+          checked(av_interleaved_write_frame(output.context, packet.get()));
+        }
         wroteVideo = wroteVideo || isVideo;
       }
       av_packet_unref(packet.get());
@@ -246,6 +264,7 @@ struct MediaDownload::Impl {
     if (!wroteVideo || (input.context->pb && input.context->pb->error < 0) ||
         duration - progress > std::max<int64_t>(500000, duration / 30))
       throw std::runtime_error("Incomplete source");
+    if (convertedAudio) convertedAudio->finish();
     checked(av_write_trailer(output.context));
     avio_flush(output.context->pb);
     checked(output.context->pb->error);
@@ -254,7 +273,7 @@ struct MediaDownload::Impl {
   void run(const std::string& url) noexcept {
     try {
       DownloadFile file(directory);
-      remux(url, file);
+      saveMp4(url, file);
       file.flush();
       std::lock_guard lock(mutex);
       if (interrupted(this)) throw std::runtime_error("Download interrupted");
