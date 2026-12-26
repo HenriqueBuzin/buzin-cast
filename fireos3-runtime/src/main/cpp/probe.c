@@ -389,7 +389,7 @@ static void destroy_receiver(receiver_probe_t *probe) {
 
 static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callback,
                              const char *device_id, const char *network_address, int prefix,
-                             const char *service_name, int requested_port, int width,int height,int fps,bool require_pin) {
+                             const char *service_name, int requested_port, int width,int height,int fps,bool require_pin,bool allow_new_connections) {
     if (requested_port < 0 || requested_port > 65535 || width<16 || width>4096 || height<16 || height>4096 || fps<1 || fps>240) return 0;
     receiver_probe_t *probe = calloc(1, sizeof(*probe));
     if (!probe) return 0;
@@ -485,7 +485,7 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
     raop_t *receiver = raop_init(&callbacks);
     probe->receiver = receiver;
     if(receiver)raop_set_log_callback(receiver,native_log,NULL);
-    int initialized = receiver && raop_init2(receiver, 1, device_id, path) == 0;
+    int initialized = receiver && raop_init2(receiver, allow_new_connections ? 1 : 0, device_id, path) == 0;
     (*env)->ReleaseStringUTFChars(env, key_path, path);
 
     if (!initialized) {
@@ -538,13 +538,13 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
 
 JNIEXPORT jlong JNICALL
 Java_io_buzincast_fireos3probe_NativeReceiver_startReceiver(JNIEnv *env, jclass type, jstring key_path, jobject callback) {
-    return create_receiver(env, key_path, callback, "02:00:00:00:00:17", NULL, 0, NULL, 0, 1280,720,30,false);
+    return create_receiver(env, key_path, callback, "02:00:00:00:00:17", NULL, 0, NULL, 0, 1280,720,30,false,true);
 }
 
 JNIEXPORT jlong JNICALL
 Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env, jclass type,
         jstring key_path, jobject callback, jstring identity, jstring network_address, jint prefix,
-        jbyteArray utf8_name, jint requested_port,jint width,jint height,jint fps,jboolean require_pin) {
+        jbyteArray utf8_name, jint requested_port,jint width,jint height,jint fps,jboolean require_pin,jboolean allow_new_connections) {
     char name[64]={0};
     if (utf8_name) {
         jsize length=(*env)->GetArrayLength(env,utf8_name);
@@ -557,7 +557,7 @@ Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env,
     const char *address = (*env)->GetStringUTFChars(env, network_address, NULL);
     if (!address) { (*env)->ReleaseStringUTFChars(env, identity, id); return 0; }
     jlong result = create_receiver(env, key_path, callback, id, address, prefix,
-                                   utf8_name ? name : NULL, requested_port,width,height,fps,require_pin==JNI_TRUE);
+                                   utf8_name ? name : NULL, requested_port,width,height,fps,require_pin==JNI_TRUE,allow_new_connections==JNI_TRUE);
     (*env)->ReleaseStringUTFChars(env, network_address, address);
     (*env)->ReleaseStringUTFChars(env, identity, id);
     return result;

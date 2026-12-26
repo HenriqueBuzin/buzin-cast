@@ -1,0 +1,50 @@
+package io.buzincast.legacy;
+
+import io.buzincast.core.*;
+import io.buzincast.fireos3probe.ReceiverOptions;
+import java.util.Map;
+
+/** Resolve a safe effective mode without rewriting preferences from an earlier app. */
+final class LegacyMediaSettings {
+    static ReceiverOptions options(Map<String,?> settings,DeviceCapabilities capabilities,String name,int port) {
+        String profile=string(settings,"experience_profile",LegacyProfiles.KEYS[0]);
+        QualityPlan plan;
+        try {
+            plan=LegacyProfiles.choose(profile,capabilities);
+        } catch(IllegalArgumentException | IllegalStateException unsupported) {
+            plan=LegacyProfiles.choose(LegacyProfiles.KEYS[0],capabilities);
+        }
+        VideoMode mode=plan.getMode();
+        String resolution=string(settings,"resolution","");
+        if(resolution.matches("[1-9][0-9]{0,4}x[1-9][0-9]{0,4}")) {
+            String[] size=resolution.split("x");
+            int width=Integer.parseInt(size[0]),height=Integer.parseInt(size[1]);
+            // Only advertise explicit sizes confirmed by codec detection or the
+            // documented AFTM limits. Leave unsupported/symbolic values intact.
+            for(VideoMode candidate:capabilities.getModes()) {
+                if(candidate.getWidth()==width && candidate.getHeight()==height &&
+                        (mode.getWidth()!=width || mode.getHeight()!=height || mode.getFps()<candidate.getFps()))
+                    mode=candidate;
+            }
+        }
+        int fps=Math.min(mode.getFps(),Math.max(1,integer(settings,"max_fps",plan.getMode().getFps())));
+        int step=bounded(settings,"audio_adaptive_step",plan.getAdaptiveStep(),0,LegacyProfiles.PERCENTILES.length-1);
+        int cushion=bounded(settings,"audio_cushion_ms",plan.getCushionMs(),0,1000);
+        return new ReceiverOptions(name,port,mode.getWidth(),mode.getHeight(),fps,
+            bool(settings,"low_latency",plan.getLowLatency()),
+            bool(settings,"audio_auto_buffer",plan.getAutoBuffer())?0:cushion,
+            LegacyProfiles.PERCENTILES[step],bool(settings,"require_pin",false),bool(settings,"allow_new_conn",true));
+    }
+    private static String string(Map<String,?> settings,String key,String fallback) {
+        Object value=settings.get(key);return value instanceof String?(String)value:fallback;
+    }
+    private static int integer(Map<String,?> settings,String key,int fallback) {
+        Object value=settings.get(key);return value instanceof Integer?(Integer)value:fallback;
+    }
+    private static int bounded(Map<String,?> settings,String key,int fallback,int min,int max) {
+        int value=integer(settings,key,fallback);return value>=min && value<=max?value:fallback;
+    }
+    private static boolean bool(Map<String,?> settings,String key,boolean fallback) {
+        Object value=settings.get(key);return value instanceof Boolean?(Boolean)value:fallback;
+    }
+}

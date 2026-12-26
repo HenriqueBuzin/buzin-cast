@@ -1,0 +1,53 @@
+# Paridade dos aplicativos Fire OS legados
+
+**Regra de lançamento:** não atualizar nenhuma ficha de loja nem substituir os
+APKs oficiais até demonstrar paridade integral com as versões atuais
+correspondentes (geral e DE/AT). Build de desenvolvimento, teste aprovado ou
+compatibilidade de assinatura isoladamente não satisfazem essa regra.
+A paridade inclui as funções, interface/navegação, configuração, comportamento
+dos protocolos, segurança e preservação de dados; diferenças de hardware ou de
+SO não devem ser ocultadas. Uma limitação que impeça equivalência continua
+pendente, não vira automaticamente item aprovado.
+
+## Inventário e evidências
+
+A referência de desenvolvimento é o frontend atual na main
+(`app/src/main`) e seu motor compartilhado, confrontados com o frontend
+`fireos-legacy` e o motor `fireos3-runtime`. As versões oficiais publicadas,
+quando disponíveis, também devem ser comparadas por execução, não apenas fonte.
+
+| Área | Ponto de comparação/critério | Estado |
+| --- | --- | --- |
+| Configurações e migração | Mesmas chaves, defaults, controles, comportamento, reinício e persistência; preservar valores de versões anteriores | Em andamento |
+| AirPlay | Espelhamento, ALAC/AAC, fotos, URL/FCUP, metadados, controle, PIN/consentimento, troca de remetente | Implementação parcial com testes; equivalência ponta a ponta pendente |
+| Descoberta e rede | Modos de descoberta, USB exclusivo, seleção de interfaces, recuperação, protocolos adicionais | USB exclusivo e equivalência dos modos pendentes |
+| Vídeo e áudio | Resolução explícita/automática/orientação, FPS, codecs anunciados, latência, SDR, volume, buffering, atraso, opções avançadas | Perfis e resolução efetiva parcial; opções e capacidade real pendentes |
+| Interface | Navegação TV, foco e controle remoto, layout, abas, estados, configurações, idiomas e recursos acessíveis | Comparação visual e funcional por tela pendente |
+| FCast, DLNA, Cast V2 e Miracast | Comportamentos, controles e limites iguais aos da versão correspondente | Comparação de cenários e emissores físicos pendente |
+| Relay, download e gravação | Mesmas funções na edição geral; mesmas restrições DE/AT, inclusive por acesso direto | Testes parciais; equivalência integral pendente |
+| Instalação e segurança | Identidade, assinatura, upgrade preservando dados, TLS, licença, Amazon Live App Testing | APKs publicados/assinados e AFTM físico necessários |
+| Testes e regressão | API17/API22, duas edições, cenários da versão atual, testes unitários/CI e validação física | Não concluído |
+
+O inventário automatizado de rótulos de configurações é executável:
+
+```bash
+python3 tools/check_legacy_parity.py
+```
+
+Rótulos diferentes podem representar uma função equivalente (por exemplo,
+calibração em Ferramentas); rótulos iguais não comprovam implementação. Por isso,
+o inventário não calcula porcentagem de paridade e sempre declara
+`parity_verified: false`. A validação de cada função deve comparar os resultados
+reais nas duas versões e nos dispositivos-alvo.
+
+### Primeiro conjunto de diferenças corrigidas no código
+
+- A opção "Permitir nova conexão" usa o mesmo valor de preferência
+  `allow_new_conn` que o app atual, e chega ao `nohold` do RAOP; a troca da opção
+  reinicia o receptor. Falta confirmar o comportamento com dois emissores ativos.
+- A leitura da resolução e áudio não redefine as preferências do usuário.
+  Resoluções não confirmadas pelo dispositivo usam um modo efetivo conservador,
+  sem alterar o valor armazenado. A paridade específica de resolução dinâmica
+  `auto`, `portrait` e `landscape` ainda está pendente.
+
+A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).

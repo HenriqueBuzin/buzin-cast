@@ -14,11 +14,15 @@ final class NativeReceiver {
     }
     static long startNetworkReceiver(String keyPath, VideoFrameQueue callback, String identity,
                                     String address, int prefix, String name, int port, int width,int height,int fps,boolean requirePin) {
+        return startNetworkReceiver(keyPath,callback,identity,address,prefix,name,port,width,height,fps,requirePin,true);
+    }
+    static long startNetworkReceiver(String keyPath, VideoFrameQueue callback, String identity,
+                                    String address, int prefix, String name, int port, int width,int height,int fps,boolean requirePin,boolean allowNewConnections) {
         return createNetworkReceiver(keyPath,callback,identity,address,prefix,
-                name == null ? null : name.getBytes(Charset.forName("UTF-8")),port,width,height,fps,requirePin);
+                name == null ? null : name.getBytes(Charset.forName("UTF-8")),port,width,height,fps,requirePin,allowNewConnections);
     }
     private static native long createNetworkReceiver(String keyPath, VideoFrameQueue callback, String identity,
-                                                     String address, int prefix, byte[] utf8Name, int port,int width,int height,int fps,boolean requirePin);
+                                                     String address, int prefix, byte[] utf8Name, int port,int width,int height,int fps,boolean requirePin,boolean allowNewConnections);
     static native String[] receiverTxt(long handle, boolean airplay);
     static native int receiverPort(long handle);
     static native void stopReceiver(long handle);

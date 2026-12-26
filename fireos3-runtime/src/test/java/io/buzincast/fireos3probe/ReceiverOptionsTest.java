@@ -9,6 +9,12 @@ public class ReceiverOptionsTest {
         assertFalse(new ReceiverOptions("TV",7000,1280,720,30,false,20,95).requirePin);
         assertTrue(new ReceiverOptions("TV",7000,1280,720,30,false,20,95,true).requirePin);
     }
+    @Test public void senderReplacementDefaultsToEnabledButCanBeDisabled() {
+        assertTrue(new ReceiverOptions("TV",7000).allowNewConnections);
+        assertTrue(new ReceiverOptions("TV",7000,1280,720,30,false,20,95,true).allowNewConnections);
+        ReceiverOptions config=new ReceiverOptions("TV",7000,1280,720,30,false,20,95,true,false);
+        assertFalse(config.allowNewConnections);assertTrue(config.requirePin);
+    }
     @Test public void validatesMediaBoundsBeforeCrossingJni() {
         ReceiverOptions config=new ReceiverOptions("TV",7000,1920,1080,30,false,0,99);
         assertEquals(1920,config.width);assertEquals(0,config.cushionMs);assertEquals(99,config.percentile);

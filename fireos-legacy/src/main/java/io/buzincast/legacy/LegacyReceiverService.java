@@ -95,7 +95,7 @@ public final class LegacyReceiverService extends Service {
     }
     private final ArrayDeque<String> events=new ArrayDeque<>();
     private LegacyPreferences prefs;
-    private boolean approvalConfigured,pinConfigured;
+    private boolean approvalConfigured,pinConfigured,newConnectionConfigured;
     private String pinCode;
     void dismissPin() {pinCode=null;publish();}
     private volatile LegacyReceiverSession session;
@@ -259,7 +259,7 @@ public final class LegacyReceiverService extends Service {
     @Override public void onCreate() {
         super.onCreate();prefs=new LegacyPreferences(this);name=prefs.name();
         approvalConfigured=prefs.approveConnections();
-        pinConfigured=prefs.requirePin();
+        pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();
         capture=new LegacyMirrorCapture(this,()->main.post(()-> {if(!destroyed)publish();}),BuildConfig.RECORDING_ENABLED);
         relay=new LegacyRelay(this,()->main.post(this::relayChanged),()-> {
             LegacyReceiverSession current=session;
@@ -306,9 +306,9 @@ public final class LegacyReceiverService extends Service {
         else if(RESTART.equals(action)) {name=prefs.name();resetRetries();if(session!=null)stopNative();}
         else if(CONFIGURE.equals(action)) {
             approval.close();
-            if(approvalConfigured!=prefs.approveConnections() || pinConfigured!=prefs.requirePin()) {
+            if(approvalConfigured!=prefs.approveConnections() || pinConfigured!=prefs.requirePin() || newConnectionConfigured!=prefs.allowNewConnections()) {
                 approvalConfigured=prefs.approveConnections();
-                pinConfigured=prefs.requirePin();pinCode=null;
+                pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();pinCode=null;
                 if(session!=null)stopNative();
             } else if(wanted())approval.open();
         }

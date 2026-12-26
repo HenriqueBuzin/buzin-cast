@@ -1,5 +1,8 @@
 # Validação independente dos APKs antigos
 
+**Nenhuma atualização de loja é permitida antes da paridade integral** com
+as versões atuais correspondentes. Consulte [LEGACY_PARITY.md](LEGACY_PARITY.md).
+
 Esta frente cobre apenas os dois candidatos nativos para o Fire TV Stick de
 1ª geração (AFTM, Fire OS 3/API 17 e Fire OS 5/API 22). O plano compartilhado
 `gradle/fireos-release.properties` é a fonte dos códigos e versões; atualmente:

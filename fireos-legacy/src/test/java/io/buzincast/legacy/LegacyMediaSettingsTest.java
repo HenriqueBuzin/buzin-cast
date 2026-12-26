@@ -1,0 +1,69 @@
+package io.buzincast.legacy;
+
+import io.buzincast.core.DeviceCapabilities;
+import io.buzincast.fireos3probe.ReceiverOptions;
+import java.util.Collections;
+import java.util.HashMap;
+import java.util.Map;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class LegacyMediaSettingsTest {
+    private final DeviceCapabilities aftm=LegacyProfiles.documentedLegacyDevice("Amazon","AFTM");
+    private ReceiverOptions read(Map<String,?> settings) {
+        return LegacyMediaSettings.options(Collections.unmodifiableMap(settings),aftm,"TV",7000);
+    }
+    @Test public void symbolicResolutionDoesNotResetOtherMigratedSettings() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("experience_profile","Jogos");
+        settings.put("low_latency",true);
+        settings.put("max_fps",60);
+        settings.put("audio_auto_buffer",false);
+        settings.put("audio_cushion_ms",73);
+        settings.put("audio_adaptive_step",4);
+        settings.put("allow_new_conn",false);
+        settings.put("require_pin",true);
+        for(String resolution:new String[]{"auto","portrait","landscape","3840x2160","invalid"}) {
+            settings.put("resolution",resolution);
+            Map<String,Object> original=new HashMap<>(settings);
+            ReceiverOptions result=read(settings);
+            assertEquals(1280,result.width);assertEquals(720,result.height);assertEquals(60,result.fps);
+            assertTrue(result.lowLatency);assertEquals(73,result.cushionMs);assertEquals(99,result.percentile);
+            assertFalse(result.allowNewConnections);assertTrue(result.requirePin);
+            assertEquals(original,settings);
+        }
+    }
+    @Test public void missingResolutionPreservesIndependentAudioAndConnectionOptions() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("audio_auto_buffer",false);settings.put("audio_cushion_ms",120);
+        settings.put("audio_adaptive_step",0);settings.put("allow_new_conn",false);
+        ReceiverOptions result=read(settings);
+        assertEquals(1920,result.width);assertEquals(1080,result.height);assertEquals(30,result.fps);
+        assertEquals(120,result.cushionMs);assertEquals(80,result.percentile);assertFalse(result.allowNewConnections);
+        assertFalse(settings.containsKey("resolution"));
+    }
+    @Test public void supportedExplicitSizesAndRatesRespectAftmLimits() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("resolution","1280x720");settings.put("max_fps",60);
+        assertEquals(60,read(settings).fps);assertEquals(1280,read(settings).width);
+        settings.put("max_fps",24);assertEquals(24,read(settings).fps);
+        settings.put("resolution","1920x1080");settings.put("max_fps",Integer.MAX_VALUE);
+        assertEquals(1920,read(settings).width);assertEquals(30,read(settings).fps);
+    }
+    @Test public void corruptFieldsFallBackIndependently() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("experience_profile","Cinema");settings.put("audio_auto_buffer",false);
+        settings.put("audio_cushion_ms",-100);settings.put("audio_adaptive_step",999);
+        settings.put("max_fps","bad");settings.put("resolution","99999x99999");
+        ReceiverOptions result=read(settings);
+        assertEquals(80,result.cushionMs);assertEquals(99,result.percentile);assertEquals(30,result.fps);
+        assertTrue(result.allowNewConnections);assertFalse(result.requirePin);
+    }
+    @Test public void unknownHardwareKeepsConservativeFallbackWithoutResettingStoredProfile() {
+        Map<String,Object> settings=Collections.<String,Object>singletonMap("experience_profile","Jogos");
+        ReceiverOptions result=LegacyMediaSettings.options(settings,
+                LegacyProfiles.documentedLegacyDevice("Other","Unknown"),"TV",7000);
+        assertEquals(1280,result.width);assertEquals(720,result.height);assertEquals(30,result.fps);
+        assertEquals("Jogos",settings.get("experience_profile"));
+    }
+}

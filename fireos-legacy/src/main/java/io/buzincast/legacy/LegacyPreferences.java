@@ -13,7 +13,6 @@ final class LegacyPreferences {
     private final DeviceCapabilities capabilities;
     LegacyPreferences(Context context) {
         preferences=context.getSharedPreferences("settings",Context.MODE_PRIVATE);capabilities=LegacyCapabilities.read();
-        if(!preferences.contains("resolution"))profile(LegacyProfiles.KEYS[0]);
     }
     String profile() {
         String key=preferences.getString("experience_profile",LegacyProfiles.KEYS[0]);return LegacyProfiles.valid(key)?key:LegacyProfiles.KEYS[0];
@@ -36,6 +35,7 @@ final class LegacyPreferences {
     boolean dlna() {return preferences.getBoolean("dlna_enabled",false);}
     boolean castV2() {return preferences.getBoolean("castv2_enabled",false);}
     boolean approveConnections() {return preferences.getBoolean("approve_connections",false);}
+    boolean allowNewConnections() {return preferences.getBoolean("allow_new_conn",true);}
     boolean requirePin() {return preferences.getBoolean("require_pin",false);}
     boolean networkRecovery() {return preferences.getBoolean("network_recovery",true);}
     boolean bootAutoStart() {return preferences.getBoolean("boot_auto_start",false);}
@@ -52,14 +52,7 @@ final class LegacyPreferences {
     void port(int value) { new ReceiverOptions(name(),value); preferences.edit().putInt("server_port",value).apply(); }
     void bool(String key,boolean value) { preferences.edit().putBoolean(key,value).apply(); }
     ReceiverOptions options() {
-        try {
-            String[] size=preferences.getString("resolution","1280x720").split("x");
-            int step=preferences.getInt("audio_adaptive_step",3);
-            return new ReceiverOptions(name(),port(),Integer.parseInt(size[0]),Integer.parseInt(size[1]),preferences.getInt("max_fps",30),
-                preferences.getBoolean("low_latency",false),preferences.getBoolean("audio_auto_buffer",true)?0:preferences.getInt("audio_cushion_ms",40),LegacyProfiles.PERCENTILES[step],requirePin());
-        } catch(IllegalArgumentException | IndexOutOfBoundsException invalid) {
-            profile(LegacyProfiles.KEYS[0]);return options();
-        }
+        return LegacyMediaSettings.options(preferences.getAll(),capabilities,name(),port());
     }
     String identity() {
         String stored=preferences.getString("fallback_mac_address",null);
