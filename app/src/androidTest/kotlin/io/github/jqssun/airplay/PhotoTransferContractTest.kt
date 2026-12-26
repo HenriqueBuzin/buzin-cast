@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.jqssun.airplay.media.PhotoActivity
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -15,6 +18,8 @@ import java.net.InetAddress
 import java.net.ServerSocket
 import java.net.Socket
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
@@ -168,6 +173,42 @@ class PhotoTransferContractTest {
             assertEquals(2, measurements)
             assertEquals(3, server.requests["/ok"]?.get())
         }
+    }
+
+    @Test fun cancellingACompletedBackgroundDecodeRecyclesTheUndeliveredBitmap() = runBlocking {
+        val bitmap = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val delivered = AtomicBoolean(false)
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            PhotoActivity.loadCancellablePhoto {
+                // Model a synchronous Android decoder that has allocated its
+                // bitmap but has not returned to the calling dispatcher yet.
+                entered.countDown()
+                check(release.await(10, TimeUnit.SECONDS))
+                bitmap
+            }
+            delivered.set(true)
+        }
+        try {
+            assertTrue("The background decode did not start", entered.await(5, TimeUnit.SECONDS))
+            job.cancel()
+            release.countDown()
+            job.join()
+            assertFalse("The cancelled load delivered its result", delivered.get())
+            assertTrue("The decoded bitmap was abandoned instead of recycled", bitmap.isRecycled)
+        } finally {
+            job.cancel()
+            release.countDown()
+            job.join()
+            if (!bitmap.isRecycled) bitmap.recycle()
+        }
+
+        val successful = Bitmap.createBitmap(64, 48, Bitmap.Config.ARGB_8888)
+        try {
+            assertSame(successful, PhotoActivity.loadCancellablePhoto { successful })
+            assertFalse("A successful load recycled its caller's bitmap", successful.isRecycled)
+        } finally { successful.recycle() }
     }
 
     @Test fun rejectsHttpErrorsInvalidImagesAndBothAdvertisedAndStreamedSizeOverflow() {

@@ -46,6 +46,8 @@ import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
@@ -918,6 +920,44 @@ class ReceiverIntegrationTest {
             }
         } finally {
             agent.stop()
+        }
+    }
+
+    @Test fun dlnaSsdpReleasesItsSocketIfSchedulerAllocationOrInitialSchedulingFails() {
+        val lan = InetAddress.getByName(ip)
+        val network = requireNotNull(NetworkInterface.getByInetAddress(lan))
+        val identity = SsdpIdentity("uuid:${UUID.randomUUID()}", "http://$ip:49152/desc.xml", "BuzinFault/1")
+        val allocations = AtomicInteger()
+        val rejected = Executors.newSingleThreadScheduledExecutor().apply { shutdownNow() }
+        val agent = SsdpAgent(identity, network = network, newScheduler = {
+            when (allocations.incrementAndGet()) {
+                1 -> throw IllegalStateException("Scheduler allocation failed")
+                2 -> rejected
+                else -> Executors.newSingleThreadScheduledExecutor()
+            }
+        })
+        val sessionField = SsdpAgent::class.java.getDeclaredField("session").apply { isAccessible = true }
+        fun assertPortIsFree() {
+            assertNull("A failed start kept an owned SSDP session", sessionField.get(agent))
+            DatagramSocket(null).use { socket ->
+                socket.reuseAddress = false
+                socket.bind(InetSocketAddress(SsdpAgent.PORT))
+                assertTrue(socket.isBound)
+            }
+        }
+        try {
+            assertThrows(IllegalStateException::class.java) { agent.start() }
+            assertPortIsFree()
+            assertThrows(RejectedExecutionException::class.java) { agent.start() }
+            assertPortIsFree()
+            agent.start()
+            assertNotNull("The agent could not recover from scheduler failures", sessionField.get(agent))
+            assertEquals(3, allocations.get())
+            agent.stop()
+            assertPortIsFree()
+        } finally {
+            agent.stop()
+            rejected.shutdownNow()
         }
     }
 

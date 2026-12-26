@@ -17,11 +17,18 @@ import java.util.concurrent.TimeUnit
  * SSDP network agent: joins the multicast group, answers M-SEARCHes with
  * MX-paced unicast replies, and multicasts alive/byebye notifications.
  */
-class SsdpAgent(
+class SsdpAgent internal constructor(
     private val identity: SsdpIdentity,
     private val responder: SsdpResponder = SsdpResponder(identity),
     private val network: NetworkInterface? = null,
+    private val newScheduler: () -> ScheduledExecutorService,
 ) {
+    constructor(
+        identity: SsdpIdentity,
+        responder: SsdpResponder = SsdpResponder(identity),
+        network: NetworkInterface? = null,
+    ) : this(identity, responder, network, { Executors.newSingleThreadScheduledExecutor() })
+
     private class Session(val socket: MulticastSocket, val scheduler: ScheduledExecutorService) {
         var listener: Thread? = null
     }
@@ -43,7 +50,7 @@ class SsdpAgent(
                 sock.networkInterface = network
                 sock.joinGroup(InetSocketAddress(group, PORT), network)
             }
-            val active = Session(sock, Executors.newSingleThreadScheduledExecutor())
+            val active = Session(sock, newScheduler())
             created = active
             session = active
 

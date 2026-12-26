@@ -14,6 +14,7 @@ import kotlinx.coroutines.*
 import java.io.ByteArrayOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
+import java.util.concurrent.atomic.AtomicReference
 
 /** Bounded local-network photo viewer. Downloads only the URL supplied by DLNA. */
 class PhotoActivity : ComponentActivity() {
@@ -52,7 +53,7 @@ class PhotoActivity : ComponentActivity() {
           for (request in requests) {
             try {
                 status.setText(R.string.photo_loading)
-                val loaded = withContext(Dispatchers.IO) { loadPhoto(request.url) }
+                val loaded = loadCancellablePhoto { loadPhoto(request.url) }
                 if (isFinishing || isDestroyed) { loaded.recycle(); return@launch }
                 if (currentRequest !== request) {
                     loaded.recycle()
@@ -128,6 +129,21 @@ class PhotoActivity : ComponentActivity() {
         private var current = java.lang.ref.WeakReference<PhotoActivity>(null)
         fun closePhoto() { current.get()?.let { activity -> activity.runOnUiThread { activity.finish() } } }
         fun isVisible() = current.get() != null
+
+        // withContext can cancel on the return dispatch after Android has
+        // finished creating a bitmap. Until that dispatch succeeds, retain
+        // ownership here so a cancelled load never abandons native memory.
+        internal suspend fun loadCancellablePhoto(load: () -> Bitmap): Bitmap {
+            val pending = AtomicReference<Bitmap?>()
+            try {
+                val loaded = withContext(Dispatchers.IO) { load().also(pending::set) }
+                pending.set(null)
+                return loaded
+            } finally {
+                pending.getAndSet(null)?.recycle()
+            }
+        }
+
         fun loadPhoto(location: String): Bitmap = loadPhoto(location, ::availablePhotoHeap)
 
         internal fun loadPhoto(location: String, availableHeap: () -> Long): Bitmap {
