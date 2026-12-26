@@ -29,7 +29,10 @@ object LegacyPhotoSafetyScenario {
         fun url(path: String) = "http://127.0.0.1:${socket.localPort}$path"
         private val worker = Thread({
             while (running.get()) try {
-                socket.accept().use(::respond)
+                // Android 4.2 Socket has close(), but does not implement Closeable.
+                // Kotlin use() emits that interface cast even on an accepted socket.
+                val peer = socket.accept()
+                try { respond(peer) } finally { peer.close() }
             } catch (error: IOException) { if (!running.get()) break }
         }, "legacy-photo-budget-http").apply { isDaemon = true; start() }
 

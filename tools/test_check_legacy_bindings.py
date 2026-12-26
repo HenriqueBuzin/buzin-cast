@@ -39,6 +39,12 @@ class LegacyBindingSourceTest(unittest.TestCase):
         self.assertIn("pending.getAndSet(null)?.recycle()", source)
         self.assertIn("LegacyPhotoLoader.load(location, LegacyPhotoLoader.HeapBudget { availableHeap() })", BINDINGS)
 
+    def test_photo_fixture_does_not_cast_api17_socket_to_closeable(self):
+        source = (ROOT / "fireos-legacy/src/androidTest/java/io/buzincast/legacy/LegacyPhotoSafetyScenario.kt").read_text()
+        self.assertIn("val peer = socket.accept()", source)
+        self.assertIn("try { respond(peer) } finally { peer.close() }", source)
+        self.assertNotRegex(source, r"(?:socket\.accept\(\)|peer)\s*\.use\s*[(\{]")
+
     def test_relay_queues_and_crypto_constructor_anchors(self):
         source = (SHARED / "media/MirrorRelay.kt").read_text()
         self.assertEqual(2, source.count("ArrayBlockingQueue<MirrorPacket>("))
