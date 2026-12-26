@@ -4311,3 +4311,35 @@ does not have an Android SDK/emulator. All Kotlin changes and ANGLE
 configuration require a fresh complete CI run. No new coverage percentage
 has been certified, and the per-edition twelve-metric 100% acceptance
 threshold remains unchanged.
+
+### Further verification and Cast V2 lifecycle contracts
+
+Run #747 subsequently completed the normal API33, API34 and API35
+replays successfully, bringing the verified normal API subset to
+25, 29, 33, 34 and 35 for that historical revision. The checksum-verified
+`buzin-cast-checks` artifact (17912418146) contains the receiver-core
+JaCoCo XML: 1,533/1,533 instructions, 97/97 branches, 146/146 lines,
+122/122 complexity points, 85/85 methods and 21/21 classes. This is
+100% for the independent JVM core, not for the full Android app.
+The APK/lint job passed both JVM modules' Gradle checks; its earlier
+artifact did not include the DLNA domain JaCoCo XML, so the workflow
+now explicitly generates and uploads both module reports and results.
+
+Three new Android contracts exercise the Cast V2 listener with real TLS
+clients: rejection of a competing client outside the admission cooldown
+and subsequent reconnection; release of the bound listener when identity
+storage fails during startup, including refusal after attempted restart;
+and the scheduled watchdog closing an overdue client without closing
+the listener. The watchdog test models a stale write timestamp and
+requires actual socket closure, worker exit and successful replacement
+client, rather than depending on platform-specific TCP buffer sizes.
+Idempotent startup is also checked against the actual listening port.
+No production receiver code or acceptance threshold is changed.
+
+The per-edition CI summary now publishes exact JVM and native counters,
+the verified API subset and missing API list. A partial report whose
+counters happen to reach 100% is explicitly not certified; neither a
+missing report nor rounded-up percentages can indicate acceptance.
+All 73 local coverage automation regressions passed, including three
+summary-specific cases. The Android contracts await fresh CI execution;
+their coverage gain remains unmeasured.

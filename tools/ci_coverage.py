@@ -120,6 +120,51 @@ def merge_runtime(sealed, evidence, output, variant):
         print(json.dumps(acceptance, indent=2), flush=True)
 
 
+def coverage_job_summary(output, variant):
+    """Display exact counters without confusing a diagnostic subset with acceptance."""
+    plan = list(expected_apis(variant))
+    lines = [f"## Coverage — {variant}", ""]
+    try:
+        acceptance = json.loads((output / "acceptance.json").read_text(encoding="utf-8"))
+        completed = acceptance["completed_apis"]
+        if (acceptance["variant"] != variant or acceptance["required_apis"] != plan
+                or not isinstance(completed, list)
+                or any(type(api) is not int or api not in plan for api in completed)
+                or len(set(completed)) != len(completed)):
+            raise ValueError("Incorrect API evidence")
+        missing = [api for api in plan if api not in completed]
+        if acceptance["missing_apis"] != missing:
+            raise ValueError("Inconsistent missing API evidence")
+    except (OSError, ValueError, KeyError, TypeError):
+        return "\n".join(lines + ["**Not certified — acceptance evidence unavailable.**", "",
+                                  f"Required APIs: {', '.join(map(str, plan))}", ""])
+
+    lines += [f"Verified APIs: {len(completed)}/{len(plan)} ({', '.join(map(str, sorted(completed))) or 'none'})",
+              f"Missing APIs: {', '.join(map(str, missing)) or 'none'}", ""]
+    try:
+        summary = json.loads((output / "merged" / "summary.json").read_text(encoding="utf-8"))
+        jvm, native = summary["android_and_jvm"], summary["native"]
+        metrics_met = coverage_target_met(jvm, native)
+    except (OSError, ValueError, KeyError, TypeError, AttributeError):
+        return "\n".join(lines + ["**Not certified — measured coverage counters unavailable.**", ""])
+
+    accepted = (not missing and metrics_met and acceptance.get("target_met") is True
+                and acceptance.get("metric_target_met") is True and acceptance.get("coverage_gate_exit") == 0
+                and summary.get("target_met") is True)
+    lines += ["**Accepted — all required APIs and metrics reached 100%.**" if accepted
+              else "**Not certified — diagnostic coverage only.**", "",
+              "| Scope | Metric | Covered / total | Coverage |",
+              "|---|---|---:|---:|"]
+    for scope, metrics in (("JVM", jvm), ("Native", native)):
+        for metric, value in sorted(metrics.items()):
+            covered, total = value["covered"], value["total"]
+            percent = f"{100 * covered / total:.4f}%" if total else "n/a"
+            if covered < total and percent == "100.0000%":
+                percent = "&lt;100%"
+            lines.append(f"| {scope} | {metric} | {covered}/{total} | {percent} |")
+    return "\n".join(lines + [""])
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     sub = parser.add_subparsers(dest="command", required=True)
@@ -133,7 +178,9 @@ def main():
     merge.add_argument("--sealed", required=True, type=Path)
     merge.add_argument("--evidence", required=True, type=Path)
     merge.add_argument("--output", required=True, type=Path)
-    for command in (locate, export, merge):
+    summary = sub.add_parser("summary")
+    summary.add_argument("--output", required=True, type=Path)
+    for command in (locate, export, merge, summary):
         command.add_argument("--variant", choices=VARIANTS, required=True)
     args = parser.parse_args()
     if args.command == "locate":
@@ -144,6 +191,8 @@ def main():
         print(snapshot)
     elif args.command == "export":
         export_runtime(args.replay, args.variant, args.api, args.output)
+    elif args.command == "summary":
+        print(coverage_job_summary(args.output, args.variant))
     else:
         sealed = indexed_snapshot(args.sealed, "matrix.json", args.variant, "compiled_snapshot")
         if not merge_runtime(sealed, args.evidence, args.output, args.variant):

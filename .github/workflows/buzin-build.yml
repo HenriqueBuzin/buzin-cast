@@ -35,7 +35,7 @@ jobs:
       - name: Preserve approved launcher artwork
         run: python3 tools/verify_brand.py
       - name: Compilar e executar lint
-        run: bash ./gradlew :receiver-core:check :receiver-core:jacocoTestReport :dlna-domain:check assembleDebug lintDebug --console=plain
+        run: bash ./gradlew :receiver-core:check :receiver-core:jacocoTestReport :dlna-domain:check :dlna-domain:jacocoTestReport assembleDebug lintDebug --console=plain
       - name: Compile native tests for ARM32 and ARM64
         run: |
           python3 tools/build_native_tests.py --abi armeabi-v7a --api 22 --output build/native-tests-arm32
@@ -59,7 +59,8 @@ jobs:
             app/build-legacy/reports/lint-results-debug.*
             receiver-core/build/reports/
             receiver-core/build/test-results/
-            dlna-domain/build/reports/tests/
+            dlna-domain/build/reports/
+            dlna-domain/build/test-results/
           if-no-files-found: ignore
 
 
@@ -255,6 +256,9 @@ jobs:
           merge-multiple: false
       - name: Recalculate and require 100% of every applicable metric
         run: python3 tools/ci_coverage.py merge --sealed build/ci-sealed --evidence build/ci-evidence --variant ${{ matrix.variant }} --output build/ci-coverage
+      - name: Display exact coverage counters and API evidence
+        if: always()
+        run: python3 tools/ci_coverage.py summary --output build/ci-coverage --variant ${{ matrix.variant }} >> "$GITHUB_STEP_SUMMARY"
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

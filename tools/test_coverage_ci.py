@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
-from ci_coverage import export_runtime, indexed_snapshot, merge_runtime, restore_runtime
+from ci_coverage import coverage_job_summary, export_runtime, indexed_snapshot, merge_runtime, restore_runtime
 from merge_android_coverage import validate_snapshots
 from replay_android_coverage import copy_compiled_snapshot
 from run_android_coverage import coverage_identity, seal_compiled_snapshot, source_identity
@@ -126,6 +126,52 @@ class CiCoverageTest(unittest.TestCase):
             self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
             run.assert_not_called()
         self.assertEqual([22, 25, 37], json.loads((output / "acceptance.json").read_text())["missing_apis"])
+
+    def test_job_summary_does_not_certify_a_partial_perfect_report(self):
+        self.export(22)
+        output = self.root / "report"
+        with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):
+            self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
+        result = coverage_job_summary(output, "compat")
+        self.assertIn("Not certified", result)
+        self.assertIn("Verified APIs: 1/3 (22)", result)
+        self.assertIn("Missing APIs: 25, 37", result)
+        self.assertIn("| JVM | BRANCH | 1/1 | 100.0000% |", result)
+
+    def test_job_summary_certifies_only_exact_complete_evidence(self):
+        for api in (22, 25, 37):
+            self.export(api)
+        output = self.root / "report"
+        with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):
+            self.assertTrue(merge_runtime(self.sealed, self.evidence, output, "compat"))
+        result = coverage_job_summary(output, "compat")
+        self.assertIn("Accepted — all required APIs", result)
+        self.assertEqual(12, len([row for row in result.splitlines() if row.startswith(("| JVM |", "| Native |"))]))
+
+        # A rounded display must never replace exact coverage counts.
+        summary_path = output / "merged" / "summary.json"
+        summary = json.loads(summary_path.read_text())
+        summary["android_and_jvm"]["BRANCH"] = {"covered": 9_999_999, "total": 10_000_000}
+        summary_path.write_text(json.dumps(summary))
+        result = coverage_job_summary(output, "compat")
+        self.assertIn("Not certified", result)
+        self.assertIn("| JVM | BRANCH | 9999999/10000000 | &lt;100% |", result)
+
+    def test_job_summary_missing_or_inconsistent_evidence_is_not_certified(self):
+        output = self.root / "report"
+        self.assertIn("acceptance evidence unavailable", coverage_job_summary(output, "compat"))
+        self.export(22)
+        with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):
+            merge_runtime(self.sealed, self.evidence, output, "compat")
+        (output / "merged" / "summary.json").unlink()
+        result = coverage_job_summary(output, "compat")
+        self.assertIn("measured coverage counters unavailable", result)
+        self.assertNotIn("100.0000%", result)
+        acceptance_path = output / "acceptance.json"
+        acceptance = json.loads(acceptance_path.read_text())
+        acceptance["missing_apis"] = []
+        acceptance_path.write_text(json.dumps(acceptance))
+        self.assertIn("acceptance evidence unavailable", coverage_job_summary(output, "compat"))
 
     def test_index_cannot_escape_artifact(self):
         indexed = self.root / "indexed"

@@ -1,6 +1,8 @@
 package io.github.jqssun.airplay
 
 import android.content.Context
+import android.content.ContextWrapper
+import android.content.SharedPreferences
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
@@ -1270,6 +1272,17 @@ class ReceiverIntegrationTest {
         }
     }
 
+    private fun castTestSocket(address: String, port: Int): SSLSocket {
+        // Test-only trust manager for this receiver's self-signed test identity.
+        val trust = object : X509TrustManager {
+            override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
+            override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+            override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
+        }
+        val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
+        return tls.socketFactory.createSocket(address, port) as SSLSocket
+    }
+
     private fun withCastV2(
         log: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
         test: (Playback, SSLSocket) -> Unit,
@@ -1279,14 +1292,9 @@ class ReceiverIntegrationTest {
             receiver.start()
             val port = receiver.listeningPort
             assertTrue(log.toString(), port > 0)
-            // Test-only trust manager for this receiver's self-signed test identity.
-            val trust = object : X509TrustManager {
-                override fun getAcceptedIssuers() = emptyArray<X509Certificate>()
-                override fun checkClientTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-                override fun checkServerTrusted(chain: Array<out X509Certificate>?, authType: String?) {}
-            }
-            val tls = SSLContext.getInstance("TLS").apply { init(null, arrayOf(trust), null) }
-            (tls.socketFactory.createSocket(ip, port) as SSLSocket).use { socket ->
+            receiver.start()
+            assertEquals("Starting an active Cast receiver must not replace its listener", port, receiver.listeningPort)
+            castTestSocket(ip, port).use { socket ->
                 socket.soTimeout = 5000
                 socket.startHandshake()
                 test(playback, socket)
@@ -1317,6 +1325,139 @@ class ReceiverIntegrationTest {
             }
             assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
             assertTrue(playback.requests.isEmpty())
+        }
+    }
+
+    @Test fun castV2RejectsACompetingClientAndAcceptsANewClientAfterDisconnect() {
+        val playback = Playback()
+        val diagnostics = CopyOnWriteArrayList<String>()
+        val previousThreads = Thread.getAllStackTraces().keys
+        CastV2Receiver(context, playback, "Buzin competing Cast clients", { diagnostics += it }).use { receiver ->
+            val address = ip
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(diagnostics.toString(), port > 0)
+
+            lateinit var worker: Thread
+            castTestSocket(address, port).use { active ->
+                active.soTimeout = 5_000
+                active.startHandshake()
+                assertEquals("PONG", castExchange(active, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+                worker = Thread.getAllStackTraces().keys.single {
+                    it.name == "buzin-castv2-client" && it !in previousThreads
+                }
+                // Exceed the separate admission rate limit. The other socket
+                // must be rejected because the first client still owns the receiver.
+                SystemClock.sleep(600)
+                Socket(address, port).use { competing ->
+                    competing.soTimeout = 5_000
+                    assertEquals("A competing client reached TLS", -1, competing.getInputStream().read())
+                }
+                assertEquals("PONG", castExchange(active, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+                assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
+            }
+            worker.join(5_000)
+            assertFalse("The disconnected client's worker did not release its slot", worker.isAlive)
+
+            castTestSocket(address, port).use { next ->
+                next.soTimeout = 5_000
+                next.startHandshake()
+                assertEquals("PONG", castExchange(next, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+            }
+            assertEquals(listOf("authorize:Cast V2", "authorize:Cast V2"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+            assertFalse(playback.mediaActive)
+        }
+    }
+
+    @Test fun castV2ReleasesTheBoundListenerWhenIdentityStorageFails() {
+        val playback = Playback()
+        val diagnostics = CopyOnWriteArrayList<String>()
+        val address = ip
+        Socket().use { probe ->
+            lateinit var receiver: CastV2Receiver
+            var boundPort = 0
+            val failingContext = object : ContextWrapper(context) {
+                override fun getSharedPreferences(name: String, mode: Int): SharedPreferences {
+                    if (name == "buzin_castv2") {
+                        // Startup has already bound a real TLS listener but has
+                        // not advertised it. Simulate inaccessible ID storage.
+                        boundPort = receiver.listeningPort
+                        assertTrue("The fixture did not reach the bound listener", boundPort > 0)
+                        probe.bind(InetSocketAddress(address, 0))
+                        assertNotEquals(boundPort, probe.localPort)
+                        throw SecurityException("Cast identity storage denied")
+                    }
+                    return super.getSharedPreferences(name, mode)
+                }
+            }
+            receiver = CastV2Receiver(failingContext, playback, "Buzin Cast startup failure", { diagnostics += it })
+            receiver.use {
+                it.start()
+                assertTrue(boundPort > 0)
+                assertEquals(listOf("Cast V2 start failed: Cast identity storage denied"), diagnostics.toList())
+                assertEquals(0, it.listeningPort)
+                assertThrows(ConnectException::class.java) {
+                    probe.connect(InetSocketAddress(address, boundPort), 5_000)
+                }
+                it.start()
+                assertEquals("A closed receiver must not restart", 0, it.listeningPort)
+                assertEquals(1, diagnostics.size)
+                assertTrue(playback.events.isEmpty())
+                assertTrue(playback.requests.isEmpty())
+            }
+        }
+    }
+
+    @Test fun castV2WriteWatchdogClosesAnOverdueClientButKeepsTheListener() {
+        val playback = Playback()
+        val diagnostics = CopyOnWriteArrayList<String>()
+        val previousThreads = Thread.getAllStackTraces().keys
+        CastV2Receiver(context, playback, "Buzin Cast write watchdog", { diagnostics += it }).use { receiver ->
+            val address = ip
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(diagnostics.toString(), port > 0)
+            castTestSocket(address, port).use { socket ->
+                socket.soTimeout = 5_000
+                socket.startHandshake()
+                assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+                val worker = Thread.getAllStackTraces().keys.single {
+                    it.name == "buzin-castv2-client" && it !in previousThreads
+                }
+                // Model a write whose progress timestamp is overdue. The
+                // real scheduled watchdog must close this actual TLS socket;
+                // the test does not depend on OS-specific send-buffer sizes.
+                val writingSince = CastV2Receiver::class.java.getDeclaredField("writingSince").apply { isAccessible = true }
+                eventually { writingSince.getLong(receiver) == 0L }
+                InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                    writingSince.setLong(receiver, SystemClock.elapsedRealtime() - 6_000)
+                }
+                try {
+                    assertEquals(-1, socket.inputStream.read())
+                } catch (_: SocketException) {
+                    // An OS TCP reset also proves that the connection ended.
+                } catch (_: SSLException) {
+                    // TLS may report an abruptly closed transport rather than EOF.
+                }
+                worker.join(5_000)
+                assertFalse("The timed-out Cast client survived the watchdog", worker.isAlive)
+                assertEquals(port, receiver.listeningPort)
+
+                // A normal send clears writingSince. The modeled write does
+                // not have its own finally block, so restore the idle state.
+                InstrumentationRegistry.getInstrumentation().runOnMainSync { writingSince.setLong(receiver, 0L) }
+            }
+            // Keep this recovery assertion independent of the admission cooldown.
+            SystemClock.sleep(600)
+            castTestSocket(address, port).use { next ->
+                next.soTimeout = 5_000
+                next.startHandshake()
+                assertEquals("PONG", castExchange(next, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+            }
+            assertEquals(listOf("authorize:Cast V2", "authorize:Cast V2"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+            assertFalse(playback.mediaActive)
         }
     }
 
