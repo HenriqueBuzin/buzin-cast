@@ -23,13 +23,14 @@ public class LegacyMediaSettingsTest {
         settings.put("audio_adaptive_step",4);
         settings.put("allow_new_conn",false);
         settings.put("require_pin",true);
+        settings.put("usb_only",true);
         for(String resolution:new String[]{"auto","portrait","landscape","3840x2160","invalid"}) {
             settings.put("resolution",resolution);
             Map<String,Object> original=new HashMap<>(settings);
             ReceiverOptions result=read(settings);
             assertEquals(1280,result.width);assertEquals(720,result.height);assertEquals(60,result.fps);
             assertTrue(result.lowLatency);assertEquals(73,result.cushionMs);assertEquals(99,result.percentile);
-            assertFalse(result.allowNewConnections);assertTrue(result.requirePin);
+            assertFalse(result.allowNewConnections);assertTrue(result.requirePin);assertTrue(result.usbOnly);
             assertEquals(original,settings);
         }
     }
@@ -40,7 +41,7 @@ public class LegacyMediaSettingsTest {
         ReceiverOptions result=read(settings);
         assertEquals(1920,result.width);assertEquals(1080,result.height);assertEquals(30,result.fps);
         assertEquals(120,result.cushionMs);assertEquals(80,result.percentile);assertFalse(result.allowNewConnections);
-        assertFalse(settings.containsKey("resolution"));
+        assertFalse(settings.containsKey("resolution"));assertFalse(result.usbOnly);
     }
     @Test public void supportedExplicitSizesAndRatesRespectAftmLimits() {
         Map<String,Object> settings=new HashMap<>();

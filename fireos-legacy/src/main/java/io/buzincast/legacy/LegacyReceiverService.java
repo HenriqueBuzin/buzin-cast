@@ -86,6 +86,12 @@ public final class LegacyReceiverService extends Service {
         if(!visible)startActivity(new Intent(this,LegacyActivity.class)
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
     }
+    private void launchReceiverIfRequested() {
+        if(visible || !prefs.launchOnConnect())return;
+        try {startActivity(new Intent(this,LegacyActivity.class)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));}
+        catch(RuntimeException unavailable) {record("Launch receiver: "+unavailable.getClass().getSimpleName());}
+    }
     ConnectionApproval.Request approvalRequest() {return approval.getRequest().getValue();}
     void answerApproval(long id,boolean allow) {approval.answer(id,allow);publish();}
     private boolean authorizeConnection(String protocol,String peer) {
@@ -95,7 +101,7 @@ public final class LegacyReceiverService extends Service {
     }
     private final ArrayDeque<String> events=new ArrayDeque<>();
     private LegacyPreferences prefs;
-    private boolean approvalConfigured,pinConfigured,newConnectionConfigured;
+    private boolean approvalConfigured,pinConfigured,newConnectionConfigured,usbConfigured;
     private String pinCode;
     void dismissPin() {pinCode=null;publish();}
     private volatile LegacyReceiverSession session;
@@ -148,7 +154,7 @@ public final class LegacyReceiverService extends Service {
         if(relay.state().getReceiving()) {
             if(!relayPresented) {
                 relayPresented=true;
-                if(!visible)startActivity(new Intent(this,LegacyActivity.class).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP));
+                launchReceiverIfRequested();
             }
             relayOutput=true;prepareRelayOutput();
         } else relayPresented=false;
@@ -259,7 +265,7 @@ public final class LegacyReceiverService extends Service {
     @Override public void onCreate() {
         super.onCreate();prefs=new LegacyPreferences(this);name=prefs.name();
         approvalConfigured=prefs.approveConnections();
-        pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();
+        pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();usbConfigured=prefs.usbOnly();
         capture=new LegacyMirrorCapture(this,()->main.post(()-> {if(!destroyed)publish();}),BuildConfig.RECORDING_ENABLED);
         relay=new LegacyRelay(this,()->main.post(this::relayChanged),()-> {
             LegacyReceiverSession current=session;
@@ -306,6 +312,13 @@ public final class LegacyReceiverService extends Service {
         else if(RESTART.equals(action)) {name=prefs.name();resetRetries();if(session!=null)stopNative();}
         else if(CONFIGURE.equals(action)) {
             approval.close();
+            if(usbConfigured!=prefs.usbOnly()) {
+                // An explicit discovery-mode change is not an unexpected network
+                // failure: stop the old advertisement and start a fresh scan.
+                usbConfigured=prefs.usbOnly();closeWatcher();failure=null;
+                relay.stop();if(session!=null)stopNative();
+                if(urlRequested)stopUrl();
+            }
             if(approvalConfigured!=prefs.approveConnections() || pinConfigured!=prefs.requirePin() || newConnectionConfigured!=prefs.allowNewConnections()) {
                 approvalConfigured=prefs.approveConnections();
                 pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();pinCode=null;
@@ -417,6 +430,7 @@ public final class LegacyReceiverService extends Service {
         currentUrlRequest=request;
         urlRequestEpoch++;pendingUrl=request;urlPlay=true;urlRequested=true;urlFailure=null;urlGain=urlSpeed=1;urlOwner=protocol;
         urlStreamSession=session;urlStreamEpoch=session==null?0:session.streamEpoch();
+        if(protocol!=Protocol.LOCAL)launchReceiverIfRequested();
         reconcile();
     }
     private void startPendingUrl() {
@@ -477,7 +491,7 @@ public final class LegacyReceiverService extends Service {
         if(hadNetworkState) {
             relay.stop();
             recovering=desired || session!=null;record(getString(network==null?R.string.network_waiting:R.string.network_available));
-            if(!prefs.networkRecovery() && (desired || session!=null)) {
+            if(!prefs.usbOnly() && !prefs.networkRecovery() && (desired || session!=null)) {
                 desired=false;prefs.serviceRequested(false);
                 failure=new java.net.SocketException("Local network changed; start the receiver again");
             }
@@ -487,8 +501,8 @@ public final class LegacyReceiverService extends Service {
     }
     private void reconcile() {
         if(destroyed)return;
-        if((visible || wanted()) && watcher==null)watcher=new LegacyNetworkWatcher(this,main,this::networkChanged);
-        if(desired && wanted() && reconnect.initialized() && !reconnect.online() && !prefs.networkRecovery()) {
+        if((visible || wanted()) && watcher==null)watcher=new LegacyNetworkWatcher(this,main,prefs.usbOnly(),this::networkChanged);
+        if(desired && wanted() && reconnect.initialized() && !reconnect.online() && !prefs.usbOnly() && !prefs.networkRecovery()) {
             desired=false;prefs.serviceRequested(false);failure=new java.net.SocketException("No local network is available");
         }
         if(wanted()) {
@@ -511,7 +525,7 @@ public final class LegacyReceiverService extends Service {
         publish();
     }
     private void reconcileFcast() {
-        boolean enabled=wanted() && reconnect.online() && selectedNetwork!=null && prefs.fcast();
+        boolean enabled=wanted() && reconnect.online() && selectedNetwork!=null && !prefs.usbOnly() && prefs.fcast();
         if(fcast!=null && (!enabled || !selectedNetwork.equals(fcastNetwork) || !prefs.name().equals(fcastName) || prefs.approveConnections()!=fcastApproval)) {
             FCastReceiver previous=fcast;fcast=null;fcastClosing=true;fcastEpoch++;
             if(urlOwner==Protocol.FCAST)stopUrl();
@@ -535,7 +549,7 @@ public final class LegacyReceiverService extends Service {
         }
     }
     private void reconcileDlna() {
-        boolean enabled=wanted() && reconnect.online() && selectedNetwork!=null && prefs.dlna();
+        boolean enabled=wanted() && reconnect.online() && selectedNetwork!=null && !prefs.usbOnly() && prefs.dlna();
         if(dlna!=null && (!enabled || !selectedNetwork.equals(dlnaNetwork) || !prefs.name().equals(dlnaName) || prefs.approveConnections()!=dlnaApproval)) {
             DlnaReceiver previous=dlna;dlna=null;dlnaClosing=true;dlnaEpoch++;
             if(urlOwner==Protocol.DLNA)stopUrl();
@@ -556,7 +570,7 @@ public final class LegacyReceiverService extends Service {
         }
     }
     private void reconcileCast() {
-        boolean enabled=wanted() && reconnect.online() && selectedNetwork!=null && prefs.castV2();
+        boolean enabled=wanted() && reconnect.online() && selectedNetwork!=null && !prefs.usbOnly() && prefs.castV2();
         if(castV2!=null && (!enabled || !selectedNetwork.equals(castNetwork) || !prefs.name().equals(castName) || prefs.approveConnections()!=castApproval)) {
             CastV2Receiver previous=castV2;castV2=null;castClosing=true;castEpoch++;
             if(urlOwner==Protocol.CAST_V2)stopUrl();
@@ -580,7 +594,7 @@ public final class LegacyReceiverService extends Service {
         private final int owner;
         private final Protocol kind;
         NetworkPlayback(Protocol kind,int owner) {this.kind=kind;this.owner=owner;}
-        private boolean valid() {return owner==(kind==Protocol.FCAST?fcastEpoch:kind==Protocol.DLNA?dlnaEpoch:castEpoch);}
+        private boolean valid() {return !prefs.usbOnly() && owner==(kind==Protocol.FCAST?fcastEpoch:kind==Protocol.DLNA?dlnaEpoch:castEpoch);}
         private void current() {if(!valid() || destroyed)throw new IllegalStateException("Receiver was replaced");}
         private void owns(Protocol protocol) {
             current();if(protocol!=kind || urlOwner!=protocol || !urlRequested || urlStopping && pendingUrl==null)throw new IllegalStateException("No owned media is playing");
@@ -643,6 +657,7 @@ public final class LegacyReceiverService extends Service {
         busy=true;stopping=false;failure=null;name=prefs.name();final int owner=++generation;
         acquireWakeLock();
         session=new LegacyReceiverSession(this,null,prefs.identity(),new LegacyReceiverSession.Listener() {
+            private boolean connected;
             @Override public void pin(String code) {post(()-> {
                 if(stopping || !prefs.requirePin())return;
                 pinCode=code;publish();
@@ -683,6 +698,9 @@ public final class LegacyReceiverService extends Service {
             @Override public void videoStopped() {post(()-> {video=false;publish();});}
             @Override public void streamChanged() {post(()-> {
                 if(stopping)return;
+                boolean nowConnected=session!=null && session.connectionCount()>0;
+                if(nowConnected && !connected)launchReceiverIfRequested();
+                connected=nowConnected;
                 if(relay.receiving() && session!=null && (session.mirroring() || session.audioActive() || session.connectionCount()>0))relay.stop();
                 if(session!=null && (session.mirroring() || session.audioActive()))pinCode=null;
                 if(urlRequested && session!=null && (session!=urlStreamSession || session.streamEpoch()>urlStreamEpoch) &&

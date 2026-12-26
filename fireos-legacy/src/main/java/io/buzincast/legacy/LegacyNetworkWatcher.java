@@ -21,6 +21,7 @@ final class LegacyNetworkWatcher implements java.io.Closeable {
     private final Context context;
     private final Handler main;
     private final Observer observer;
+    private final boolean usbOnly;
     private final ScheduledExecutorService worker=Executors.newSingleThreadScheduledExecutor(action-> {
         Thread thread=new Thread(action,"buzin-legacy-network");thread.setDaemon(true);return thread;
     });
@@ -32,8 +33,8 @@ final class LegacyNetworkWatcher implements java.io.Closeable {
     private final BroadcastReceiver receiver=new BroadcastReceiver() {
         @Override public void onReceive(Context unused,Intent intent) {checkSoon();}
     };
-    LegacyNetworkWatcher(Context context,Handler main,Observer observer) {
-        this.context=context.getApplicationContext();this.main=main;this.observer=observer;
+    LegacyNetworkWatcher(Context context,Handler main,boolean usbOnly,Observer observer) {
+        this.context=context.getApplicationContext();this.main=main;this.observer=observer;this.usbOnly=usbOnly;
         IntentFilter filter=new IntentFilter(ConnectivityManager.CONNECTIVITY_ACTION);
         if(Build.VERSION.SDK_INT>=33)Api33.register(this.context,receiver,filter);else this.context.registerReceiver(receiver,filter);
         worker.scheduleWithFixedDelay(this::scan,0,2,TimeUnit.SECONDS);
@@ -47,13 +48,13 @@ final class LegacyNetworkWatcher implements java.io.Closeable {
         if(closed)return;
         LegacyNetwork network=null;String key=null;
         try {
-            network=LegacyNetwork.select(preferred);preferred=network;
+            network=LegacyNetwork.select(preferred,usbOnly);preferred=network;
             // Route identity remains private in memory; no SSID/address is logged.
             String route="";
             try {
                 ConnectivityManager manager=(ConnectivityManager)context.getSystemService(Context.CONNECTIVITY_SERVICE);
                 NetworkInfo active=manager==null?null:manager.getActiveNetworkInfo();
-                if(active!=null && active.getType()==ConnectivityManager.TYPE_WIFI)route=active.getExtraInfo();
+                if(!usbOnly && active!=null && active.getType()==ConnectivityManager.TYPE_WIFI)route=active.getExtraInfo();
             } catch(SecurityException restricted) { /* Local interface remains usable. */ }
             key=network.fingerprint()+":"+route;
         } catch(IOException | RuntimeException unavailable) {preferred=null;network=null;key=null;}

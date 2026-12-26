@@ -10,6 +10,7 @@ from pathlib import Path
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
 INSTRUMENTATION = {
+    "discovery": "discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy",
     "controls": "controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement",
     "dlna": "dlna=shared_soap_playback_photos_and_lifecycle",
     "fcast": "fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle",
@@ -99,6 +100,8 @@ def check(apk, test_apk, package, evidence):
             else:
                 if (item.get("test_apk_sha256"), item.get("instrumentation_result")) != (test_hash, scenarios[scenario]):
                     raise ValueError("Wrong instrumentation APK or scenario")
+                if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":
+                    raise ValueError("Missing USB discovery and launch policy evidence")
                 if scenario == "recording":
                     if restricted:
                         if (evidence / name / "synthetic-recording.mkv").exists():

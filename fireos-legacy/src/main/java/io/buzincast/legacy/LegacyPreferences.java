@@ -35,6 +35,8 @@ final class LegacyPreferences {
     boolean dlna() {return preferences.getBoolean("dlna_enabled",false);}
     boolean castV2() {return preferences.getBoolean("castv2_enabled",false);}
     boolean approveConnections() {return preferences.getBoolean("approve_connections",false);}
+    boolean usbOnly() {return preferences.getBoolean("usb_only",false);}
+    boolean launchOnConnect() {return preferences.getBoolean("launch_on_connect",true);}
     boolean allowNewConnections() {return preferences.getBoolean("allow_new_conn",true);}
     boolean requirePin() {return preferences.getBoolean("require_pin",false);}
     boolean networkRecovery() {return preferences.getBoolean("network_recovery",true);}

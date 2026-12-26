@@ -36,6 +36,8 @@ class PreviewGateTest(unittest.TestCase):
                 folder.mkdir(parents=True, exist_ok=True)
                 for previous in folder.glob("synthetic-*"):
                     previous.unlink()
+                if scenario == "discovery":
+                    data["usb_no_fallback_wire_listener_retirement_and_launch_policy"] = "pass"
                 if not regional and scenario == "recording":
                     artifact = folder / "synthetic-recording.mkv"
                     artifact.write_bytes(b"mock recording for gate tests")
@@ -86,14 +88,22 @@ class PreviewGateTest(unittest.TestCase):
             self.write_reports(package)
             report = self.gate(package)
             self.assertEqual("pass", report["status"], report)
-            self.assertEqual(14, len(report["verified"]))
+            self.assertEqual(16, len(report["verified"]))
 
     def test_rejects_missing_report(self):
         self.write_reports(PACKAGES[0])
         self.path(22, "about").unlink()
         report = self.gate(PACKAGES[0])
         self.assertEqual("failed", report["status"])
-        self.assertEqual(13, len(report["verified"]))
+        self.assertEqual(15, len(report["verified"]))
+
+    def test_rejects_missing_or_wrong_discovery_run_in_both_apis(self):
+        self.write_reports(PACKAGES[0])
+        self.path(17, "discovery").unlink()
+        self.modify(22, "discovery", instrumentation_result="generic_smoke")
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(14, len(report["verified"]))
 
     def test_rejects_different_apk_and_instrumentation(self):
         self.write_reports(PACKAGES[0])
@@ -127,7 +137,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "recording", device_sdk=17)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(12, len(report["verified"]))
+        self.assertEqual(14, len(report["verified"]))
 
     def test_rejects_tampered_media_even_when_report_passed(self):
         self.write_reports(PACKAGES[0])

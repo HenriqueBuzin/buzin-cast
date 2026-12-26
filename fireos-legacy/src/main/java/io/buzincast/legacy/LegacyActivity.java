@@ -514,6 +514,14 @@ public final class LegacyActivity extends Activity {
         toggle(body,R.string.setting_fcast,R.string.setting_fcast_desc,"fcast_enabled",prefs.fcast());
         toggle(body,R.string.setting_dlna,R.string.setting_dlna_desc,"dlna_enabled",prefs.dlna());
         toggle(body,R.string.setting_castv2,R.string.setting_castv2_desc,"castv2_enabled",prefs.castV2());
+        LinearLayout discovery=row(this,getString(R.string.setting_discovery),
+            getString(prefs.usbOnly()?R.string.chip_usb_only:R.string.chip_all_networks),()-> {
+                prefs.bool("usb_only",!prefs.usbOnly());render();
+                LegacyReceiverService.dispatch(this,LegacyReceiverService.CONFIGURE);
+            });
+        discovery.setTag("usb_only");addSpaced(body,discovery,-2);
+        addSpaced(body,text(this,getString(prefs.usbOnly()?R.string.setting_discovery_usb_desc:R.string.setting_discovery_all_desc),12,MUTED,false),-2);
+        toggle(body,R.string.setting_launch_on_connect,R.string.setting_launch_on_connect_desc,"launch_on_connect",prefs.launchOnConnect());
         toggle(body,R.string.setting_allow_new_conn,R.string.setting_allow_new_conn_desc,"allow_new_conn",prefs.allowNewConnections());
         toggle(body,R.string.setting_approve_connections,R.string.setting_approve_connections_desc,"approve_connections",prefs.approveConnections());
         toggle(body,R.string.setting_require_pin,R.string.setting_require_pin_desc,"require_pin",prefs.requirePin());

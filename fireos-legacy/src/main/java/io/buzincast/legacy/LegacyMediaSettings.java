@@ -33,7 +33,7 @@ final class LegacyMediaSettings {
         return new ReceiverOptions(name,port,mode.getWidth(),mode.getHeight(),fps,
             bool(settings,"low_latency",plan.getLowLatency()),
             bool(settings,"audio_auto_buffer",plan.getAutoBuffer())?0:cushion,
-            LegacyProfiles.PERCENTILES[step],bool(settings,"require_pin",false),bool(settings,"allow_new_conn",true));
+            LegacyProfiles.PERCENTILES[step],bool(settings,"require_pin",false),bool(settings,"allow_new_conn",true),bool(settings,"usb_only",false));
     }
     private static String string(Map<String,?> settings,String key,String fallback) {
         Object value=settings.get(key);return value instanceof String?(String)value:fallback;

@@ -20,7 +20,7 @@ quando disponíveis, também devem ser comparadas por execução, não apenas fo
 | --- | --- | --- |
 | Configurações e migração | Mesmas chaves, defaults, controles, comportamento, reinício e persistência; preservar valores de versões anteriores | Em andamento |
 | AirPlay | Espelhamento, ALAC/AAC, fotos, URL/FCUP, metadados, controle, PIN/consentimento, troca de remetente | Implementação parcial com testes; equivalência ponta a ponta pendente |
-| Descoberta e rede | Modos de descoberta, USB exclusivo, seleção de interfaces, recuperação, protocolos adicionais | USB exclusivo e equivalência dos modos pendentes |
+| Descoberta e rede | Modos de descoberta, USB exclusivo, seleção de interfaces, recuperação, protocolos adicionais | Seleção USB sem fallback implementada; isolamento real e equivalência de todas as interfaces pendentes |
 | Vídeo e áudio | Resolução explícita/automática/orientação, FPS, codecs anunciados, latência, SDR, volume, buffering, atraso, opções avançadas | Perfis e resolução efetiva parcial; opções e capacidade real pendentes |
 | Interface | Navegação TV, foco e controle remoto, layout, abas, estados, configurações, idiomas e recursos acessíveis | Comparação visual e funcional por tela pendente |
 | FCast, DLNA, Cast V2 e Miracast | Comportamentos, controles e limites iguais aos da versão correspondente | Comparação de cenários e emissores físicos pendente |
@@ -49,5 +49,22 @@ reais nas duas versões e nos dispositivos-alvo.
   Resoluções não confirmadas pelo dispositivo usam um modo efetivo conservador,
   sem alterar o valor armazenado. A paridade específica de resolução dinâmica
   `auto`, `portrait` e `landscape` ainda está pendente.
+
+### Descoberta e abertura automática
+
+- A opção de descoberta usa `usb_only`, os nomes de interface USB/RNDIS/NCM
+  da versão atual e desativa FCast, DLNA e Cast V2 sem apagar seus valores.
+  Sem interface USB, o modo aguarda em vez de voltar ao Wi-Fi. A mudança
+  encerra o receptor anterior, inclusive quando a recuperação de rede está
+  desligada. O JmDNS usa a interface selecionada; isolamento de anúncios em
+  redes simultâneas e interoperabilidade em um cabo USB real estão pendentes.
+  A opção é de descoberta, não um firewall para conexões diretas.
+- `launch_on_connect` controla a abertura automática em conexões AirPlay
+  iniciais, novos pedidos de URL remota e recepção relay. As janelas de PIN e
+  aprovação e o visualizador de fotos mantêm seu comportamento independente.
+- O novo cenário `discovery` exige API17 e API22 nas duas edições: abrir ou
+  manter o app em segundo plano por conexão real RTSP conforme preferência,
+  desativar os quatro ouvintes na ausência de USB e restaurar a rede normal
+  com as preferências preservadas. Não substitui teste de USB físico.
 
 A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).

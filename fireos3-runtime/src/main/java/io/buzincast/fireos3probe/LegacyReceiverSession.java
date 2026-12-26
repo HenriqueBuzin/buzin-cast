@@ -148,7 +148,7 @@ public final class LegacyReceiverSession {
         WifiManager.MulticastLock multicast = null;
         try {
             System.loadLibrary("fireos3_probe");
-            network = LegacyNetwork.select(requestedNetwork);
+            network = LegacyNetwork.select(requestedNetwork,options!=null && options.usbOnly);
             if(requestedNetwork!=null && !requestedNetwork.equals(network))throw new java.net.SocketException("Selected local network changed before startup");
             controls=new LegacyDacp(service-> {
                 try {if(!discoveryReady.await(10,java.util.concurrent.TimeUnit.SECONDS))throw new IOException("Discovery is not ready");}
@@ -160,7 +160,7 @@ public final class LegacyReceiverSession {
                 @Override public void stopped() {LegacyDacp target=controls;if(target!=null)target.senderStopped();}
             });
             WifiManager wifi = (WifiManager)context.getSystemService(Context.WIFI_SERVICE);
-            if (wifi != null) {
+            if (wifi != null && (options==null || !options.usbOnly)) {
                 multicast = wifi.createMulticastLock("buzin-api17-probe");
                 multicast.setReferenceCounted(false); multicast.acquire();
             }
