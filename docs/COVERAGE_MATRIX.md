@@ -4456,3 +4456,68 @@ contract now also checks that a connection-reset notification emits its
 exact diagnostic and preserves session ownership before the corresponding
 disconnect. Both are unverified against Android until the new CI run.
 All 78 Python coverage-tool regressions passed locally.
+
+### Multi-edition historical diagnostic and decoder / FCast fault contracts
+
+[Diagnostic run 51959152831](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51959152831)
+planned and reconstructed both editions with matching historical runtime
+evidence. The plan uses one scan of trusted main-push runs and selects a
+matching sealed build per edition independently; an edition without
+unexpired runtime evidence is explicitly listed as unavailable. The
+normal and DE/AT jobs both completed successfully, and their artifacts
+were downloaded and verified against the GitHub-provided SHA-256:
+
+| Edition | Artifact ID | SHA-256 | Verified source APIs |
+|---|---:|---|---|
+| normal | 17916457299 | `d1df8bccb6cb2530411966bb2ea5d57b7d0e9de625d84a5ba1fa91b2b282899f` | 25, 28, 29, 33, 34, 35 |
+| deat | 17916805795 | `c0ab77c6516aec9717aac20d20f73c37b1a6e0a056de63dc4765fb2142131582` | 25, 28 |
+
+Both use the historical source run #747 and commit
+`c291bbfa1ee8f71f02eda0e5865d406580259592`. The strict gate remains failed
+for both editions because of missing APIs and uncovered JVM counters.
+The compatible editions were unavailable at selection, not certified.
+The new planner also verifies that each reconstructed report includes
+all APIs recorded at selection; newer successful APIs may be included,
+but disappearing planned evidence fails validation.
+
+| JVM counter | Normal covered / total (%) | DE/AT covered / total (%) |
+|---|---:|---:|
+| Instructions | 85753 / 88033 (97.4101%) | 83644 / 87196 (95.9264%) |
+| Branches | 5428 / 6041 (89.8527%) | 5264 / 5963 (88.2777%) |
+| Lines | 8542 / 8648 (98.7743%) | 8443 / 8612 (98.0376%) |
+| Complexity | 4713 / 5225 (90.2010%) | 4589 / 5190 (88.4200%) |
+| Methods | 2348 / 2402 (97.7519%) | 2313 / 2402 (96.2948%) |
+| Classes | 317 / 317 (100%) | 313 / 317 (98.7382%) |
+
+All six native counters are identical and exact 100% in these historical
+normal and DE/AT reports: branches 908/908, functions 203/203,
+instantiations 205/205, lines 1745/1745, MC/DC 171/171, regions 1494/1494.
+They do not establish coverage for the newer main commit. The four
+unexecuted DE/AT classes belong to MainActivity's API31+ PiP lifecycle;
+the available API25/28 evidence cannot exercise that platform path.
+The checksum-verified DE/AT API31 failure transcript contains the same
+eight PiP getter, settings focus and rendered-color failures as the
+earlier normal API31 transcript, already addressed by changes awaiting
+a fresh replay, not by lowering the test assertions.
+
+The new FCast contracts gate its actual single-threaded error/status
+writer to model an overdue write and exactly sixteen pending errors.
+They require the real main-handler watchdog to close its socket and
+worker, the seventeenth error to close only the overloaded peer, queued
+errors to drain, and a replacement client to negotiate normally on the
+same listener. They use actual TCP transport and the real production
+queue; no timing assumption about OS socket-buffer capacities is needed.
+The disconnect helper accepts a real EOF/reset and retains both a
+total deadline and a strict byte bound.
+
+VideoRenderer previously called stop and release inside one try block:
+a failing stop skipped release. The cleanup boundary now attempts
+release independently, with a deterministic fault contract exercising
+success and both exceptional operations. Another contract models a
+stale codec inventory entry using a real Android audio-only MediaCodec
+that cannot configure AVC, checks the safe 1080p capability fallback,
+then requires a real software decoder to accept a keyframe and be
+released by stop. The existing real pixel-rendering contracts remain
+unchanged. These Android changes require CI execution.
+All 81 local coverage-automation regressions passed, and both
+reconstructed historical reports independently passed the new validator.

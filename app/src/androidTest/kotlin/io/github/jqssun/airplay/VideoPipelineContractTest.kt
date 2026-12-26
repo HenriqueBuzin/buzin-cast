@@ -6,6 +6,8 @@ import android.graphics.PixelFormat
 import android.graphics.SurfaceTexture
 import android.media.Image
 import android.media.ImageReader
+import android.media.MediaCodec
+import android.media.MediaCodecList
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.os.Build
@@ -16,9 +18,11 @@ import android.view.Surface
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.buzincast.media.NalUnits
+import io.github.jqssun.airplay.renderer.DecoderSelector
 import io.github.jqssun.airplay.renderer.EglCore
 import io.github.jqssun.airplay.renderer.VideoPipeline
 import io.github.jqssun.airplay.renderer.VideoRenderer
+import io.github.jqssun.airplay.renderer.stopAndReleaseVideoDecoder
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -35,6 +39,29 @@ class VideoPipelineContractTest {
         pipeline.release()
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
+    }
+
+    @Test fun decoderResourceCleanupAlwaysAttemptsReleaseEvenWhenStoppingFails() {
+        // MediaCodec's exceptional states vary across vendors. Fault-inject the
+        // two platform operations at the real cleanup boundary while the other
+        // contracts exercise playback and stop with actual MediaCodec instances.
+        for (stopFails in listOf(false, true)) {
+            for (releaseFails in listOf(false, true)) {
+                val operations = mutableListOf<String>()
+                stopAndReleaseVideoDecoder(
+                    stop = {
+                        operations += "stop"
+                        if (stopFails) throw IllegalStateException("Decoder stop failed")
+                    },
+                    release = {
+                        operations += "release"
+                        if (releaseFails) throw IllegalStateException("Decoder release failed")
+                    },
+                )
+                assertEquals("stopFails=$stopFails, releaseFails=$releaseFails",
+                    listOf("stop", "release"), operations)
+            }
+        }
     }
 
     @Test fun aFailedEglStartupCanBeRetriedWithoutKeepingAnInputSurface() {
@@ -361,6 +388,47 @@ class VideoPipelineContractTest {
                     renderer.release()
                 }
             }
+        }
+    }
+
+    @Test fun invalidSelectedCodecAdvertisesSafeBoundsAndRecoversThroughSoftware() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = VideoRenderer(context)
+        val avcSelection = VideoRenderer::class.java.getDeclaredField("avcDecoder").apply { isAccessible = true }
+        val activeCodec = VideoRenderer::class.java.getDeclaredField("codec").apply { isAccessible = true }
+        val queued = VideoRenderer::class.java.getDeclaredField("firstFrameQueued").apply { isAccessible = true }
+        // Model a stale/broken codec inventory entry with an actual Android
+        // audio-only decoder. Its AVC capability lookup and video configuration
+        // must fail, while an actual AVC software decoder can recover.
+        val incompatible = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos.first {
+            !it.isEncoder && it.supportedTypes.isNotEmpty() && it.supportedTypes.all { mime -> mime.startsWith("audio/") }
+        }
+        val width = 32
+        val height = 32
+        val software = requireNotNull(renderer.selector.software(DecoderSelector.AVC, width, height)) {
+            "The emulator must provide a software AVC decoder for fallback"
+        }
+        try {
+            renderer.selectDecoders(width, height, fps = 10, h265 = false)
+            avcSelection.set(renderer, incompatible)
+            assertEquals("An unavailable video capability must not be advertised as an unsupported size",
+                1920 to 1080, renderer.maxResolution())
+            renderer.setResolution(width, height)
+            renderer.startSession()
+            val keyframe = avcFrames().first()
+            renderer.feedFrame(keyframe, 100_000_000L, isH265 = false)
+            val recovered = requireNotNull(activeCodec.get(renderer) as? MediaCodec) {
+                "The real codec retry ladder did not recover with the software decoder"
+            }
+            assertNotEquals("The incompatible codec remained installed", incompatible.name, recovered.name)
+            assertTrue("Expected software decoder ${software.name}, got ${recovered.name}",
+                recovered.name == software.name || recovered.codecInfo.name == software.name)
+            assertTrue("The recovered decoder did not accept the keyframe", queued.getBoolean(renderer))
+            assertEquals(1L, renderer.frameCount)
+            renderer.stopSession()
+            assertNull("Stopping the recovered decoder retained its owner", activeCodec.get(renderer))
+        } finally {
+            renderer.release()
         }
     }
 

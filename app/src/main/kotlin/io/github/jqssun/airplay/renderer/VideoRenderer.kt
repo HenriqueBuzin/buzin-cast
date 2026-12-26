@@ -8,6 +8,12 @@ import android.util.Log
 import android.view.Surface
 import io.github.jqssun.airplay.renderer.DecoderSelector.Companion.videoCaps
 
+/** A failed stop must never prevent the native decoder from being released. */
+internal fun stopAndReleaseVideoDecoder(stop: () -> Unit, release: () -> Unit) {
+    try { stop() } catch (_: Exception) {}
+    try { release() } catch (_: Exception) {}
+}
+
 class VideoRenderer(ctx: Context) {
 
     private val lock = Object()
@@ -257,12 +263,7 @@ class VideoRenderer(ctx: Context) {
         _lastOutputFrameNs = 0L
         _ptsBaseUs = Long.MIN_VALUE
         _wallBaseNs = 0L
-        codec?.let {
-            try {
-                it.stop()
-                it.release()
-            } catch (_: Exception) {}
-        }
+        codec?.let { stopAndReleaseVideoDecoder(it::stop, it::release) }
         codec = null
     }
 
