@@ -140,3 +140,37 @@ peer's independent ownership. Four existing service relay contracts
 also join the focused plan. Each requested source-prefix group must
 independently match at least one test, without duplicate test identities.
 The fresh Android diagnostic selects 80 methods in total.
+
+## Network recovery lifecycle (next diagnostic)
+
+Network observer setup is now transactional: callback registration failure
+retires all attempted callbacks independently and leaves the receiver
+service available, even if platform cleanup also reports an error.
+Repeated start/close is idempotent; restart creates new callback
+identities, and a callback from the retired observer cannot enqueue a
+check against its replacement. A failed platform network query is not
+treated as a verified disconnect. The existing real default-network
+and VPN transition tests remain unchanged.
+
+Four new Android contracts use an injectable registration boundary and
+the real main looper to verify the API-specific registration policy,
+partial setup and cleanup failures followed by recovery, distinct route
+transitions through an intermittent query error, and a retired callback
+versus the replacement's actual scheduled debounce. They are selected
+alongside the prior 80 methods, bringing the focused plan to 84.
+The local coverage automation remains 87/87; fresh Android and full
+coverage validation are still required.
+
+## Verified 73-contract Android diagnostic
+
+- Source: `98f821f0340031617fe58a42c2791d844de29f2b` (normal, API 25).
+- [GitHub Actions run 51962973039](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51962973039):
+  build and emulator job completed successfully.
+- Artifact 17918113392, SHA-256 independently verified:
+  `544cdd9dd0208f5e87c2a0e6f910c81129e52304478318a7d742c155e7a63300`.
+- The source-selected historical plan and all nine raw transcripts were
+  independently matched: 21 + 10 + 3 + 16 + 8 + 5 + 4 + 4 + 2 =
+  **73/73**, with no failures, skipped, duplicate or unexpected tests.
+- This includes the real EGL pipeline failure recovery/decoder
+  replacement and queued AirPlay service ownership contracts.
+  It does not certify later revisions or four-edition coverage.

@@ -22,6 +22,7 @@ CONTRACTS = (
     ("PhotoViewerContractTest", None),
     ("ReceiverIntegrationTest", "dlnaSsdp"),
     ("VideoPipelineContractTest", "pipelineLifecycle"),
+    ("NetworkRecoveryContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
                                       "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers")),
 )
