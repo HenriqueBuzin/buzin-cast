@@ -50,3 +50,19 @@ Recent changes pending fresh Android verification include bounding bitmap
 memory after HTTP download, recycling a decoded bitmap when delivery is
 cancelled, rejecting malformed foreign mDNS records, and restoring SSDP
 discovery on the same agent after stop or a partial startup failure.
+
+## Relay playback session isolation (next diagnostic)
+
+The focused check additionally selects all 10 methods of
+`RelayPlaybackContractTest`, for 67 source-selected methods at this
+revision. The previous 57-method diagnostic remains independent and is
+allowed to finish instead of being cancelled by a newer push.
+
+The relay playback worker now owns its PCM queue, timestamp anchor and
+output for its lifetime. The two additional contracts model an audio
+write that remains blocked beyond the bounded stop join (including a
+throwing stop), and allocation/write failures followed by successful
+recovery. They verify the retired output cannot consume the replacement
+queue or release the replacement output. Existing real Android
+`AudioTrack` and renderer contracts remain in the selected suite. These
+changes await Android execution; all 84 coverage-automation tests passed.

@@ -18,6 +18,9 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Real silent AudioTrack output and real renderer; no peer TV or media download. */
 @RunWith(AndroidJUnit4::class)
@@ -26,10 +29,12 @@ class RelayPlaybackContractTest {
     private data class Session(val relay: RelayPlayback, val renderer: VideoRenderer,
                                val sizes: CopyOnWriteArrayList<Pair<Int, Int>>)
     private val sessions = mutableListOf<Session>()
-    private fun session(): Session {
+    private fun session(openAudio: (() -> RelayPlayback.AudioOutput)? = null): Session {
         val renderer = VideoRenderer(context)
         val sizes = CopyOnWriteArrayList<Pair<Int, Int>>()
-        return Session(RelayPlayback(renderer) { width, height -> sizes += width to height }, renderer, sizes)
+        val playback = if (openAudio == null) RelayPlayback(renderer) { width, height -> sizes += width to height }
+            else RelayPlayback(renderer, openAudio) { width, height -> sizes += width to height }
+        return Session(playback, renderer, sizes)
             .also { sessions += it }
     }
     @After fun cleanup() {
@@ -39,9 +44,12 @@ class RelayPlaybackContractTest {
     @Suppress("UNCHECKED_CAST")
     private fun <T> field(target: Any, name: String): T =
         target.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(target) as T
-    private fun worker(session: Session): Thread? = field(session.relay, "audioThread")
-    private fun track(session: Session): AudioTrack? = field(session.relay, "audioTrack")
-    private fun queue(session: Session): ArrayBlockingQueue<MirrorPacket.Audio> = field(session.relay, "audioQueue")
+    private fun owner(session: Session): Any? = field(session.relay, "current")
+    private fun worker(session: Session): Thread? = owner(session)?.let { field(it, "thread") }
+    private fun track(session: Session): AudioTrack? =
+        owner(session)?.let { field<Any?>(it, "output") }?.let { field(it, "track") }
+    private fun queue(session: Session): ArrayBlockingQueue<MirrorPacket.Audio> = field(requireNotNull(owner(session)), "queue")
+    private fun <T> sessionField(session: Session, name: String): T = field(requireNotNull(owner(session)), name)
     private fun await(message: String, timeoutMs: Long = 10000, predicate: () -> Boolean) {
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
@@ -64,28 +72,32 @@ class RelayPlaybackContractTest {
         await("Silent PCM was not consumed by the real AudioTrack") { output.playbackHeadPosition >= 4 * 4410 }
         return output
     }
-    private fun assertStopped(session: Session, oldWorker: Thread, oldTrack: AudioTrack? = null) {
-        assertFalse("Stopped relay retained a live audio worker", oldWorker.isAlive)
-        assertFalse(field<Boolean>(session.relay, "active"))
-        assertNull(worker(session)); assertNull(track(session))
-        assertTrue(queue(session).isEmpty())
-        assertEquals(Long.MIN_VALUE, field<Long>(session.relay, "base"))
-        assertEquals(0, field<Int>(session.relay, "width")); assertEquals(0, field<Int>(session.relay, "height"))
+    private fun assertStopped(session: Session, retired: Any, oldTrack: AudioTrack? = null) {
+        assertFalse("Stopped relay retained a live audio worker", field<Thread>(retired, "thread").isAlive)
+        assertFalse(field<Boolean>(retired, "active"))
+        assertNull(owner(session)); assertNull(worker(session)); assertNull(track(session))
+        assertNull(field<Any?>(retired, "output"))
+        assertTrue(field<ArrayBlockingQueue<MirrorPacket.Audio>>(retired, "queue").isEmpty())
         if (oldTrack != null) assertEquals("Stopped relay did not release its AudioTrack", AudioTrack.STATE_UNINITIALIZED, oldTrack.state)
     }
 
     @Test fun silentAudioReleasesItsTrackAndWorkerAndRestartsWithNewOwners() {
         val session = session()
         session.relay.stop(false) // Stopping an idle receiver is safe.
+        session.relay.accept(MirrorPacket.End)
+        assertNull("An idle End unnecessarily started an audio worker", owner(session))
         val firstTrack = played(session)
         val firstWorker = requireNotNull(worker(session))
+        val firstOwner = requireNotNull(owner(session))
         session.relay.stop(false)
-        assertStopped(session, firstWorker, firstTrack)
+        assertStopped(session, firstOwner, firstTrack)
         val secondTrack = played(session)
         val secondWorker = requireNotNull(worker(session))
+        val secondOwner = requireNotNull(owner(session))
         assertNotSame(firstTrack, secondTrack); assertNotSame(firstWorker, secondWorker)
+        assertNotSame(firstOwner, secondOwner)
         session.relay.accept(MirrorPacket.End)
-        assertStopped(session, secondWorker, secondTrack)
+        assertStopped(session, secondOwner, secondTrack)
         session.relay.stop()
     }
 
@@ -96,14 +108,129 @@ class RelayPlaybackContractTest {
             val rejectedWorker = requireNotNull(worker(session))
             rejectedWorker.join(5000)
             assertFalse("Invalid audio left the worker running", rejectedWorker.isAlive)
-            assertFalse(field<Boolean>(session.relay, "active"))
+            assertFalse(sessionField<Boolean>(session, "active"))
             assertNull(track(session)); assertTrue(queue(session).isEmpty())
             val output = played(session)
             val replacement = requireNotNull(worker(session))
+            val replacementOwner = requireNotNull(owner(session))
             assertNotSame(rejectedWorker, replacement)
             session.relay.stop(false)
-            assertStopped(session, replacement, output)
+            assertStopped(session, replacementOwner, output)
         }
+    }
+
+    @Test fun aBlockedOldAudioWriteCannotConsumeOrReleaseTheReplacementOutput() {
+        val entered = CountDownLatch(1)
+        val releaseWrite = CountDownLatch(1)
+        val opened = AtomicInteger()
+        val oldStopped = AtomicInteger()
+        val oldReleased = AtomicInteger()
+        val nextStopped = AtomicInteger()
+        val nextReleased = AtomicInteger()
+        val nextWrites = CopyOnWriteArrayList<ByteArray>()
+        val oldOutput = object : RelayPlayback.AudioOutput {
+            override fun write(data: ByteArray) {
+                entered.countDown()
+                // Model an output blocked in a native write that cannot be
+                // interrupted by Thread.interrupt(), even after the join.
+                val deadline = SystemClock.elapsedRealtime() + 15_000
+                while (releaseWrite.count != 0L && SystemClock.elapsedRealtime() < deadline) {
+                    try { releaseWrite.await(50, TimeUnit.MILLISECONDS) } catch (_: InterruptedException) {}
+                }
+            }
+            override fun stop() {
+                oldStopped.incrementAndGet()
+                throw IllegalStateException("Old output stop failed")
+            }
+            override fun release() { oldReleased.incrementAndGet() }
+        }
+        val nextOutput = object : RelayPlayback.AudioOutput {
+            override fun write(data: ByteArray) { nextWrites += data.copyOf() }
+            override fun stop() { nextStopped.incrementAndGet() }
+            override fun release() { nextReleased.incrementAndGet() }
+        }
+        val session = session { if (opened.incrementAndGet() == 1) oldOutput else nextOutput }
+        try {
+            session.relay.accept(silentAudio())
+            assertTrue("The old output never entered its blocking write", entered.await(5, TimeUnit.SECONDS))
+            val old = requireNotNull(owner(session))
+            val oldWorker = requireNotNull(worker(session))
+            session.relay.accept(MirrorPacket.Audio(byteArrayOf(9, 9, 9, 9), 1))
+            session.relay.stop(false)
+            assertTrue("The fixture must still be blocked beyond the bounded join", oldWorker.isAlive)
+            assertFalse(field<Boolean>(old, "active"))
+            assertTrue(field<ArrayBlockingQueue<MirrorPacket.Audio>>(old, "queue").isEmpty())
+            assertNull(owner(session))
+
+            val fresh = byteArrayOf(1, 2, 3, 4)
+            session.relay.accept(MirrorPacket.Audio(fresh, 2))
+            await("Replacement PCM never reached its own output") { nextWrites.size == 1 }
+            val replacement = requireNotNull(owner(session))
+            assertNotSame(old, replacement)
+            assertArrayEquals(fresh, nextWrites.single())
+            assertEquals(2, opened.get())
+
+            releaseWrite.countDown()
+            oldWorker.join(5000)
+            assertFalse("Retired audio worker did not exit", oldWorker.isAlive)
+            assertEquals(1, oldStopped.get())
+            assertEquals("A failing stop must still release the old output", 1, oldReleased.get())
+            assertNull(field<Any?>(old, "output"))
+            assertSame(replacement, owner(session))
+            assertTrue(field<Boolean>(replacement, "active"))
+            assertSame(nextOutput, field<Any?>(replacement, "output"))
+            assertEquals(0, nextStopped.get()); assertEquals(0, nextReleased.get())
+
+            val following = byteArrayOf(5, 6, 7, 8)
+            session.relay.accept(MirrorPacket.Audio(following, 3))
+            await("The retiring worker broke replacement playback") { nextWrites.size == 2 }
+            assertArrayEquals(following, nextWrites.last())
+            session.relay.stop(false)
+            assertStopped(session, replacement)
+            assertEquals(1, nextStopped.get()); assertEquals(1, nextReleased.get())
+        } finally {
+            releaseWrite.countDown()
+            session.relay.stop(false)
+        }
+    }
+
+    @Test fun audioOutputAllocationAndWriteFailuresRetireOnlyTheAffectedWorker() {
+        val attempts = AtomicInteger()
+        val stopped = AtomicInteger()
+        val released = AtomicInteger()
+        val healthyWrites = AtomicInteger()
+        val session = session {
+            val attempt = attempts.incrementAndGet()
+            if (attempt == 1) throw IllegalStateException("No audio device")
+            object : RelayPlayback.AudioOutput {
+                override fun write(data: ByteArray) {
+                    if (attempt == 2) throw IllegalStateException("Audio write failed")
+                    healthyWrites.incrementAndGet()
+                }
+                override fun stop() { stopped.incrementAndGet() }
+                override fun release() { released.incrementAndGet() }
+            }
+        }
+        repeat(2) {
+            session.relay.accept(silentAudio())
+            val failed = requireNotNull(owner(session))
+            val thread = field<Thread>(failed, "thread")
+            thread.join(5000)
+            assertFalse(thread.isAlive)
+            assertFalse(field<Boolean>(failed, "active"))
+            assertNull(field<Any?>(failed, "output"))
+            assertTrue(field<ArrayBlockingQueue<MirrorPacket.Audio>>(failed, "queue").isEmpty())
+            assertEquals(it, stopped.get())
+            assertEquals(it, released.get())
+        }
+        session.relay.accept(silentAudio())
+        await("A fresh audio session did not recover") { healthyWrites.get() == 1 }
+        val recovered = requireNotNull(owner(session))
+        session.relay.stop(false)
+        assertStopped(session, recovered)
+        assertEquals(3, attempts.get())
+        assertEquals(2, stopped.get())
+        assertEquals(2, released.get())
     }
 
     private fun video(session: Session, pts: Long, width: Int = 640, height: Int = 360, hevc: Boolean = false) {
@@ -242,30 +369,31 @@ class RelayPlaybackContractTest {
         val before = System.nanoTime()
         video(session, firstPts)
         val after = System.nanoTime()
-        val anchor = field<Long>(session.relay, "clock")
+        val anchor = sessionField<Long>(session, "clock")
         assertTrue("Initial clock was not anchored with the startup delay", anchor in before + 120_000_000..after + 120_000_000)
-        assertEquals(firstPts, field<Long>(session.relay, "base"))
+        assertEquals(firstPts, sessionField<Long>(session, "base"))
         assertEquals(listOf(640 to 360), session.sizes.toList())
         video(session, firstPts + 33_000_000)
         assertEquals(1, session.sizes.size)
-        assertEquals(anchor, field<Long>(session.relay, "clock"))
+        assertEquals(anchor, sessionField<Long>(session, "clock"))
         video(session, firstPts + 66_000_000, height = 480)
         video(session, firstPts + 99_000_000, width = 854, height = 480)
         video(session, firstPts + 132_000_000, width = 854, height = 480, hevc = true)
         assertEquals(listOf(640 to 360, 640 to 480, 854 to 480, 854 to 480), session.sizes.toList())
-        assertTrue(field<Boolean>(session.relay, "hevc"))
+        assertTrue(sessionField<Boolean>(session, "hevc"))
         assertNull("Reference NAL incorrectly started a decoder", field<Any?>(session.renderer, "codec"))
         val oldWorker = requireNotNull(worker(session))
+        val retired = requireNotNull(owner(session))
         session.relay.stop(false)
-        assertStopped(session, oldWorker)
+        assertStopped(session, retired)
         val nextPts = 9_000_000_000L
         val nextBefore = System.nanoTime()
         video(session, nextPts)
         val nextAfter = System.nanoTime()
-        assertEquals(nextPts, field<Long>(session.relay, "base"))
-        assertTrue(field<Long>(session.relay, "clock") in nextBefore + 120_000_000..nextAfter + 120_000_000)
+        assertEquals(nextPts, sessionField<Long>(session, "base"))
+        assertTrue(sessionField<Long>(session, "clock") in nextBefore + 120_000_000..nextAfter + 120_000_000)
         assertEquals(640 to 360, session.sizes.last())
-        assertFalse(field<Boolean>(session.relay, "hevc"))
+        assertFalse(sessionField<Boolean>(session, "hevc"))
         assertNotSame(oldWorker, worker(session))
     }
 
@@ -278,7 +406,7 @@ class RelayPlaybackContractTest {
         session.relay.accept(silentAudio(base + 30_000_000_000L))
         await("Far-future PCM exceeded the bounded pacing policy", 8000) { output.playbackHeadPosition >= 5 * 4410 }
         await("Audio queue did not drain before the pacing case") { queue(session).isEmpty() }
-        val clock = field<Long>(session.relay, "clock")
+        val clock = sessionField<Long>(session, "clock")
         val desiredWrite = System.nanoTime() + 450_000_000L
         val pts = base + desiredWrite - clock + 60_000_000L
         session.relay.accept(MirrorPacket.Audio(ByteArray(4), pts))
@@ -296,7 +424,8 @@ class RelayPlaybackContractTest {
         } catch (error: IllegalStateException) {
             assertEquals("Buffer de retransmissão cheio", error.message)
         }
+        val retired = requireNotNull(owner(session))
         session.relay.stop(false)
-        assertStopped(session, pacedWorker, output)
+        assertStopped(session, retired, output)
     }
 }
