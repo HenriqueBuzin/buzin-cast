@@ -1,16 +1,25 @@
 import React, {useEffect, useState} from 'react';
-import {AppState, StyleSheet, Text, View} from 'react-native';
+import {AppState, Image, StyleSheet, Text, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
 import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
 import type {ConnectionApprovalRequest} from './connectionApproval';
+import {updateNowPlaying} from './airPlayNowPlaying';
+import type {NowPlaying} from './airPlayNowPlaying';
 
 type Snapshot = {phase: 'waiting' | 'preparing' | 'playing' | 'stopped' | 'error'; seconds: number};
+
+function clock(value: number) {
+  const seconds = Math.floor(value);
+  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
+}
+
 export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const [port, setPort] = useState(0);
   const [focus, setFocus] = useState(true);
   const [approval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>({phase: 'waiting', seconds: 0});
+  const [track, setTrack] = useState<NowPlaying>({});
   useEffect(() => {
     let stopped = false;
     let started = false;
@@ -22,6 +31,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
       if (started) {Network.stopAirPlayAudio();}
     };
     try {
+      setTrack({});
       const listeningPort = Network.startAirPlayAudio();
       started = true;
       setPort(listeningPort);
@@ -33,7 +43,9 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
           if (!['waiting', 'preparing', 'playing', 'stopped', 'error'].includes(state.phase) ||
               !Number.isFinite(state.seconds) || state.seconds < 0) {throw new Error('Invalid audio observation');}
           setSnapshot(state);
-          if (state.phase === 'error') {setApproval(null); stop();}
+          if (state.phase === 'error') {setApproval(null); stop(); return;}
+          const update = Network.pollAirPlayNowPlaying();
+          if (update) {setTrack(current => updateNowPlaying(current, update));}
         } catch {
           setApproval(null);
           setSnapshot({phase: 'error', seconds: 0});
@@ -52,12 +64,23 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
       try {stop();} catch { /* native error is observable in the sandbox report */ }
     };
   }, [onBack]);
+  const trackVisible = snapshot.phase !== 'error' && !!(track.title || track.artist || track.album || track.artwork || track.progress);
   return (
     <View style={styles.screen}>
       <Text style={styles.title}>Áudio AirPlay experimental</Text>
       <Text style={styles.details}>Conexão manual na rede local{port ? ` • TCP ${port}` : ''}.</Text>
-      <Text style={styles.details}>ALAC, AAC-LC e AAC-ELD estéreo a 44,1 kHz. Sem descoberta automática, PIN ou vídeo nesta etapa.</Text>
-      <Text style={styles.details}>A recepção com emissores Apple reais ainda precisa de validação.</Text>
+      {!trackVisible && <Text style={styles.details}>ALAC, AAC-LC e AAC-ELD estéreo a 44,1 kHz.</Text>}
+      {trackVisible && (
+        <View style={styles.nowPlaying}>
+          {track.artwork && <Image source={track.artwork} style={styles.artwork} resizeMode="contain" aria-label="Capa do álbum" />}
+          <View style={styles.track}>
+            <Text style={styles.trackTitle} numberOfLines={2}>{track.title || 'Faixa desconhecida'}</Text>
+            {!!track.artist && <Text style={styles.details} numberOfLines={1}>{track.artist}</Text>}
+            {!!track.album && <Text style={styles.details} numberOfLines={1}>{track.album}</Text>}
+            {track.progress && <Text style={styles.details}>{clock(track.progress.elapsed)} / {clock(track.progress.duration)}</Text>}
+          </View>
+        </View>
+      )}
       <Text style={styles.status} aria-live="polite">
         {snapshot.phase === 'error' ? 'Não foi possível receber este áudio. Confira o formato ou reinicie o app.'
           : snapshot.phase === 'playing' ? `Reproduzindo áudio • ${snapshot.seconds.toFixed(1)} s`
@@ -79,6 +102,10 @@ const styles = StyleSheet.create({
   screen: {flex: 1, padding: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#081323', gap: 24},
   title: {fontSize: 28, color: 'white'},
   details: {fontSize: 20, color: '#B7C9DD', textAlign: 'center', maxWidth: 900},
+  nowPlaying: {flexDirection: 'row', alignItems: 'center', gap: 28, width: '80%', maxWidth: 760},
+  artwork: {width: 144, height: 144, borderRadius: 10, backgroundColor: '#18334F'},
+  track: {flex: 1, gap: 8, alignItems: 'center'},
+  trackTitle: {fontSize: 30, color: 'white', fontWeight: '600', textAlign: 'center'},
   status: {fontSize: 24, color: 'white', marginVertical: 24},
   button: {paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
   focused: {borderColor: '#69D8FF'}, label: {fontSize: 24, color: 'white'},

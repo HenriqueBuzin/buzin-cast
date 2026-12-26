@@ -29,11 +29,11 @@ function dimensions(bytes: Uint8Array): {mime: PhotoType; width: number; height:
   throw new Error('Unsupported image');
 }
 
-export function photoSource(buffer: ArrayBuffer) {
+export function photoSource(buffer: ArrayBuffer, maxPixels = MAX_PIXELS) {
   if (buffer.byteLength > MAX_BYTES) {throw new Error('Image exceeds byte limit');}
   const bytes = new Uint8Array(buffer);
   const {mime, width, height} = dimensions(bytes);
-  if (!width || !height || width * height > MAX_PIXELS) {throw new Error('Image exceeds pixel limit');}
+  if (!width || !height || width * height > maxPixels) {throw new Error('Image exceeds pixel limit');}
   // Groups of three bytes preserve base64 alignment when encoding in chunks.
   const segments: string[] = [];
   const step = 3 * 4096;

@@ -49,6 +49,7 @@ struct AirPlayRtpProbe::Impl {
   uint16_t controlPort = 0, dataPort = 0, ntpPort = 0, sequence = 65530;
   const int codec, spf;
   bool socketsReleased = false;
+  unsigned sessionEnds = 0;
   static constexpr uint32_t baseRtp = 0xfffff000;
   std::atomic<bool> closing{false}, mismatch{false};
   std::atomic<uint64_t> received{0}, timed{0}, duplicateCount{0};
@@ -84,6 +85,7 @@ struct AirPlayRtpProbe::Impl {
     };
     callbacks.audio_flush = [](void* cls) {static_cast<Impl*>(cls)->worker.flush();};
     callbacks.audio_set_volume = [](void* cls, float db) {static_cast<Impl*>(cls)->worker.volume(db);};
+    callbacks.audio_stop_coverart_rendering = [](void* cls) {++static_cast<Impl*>(cls)->sessionEnds;};
     timing_protocol_t protocol = NTP;
     ntp.reset(raop_ntp_init(logger.get(), &callbacks, "127.0.0.1", 4, timerPort, &protocol));
     if (!ntp) throw std::runtime_error("Could not create native NTP session");
@@ -151,6 +153,7 @@ void AirPlayRtpProbe::stop() {
   if (impl->socketsReleased) return;
   impl->rtp.reset(); impl->ntp.reset(); impl->closing = true;
   if (impl->timing.joinable()) impl->timing.join();
+  if (impl->sessionEnds != 1) throw std::runtime_error("RTP session end was not delivered exactly once");
   // Rebinding without reuse flags proves the native receiver's sockets closed.
   for (const auto port : {impl->controlPort, impl->dataPort, impl->ntpPort}) {
     const int fd = socket(AF_INET, SOCK_DGRAM, 0);

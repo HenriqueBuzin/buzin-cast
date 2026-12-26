@@ -1,0 +1,14 @@
+--- a/lib/raop_rtp.c
++++ b/lib/raop_rtp.c
+@@ -834,0 +835,4 @@
++
++    if (raop_rtp->callbacks.audio_stop_coverart_rendering) {
++        raop_rtp->callbacks.audio_stop_coverart_rendering(raop_rtp->callbacks.cls);
++    }
+--- a/lib/raop_handlers.h
++++ b/lib/raop_handlers.h
+@@ -1312,4 +1311,0 @@
+-            /* stop any  coverart rendering */
+-            if (raop->callbacks.audio_stop_coverart_rendering) {
+-                raop->callbacks.audio_stop_coverart_rendering(raop->callbacks.cls);
+-            }

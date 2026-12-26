@@ -38,6 +38,7 @@ export interface BuzinNetwork extends KeplerTurboModule {
   getAirPlayVideoState: () => string;
   stopAirPlayAudio: () => void;
   getAirPlayAudioState: () => string;
+  pollAirPlayNowPlaying: () => string;
   stopAirPlayUrl: () => void;
   pollAirPlayCommand: () => string;
   pollAirPlayApproval: () => string;

@@ -35,6 +35,7 @@ public:
                  bool requireApproval = false, AirPlayMirrorOptions options = {});
   void stop() noexcept;
   std::string pollApproval();
+  std::string pollNowPlaying();
   void answerApproval(double requestId, bool allow);
   bool poll(AirPlayEvent& event);
   double volumeDb() const;

@@ -117,6 +117,7 @@ std::string BuzinNetwork::getAirPlayVideoState() {
   return json;
 }
 void BuzinNetwork::stopAirPlayAudio() {stopAirPlayUrl(); getAirPlayAudioState();}
+std::string BuzinNetwork::pollAirPlayNowPlaying() {return airplay.pollNowPlaying();}
 std::string BuzinNetwork::getAirPlayAudioState() {
   const auto state = audio.state();
   std::ostringstream output; output.imbue(std::locale::classic());

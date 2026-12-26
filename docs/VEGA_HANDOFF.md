@@ -1,5 +1,20 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Faixa em reprodução no áudio AirPlay
+
+**Estado do port → Testar áudio AirPlay** mostra título, artista, álbum,
+capa PNG ou JPEG e o progresso informado pelo emissor. O receptor anuncia
+esses dados no RTSP e os mantém em memória durante a sessão. Ao encerrar
+o áudio, o UxPlay sinaliza a liberação da faixa e o app limpa a tela.
+
+No VVD ARM64, `tools/test_vega_airplay_audio.py` verificou o anúncio
+RTSP, dois ciclos de abertura e a liberação no encerramento.
+`tools/test_vega_msse.py --rtp` recebeu o sinal de encerramento uma vez
+em cada ciclo de áudio e confirmou a liberação dos recursos. Os 90 testes
+Jest cobriram também os dados exibidos, entradas inválidas e a limpeza da
+tela. Lint, TypeScript e a validação ABI das três arquiteturas passaram.
+A recepção de uma faixa a partir de um emissor Apple físico segue pendente.
+
 ## Download de vídeos AirPlay no Vega
 
 **Estado do port → Testar AirPlay por URL → Baixar vídeo** salva um MP4

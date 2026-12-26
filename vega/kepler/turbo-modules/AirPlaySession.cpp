@@ -12,7 +12,10 @@
 #include <cstring>
 #include <deque>
 #include <mutex>
+#include <optional>
 #include <stdexcept>
+#include <utility>
+#include <openssl/evp.h>
 extern "C" {
 #include "raop.h"
 #include "android_dnssd_shim.h"
@@ -20,8 +23,15 @@ extern "C" {
 }
 
 struct AirPlaySession::Impl {
+  struct NowPlaying {
+    bool reset = false;
+    std::optional<std::vector<uint8_t>> metadata;
+    std::optional<std::vector<uint8_t>> artwork;
+    std::optional<std::pair<uint32_t, uint32_t>> progress;
+  };
   ConnectionApproval approval;
   std::mutex mutex;
+  NowPlaying nowPlaying;
   std::deque<AirPlayEvent> events;
   size_t queuedBytes = 0;
   playback_info_t playback{};
@@ -69,6 +79,26 @@ struct AirPlaySession::Impl {
     } catch (...) {failed = true;}
   }
   static Impl& self(void* cls) {return *static_cast<Impl*>(cls);}
+
+  void updateTrack(std::optional<std::vector<uint8_t>> NowPlaying::*field,
+                   const void* data, int size, int limit) noexcept {
+    if (!audio || size < 0 || size > limit || (size && !data)) return;
+    try {
+      std::vector<uint8_t> bytes;
+      if (size) {
+        const auto* start = static_cast<const uint8_t*>(data);
+        bytes.assign(start, start + size);
+      }
+      std::lock_guard lock(mutex);
+      nowPlaying.*field = std::move(bytes);
+    } catch (...) { /* Metadata is optional and must not interrupt audio. */ }
+  }
+
+  void resetTrack() {
+    std::lock_guard lock(mutex);
+    nowPlaying = {};
+    nowPlaying.reset = true;
+  }
 };
 
 AirPlaySession::AirPlaySession() : impl(std::make_unique<Impl>()) {}
@@ -146,8 +176,34 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.audio_get_format = [](void* cls, unsigned char* codec, unsigned short* spf, bool*, bool*, uint64_t*) {
     auto& state = Impl::self(cls);
-    if (state.audio) state.audio->format(codec ? *codec : 0, spf ? *spf : 0);
+    if (state.audio) {
+      state.resetTrack();
+      state.audio->format(codec ? *codec : 0, spf ? *spf : 0);
+    }
     else if (state.video) state.video->audioFormat(codec ? *codec : 0, spf ? *spf : 0);
+  };
+  callbacks.audio_set_metadata = [](void* cls, const void* data, int size) {
+    Impl::self(cls).updateTrack(&Impl::NowPlaying::metadata, data, size, 64 * 1024);
+  };
+  callbacks.audio_set_coverart = [](void* cls, const void* data, int size) {
+    Impl::self(cls).updateTrack(&Impl::NowPlaying::artwork, data, size, 512 * 1024);
+  };
+  callbacks.audio_stop_coverart_rendering = [](void* cls) {
+    auto& state = Impl::self(cls);
+    if (state.audio) {
+      state.resetTrack();
+      state.audio->flush();
+    }
+  };
+  callbacks.audio_set_progress = [](void* cls, uint32_t* start, uint32_t* current, uint32_t* end) {
+    auto& state = Impl::self(cls);
+    if (!state.audio || !start || !current || !end) return;
+    // Differences are unsigned because RTP timestamps wrap at 32 bits.
+    const uint32_t duration = *end - *start;
+    const uint32_t elapsed = *current - *start;
+    if (!duration || elapsed > duration || duration > 86400u * 44100u) return;
+    std::lock_guard lock(state.mutex);
+    state.nowPlaying.progress = {elapsed, duration};
   };
   callbacks.audio_set_volume = [](void* cls, float value) {
     auto& state = Impl::self(cls);
@@ -215,6 +271,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
         dnssd_set_airplay_features(impl->discovery, bit, 1);
       android_dnssd_set_compressed_audio_only(impl->discovery);
     }
+    if (audio) android_dnssd_enable_metadata(impl->discovery);
     raop_set_dnssd(impl->receiver, impl->discovery);
     raop_set_plist(impl->receiver, "hls", audio || video ? 0 : 1);
     unsigned short port = 0;
@@ -254,9 +311,36 @@ void AirPlaySession::stop() noexcept {
   if (impl->video) {impl->video->stop(); impl->video = nullptr;}
   std::lock_guard lock(impl->mutex);
   impl->events.clear(); impl->queuedBytes = 0; impl->playback = {};
+  impl->nowPlaying = {};
   impl->requestedVolumeDb = 0; impl->volumePending = false;
 }
 std::string AirPlaySession::pollApproval() {return impl->approval.poll();}
+std::string AirPlaySession::pollNowPlaying() {
+  Impl::NowPlaying update;
+  {
+    std::lock_guard lock(impl->mutex);
+    update = std::exchange(impl->nowPlaying, {});
+  }
+  if (!update.reset && !update.metadata && !update.artwork && !update.progress) return {};
+  std::string packet = update.reset ? "{\"reset\":true" : "{\"reset\":false";
+  auto append = [&packet](const char* field, const std::optional<std::vector<uint8_t>>& bytes) {
+    if (!bytes) return;
+    packet += field;
+    if (!bytes->empty()) {
+      std::string encoded(4 * ((bytes->size() + 2) / 3) + 1, '\0');
+      encoded.resize(EVP_EncodeBlock(reinterpret_cast<unsigned char*>(encoded.data()), bytes->data(), bytes->size()));
+      packet += encoded;
+    }
+    packet += '"';
+  };
+  append(",\"metadata\":\"", update.metadata);
+  append(",\"artwork\":\"", update.artwork);
+  if (update.progress) {
+    packet += ",\"progress\":[" + std::to_string(update.progress->first) + ',' +
+      std::to_string(update.progress->second) + ']';
+  }
+  return packet + '}';
+}
 void AirPlaySession::answerApproval(double requestId, bool allow) {impl->approval.respond(requestId, allow);}
 bool AirPlaySession::poll(AirPlayEvent& event) {
   if (impl->video) {

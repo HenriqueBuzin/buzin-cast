@@ -8,6 +8,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import tarfile
+import tempfile
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = ROOT / 'app/src/main/cpp/third_party/UxPlay'
@@ -36,6 +37,7 @@ def prepare(destination=DESTINATION):
     patches = sorted(PATCHES.glob('*.patch'))
     if len(patches) != 20:
         raise RuntimeError('Update the pinned patch inventory before preparing Vega')
+    patches.append(ROOT / 'vega/patches/uxplay-audio-session-end.patch')
     specification = {
         'upstreamCommit': REVISION,
         'patches': {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in patches},
@@ -44,15 +46,15 @@ def prepare(destination=DESTINATION):
     if REVISION not in recorded.split():
         raise RuntimeError('Project UxPlay revision changed; review the Vega source pin')
     manifest = destination.parent / 'uxplay-source.json'
-    if destination.exists() and manifest.exists():
+    if destination.exists():
+        if not manifest.exists():
+            raise RuntimeError('Existing staged UxPlay has no manifest; preserve it before regenerating')
         previous = json.loads(manifest.read_text())
+        if tree_digest(destination) != previous.get('sourceSha256'):
+            raise RuntimeError('Staged UxPlay was modified; preserve changes before regenerating')
         if all(previous.get(key) == value for key, value in specification.items()):
-            if tree_digest(destination) != previous.get('sourceSha256'):
-                raise RuntimeError('Staged UxPlay was modified; preserve changes before regenerating')
             print('Pinned Vega UxPlay source is ready')
             return
-    if destination.exists():
-        raise RuntimeError('Existing staged UxPlay differs; preserve it and remove it before regeneration')
     # git archive reads the pinned object, never the Android-patched worktree.
     archive = git('archive', '--format=tar', REVISION, cwd=SOURCE)
     stage = destination.with_name('UxPlay-preparing')
@@ -68,12 +70,25 @@ def prepare(destination=DESTINATION):
             subprocess.run(['git', 'apply', '--unidiff-zero', str(patch)], cwd=stage, check=True)
         shutil.rmtree(stage / '.git')
         specification['sourceSha256'] = tree_digest(stage)
-        stage.rename(destination)
-        manifest.write_text(json.dumps(specification, indent=2) + '\n')
+        with tempfile.TemporaryDirectory(dir=destination.parent) as backup:
+            previous_source = Path(backup) / 'UxPlay'
+            next_manifest = Path(backup) / manifest.name
+            next_manifest.write_text(json.dumps(specification, indent=2) + '\n')
+            if destination.exists():
+                destination.rename(previous_source)
+            try:
+                stage.rename(destination)
+                next_manifest.replace(manifest)
+            except OSError:
+                if destination.exists():
+                    destination.rename(stage)
+                if previous_source.exists():
+                    previous_source.rename(destination)
+                raise
     except Exception:
         shutil.rmtree(stage, ignore_errors=True)
         raise
-    print('Prepared isolated Vega UxPlay source with 20 patches')
+    print(f'Prepared isolated Vega UxPlay source with {len(patches)} patches')
 
 
 if __name__ == '__main__':

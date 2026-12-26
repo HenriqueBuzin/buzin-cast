@@ -1,15 +1,18 @@
 import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
 import {AppState, AppStateStatus} from 'react-native';
+import {encode} from 'base-64';
 import AirPlayAudioScreen from '../src/AirPlayAudioScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   startAirPlayAudio: jest.fn(() => 7001), stopAirPlayAudio: jest.fn(),
   getAirPlayAudioState: jest.fn(() => '{"phase":"waiting","seconds":0}'),
+  pollAirPlayNowPlaying: jest.fn(() => ''),
   pollAirPlayApproval: jest.fn(() => ''), answerAirPlayApproval: jest.fn(),
 }}));
 beforeEach(() => jest.useFakeTimers());
-afterEach(() => {jest.useRealTimers(); jest.clearAllMocks();});
+beforeEach(() => jest.spyOn(AppState, 'addEventListener').mockReturnValue({remove: jest.fn()}));
+afterEach(() => {jest.useRealTimers(); jest.restoreAllMocks(); jest.clearAllMocks();});
 test('mostra observação nativa, encerra uma vez e libera os timers', () => {
   const back = jest.fn();
   const screen = render(<AirPlayAudioScreen onBack={back} />);
@@ -57,4 +60,34 @@ test('sair para segundo plano solicita o encerramento', () => {
   act(() => state('background'));
   expect(back).toHaveBeenCalledTimes(1);
   screen.unmount(); subscription.mockRestore();
+});
+
+test('mostra dados da faixa e limpa a apresentação ao encerrar a sessão de áudio', () => {
+  const tag = (name: string, data: string) => name + String.fromCharCode(0, 0, 0, data.length) + data;
+  const screen = render(<AirPlayAudioScreen onBack={jest.fn()} />);
+  const poll = jest.mocked(Network.pollAirPlayNowPlaying);
+  const artwork = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+/l2kAAAAASUVORK5CYII=';
+  poll.mockReturnValueOnce(JSON.stringify({
+    reset: true,
+    metadata: encode(tag('mlit', tag('minm', 'Can\xc3\xa7\xc3\xa3o') + tag('asar', 'Artista') + tag('asal', 'Disco'))),
+    artwork,
+    progress: [44100 * 63, 44100 * 120],
+  }));
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.getByText('Canção')).toBeTruthy();
+  expect(screen.getByText('Artista')).toBeTruthy();
+  expect(screen.getByText('Disco')).toBeTruthy();
+  expect(screen.getByLabelText('Capa do álbum')).toBeTruthy();
+  expect(screen.getByText('1:03 / 2:00')).toBeTruthy();
+
+  poll.mockReturnValueOnce(JSON.stringify({metadata: encode('mlit'), artwork: 'AA=='}));
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.getByText('Canção')).toBeTruthy();
+  expect(screen.getByLabelText('Capa do álbum')).toBeTruthy();
+
+  poll.mockReturnValueOnce('{"reset":true}');
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.queryByText('Canção')).toBeNull();
+  expect(screen.queryByLabelText('Capa do álbum')).toBeNull();
+  expect(screen.queryByText('1:03 / 2:00')).toBeNull();
 });

@@ -63,6 +63,7 @@ public:
   void stopRelaySender() override;
   void stopAirPlayAudio() override;
   std::string getAirPlayAudioState() override;
+  std::string pollAirPlayNowPlaying() override;
   void stopAirPlayUrl() override;
   std::string pollAirPlayCommand() override;
   std::string pollAirPlayApproval() override;

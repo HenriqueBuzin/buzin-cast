@@ -238,6 +238,15 @@ def main():
                     time.sleep(0.15)
                 # Round-trip through the listener after the auxiliary close.
                 request('OPTIONS', 6)
+            else:
+                qualifier = plistlib.dumps({'qualifier': ['txtRAOP']}, fmt=plistlib.FMT_BINARY)
+                info = plistlib.loads(request('GET', 7, qualifier, '/info', 'application/x-apple-binary-plist'))
+                raop = txt_fields(info['txtRAOP'])
+                feature_bits = int(raop['ft'].split(',')[0], 16)
+                metadata_bits = (1 << 15) | (1 << 16) | (1 << 17)
+                if raop.get('md') != '0,1,2' or feature_bits & metadata_bits != metadata_bits:
+                    raise RuntimeError('AirPlay audio did not advertise text, artwork and progress')
+                report['metadataAdvertised'] = True
             if waiting.get('volumeDb') != 0:
                 raise RuntimeError('New receiver session inherited stale volume')
             if args.video:
