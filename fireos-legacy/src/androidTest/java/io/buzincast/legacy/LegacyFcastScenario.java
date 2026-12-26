@@ -13,6 +13,9 @@ import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.Socket;
+import java.net.ServerSocket;
+import java.net.SocketException;
+import java.net.SocketTimeoutException;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.atomic.AtomicReference;
@@ -145,14 +148,27 @@ final class LegacyFcastScenario {
                 configure(runner,activity,false);disabled(runner,service);
                 if(field(advertisement,"multicast")!=null || !((ExecutorService)field(advertisement,"worker")).isTerminated())throw new AssertionError("FCast discovery retained workers or multicast lock");
             }
-            configure(runner,activity,true);await(()->read(runner,service,"fcast")!=null);
+            configure(runner,activity,true);
+            await(()-> {
+                Object receiver=read(runner,service,"fcast");
+                ServerSocket listener=receiver==null?null:(ServerSocket)field(receiver,"listener");
+                return listener!=null && listener.isBound() && !listener.isClosed();
+            });
             // Incomplete frames time out without retiring the listening service.
             try(Socket partial=connect(address)) {
                 receive(partial,11);partial.getOutputStream().write(new byte[]{2});partial.getOutputStream().flush();
                 long deadline=SystemClock.elapsedRealtime()+9000;boolean ended=false;
+                // The periodic state writer may be interrupted in the middle
+                // of an outbound frame during the intentional timeout. Prove
+                // transport EOF/reset, rather than requiring an additional complete
+                // FCast frame from a socket that is expected to be closed.
+                InputStream input=partial.getInputStream();byte[] drain=new byte[4096];
                 while(SystemClock.elapsedRealtime()<deadline) {
-                    FCastFrame next=FCastFrame.Companion.readFrom(partial.getInputStream(),()->Unit.INSTANCE);
-                    if(next==null) {ended=true;break;}
+                    try {
+                        partial.setSoTimeout((int)Math.max(1,deadline-SystemClock.elapsedRealtime()));
+                        if(input.read(drain)<0) {ended=true;break;}
+                    } catch(SocketTimeoutException open) {break;}
+                    catch(SocketException reset) {ended=true;break;}
                 }
                 if(!ended)throw new AssertionError("Partial FCast frame remained open");
             }

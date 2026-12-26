@@ -67,4 +67,14 @@ reais nas duas versões e nos dispositivos-alvo.
   desativar os quatro ouvintes na ausência de USB e restaurar a rede normal
   com as preferências preservadas. Não substitui teste de USB físico.
 
+### Evidência CI de regressão
+
+No run 51956406833, a edição geral passou os 14 cenários anteriores e
+DE/AT passou 13 de 14. A falha de FCast em API17 foi localizada no
+`LegacyFcastScenario` ao decodificar um cabeçalho interrompido por EOF no
+teste de encerramento de um frame recebido incompleto. O teste agora exige
+EOF/reset de transporte dentro do prazo, remoção do cliente anterior e
+handshake/ping de um novo cliente; não aceita um socket mantido aberto.
+A correção ainda precisa passar no CI, assim como os novos cenários.
+
 A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).
