@@ -108,6 +108,25 @@ final class LegacyMediaSettingsScenario {
         });
         return count.get();
     }
+    private static int outputFrames(int requested,boolean lowLatency) {
+        int minimum=android.media.AudioTrack.getMinBufferSize(44100,android.media.AudioFormat.CHANNEL_OUT_STEREO,
+            android.media.AudioFormat.ENCODING_PCM_16BIT);
+        return io.buzincast.fireos3probe.LegacyAudioOutputPolicy.bufferBytes(minimum,requested,lowLatency)/
+            io.buzincast.fireos3probe.LegacyAudioOutputPolicy.BYTES_PER_FRAME;
+    }
+    private static void verifyOutput(Instrumentation runner,LegacyReceiverService service,LegacyReceiverSession current,
+                                     Object player,int requested,boolean lowLatency) throws Exception {
+        int frames=outputFrames(requested,lowLatency);
+        await(()-> {
+            Object applied=read(runner,player,"appliedOutput");
+            return current.audioActive() && (Boolean)read(runner,player,"outputActive") &&
+                applied!=null && (Integer)read(runner,applied,"frames")==requested &&
+                (Boolean)read(runner,applied,"lowLatency")==lowLatency &&
+                (Integer)read(runner,player,"outputBufferFrames")==frames &&
+                (Long)read(runner,player,"playedFrames")>0;
+        });
+        if(session(runner,service)!=current)throw new AssertionError("Hardware output replaced the RTSP receiver");
+    }
     private static void idleSetting(Instrumentation runner,Activity activity) {
         click(runner,activity,"nav-settings");click(runner,activity,"idle_preview");click(runner,activity,"nav-overview");
     }
@@ -230,6 +249,29 @@ final class LegacyMediaSettingsScenario {
                 click(runner,activity,"audio-cushion-80");
                 await(()->current.audioActive() && Math.abs((Integer)read(runner,player,"tunedCushionMs")-80)<=1);
                 if(session(runner,service)!=current || prefs.audioCushion()!=80)throw new AssertionError("Buffer change replaced the AirPlay receiver");
+                if(prefs.outputBufferFrames()!=0 || prefs.lowLatency())throw new AssertionError("Unexpected output defaults");
+                int automatic=outputFrames(0,false),explicit=outputFrames(8192,false);
+                verifyOutput(runner,service,current,player,0,false);
+                int previousTrack=(Integer)read(runner,player,"outputGeneration");
+                long decoded=(Long)read(runner,player,"decodedSamples");
+                click(runner,activity,"oboe_buffer_frames");click(runner,activity,"audio-output-8192");
+                verifyOutput(runner,service,current,player,8192,false);
+                int explicitTrack=(Integer)read(runner,player,"outputGeneration");
+                if(prefs.outputBufferFrames()!=8192 || prefs.options().outputBufferFrames!=8192 ||
+                    automatic!=explicit && explicitTrack<=previousTrack)
+                    throw new AssertionError("Hardware preference was not applied to AudioTrack");
+                click(runner,activity,"low_latency");
+                verifyOutput(runner,service,current,player,8192,true);
+                if(!prefs.lowLatency() || (Integer)read(runner,player,"outputGeneration")!=explicitTrack)
+                    throw new AssertionError("Low latency must not override an explicit output buffer");
+                click(runner,activity,"oboe_buffer_frames");click(runner,activity,"audio-output-0");
+                verifyOutput(runner,service,current,player,0,true);
+                if(prefs.outputBufferFrames()!=0 || !prefs.lowLatency())throw new AssertionError("Automatic low latency not persisted");
+                click(runner,activity,"low_latency");
+                verifyOutput(runner,service,current,player,0,false);
+                if(prefs.lowLatency() || (Long)read(runner,player,"decodedSamples")<decoded ||
+                    Math.abs((Integer)read(runner,player,"tunedCushionMs")-80)>1)
+                    throw new AssertionError("PCM reallocation reset the independent decoder or jitter timeline");
             } finally {
                 feeding.set(false);sender.get(5,java.util.concurrent.TimeUnit.SECONDS);
             }

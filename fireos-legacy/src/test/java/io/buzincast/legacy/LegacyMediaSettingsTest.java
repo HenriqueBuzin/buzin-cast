@@ -67,6 +67,16 @@ public class LegacyMediaSettingsTest {
         settings.put("audio_cushion_ms",1);assertEquals(1,read(settings).cushionMs);
         settings.put("audio_cushion_ms",1000);assertEquals(1000,read(settings).cushionMs);
     }
+    @Test public void preservesModernHardwareOutputPreferencesAndValidatesRanges() {
+        Map<String,Object> settings=new HashMap<>();
+        assertEquals(0,read(settings).outputBufferFrames);
+        settings.put("oboe_buffer_frames",8192);settings.put("low_latency",true);
+        assertEquals(8192,read(settings).outputBufferFrames);assertTrue(read(settings).lowLatency);
+        settings.put("oboe_buffer_frames",-1);assertEquals(0,read(settings).outputBufferFrames);
+        settings.put("oboe_buffer_frames",8193);assertEquals(0,read(settings).outputBufferFrames);
+        settings.put("oboe_buffer_frames","4096");assertEquals(0,read(settings).outputBufferFrames);
+        assertEquals("4096",settings.get("oboe_buffer_frames"));
+    }
     @Test public void validatesModernResolutionKeysWithoutPromisingUnsupportedHardware() {
         for(String value:new String[]{"auto","portrait","landscape","1280x720","3840x2160","99999x99999"})
             assertTrue(LegacyMediaSettings.validResolution(value));

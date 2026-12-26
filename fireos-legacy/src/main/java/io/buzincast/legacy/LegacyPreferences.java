@@ -67,6 +67,19 @@ final class LegacyPreferences {
         if(value<0 || value>=LegacyProfiles.PERCENTILES.length)throw new IllegalArgumentException("Invalid adaptive step");
         preferences.edit().putInt("audio_adaptive_step",value).apply();
     }
+    int outputBufferFrames() {
+        return LegacyMediaSettings.bounded(preferences.getAll(),"oboe_buffer_frames",0,0,
+            io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES);
+    }
+    void outputBufferFrames(int value) {
+        if(!io.buzincast.fireos3probe.LegacyAudioOutputPolicy.validRequest(value))
+            throw new IllegalArgumentException("Invalid hardware buffer");
+        preferences.edit().putInt("oboe_buffer_frames",value).apply();
+    }
+    boolean lowLatency() {
+        java.util.Map<String,?> settings=preferences.getAll();
+        return LegacyMediaSettings.bool(settings,"low_latency",LegacyMediaSettings.plan(settings,capabilities).getLowLatency());
+    }
     boolean syncClientVolume() {return LegacyMediaSettings.bool(preferences.getAll(),"sync_client_volume",true);}
     boolean alacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"alac_enabled",false);}
     boolean aacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"aac_enabled",true);}

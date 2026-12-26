@@ -17,6 +17,14 @@ final class LegacyAudioPlayer {
         BufferConfig(int cushionMs,int percentile) {this.cushionMs=cushionMs;this.percentile=percentile;}
     }
     private volatile BufferConfig bufferConfig;
+    private static final class OutputConfig {
+        final int frames;final boolean lowLatency;
+        OutputConfig(int frames,boolean lowLatency) {this.frames=frames;this.lowLatency=lowLatency;}
+    }
+    private volatile OutputConfig outputConfig;
+    private volatile OutputConfig appliedOutput;
+    // Constructor allocation, not a claim about the driver's internal period.
+    volatile int outputBufferFrames,outputGeneration;
     volatile long decodedSamples, writtenFrames, playedFrames;
     volatile int playEvents;
     volatile int tunedCushionMs;
@@ -39,6 +47,7 @@ final class LegacyAudioPlayer {
         this.queue = queue; this.muted = muted; this.clock = clock;
         this.outputChanged=outputChanged;
         bufferConfig=new BufferConfig(options==null?20:options.cushionMs,options==null?95:options.percentile);
+        outputConfig=new OutputConfig(options==null?0:options.outputBufferFrames,options!=null && options.lowLatency);
     }
 
     void configureBuffer(int cushionMs,int percentile) {
@@ -48,6 +57,13 @@ final class LegacyAudioPlayer {
         if(current.cushionMs!=cushionMs || current.percentile!=percentile)
             bufferConfig=new BufferConfig(cushionMs,percentile);
     }
+    void configureOutput(int frames,boolean lowLatency) {
+        if(!LegacyAudioOutputPolicy.validRequest(frames))throw new IllegalArgumentException("Invalid hardware buffer frames");
+        OutputConfig current=outputConfig;
+        if(current.frames!=frames || current.lowLatency!=lowLatency) {
+            outputConfig=new OutputConfig(frames,lowLatency);queue.wakeReader();
+        }
+    }
     void park(Runnable released) {handoff.park(released);queue.wakeReader();}
     void resume() {handoff.resume();queue.wakeReader();}
     boolean parked() {return handoff.parked();}
@@ -56,6 +72,7 @@ final class LegacyAudioPlayer {
         LegacyAudioDecoder decoder = null;
         BufferConfig applied=null;
         AudioTrack track = null;
+        int trackMinimum=0,trackBytes=0;
         int generation = -1;
         short[] pcm = new short[882]; // 10 ms stereo
         long firstSignalFrame = -1;
@@ -68,7 +85,7 @@ final class LegacyAudioPlayer {
             while (!stop.stopped()) {
                 if(handoff.parked()) {
                     if(track!=null) {
-                        release(track);track=null;outputActive=false;
+                        release(track);track=null;outputActive=false;outputBufferFrames=0;
                         writtenFrames=playedFrames=0;firstSignalFrame=-1;signalled=false;clock.reset();
                     }
                     handoff.released();
@@ -77,7 +94,7 @@ final class LegacyAudioPlayer {
                 // Release output after silence on the encoded input, then rebuild on demand.
                 if (generation != queue.generation() || (decoder != null && System.nanoTime()-lastPacketNs > 2000000000L)) {
                     if (decoder != null) { decoder.close(); decoder = null; }
-                    if (track != null) { release(track); track = null; outputActive=false; }
+                    if (track != null) { release(track); track = null; outputActive=false;outputBufferFrames=0; }
                     stream(false);
                     generation = queue.generation(); writtenFrames = playedFrames = decodedSamples = 0;
                     firstSignalFrame = -1; signalled = false;
@@ -96,7 +113,7 @@ final class LegacyAudioPlayer {
                         // the encoded-packet owner thread. No RTSP restart or
                         // cross-thread native decoder mutation.
                         decoder.close();decoder=null;
-                        if(track!=null) {release(track);track=null;outputActive=false;}
+                        if(track!=null) {release(track);track=null;outputActive=false;outputBufferFrames=0;}
                         stream(false);
                         writtenFrames=playedFrames=decodedSamples=0;
                         firstSignalFrame=-1;signalled=false;clock.reset();
@@ -113,11 +130,27 @@ final class LegacyAudioPlayer {
                     packet = budget == 7 ? null : queue.take(0);
                 }
                 if (decoder == null || generation != queue.generation()) continue;
+                OutputConfig requestedOutput=outputConfig;
+                if(track!=null && requestedOutput!=appliedOutput) {
+                    // API17/22 cannot resize a live AudioTrack. Retire only the
+                    // PCM output on its owner thread, preserving the compressed
+                    // decoder, jitter timeline, RTSP session and capture tap.
+                    int requestedBytes=LegacyAudioOutputPolicy.bufferBytes(trackMinimum,requestedOutput.frames,requestedOutput.lowLatency);
+                    if(requestedBytes!=trackBytes) {
+                        release(track);track=null;outputActive=false;outputBufferFrames=0;
+                        writtenFrames=playedFrames=0;firstSignalFrame=-1;signalled=false;clock.reset();
+                    }
+                    appliedOutput=requestedOutput;
+                }
                 if(track==null && !handoff.parked()) {
-                    track=createTrack();
+                    trackMinimum=AudioTrack.getMinBufferSize(44100,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
+                    if(trackMinimum<=0)throw new IOException("Legacy PCM output unsupported");
+                    trackBytes=LegacyAudioOutputPolicy.bufferBytes(trackMinimum,requestedOutput.frames,requestedOutput.lowLatency);
+                    track=createTrack(trackBytes);
                     track.setStereoVolume(0,0); // apply sender volume before the first PCM write
                     lastGain=0;
-                    track.play();outputActive=true;
+                    track.play();outputBufferFrames=trackBytes/LegacyAudioOutputPolicy.BYTES_PER_FRAME;
+                    appliedOutput=requestedOutput;outputGeneration++;outputActive=true;
                 }
                 decoder.read(pcm, 441);
                 long[] timing = decoder.timing();
@@ -159,7 +192,7 @@ final class LegacyAudioPlayer {
             finally {
                 try {if(decoder!=null)decoder.close();}
                 finally {
-                    clock.reset();outputActive=!retired && track!=null;running=false;
+                    clock.reset();outputActive=!retired && track!=null;if(retired)outputBufferFrames=0;running=false;
                     try {stream(false);}finally {handoff.stopped(retired);}
                 }
             }
@@ -174,11 +207,9 @@ final class LegacyAudioPlayer {
         if(streamActive==active)return;streamActive=active;outputChanged.run();
     }
 
-    private static AudioTrack createTrack() throws IOException {
-        int minimum = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);
-        if (minimum <= 0) throw new IOException("Legacy PCM output unsupported");
+    private static AudioTrack createTrack(int bytes) throws IOException {
         AudioTrack track = new AudioTrack(AudioManager.STREAM_MUSIC, 44100, AudioFormat.CHANNEL_OUT_STEREO,
-                AudioFormat.ENCODING_PCM_16BIT, Math.max(minimum, 17640), AudioTrack.MODE_STREAM);
+                AudioFormat.ENCODING_PCM_16BIT, bytes, AudioTrack.MODE_STREAM);
         if (track.getState() != AudioTrack.STATE_INITIALIZED) { track.release(); throw new IOException("Legacy PCM output init failed"); }
         return track;
     }

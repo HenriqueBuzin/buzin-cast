@@ -46,7 +46,8 @@ final class LegacyMediaSettings {
             LegacyProfiles.PERCENTILES[step],bool(settings,"require_pin",false),bool(settings,"allow_new_conn",true),bool(settings,"usb_only",false),
             bool(settings,"advertise_video",true),bool(settings,"advertise_mirroring",true),bool(settings,"advertise_audio",true),
             bool(settings,"overscanned",false),bounded(settings,"audio_latency_ms",-1,-1,1000),
-            bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true));
+            bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true),
+            bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES));
     }
     static QualityPlan plan(Map<String,?> settings,DeviceCapabilities capabilities) {
         try {return LegacyProfiles.choose(string(settings,"experience_profile",LegacyProfiles.KEYS[0]),capabilities);}

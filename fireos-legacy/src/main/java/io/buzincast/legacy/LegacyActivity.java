@@ -692,7 +692,33 @@ public final class LegacyActivity extends Activity {
                         new int[]{20,40,80,150},prefs::audioCushion,this::configureMedia));
                 cushion.setTag("audio_cushion_ms");addSpaced(body,cushion,-2);
             }
+            audioOutputSettings(body);
         }
+    }
+    private String outputBufferLabel(int requested,boolean lowLatency) {
+        String value=requested==0?getString(R.string.chip_auto):String.valueOf(requested);
+        try {
+            int minimum=android.media.AudioTrack.getMinBufferSize(44100,android.media.AudioFormat.CHANNEL_OUT_STEREO,
+                android.media.AudioFormat.ENCODING_PCM_16BIT);
+            int frames=io.buzincast.fireos3probe.LegacyAudioOutputPolicy.bufferBytes(minimum,requested,lowLatency)/
+                io.buzincast.fireos3probe.LegacyAudioOutputPolicy.BYTES_PER_FRAME;
+            return effectiveLabel(value,String.valueOf(frames));
+        } catch(RuntimeException unavailable) {return value;}
+    }
+    private void audioOutputSettings(LinearLayout body) {
+        boolean low=prefs.lowLatency();int frames=prefs.outputBufferFrames();
+        LinearLayout latency=row(this,getString(R.string.setting_low_latency)+" · "+getString(low?R.string.chip_on:R.string.chip_off),
+            "AudioTrack · "+getString(R.string.setting_oboe_buffer_frames)+": "+outputBufferLabel(frames,low),
+            ()-> {prefs.bool("low_latency",!prefs.lowLatency());configureAudioOutput();});
+        latency.setTag("low_latency");addSpaced(body,latency,-2);
+        LinearLayout output=row(this,getString(R.string.setting_oboe_buffer_frames),
+            outputBufferLabel(frames,low)+" · "+getString(R.string.setting_oboe_buffer_frames_desc),
+            ()->numberDialog(R.string.setting_oboe_buffer_frames,"audio-output",prefs.outputBufferFrames(),
+                new int[]{0,1024,2048,4096,8192},prefs::outputBufferFrames,this::configureAudioOutput));
+        output.setTag("oboe_buffer_frames");addSpaced(body,output,-2);
+    }
+    private void configureAudioOutput() {
+        render();if(service!=null)service.refreshAudioOutput();
     }
     private static String effectiveLabel(String requested,String effective) {
         return effective.equals(requested)?effective:requested+" → "+effective;
