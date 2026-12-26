@@ -4253,3 +4253,16 @@ validated historical replay configuration. Android animations retain their
 usual scale during instrumentation; the runner still stabilizes only the
 API28 shell UI checks when needed. These are emulator configurations, not
 changes to the production receiver or a reduction in playback assertions.
+
+The first sealed CI run (#747, commit `c291bbf`) passed its APK/lint job,
+but its Compact seal stopped in Gradle configuration because the pinned
+Kotlin 2.4.21 plugin could not be resolved. The downloaded failure log
+contains the missing plugin marker, before application compilation. The
+coverage build now retries only that diagnostic twice, with 10s and 30s
+backoff, refreshes dependency resolution on those retries, and preserves the
+previous attempt logs. A compiler, lint or test-task failure is not retried.
+An unresolved plugin after three attempts remains a failure. The JVM setup
+steps in this workflow share the Gradle dependency cache seeded by the APK
+job; no test, API or metric is omitted. The 70 Python automation checks
+passed locally, including the five new retry regressions. Android runtime
+results and coverage for these changes are still pending.

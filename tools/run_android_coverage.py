@@ -14,6 +14,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 from tempfile import TemporaryDirectory
 import uuid
 from pathlib import Path
@@ -30,6 +31,47 @@ VARIANTS = {
 }
 COMPILED_MANIFEST = "compiled-inputs.json"
 COMPILED_AUXILIARY_FILES = ("core.exec", "domain.exec", "inputs/native_core_tests")
+PLUGIN_RESOLUTION_RETRY_DELAYS = (10, 30)
+
+
+def gradle_plugin_resolution_failed(log):
+    """Classify only the configuration-time missing plugin diagnostic.
+
+    A failed compiler, lint or test task is not transient dependency resolution.
+    A genuinely unavailable/mistyped pinned plugin also remains a hard failure
+    after the bounded retries; never change the version or repository.
+    """
+    return (re.search(r"(?m)^Plugin \[id: '[^']+', version: '[^']+'(?:, apply: false)?\] "
+                      r"was not found in any of the following sources:", log) is not None
+            and "could not resolve plugin artifact" in log
+            and re.search(r"(?m)^> Task .+ FAILED\s*$", log) is None)
+
+
+def run_gradle_build(command, logfile, *, cwd, env):
+    """Retry a missing plugin at most twice, retaining all failed build logs."""
+    command = list(map(str, command))
+    for attempt in range(len(PLUGIN_RESOLUTION_RETRY_DELAYS) + 1):
+        # Refresh Gradle's cached negative resolution on retry, not the pinned
+        # version or the requested tasks. Avoid refreshing successful builds.
+        current = command if attempt == 0 else command + ["--refresh-dependencies"]
+        print(f"Running {logfile.name} (attempt {attempt + 1})", flush=True)
+        try:
+            with logfile.open("w", encoding="utf-8") as log:
+                subprocess.run(current, cwd=cwd, env=env, stdout=log,
+                               stderr=subprocess.STDOUT, check=True)
+            return
+        except subprocess.CalledProcessError:
+            diagnostic = logfile.read_text(encoding="utf-8", errors="replace")
+            if attempt == len(PLUGIN_RESOLUTION_RETRY_DELAYS) or not gradle_plugin_resolution_failed(diagnostic):
+                # Gradle's actionable error is in the archived log, not the
+                # Python subprocess exception printed by the CI runner.
+                print(diagnostic[-8000:], flush=True)
+                raise
+            archived = logfile.with_name(f"{logfile.stem}-attempt-{attempt + 1}{logfile.suffix}")
+            logfile.replace(archived)
+            delay = PLUGIN_RESOLUTION_RETRY_DELAYS[attempt]
+            print(f"Gradle plugin resolution failed; log preserved: {archived.name}. Retrying in {delay}s.", flush=True)
+            time.sleep(delay)
 
 
 def regional_debug_assets(root):
@@ -288,7 +330,9 @@ def main():
             if regional:
                 flags.append("-PbuzinRegionalAppstoreAssets=" + str(fixture))
             sources_before_build = source_identity(root)
-            run(gradle + flags + [":receiver-core:check", ":dlna-domain:check", ":app:assembleDebug", ":app:assembleDebugAndroidTest", ":app:lintDebug", "--console=plain"], report / "build.log")
+            run_gradle_build(gradle + flags + [":receiver-core:check", ":dlna-domain:check", ":app:assembleDebug",
+                ":app:assembleDebugAndroidTest", ":app:lintDebug", "--console=plain"],
+                report / "build.log", cwd=root, env=env)
             native = build / "native-tests"
             run([sys.executable, root / "tools/build_native_tests.py", "--abi", "x86_64", "--api", 22 if legacy else 25, "--sdk-root", sdk, "--output", native], report / "native-build.log")
             apk = build / "outputs/apk/debug/app-debug.apk"

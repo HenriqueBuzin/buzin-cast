@@ -28,7 +28,9 @@ import org.junit.Assert.*
 import org.junit.After
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.io.ByteArrayOutputStream
 import java.net.ServerSocket
+import java.net.SocketException
 import java.net.BindException
 import java.net.ConnectException
 import java.net.DatagramPacket
@@ -89,9 +91,11 @@ class ReceiverIntegrationTest {
         repeat(20) { val frame = requireNotNull(FCastFrame.readFrom(socket.getInputStream())); if (frame.opcode == opcode) return frame }
         error("Expected opcode $opcode")
     }
-    private fun withFcast(test: (Playback, Socket) -> Unit) {
+    private fun withFcast(
+        diagnostics: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
+        test: (Playback, Socket) -> Unit,
+    ) {
         val playback = Playback()
-        val diagnostics = CopyOnWriteArrayList<String>()
         FCastReceiver(context, playback, "Buzin integration", { diagnostics += it }, requestedPort = 0).use { receiver ->
             try {
                 receiver.start(); receiver.start() // idempotent startup
@@ -140,6 +144,70 @@ class ReceiverIntegrationTest {
         }
         fail("FCast did not close the incomplete frame")
     }
+    /** A protocol failure must actually close the offending connection, not just log it. */
+    private fun awaitProtocolDisconnect(socket: Socket, log: List<String>, reason: String) {
+        val deadline = SystemClock.elapsedRealtime() + 8_000
+        while (reason !in log) {
+            assertTrue("Missing receiver diagnostic '$reason': $log", SystemClock.elapsedRealtime() < deadline)
+            SystemClock.sleep(20)
+        }
+        socket.soTimeout = 5_000
+        // Periodic status frames may already be buffered. TCP reset and TLS
+        // close-notify / closed transport are valid ways to end a bad session.
+        val buffer = ByteArray(4096)
+        var remaining = 64 * 1024
+        try {
+            val input = socket.getInputStream()
+            while (remaining > 0) {
+                val read = input.read(buffer)
+                if (read == -1) return
+                remaining -= read
+            }
+        } catch (_: SocketException) {
+            return
+        } catch (_: SSLException) {
+            return
+        }
+        fail("The receiver continued sending data after rejecting the connection")
+    }
+
+    @Test fun fcastRateWindowRecoversForNormalTrafficButRejectsABurst() {
+        val diagnostics = CopyOnWriteArrayList<String>()
+        withFcast(diagnostics) { playback, socket ->
+            fun batch(count: Int, ping: Boolean = false): ByteArray =
+                ByteArrayOutputStream().also { bytes ->
+                    repeat(count) { FCastFrame(13).writeTo(bytes) }
+                    if (ping) FCastFrame(12).writeTo(bytes)
+                }.toByteArray()
+
+            val output = socket.getOutputStream()
+            // A PONG reply proves that all preceding frames were consumed.
+            output.write(batch(29, ping = true)); output.flush()
+            assertEquals(13, frame(socket, 13).opcode)
+            SystemClock.sleep(1_150)
+            output.write(batch(29, ping = true)); output.flush()
+            assertEquals(13, frame(socket, 13).opcode)
+
+            // One write avoids client-side scheduling gaps in the burst.
+            output.write(batch(128)); output.flush()
+            awaitProtocolDisconnect(socket, diagnostics, "FCast connection closed: IllegalStateException")
+            assertEquals(listOf("authorize:FCast"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+            assertNull(playback.mediaOwner)
+        }
+    }
+
+    @Test fun fcastMalformedCommandJsonTerminatesOnlyTheProtocolSession() {
+        val diagnostics = CopyOnWriteArrayList<String>()
+        withFcast(diagnostics) { playback, socket ->
+            FCastFrame(1, "{").writeTo(socket.getOutputStream())
+            awaitProtocolDisconnect(socket, diagnostics, "FCast connection closed: JSONException")
+            assertEquals(listOf("authorize:FCast"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+            assertNull(playback.mediaOwner)
+        }
+    }
+
     @Test fun fcastPlaybackControlsReachAndroidMainThread() = withFcast { playback, socket ->
         FCastFrame(1, """{"url":"http://example.test/movie.mp4","container":"video/mp4","time":3,"speed":1.5,"headers":{"X-Test":"yes"}}""").writeTo(socket.getOutputStream())
         eventually { playback.requests.size == 1 }
@@ -1194,9 +1262,11 @@ class ReceiverIntegrationTest {
         }
     }
 
-    private fun withCastV2(test: (Playback, SSLSocket) -> Unit) {
+    private fun withCastV2(
+        log: CopyOnWriteArrayList<String> = CopyOnWriteArrayList(),
+        test: (Playback, SSLSocket) -> Unit,
+    ) {
         val playback = Playback()
-        val log = CopyOnWriteArrayList<String>()
         CastV2Receiver(context, playback, "Buzin integration", { log += it }).use { receiver ->
             receiver.start()
             val port = receiver.listeningPort
@@ -1292,6 +1362,69 @@ class ReceiverIntegrationTest {
         assertEquals("LAUNCH_ERROR", unsupported.getString("type"))
         assertEquals("NOT_FOUND", unsupported.getString("reason"))
         assertTrue(playback.requests.isEmpty())
+    }
+
+    @Test fun castV2DeviceAuthReturnsAnExplicitErrorAndRejectsBinaryControlPayloads() {
+        val diagnostics = CopyOnWriteArrayList<String>()
+        withCastV2(diagnostics) { playback, socket ->
+            val auth = "urn:x-cast:com.google.cast.tp.deviceauth"
+            CastEnvelope("sender-test", "receiver-0", auth, binary = byteArrayOf(10, 0)).writeTo(socket.outputStream)
+            val response = requireNotNull(CastEnvelope.readFrom(socket.inputStream))
+            assertEquals(auth, response.namespace)
+            assertEquals("receiver-0", response.source)
+            assertEquals("sender-test", response.destination)
+            // DeviceAuthMessage.error (field 3), error type 0. The experimental
+            // receiver must never pretend to have a Google-certified identity.
+            assertArrayEquals(byteArrayOf(26, 2, 8, 0), response.binary)
+            assertNull(response.text)
+            assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+
+            CastEnvelope("sender-test", "receiver-0", "urn:x-cast:com.google.cast.receiver",
+                binary = byteArrayOf(10, 0)).writeTo(socket.outputStream)
+            awaitProtocolDisconnect(socket, diagnostics, "Cast V2 connection ended: IllegalArgumentException")
+            assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+        }
+    }
+
+    @Test fun castV2RateWindowRecoversForNormalTrafficButRejectsABurst() {
+        val diagnostics = CopyOnWriteArrayList<String>()
+        withCastV2(diagnostics) { playback, socket ->
+            val heartbeat = "urn:x-cast:com.google.cast.tp.heartbeat"
+            val pong = CastEnvelope("sender-test", "receiver-0", heartbeat, """{"type":"PONG"}""")
+            fun sendBatch(count: Int) {
+                val bytes = ByteArrayOutputStream().also { output ->
+                    repeat(count) { pong.writeTo(output) }
+                }.toByteArray()
+                socket.outputStream.write(bytes)
+                socket.outputStream.flush()
+            }
+
+            sendBatch(29)
+            assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+            SystemClock.sleep(1_150)
+            sendBatch(29)
+            assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+            sendBatch(128)
+            awaitProtocolDisconnect(socket, diagnostics, "Cast V2 connection ended: IllegalStateException")
+            assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+        }
+    }
+
+    @Test fun castV2IncompleteEnvelopeTimesOutRatherThanBecomingAnIdleSession() {
+        val diagnostics = CopyOnWriteArrayList<String>()
+        withCastV2(diagnostics) { playback, socket ->
+            assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+            // The first length byte changes the receiver from the one-second
+            // idle poll to the five-second incomplete-message deadline.
+            socket.outputStream.write(0)
+            socket.outputStream.flush()
+            awaitProtocolDisconnect(socket, diagnostics, "Cast V2 connection ended: SocketTimeoutException")
+            assertEquals(listOf("authorize:Cast V2"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+            assertFalse(playback.mediaActive)
+        }
     }
 
     @Test fun castV2RejectsAnUnsupportedCommandWithoutInventingARequestId() = withCastV2 { playback, socket ->

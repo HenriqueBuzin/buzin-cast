@@ -25,6 +25,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.5+8'
+          cache: gradle
       - name: Install verified stable CMake
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -78,6 +79,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.5+8'
+          cache: gradle
       - name: Install verified stable CMake
         env:
           GITHUB_TOKEN: ${{ github.token }}
@@ -230,6 +232,7 @@ jobs:
         with:
           distribution: temurin
           java-version: '25.0.5+8'
+          cache: gradle
       - name: Install verified stable CMake
         env:
           GITHUB_TOKEN: ${{ github.token }}

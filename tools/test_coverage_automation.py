@@ -21,6 +21,7 @@ from test_emulator import (
 from run_android_coverage import (
     COMPILED_MANIFEST, archive_compiled_inputs, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment,
     filesystem_path, regional_debug_assets, seal_compiled_snapshot, source_identity, verify_packaged_native_library,
+    gradle_plugin_resolution_failed, run_gradle_build,
 )
 from merge_android_coverage import IDENTITY_KEYS, validate_snapshots
 from report_coverage import coverage_target_met
@@ -28,6 +29,72 @@ from replay_android_coverage import copy_compiled_snapshot, replay_source
 
 
 class CoverageAutomationTest(unittest.TestCase):
+
+    # Actual failure shape from GitHub Actions #747, seal (compat).
+    MISSING_PLUGIN = (
+        "Plugin [id: 'org.jetbrains.kotlin.jvm', version: '2.4.21', apply: false] "
+        "was not found in any of the following sources:\n"
+        "- Plugin Repositories (could not resolve plugin artifact "
+        "'org.jetbrains.kotlin.jvm:org.jetbrains.kotlin.jvm.gradle.plugin:2.4.21')\n"
+        "BUILD FAILED in 17s\n"
+    )
+
+    def test_gradle_retry_is_limited_to_missing_plugin_at_configuration_time(self):
+        self.assertTrue(gradle_plugin_resolution_failed(self.MISSING_PLUGIN))
+        self.assertFalse(gradle_plugin_resolution_failed("Could not resolve dependency"))
+        self.assertFalse(gradle_plugin_resolution_failed("> Task :app:compileDebugKotlin FAILED\n"))
+        self.assertFalse(gradle_plugin_resolution_failed(self.MISSING_PLUGIN + "> Task :app:testDebugUnitTest FAILED\n"))
+        self.assertFalse(gradle_plugin_resolution_failed(self.MISSING_PLUGIN.replace(
+            "could not resolve plugin artifact", "unexpected error")))
+
+    def exercise_gradle_build_attempts(self, messages, *, successful):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            log = root / "build.log"
+            command = ["gradlew", ":app:assembleDebugAndroidTest", ":app:lintDebug"]
+            env = {"ANDROID_HOME": "sdk"}
+            attempts = iter(messages)
+
+            def fake_run(args, *, cwd, env, stdout, stderr, check):
+                self.assertEqual(root, cwd)
+                self.assertEqual({"ANDROID_HOME": "sdk"}, env)
+                self.assertEqual(subprocess.STDOUT, stderr)
+                self.assertTrue(check)
+                code, output = next(attempts)
+                stdout.write(output)
+                if code:
+                    raise subprocess.CalledProcessError(code, args)
+
+            with patch("run_android_coverage.subprocess.run", side_effect=fake_run) as run, \
+                 patch("run_android_coverage.time.sleep") as sleep, patch("sys.stdout", new=io.StringIO()):
+                if successful:
+                    run_gradle_build(command, log, cwd=root, env=env)
+                else:
+                    with self.assertRaises(subprocess.CalledProcessError):
+                        run_gradle_build(command, log, cwd=root, env=env)
+
+            self.assertEqual(len(messages), run.call_count)
+            self.assertEqual(command, run.call_args_list[0].args[0])
+            for attempt in run.call_args_list[1:]:
+                self.assertEqual(command + ["--refresh-dependencies"], attempt.args[0])
+            self.assertEqual(messages[-1][1], log.read_text())
+            for attempt, (_, message) in enumerate(messages[:-1], start=1):
+                self.assertEqual(message, (root / f"build-attempt-{attempt}.log").read_text())
+            self.assertEqual([call(delay) for delay in (10, 30)[:len(messages)-1]], sleep.call_args_list)
+
+    def test_gradle_retry_succeeds_with_the_same_pinned_build_and_retains_failed_log(self):
+        self.exercise_gradle_build_attempts([(1, self.MISSING_PLUGIN), (0, "BUILD SUCCESSFUL")], successful=True)
+
+    def test_gradle_retry_exhaustion_preserves_all_diagnostics_and_remains_failed(self):
+        self.exercise_gradle_build_attempts([(1, self.MISSING_PLUGIN)] * 3, successful=False)
+
+    def test_gradle_compile_and_test_errors_never_trigger_a_retry(self):
+        self.exercise_gradle_build_attempts([(1, "> Task :app:compileDebugKotlin FAILED")], successful=False)
+        self.exercise_gradle_build_attempts([(1, self.MISSING_PLUGIN),
+            (1, "> Task :receiver-core:test FAILED")], successful=False)
+
+    def test_gradle_success_does_not_refresh_dependencies_or_retry(self):
+        self.exercise_gradle_build_attempts([(0, "BUILD SUCCESSFUL")], successful=True)
 
     def test_regional_fixture_stays_under_the_checkout_and_tracks_the_public_key(self):
         with TemporaryDirectory() as directory:
