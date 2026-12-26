@@ -57,7 +57,7 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
         }
     }
 
-    private fun tls(): SSLContext {
+    internal fun tlsKeyManager(): X509KeyManager {
         val store = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
         val alias = "buzin-cast-v2-tls-4"
         if (!store.containsAlias(alias)) {
@@ -81,17 +81,21 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
             }
         }
         val key = store.getKey(alias, null) as PrivateKey
-        val chain = arrayOf(store.getCertificate(alias) as X509Certificate)
-        val manager = object : X509KeyManager {
+        val certificate = store.getCertificate(alias) as X509Certificate
+        return object : X509KeyManager {
             override fun getClientAliases(type: String?, issuers: Array<out Principal>?) = null
             override fun chooseClientAlias(types: Array<out String>?, issuers: Array<out Principal>?, socket: java.net.Socket?) = null
             override fun getServerAliases(type: String?, issuers: Array<out Principal>?) = if (type == "RSA") arrayOf(alias) else null
             override fun chooseServerAlias(type: String?, issuers: Array<out Principal>?, socket: java.net.Socket?) = if (type == "RSA") alias else null
-            override fun getCertificateChain(alias: String?) = chain
-            override fun getPrivateKey(alias: String?) = key
+            override fun getCertificateChain(requestedAlias: String?) =
+                if (requestedAlias == alias) arrayOf(certificate) else null
+            override fun getPrivateKey(requestedAlias: String?) =
+                if (requestedAlias == alias) key else null
         }
-        return SSLContext.getInstance("TLS").apply { init(arrayOf(manager), null, SecureRandom()) }
     }
+
+    private fun tls(): SSLContext =
+        SSLContext.getInstance("TLS").apply { init(arrayOf(tlsKeyManager()), null, SecureRandom()) }
 
     @Synchronized override fun start() {
         if (closed || listener != null) return
@@ -181,7 +185,11 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
                     try { command(frame, body) }
                     catch (_: Exception) {
                         listOf(reply(frame, frame.destination, JSONObject().put("type", "INVALID_REQUEST")
-                            .put("reason", "Unsupported command or invalid media").apply { request(body)?.let { put("requestId", it) } }))
+                            .put("reason", "Unsupported command or invalid media").apply {
+                                // Malformed IDs are themselves a rejected command;
+                                // error serialization must not repeat that failure.
+                                runCatching { request(body) }.getOrNull()?.let { put("requestId", it) }
+                            }))
                     }
                 }
                 responses.forEach { send(socket, it) }
@@ -190,7 +198,16 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
         finally { runCatching { socket.close() }; if (client === socket) client = null }
     }
 
-    private fun request(body: JSONObject): Int? = if (body.has("requestId")) body.getInt("requestId").also { require(it >= 0) } else null
+    private fun request(body: JSONObject): Int? {
+        if (!body.has("requestId")) return null
+        val value = body.get("requestId")
+        require(value is Number) { "requestId must be numeric" }
+        val number = value.toDouble()
+        require(number in 0.0..Int.MAX_VALUE.toDouble() && number == number.toInt().toDouble()) {
+            "requestId must be a non-negative integer"
+        }
+        return number.toInt()
+    }
     private fun reply(frame: CastEnvelope, source: String, body: JSONObject) = CastEnvelope(source, frame.source, frame.namespace, body.toString())
     private fun receiverReply(destination: String, request: Int?): CastEnvelope {
         val apps = JSONArray()
@@ -213,7 +230,7 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
                 .put("supportedMediaCommands", 15).put("volume", JSONObject().put("level", level).put("muted", muted)))
         } else if (mediaId > 0) {
             // Keep the terminal session visible: an empty array leaves some senders
-            // displaying the previous PLAYING state after a stop or a failed load.
+            // displaying the previous PLAYING state after a stop or failed playback.
             statuses.put(JSONObject().put("mediaSessionId", mediaId).put("playerState", "IDLE")
                 .put("currentTime", 0).put("playbackRate", 1).put("supportedMediaCommands", 0))
         }
@@ -266,9 +283,13 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
             require(mime.length <= 120 && (mime.startsWith("video/") || mime.startsWith("audio/") || mime in setOf("application/dash+xml", "application/vnd.apple.mpegurl", "application/x-mpegURL")))
             val time = if (body.has("currentTime")) finite(body, "currentTime", 0.0, 31536000.0) else 0.0
             val autoplay = body.optBoolean("autoplay", true)
-            media = JSONObject().put("contentId", url).put("contentType", mime).put("streamType", item.optString("streamType", "BUFFERED"))
-            lastLoadAt = SystemClock.elapsedRealtime(); mediaId = if (mediaId == Int.MAX_VALUE) 1 else mediaId + 1
+            val nextMedia = JSONObject().put("contentId", url).put("contentType", mime).put("streamType", item.optString("streamType", "BUFFERED"))
+            // Rate-limit attempted loads, but only commit a new session and
+            // its description after the playback port accepts the request.
+            lastLoadAt = SystemClock.elapsedRealtime()
             playback.load(MediaRequest(url, Protocol.CAST_V2, time.toFloat(), mime))
+            media = nextMedia
+            mediaId = if (mediaId == Int.MAX_VALUE) 1 else mediaId + 1
             playback.gain(Protocol.CAST_V2, if (muted) 0f else level.toFloat())
             if (!autoplay) playback.playing(Protocol.CAST_V2, false)
         } else {

@@ -210,3 +210,47 @@ independent unregister/lease cleanup followed by new registration.
 The shared focused plan now selects 88 methods; the 90 local coverage
 automation tests pass. Android execution and exact coverage
 measurement are still required.
+
+## Verified 84-contract Android diagnostic
+
+- Source: `e967bde188530217a959df9f0360cf57da7a5f29` (normal, API 25).
+- [GitHub Actions run 51964254559](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51964254559):
+  compilation and emulator execution passed.
+- Artifact 17917988894, SHA-256 independently verified:
+  `b1116d1b72f2260e12573e8e24682f3c643b24f07bbedecdb28b8813ae321f8e`.
+- All ten raw transcripts matched the historical source-selected plan:
+  23 + 10 + 3 + 16 + 8 + 5 + 4 + 4 + 4 + 7 = **84/84**, with
+  no failures, skipped, duplicate or unexpected methods. The four new
+  network recovery tests are included.
+- The four DNS-SD contracts and the newer native/compatibility changes
+  belong to later revisions and are not certified by this result.
+
+## Cast V2 request, media-session and TLS identity contracts
+
+The experimental URL-media receiver now accepts only non-negative
+integer request IDs within the signed 32-bit bound. Its error reply
+never tries to parse an invalid ID a second time; it omits the invalid
+ID and preserves the live TLS connection and existing media session.
+This does not enable Google device authentication or protected content.
+
+A failed media replacement must not publish a new media-session ID or
+overwrite the previous accepted media description. The load attempt
+still consumes its existing rate-limit window, and only successful
+player acceptance commits the replacement. When the player rejects
+the request before changing ownership, the previous session remains
+available for status queries; recovery accepts a later valid load.
+
+The actual AndroidKeyStore-backed TLS key manager only returns the
+certificate or private key corresponding to its selected RSA server
+alias, returns no client identity, and supplies a fresh certificate
+array. The listener uses that same manager; TLS trust is not weakened.
+
+Three new integration tests exercise the real key manager and TLS
+listener: exact server alias selection and certificate reuse,
+malformed IDs that cannot stop an active session or disconnect the
+sender, and rejected/recovered replacement loads with exact session
+IDs, URLs and player events. The focused plan now includes all sixteen
+Cast V2 socket/key-manager contracts and all six command-boundary
+contracts alongside the previous 88 methods, for **110** selected
+Android tests. The 90 local automation tests passed; these newer
+Android contracts and exact coverage remain to be verified in CI.

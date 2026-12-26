@@ -1532,6 +1532,106 @@ class ReceiverIntegrationTest {
         error("Cast V2 reply not received for $namespace request $request")
     }
 
+    @Test fun castV2KeyManagerExposesOnlyItsActualRsaServerIdentity() {
+        CastV2Receiver(context, Playback(), "Buzin Cast key manager", {}).use { receiver ->
+            val keys = receiver.tlsKeyManager()
+            val alias = requireNotNull(keys.chooseServerAlias("RSA", null, null))
+            assertArrayEquals(arrayOf(alias), keys.getServerAliases("RSA", null))
+            assertNull(keys.getServerAliases("EC", null))
+            assertNull(keys.getServerAliases(null, null))
+            assertNull(keys.chooseServerAlias("EC", null, null))
+            assertNull(keys.chooseServerAlias(null, null, null))
+            assertNull(keys.getClientAliases("RSA", null))
+            assertNull(keys.chooseClientAlias(arrayOf("RSA"), null, null))
+            val chain = requireNotNull(keys.getCertificateChain(alias))
+            val certificate = chain.single()
+            assertEquals("RSA", certificate.publicKey.algorithm)
+            assertEquals("RSA", requireNotNull(keys.getPrivateKey(alias)).algorithm)
+            certificate.checkValidity()
+            assertNotSame(chain, keys.getCertificateChain(alias))
+            for (unknown in listOf(null, "", "unrelated-$alias")) {
+                assertNull(keys.getPrivateKey(unknown))
+                assertNull(keys.getCertificateChain(unknown))
+            }
+            val reused = receiver.tlsKeyManager()
+            assertEquals(alias, reused.chooseServerAlias("RSA", null, null))
+            assertArrayEquals(certificate.encoded, requireNotNull(reused.getCertificateChain(alias)).single().encoded)
+        }
+    }
+
+    @Test fun castV2MalformedRequestIdsDoNotDisconnectOrStopTheActiveSession() = withCastV2 { playback, socket ->
+        val launch = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":1,"appId":"CC1AD845"}""")
+        val app = launch.getJSONObject("status").getJSONArray("applications").getJSONObject(0)
+        val transport = app.getString("transportId")
+        val session = app.getString("sessionId")
+        val loaded = castExchange(socket, "media",
+            """{"type":"LOAD","requestId":2,"media":{"contentId":"https://example.test/clip.mp4","contentType":"video/mp4"}}""", transport)
+        val mediaSession = loaded.getJSONArray("status").getJSONObject(0).getInt("mediaSessionId")
+        val events = playback.events.toList()
+
+        val namespace = "urn:x-cast:com.google.cast.receiver"
+        for (invalid in listOf(JSONObject.NULL, -1, 2_147_483_648L, 0.5, "NaN", "1", true)) {
+            val stop = JSONObject().put("type", "STOP").put("sessionId", session).put("requestId", invalid)
+            CastEnvelope("sender-test", "receiver-0", namespace, stop.toString()).writeTo(socket.outputStream)
+            var error: JSONObject? = null
+            repeat(8) {
+                if (error == null) {
+                    val frame = requireNotNull(CastEnvelope.readFrom(socket.inputStream))
+                    if (frame.namespace == namespace) {
+                        assertEquals("sender-test", frame.destination)
+                        assertEquals("receiver-0", frame.source)
+                        error = JSONObject(requireNotNull(frame.text))
+                    }
+                }
+            }
+            val rejection = requireNotNull(error) { "No rejection for requestId=$invalid" }
+            assertEquals("INVALID_REQUEST", rejection.getString("type"))
+            assertFalse("Invalid ID must not be echoed: $invalid", rejection.has("requestId"))
+            assertEquals(events, playback.events.toList())
+            assertTrue(playback.mediaActive)
+        }
+
+        val current = castExchange(socket, "media",
+            """{"type":"GET_STATUS","requestId":2147483647}""", transport)
+        assertEquals(Int.MAX_VALUE, current.getInt("requestId"))
+        assertEquals(mediaSession, current.getJSONArray("status").getJSONObject(0).getInt("mediaSessionId"))
+        assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+        assertEquals(1, playback.requests.size)
+    }
+
+    @Test fun castV2FailedReplacementKeepsLastAcceptedSessionAndRecovers() = withCastV2 { playback, socket ->
+        val launch = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":1,"appId":"CC1AD845"}""")
+        val transport = launch.getJSONObject("status").getJSONArray("applications").getJSONObject(0).getString("transportId")
+        fun load(id: Int, url: String) = castExchange(socket, "media", JSONObject()
+            .put("type", "LOAD").put("requestId", id)
+            .put("media", JSONObject().put("contentId", url).put("contentType", "video/mp4")).toString(), transport)
+        val originalUrl = "https://example.test/first.mp4"
+        val nextUrl = "https://example.test/next.mp4"
+        val original = load(2, originalUrl).getJSONArray("status").getJSONObject(0)
+        val originalId = original.getInt("mediaSessionId")
+        val events = playback.events.toList()
+        SystemClock.sleep(600)
+        playback.loadFailure = IllegalStateException("Fixture rejected the player replacement")
+        val rejected = load(3, nextUrl)
+        assertEquals("INVALID_REQUEST", rejected.getString("type"))
+        assertEquals(3, rejected.getInt("requestId"))
+        assertEquals(events, playback.events.toList())
+        assertEquals(listOf(originalUrl), playback.requests.map { it.location })
+        val status = castExchange(socket, "media", """{"type":"GET_STATUS","requestId":4}""", transport)
+            .getJSONArray("status").getJSONObject(0)
+        assertEquals(originalId, status.getInt("mediaSessionId"))
+        assertEquals(originalUrl, status.getJSONObject("media").getString("contentId"))
+        assertTrue(playback.mediaActive)
+
+        playback.loadFailure = null
+        SystemClock.sleep(600)
+        val accepted = load(5, nextUrl).getJSONArray("status").getJSONObject(0)
+        assertEquals(originalId + 1, accepted.getInt("mediaSessionId"))
+        assertEquals(nextUrl, accepted.getJSONObject("media").getString("contentId"))
+        assertEquals(listOf(originalUrl, nextUrl), playback.requests.map { it.location })
+        assertEquals(events + "gain:1.0", playback.events.toList())
+    }
+
     @Test fun castV2DeclinesAnUnapprovedSocketBeforeItsHandshake() {
         val playback = Playback().apply { allowed = false }
         CastV2Receiver(context, playback, "Buzin denied Cast approval test", {}).use { receiver ->

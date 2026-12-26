@@ -11,8 +11,8 @@ from test_emulator import BASE, instrumentation_cases
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "app/src/androidTest/kotlin/io/github/jqssun/airplay"
 RUNNER = "com.buzincast.tv.test/androidx.test.runner.AndroidJUnitRunner"
-# Full contract classes plus only the actual SSDP tests in the larger receiver
-# integration class. The four-edition sealed matrix still runs every test.
+# Full contract classes plus selected real SSDP and Cast V2 regressions from
+# the larger receiver class. The four-edition sealed matrix still runs every test.
 CONTRACTS = (
     ("MirrorRelayContractTest", None),
     ("RelayPlaybackContractTest", None),
@@ -20,7 +20,8 @@ CONTRACTS = (
     ("UsbMdnsResponderContractTest", None),
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
-    ("ReceiverIntegrationTest", "dlnaSsdp"),
+    ("ReceiverIntegrationTest", ("dlnaSsdp", "castV2")),
+    ("CastCommandContractTest", None),
     ("VideoPipelineContractTest", "pipelineLifecycle"),
     ("NetworkRecoveryContractTest", None),
     ("NsdServiceManagerContractTest", None),

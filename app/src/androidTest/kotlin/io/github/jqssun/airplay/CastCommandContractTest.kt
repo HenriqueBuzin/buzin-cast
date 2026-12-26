@@ -7,6 +7,7 @@ import io.buzincast.media.CastEnvelope
 import io.github.jqssun.airplay.discovery.CastV2Receiver
 import org.json.JSONArray
 import org.json.JSONObject
+import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -15,6 +16,11 @@ import java.lang.reflect.InvocationTargetException
 /** Command-boundary contracts: no listener, discovery, external media or TLS identity. */
 @RunWith(AndroidJUnit4::class)
 class CastCommandContractTest {
+    @After fun coverageCheckpoint() {
+        if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess)
+            DebugCoverage.dump(InstrumentationRegistry.getInstrumentation().targetContext)
+    }
+
     private class Playback : ReceiverPlaybackPort {
         override var activeConnections = 0
         override var relayReceiving = false
