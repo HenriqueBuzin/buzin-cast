@@ -41,6 +41,7 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("setAirPlayAutoStart", &BuzinNetworkSpec::setAirPlayAutoStart);
   methodAggregator.addMethod("getAirPlayAudioBackground", &BuzinNetworkSpec::getAirPlayAudioBackground);
   methodAggregator.addMethod("setAirPlayAudioBackground", &BuzinNetworkSpec::setAirPlayAudioBackground);
+  methodAggregator.addMethod("shouldRestoreAirPlayAudio", &BuzinNetworkSpec::shouldRestoreAirPlayAudio);
   methodAggregator.addMethod("setAirPlayAudioForeground", &BuzinNetworkSpec::setAirPlayAudioForeground);
   methodAggregator.addMethod("getMirrorRecordingState", &BuzinNetworkSpec::getMirrorRecordingState);
   methodAggregator.addMethod("startMirrorRecording", &BuzinNetworkSpec::startMirrorRecording);

@@ -4,6 +4,7 @@
 #include "NetworkProbe.h"
 #include "ReceiverSettings.h"
 #include "ProtocolProbe.h"
+#include <cerrno>
 #include <cmath>
 #include <cstdio>
 #include <sstream>
@@ -20,6 +21,12 @@ namespace {
 constexpr auto NetworkRecoveryPath = "/data/network-recovery";
 constexpr auto AirPlayAutoStartPath = "/data/airplay-auto-start";
 constexpr auto AirPlayAudioBackgroundPath = "/data/airplay-audio-background";
+constexpr auto AirPlayAudioRestorePath = "/data/airplay-audio-restore";
+
+void clearAirPlayAudioRestore() {
+  if (std::remove(AirPlayAudioRestorePath) != 0 && errno != ENOENT)
+    std::fprintf(stderr, "Could not clear the AirPlay audio restore state\n");
+}
 }
 
 BuzinNetwork::BuzinNetwork() : audio([] {return std::make_unique<AirPlayAudioPlayer>();}),
@@ -43,7 +50,16 @@ std::string BuzinNetwork::getVegaOsVersion() {
 std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/receiver-name"); }
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
 double BuzinNetwork::startAirPlayUrl() {return startAirPlayReceiver(false);}
-double BuzinNetwork::startAirPlayAudio() {return startAirPlayReceiver(true);}
+double BuzinNetwork::startAirPlayAudio() {
+  clearAirPlayAudioRestore();
+  const auto port = startAirPlayReceiver(true);
+  try {
+    if (getAirPlayAudioBackground()) writeBooleanSetting(AirPlayAudioRestorePath, true);
+  } catch (const std::runtime_error& error) {
+    std::fprintf(stderr, "Could not save the AirPlay audio restore state: %s\n", error.what());
+  }
+  return port;
+}
 std::string BuzinNetwork::getExperienceProfile() {return readExperienceProfile("/data/experience-profile");}
 void BuzinNetwork::setExperienceProfile(std::string profile) {writeExperienceProfile("/data/experience-profile", profile);}
 double BuzinNetwork::getVideoMargin() {return readVideoMargin("/data/video-margin");}
@@ -63,7 +79,13 @@ bool BuzinNetwork::supportsMediaSaving() {return BUZIN_MEDIA_SAVING;}
 bool BuzinNetwork::getAirPlayAutoStart() {return readBooleanSetting(AirPlayAutoStartPath, false);}
 void BuzinNetwork::setAirPlayAutoStart(bool enabled) {writeBooleanSetting(AirPlayAutoStartPath, enabled);}
 bool BuzinNetwork::getAirPlayAudioBackground() {return readBooleanSetting(AirPlayAudioBackgroundPath, false);}
-void BuzinNetwork::setAirPlayAudioBackground(bool enabled) {writeBooleanSetting(AirPlayAudioBackgroundPath, enabled);}
+void BuzinNetwork::setAirPlayAudioBackground(bool enabled) {
+  writeBooleanSetting(AirPlayAudioBackgroundPath, enabled);
+  if (!enabled) clearAirPlayAudioRestore();
+}
+bool BuzinNetwork::shouldRestoreAirPlayAudio() {
+  return getAirPlayAudioBackground() && readBooleanSetting(AirPlayAudioRestorePath, false);
+}
 void BuzinNetwork::setAirPlayAudioForeground(bool foreground) {airplay.setApprovalPromptAvailable(foreground);}
 #if BUZIN_MEDIA_SAVING
 std::string BuzinNetwork::getMirrorRecordingState() {return recording.state();}
@@ -163,7 +185,11 @@ std::string BuzinNetwork::getAirPlayVideoState() {
     throw std::runtime_error("Could not record native video observation");
   return json;
 }
-void BuzinNetwork::stopAirPlayAudio() {stopAirPlayUrl(); getAirPlayAudioState();}
+void BuzinNetwork::stopAirPlayAudio() {
+  clearAirPlayAudioRestore();
+  stopAirPlayUrl();
+  getAirPlayAudioState();
+}
 std::string BuzinNetwork::pollAirPlayNowPlaying() {return airplay.pollNowPlaying();}
 bool BuzinNetwork::sendAirPlayAudioCommand(std::string action) {return airplay.sendAudioCommand(action);}
 std::string BuzinNetwork::getAirPlayAudioState() {

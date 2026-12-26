@@ -39,6 +39,7 @@ def main():
     parser.add_argument('--profiles', action='store_true', help='Select all mirror profiles with the TV control and verify RTSP /info')
     parser.add_argument('--approval', action='store_true', help='Check TV approval before RTSP dispatch')
     parser.add_argument('--background', action='store_true', help='Keep the audio receiver active across Home and return')
+    parser.add_argument('--restore', action='store_true', help='Reopen the audio receiver after terminating the app process')
     parser.add_argument('--dacp', action='store_true', help='Check controls against a synthetic AirPlay audio sender')
     parser.add_argument('--dacp-probe', type=Path, help='Supply the matching architecture sender probe separately')
     parser.add_argument('--output', type=Path, default=Path('build/vega-airplay-audio'))
@@ -53,6 +54,8 @@ def main():
         parser.error('--dacp requires the audio receiver')
     if args.background and args.video:
         parser.error('--background requires the audio receiver')
+    if args.restore and not args.background:
+        parser.error('--restore requires --background')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history, cycles, forwards = [], [], []
@@ -63,6 +66,8 @@ def main():
     saved_background = None
     saved_profile = None
     background_path = '/data/airplay-audio-background'
+    listener_path = f'/data/airplay-{mode}-port.json'
+    state_path = f'/data/airplay-{mode}-state.json'
     dacp_sender = None
     dacp_probe = '/data/buzin-dacp-sender-probe'
     dacp_log = args.output / 'dacp-sender.log'
@@ -89,13 +94,31 @@ def main():
         last = None
         while time.monotonic() < deadline:
             try:
-                last = json.loads(shell('-c', component, 'cat', f'/data/airplay-{mode}-state.json'))
+                last = json.loads(shell('-c', component, 'cat', state_path))
                 if predicate(last):
                     return last
             except (RuntimeError, json.JSONDecodeError):
                 pass
             time.sleep(0.15)
         raise RuntimeError(f'Native {mode} observation did not match: {last}')
+
+    def listener_port():
+        deadline = time.monotonic() + 10
+        while time.monotonic() < deadline:
+            try:
+                port = json.loads(shell('-c', component, 'cat', listener_path))['port']
+                if isinstance(port, int) and 0 < port <= 65535:
+                    return port
+            except (RuntimeError, json.JSONDecodeError):
+                pass
+            time.sleep(0.2)
+        raise RuntimeError(f'{mode} listener did not start')
+
+    def connect(port):
+        if port not in forwards:
+            run('device', 'start-port-forwarding', '-d', args.serial, '--port', str(port), '--forward', 'true')
+            forwards.append(port)
+        return socket.create_connection(('127.0.0.1', port), timeout=3)
 
     def request(method, sequence, body=b'', path='/audio', content_type='text/parameters', status=200, connection=None,
                 headers=''):
@@ -152,6 +175,12 @@ def main():
         shell('vmsgr', 'send', f'pkg://{component}')
         if activity('VISIBLE') != instance:
             raise RuntimeError('Returning from Home replaced the receiver process')
+
+    def restart_process(instance):
+        shell('vlcm', 'terminate-app', '--pkg-id', package_id, '--force')
+        shell('vmsgr', 'send', f'pkg://{component}')
+        if activity('VISIBLE') == instance:
+            raise RuntimeError('Reopening the app did not start a new process')
 
     def wait_sender(predicate):
         deadline = time.monotonic() + 5
@@ -263,26 +292,15 @@ def main():
                     press_tv('BACK')
                     receiver_menu_open = False
                 choose_profile(cycle, profile)
-            shell('-c', component, 'rm', '-f', f'/data/airplay-{mode}-port.json', f'/data/airplay-{mode}-state.json')
+            shell('-c', component, 'rm', '-f', listener_path, state_path)
             if receiver_menu_open:
                 press_tv('ENTER')
             else:
                 open_receiver(shell, 'mirror' if args.video else 'audio')
                 receiver_menu_open = True
-            deadline = time.monotonic() + 10
-            port = None
-            while time.monotonic() < deadline:
-                try:
-                    listener = json.loads(shell('-c', component, 'cat', f'/data/airplay-{mode}-port.json'))
-                    port = listener['port']
-                    break
-                except (RuntimeError, json.JSONDecodeError):
-                    time.sleep(0.2)
-            if not isinstance(port, int) or not 0 < port <= 65535:
-                raise RuntimeError(f'{mode} listener did not start')
-            run('device', 'start-port-forwarding', '-d', args.serial, '--port', str(port), '--forward', 'true')
-            forwards.append(port)
-            client = socket.create_connection(('127.0.0.1', port), timeout=3)
+            port = listener_port()
+            listener = json.loads(shell('-c', component, 'cat', listener_path)) if profile else {}
+            client = connect(port)
             if cycle == -2:
                 if args.background:
                     with ThreadPoolExecutor(max_workers=1) as pool:
@@ -425,6 +443,35 @@ def main():
                 client.close(); client = None
             cycles.append({**cycle_result, 'waiting': waiting, 'stopped': stopped,
                            'controlSocketClosed': True, 'rtspIdentityVerified': args.video})
+        if args.restore:
+            press_tv('ENTER')
+            listener_port()
+            press_tv('HOMEPAGE')
+            instance = activity('NOT_VISIBLE')
+            shell('-c', component, 'rm', '-f', listener_path, state_path)
+            restart_process(instance)
+            client = connect(listener_port())
+            if args.approval:
+                answer_on_tv(allow=True)
+            else:
+                request('OPTIONS', 1)
+            observation(lambda value: value.get('advertising') is True)
+            press_tv('BACK')
+            observation(lambda value: value.get('phase') == 'stopped' and value.get('released') is True)
+            if client.recv(1) != b'':
+                raise RuntimeError('The restored receiver still accepted traffic after Back')
+            client.close(); client = None
+            restart_process(activity('VISIBLE'))
+            # A fresh manual activation should be the first listener after that explicit stop.
+            time.sleep(0.8)
+            if shell('-c', component, f'if test -f {listener_path}; then echo listening; fi').strip():
+                raise RuntimeError('The receiver reopened after an explicit stop')
+            open_receiver(shell, 'audio')
+            listener_port()
+            press_tv('BACK')
+            observation(lambda value: value.get('phase') == 'stopped' and value.get('released') is True)
+            report['reopenedAfterProcessDeath'] = True
+            report['explicitStopClearedRestore'] = True
         if observed_profiles:
             report['experienceProfiles'] = observed_profiles
         report.update(passed=True, cycles=cycles, approvalAfterReopen=args.approval)

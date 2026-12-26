@@ -38,6 +38,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   default: {
     supportsMediaSaving: jest.fn(() => true),
     getAirPlayAutoStart: jest.fn(() => false),
+    shouldRestoreAirPlayAudio: jest.fn(() => false),
     getVegaOsVersion: jest.fn(() => '1.1'),
     getVideoMargin: jest.fn(() => 2),
     setVideoMargin: jest.fn(),
@@ -98,6 +99,25 @@ test('abre no menu principal com Receber como ação preferida', () => {
   const screen = render(<App />);
   expect(screen.getByLabelText('Buzin Cast')).toBeTruthy();
   expect(screen.getByRole('button', {name: 'Receber'}).props.hasTVPreferredFocus).toBe(true);
+});
+
+test('restaura a tela de áudio em uma nova abertura e mantém sua seleção ao voltar', () => {
+  const restore = jest.mocked(Network.shouldRestoreAirPlayAudio);
+  const autoStart = jest.mocked(Network.getAirPlayAutoStart);
+  restore.mockReturnValueOnce(true);
+  autoStart.mockReturnValueOnce(true);
+  const restored = render(<App />);
+  expect(restored.getByText('audio')).toBeTruthy();
+  remoteKey('BACK', 'RELEASED');
+  expect(restored.getByRole('button', {name: 'Áudio AirPlay'}).props.hasTVPreferredFocus).toBe(true);
+  restored.unmount();
+  expect(render(<App />).getByText('mirror')).toBeTruthy();
+});
+
+test('usa a preferência independente de espelhamento se o estado de retorno estiver inválido', () => {
+  jest.mocked(Network.shouldRestoreAirPlayAudio).mockImplementationOnce(() => {throw new Error('invalid restore state');});
+  jest.mocked(Network.getAirPlayAutoStart).mockReturnValueOnce(true);
+  expect(render(<App />).getByText('mirror')).toBeTruthy();
 });
 
 test('inicia o AirPlay quando habilitado e permite encerrar o receptor com Voltar', () => {

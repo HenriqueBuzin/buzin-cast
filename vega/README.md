@@ -84,6 +84,11 @@ DACP, o controle da TV pode reproduzir, pausar, trocar de faixa e ajustar o
 volume. Esses comandos passaram com um emissor de teste no VVD. Negociação
 completa e emissores Apple reais ainda precisam de validação.
 
+**Configurações → Áudio AirPlay em segundo plano** mantém o receptor ativo
+ao apertar Home. Se o Vega encerrar o processo, abrir o app novamente restaura
+o receptor e permite ao emissor reconectar. Use **Desativar e voltar** para
+encerrar o receptor e limpar a retomada.
+
 O modo **Receber → Espelhamento AirPlay** gera um PIN de quatro
 dígitos ao abrir. O receptor anuncia `_airplay._tcp.local` e
 `_raop._tcp.local`, exige pareamento e verificação da chave e encerra o

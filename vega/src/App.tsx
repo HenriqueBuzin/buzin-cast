@@ -47,6 +47,9 @@ function AppNavigation() {
     dlna: 'DLNA', fcast: 'FCast', castv2: 'Cast V2', relay: t('relay'),
   };
   const [page, setPage] = useState<Page>(() => {
+    try {
+      if (Network.shouldRestoreAirPlayAudio()) {return 'airplayAudio';}
+    } catch { /* Fall back to the configured startup page. */ }
     try {return Network.getAirPlayAutoStart() ? 'airplayVideo' : 'home';}
     catch {return 'home';}
   });
@@ -66,7 +69,7 @@ function AppNavigation() {
   const goReceivers = useCallback(() => setPage('receivers'), []);
   const [savedVideo, setSavedVideo] = useState<{title: string; url: string}>();
   const [selected, setSelected] = useState('receivers');
-  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>('airplayVideo');
+  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>(page === 'airplayAudio' ? 'airplayAudio' : 'airplayVideo');
   const [focused, setFocused] = useState('receivers');
   const [report, setReport] = useState<Record<typeof networkFields[number], boolean> | 'error' | null>(null);
   const [mediaReport, setMediaReport] = useState<Record<typeof codecFields[number][1], number> | 'error' | null>(null);

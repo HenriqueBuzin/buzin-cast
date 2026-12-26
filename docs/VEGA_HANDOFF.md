@@ -92,6 +92,18 @@ reabrir o app, Voltar ou Desativar e voltar encerra o receptor. Com aprovação
 ativada, pedidos ainda sem resposta são cancelados ao ir para Home. Traga o
 app ao primeiro plano para aprovar novos emissores.
 
+Se o Vega encerrar o processo com o receptor ainda ligado, a próxima
+abertura do app restaura o receptor de áudio com a preferência de segundo
+plano ligada. Nesse caso, o emissor precisa se conectar novamente. O áudio
+restaurado tem prioridade sobre o início automático do espelhamento.
+Voltar ou Desativar e voltar apaga o estado de retomada. Uma tentativa que
+falha ao iniciar o receptor também apaga esse estado.
+
+O ensaio `tools/test_vega_airplay_audio.py --background --restore` força o
+encerramento do processo enquanto o áudio está em segundo plano, reabre o
+app, verifica a resposta do novo receptor e testa uma nova abertura após
+encerrar o áudio com Voltar.
+
 No VVD ARM64 com Vega OS 2.0, `tools/test_vega_airplay_audio.py --approval --background`
 confirmou nas duas edições que o mesmo processo responde a
 RTSP em segundo plano e ao retornar. O ensaio verificou recusa com a tela
@@ -99,6 +111,15 @@ oculta, nova aprovação ao retornar e liberação do receptor com Voltar.
 Em um pacote de teste separado, o relógio do player nativo continuou
 avançando em segundo plano com amostras AAC sintéticas entregues ao worker
 de áudio. A recepção com um emissor Apple em Fire TV física segue pendente.
+
+## Inicialização junto com o Fire TV
+
+No Fire OS, a opção usa o evento `BOOT_COMPLETED` para iniciar o receptor
+como serviço. No Vega, o manifesto público documenta `install` como evento
+de tarefa. As tarefas periódicas têm duração limitada a cinco minutos.
+No ensaio de reinicialização no VVD 2.0, o processo do app só apareceu após
+a abertura manual. O início no boot segue pendente de uma API pública que permita
+iniciar e manter o receptor. [Tarefas no manifesto](https://developer.amazon.com/docs/vega/2.0/manifest-tasks) · [Tarefas periódicas](https://developer.amazon.com/docs/vega/2.0/vega-release-notes)
 
 ## Recuperação da descoberta após mudança de rede
 
