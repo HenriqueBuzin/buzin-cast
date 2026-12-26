@@ -6,7 +6,7 @@ import xml.etree.ElementTree as ET
 from pathlib import Path
 from unittest.mock import Mock
 
-from ci_diagnostic import select_source, validate_diagnostic, WORKFLOW
+from ci_diagnostic import diagnostic_plan, select_source, validate_diagnostic, WORKFLOW
 
 REPO = "owner/buzin-cast"
 ROOT = f"/repos/{REPO}/actions"
@@ -62,11 +62,47 @@ class CoverageDiagnosticTest(unittest.TestCase):
         source = select_source(routes.__getitem__, REPO, "compat", requested=8)
         self.assertEqual([22, 37], source["available_apis_at_selection"])
 
+    def test_all_edition_plan_selects_independent_sources_and_displays_missing(self):
+        listing = f"{ROOT}/workflows/buzin-build.yml/runs?branch=main&event=push&per_page=50"
+        routes = {
+            listing: {"workflow_runs": [run(3), run(2, head_sha="b" * 40)]},
+            f"{ROOT}/runs/3/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-normal"), artifact("coverage-runtime-normal-api-25"),
+                artifact("coverage-runtime-deat-api-29"), artifact("coverage-sealed-compat-deat")]},
+            f"{ROOT}/runs/2/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-deat"), artifact("coverage-runtime-deat-api-25"),
+                artifact("coverage-sealed-compat"), artifact("coverage-runtime-compat-api-22", expired=True),
+                artifact("coverage-runtime-compat-deat-api-37")]},
+        }
+        api = Mock(side_effect=routes.__getitem__)
+        matrix, summary = diagnostic_plan(api, REPO, "all")
+        self.assertEqual(3, api.call_count, "The scan must not be repeated independently per edition")
+        self.assertEqual(["normal", "deat"], [entry["variant"] for entry in matrix["include"]])
+        normal, deat = [json.loads(entry["source_json"]) for entry in matrix["include"]]
+        self.assertEqual((3, "a" * 40, [25]), (normal["source_run_id"], normal["source_sha"], normal["available_apis_at_selection"]))
+        self.assertEqual((2, "b" * 40, [25]), (deat["source_run_id"], deat["source_sha"], deat["available_apis_at_selection"]))
+        self.assertIn("| compat | No trusted evidence available |", summary)
+        self.assertIn("| compat-deat | No trusted evidence available |", summary)
+        self.assertIn("not current main acceptance", summary)
+
+    def test_requested_run_never_falls_back_to_other_edition_or_run(self):
+        routes = {
+            f"{ROOT}/runs/8": run(8),
+            f"{ROOT}/runs/8/artifacts?per_page=100": {"artifacts": [
+                artifact("coverage-sealed-normal"), artifact("coverage-runtime-normal-api-25")]},
+        }
+        api = Mock(side_effect=routes.__getitem__)
+        matrix, summary = diagnostic_plan(api, REPO, "compat", requested=8)
+        self.assertEqual({"include": []}, matrix)
+        self.assertIn("| compat | No trusted evidence available |", summary)
+        self.assertEqual(2, api.call_count)
+
     def fixture(self, root, *, complete=False):
         merged = root / "merged"
         merged.mkdir()
         apis = [22, 25, 37] if complete else [22, 37]
-        source = {"source_run_id": 42, "source_sha": "a" * 40, "variant": "compat"}
+        source = {"source_run_id": 42, "source_sha": "a" * 40, "variant": "compat",
+                  "available_apis_at_selection": [22, 37]}
         counters = {"covered": 4, "total": 4}
         summary = {"android_and_jvm": {metric: dict(counters) for metric in JVM},
                    "native": {metric: dict(counters) for metric in NATIVE}, "target_met": True}
@@ -95,6 +131,18 @@ class CoverageDiagnosticTest(unittest.TestCase):
             self.assertIn("Missing APIs: 25", result)
             with self.assertRaisesRegex(ValueError, "strict acceptance exit"):
                 validate_diagnostic(source, root, 0)
+
+    def test_diagnostic_requires_all_planned_evidence_but_allows_newly_completed_apis(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self.fixture(root, complete=True)
+            self.assertIn("Verified APIs: 3/3", validate_diagnostic(source, root, 0))
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            source = self.fixture(root)
+            source["available_apis_at_selection"] = [22, 25, 37]
+            with self.assertRaisesRegex(ValueError, "lost API evidence"):
+                validate_diagnostic(source, root, 1)
 
     def test_summary_cannot_disagree_with_raw_measurement(self):
         with tempfile.TemporaryDirectory() as directory:

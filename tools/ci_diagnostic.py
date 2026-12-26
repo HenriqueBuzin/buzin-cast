@@ -27,8 +27,12 @@ def github_api(token):
     return get
 
 
-def select_source(get, repository, variant, requested=None):
-    """Choose one main-push workflow with an unexpired seal and runtime evidence."""
+def select_sources(get, repository, variants, requested=None):
+    """Choose an independent trusted source for each edition, newest first."""
+    variants = tuple(variants)
+    if not variants or len(set(variants)) != len(variants) or any(v not in VARIANTS for v in variants):
+        raise ValueError("Invalid diagnostic editions")
+    selected = {}
     if not re.fullmatch(r"[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+", repository):
         raise ValueError("Invalid repository name")
     root = f"/repos/{repository}/actions"
@@ -51,11 +55,46 @@ def select_source(get, repository, variant, requested=None):
             continue
         artifacts = get(f"{root}/runs/{run_id}/artifacts?per_page=100")["artifacts"]
         names = {artifact["name"] for artifact in artifacts if artifact.get("expired") is False}
-        apis = [api for api in expected_apis(variant) if f"coverage-runtime-{variant}-api-{api}" in names]
-        if f"coverage-sealed-{variant}" in names and apis:
-            return {"source_run_id": run_id, "source_sha": sha, "variant": variant,
-                    "available_apis_at_selection": apis}
-    raise ValueError("No trusted main workflow has a matching seal and unexpired runtime evidence")
+        for variant in variants:
+            if variant in selected or f"coverage-sealed-{variant}" not in names:
+                continue
+            apis = [api for api in expected_apis(variant) if f"coverage-runtime-{variant}-api-{api}" in names]
+            if apis:
+                selected[variant] = {"source_run_id": run_id, "source_sha": sha, "variant": variant,
+                                     "available_apis_at_selection": apis}
+        if len(selected) == len(variants):
+            break
+    return [selected[variant] for variant in variants if variant in selected]
+
+
+def select_source(get, repository, variant, requested=None):
+    sources = select_sources(get, repository, [variant], requested)
+    if not sources:
+        raise ValueError("No trusted main workflow has a matching seal and unexpired runtime evidence")
+    return sources[0]
+
+
+def diagnostic_plan(get, repository, variant, requested=None):
+    variants = tuple(VARIANTS) if variant == "all" else (variant,)
+    sources = select_sources(get, repository, variants, requested)
+    by_variant = {source["variant"]: source for source in sources}
+    lines = ["**Historical diagnostic plan — not current main acceptance.**", "",
+             "| Edition | Historical run | Commit | APIs present at selection |",
+             "|---|---:|---|---|"]
+    for edition in variants:
+        if edition in by_variant:
+            source = by_variant[edition]
+            apis = ", ".join(map(str, source["available_apis_at_selection"]))
+            lines.append(f"| {edition} | {source['source_run_id']} | `{source['source_sha']}` | {apis} |")
+        else:
+            lines.append(f"| {edition} | No trusted evidence available | — | — |")
+    # Keep matrix entries scalar; the source manifest remains exact JSON.
+    matrix = {"include": [
+        {key: source[key] for key in ("variant", "source_run_id", "source_sha")}
+        | {"source_json": json.dumps(source, separators=(",", ":"))}
+        for source in sources
+    ]}
+    return matrix, "\n".join(lines) + "\n"
 
 
 def validate_diagnostic(source, result, gate_exit):
@@ -66,6 +105,12 @@ def validate_diagnostic(source, result, gate_exit):
     provenance = json.loads((result / "merged" / "merged-inputs.json").read_text(encoding="utf-8"))
     plan = list(expected_apis(variant))
     completed = acceptance["completed_apis"]
+    selected = source["available_apis_at_selection"]
+    if (not isinstance(selected, list) or not selected
+            or any(type(api) is not int or api not in plan for api in selected)
+            or sorted(set(selected)) != selected
+            or any(api not in completed for api in selected)):
+        raise ValueError("Diagnostic report lost API evidence present in the historical plan")
     if (acceptance["variant"] != variant or provenance["variant"] != variant
             or acceptance["required_apis"] != plan or not completed
             or sorted(set(completed)) != completed or any(type(api) is not int or api not in plan for api in completed)
@@ -102,6 +147,10 @@ def main():
     select.add_argument("--variant", choices=VARIANTS, required=True)
     select.add_argument("--run-id", default="")
     select.add_argument("--output", type=Path, required=True)
+    plan = sub.add_parser("plan")
+    plan.add_argument("--repository", required=True)
+    plan.add_argument("--variant", choices=(*VARIANTS, "all"), default="all")
+    plan.add_argument("--run-id", default="")
     validate = sub.add_parser("validate")
     validate.add_argument("--source", type=Path, required=True)
     validate.add_argument("--result", type=Path, required=True)
@@ -115,6 +164,16 @@ def main():
         print(json.dumps(source, indent=2))
         with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
             output.write(f"run_id={source['source_run_id']}\nsha={source['source_sha']}\n")
+    elif args.command == "plan":
+        matrix, summary = diagnostic_plan(github_api(os.environ["GITHUB_TOKEN"]), args.repository, args.variant,
+                                          int(args.run_id) if args.run_id else None)
+        with Path(os.environ["GITHUB_STEP_SUMMARY"]).open("a", encoding="utf-8") as output:
+            output.write(summary)
+        print(summary)
+        if not matrix["include"]:
+            raise ValueError("No trusted main workflow has a matching seal and unexpired runtime evidence")
+        with Path(os.environ["GITHUB_OUTPUT"]).open("a", encoding="utf-8") as output:
+            output.write("matrix=" + json.dumps(matrix, separators=(",", ":")) + "\n")
     else:
         source = json.loads(args.source.read_text(encoding="utf-8"))
         summary = validate_diagnostic(source, args.result, args.gate_exit)

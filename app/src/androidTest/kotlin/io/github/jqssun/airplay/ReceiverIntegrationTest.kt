@@ -46,8 +46,10 @@ import java.net.SocketTimeoutException
 import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Real Android sockets, NSD, handlers and parsers; only the playback device is a recording port. */
 @RunWith(AndroidJUnit4::class)
@@ -153,14 +155,19 @@ class ReceiverIntegrationTest {
             assertTrue("Missing receiver diagnostic '$reason': $log", SystemClock.elapsedRealtime() < deadline)
             SystemClock.sleep(20)
         }
-        socket.soTimeout = 5_000
+        awaitTransportDisconnect(socket)
+    }
+
+    private fun awaitTransportDisconnect(socket: Socket) {
         // Periodic status frames may already be buffered. TCP reset and TLS
         // close-notify / closed transport are valid ways to end a bad session.
+        val deadline = SystemClock.elapsedRealtime() + 5_000
         val buffer = ByteArray(4096)
         var remaining = 64 * 1024
         try {
             val input = socket.getInputStream()
-            while (remaining > 0) {
+            while (remaining > 0 && SystemClock.elapsedRealtime() < deadline) {
+                socket.soTimeout = (deadline - SystemClock.elapsedRealtime()).coerceAtLeast(1L).toInt()
                 val read = input.read(buffer)
                 if (read == -1) return
                 remaining -= read
@@ -170,7 +177,119 @@ class ReceiverIntegrationTest {
         } catch (_: SSLException) {
             return
         }
-        fail("The receiver continued sending data after rejecting the connection")
+        fail("The receiver continued sending data instead of closing the connection")
+    }
+
+    private fun withPausedFcastTicker(receiver: FCastReceiver, block: () -> Unit) {
+        val ticker = FCastReceiver::class.java.getDeclaredField("ticker")
+            .apply { isAccessible = true }.get(receiver) as ScheduledExecutorService
+        val entered = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val gate = ticker.submit {
+            entered.countDown()
+            check(release.await(20, TimeUnit.SECONDS)) { "Test did not release the FCast writer" }
+        }
+        try {
+            assertTrue("The real FCast writer did not reach the gate", entered.await(5, TimeUnit.SECONDS))
+            block()
+        } finally {
+            release.countDown()
+            gate.get(5, TimeUnit.SECONDS)
+        }
+    }
+
+    @Test fun fcastWriteWatchdogClosesTheOverdueTransportAndAcceptsANewClient() {
+        val playback = Playback()
+        val diagnostics = CopyOnWriteArrayList<String>()
+        FCastReceiver(context, playback, "Buzin FCast write watchdog", { diagnostics += it }, requestedPort = 0).use { receiver ->
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(diagnostics.toString(), port > 0)
+            val writingSince = FCastReceiver::class.java.getDeclaredField("writeStartedAt").apply { isAccessible = true }
+            val client = FCastReceiver::class.java.getDeclaredField("client").apply { isAccessible = true }
+            val worker = FCastReceiver::class.java.getDeclaredField("clientThread").apply { isAccessible = true }
+            Socket(ip, port).use { socket ->
+                socket.soTimeout = 5_000
+                frame(socket, 11)
+                FCastFrame(12).writeTo(socket.getOutputStream())
+                frame(socket, 13)
+                val ownedSocket = requireNotNull(client.get(receiver) as? Socket)
+                val ownedThread = requireNotNull(worker.get(receiver) as? Thread)
+                withPausedFcastTicker(receiver) {
+                    // Keep periodic writes from resetting the modeled overdue
+                    // timestamp. The actual main-handler watchdog must close
+                    // the real peer, without relying on OS send-buffer sizes.
+                    eventually { writingSince.getLong(receiver) == 0L }
+                    try {
+                        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                            writingSince.setLong(receiver, SystemClock.elapsedRealtime() - 6_000)
+                        }
+                        awaitTransportDisconnect(socket)
+                        ownedThread.join(5_000)
+                        assertFalse("The overdue client worker survived", ownedThread.isAlive)
+                        assertTrue("The overdue server socket remained open", ownedSocket.isClosed)
+                        assertNull(client.get(receiver))
+                        assertEquals(port, receiver.listeningPort)
+                    } finally {
+                        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                            writingSince.setLong(receiver, 0L)
+                        }
+                    }
+                }
+            }
+            Socket(ip, port).use { next ->
+                next.soTimeout = 5_000
+                frame(next, 11)
+                FCastFrame(12).writeTo(next.getOutputStream())
+                frame(next, 13)
+            }
+            assertEquals(listOf("authorize:FCast", "authorize:FCast"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+        }
+    }
+
+    @Test fun fcastErrorBackpressureClosesOnlyTheOverloadedClientAndDrainsItsQueue() {
+        val playback = Playback()
+        FCastReceiver(context, playback, "Buzin FCast error backpressure", {}, requestedPort = 0).use { receiver ->
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(port > 0)
+            val pending = FCastReceiver::class.java.getDeclaredField("pendingErrors")
+                .apply { isAccessible = true }.get(receiver) as AtomicInteger
+            val client = FCastReceiver::class.java.getDeclaredField("client").apply { isAccessible = true }
+            Socket(ip, port).use { socket ->
+                socket.soTimeout = 5_000
+                frame(socket, 11)
+                val ownedSocket = requireNotNull(client.get(receiver) as? Socket)
+                withPausedFcastTicker(receiver) {
+                    // The producer runs on Android main, as a playback
+                    // callback would. Only the real error writer is gated.
+                    InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                        repeat(16) { receiver.playbackError("Queued failure $it") }
+                        assertEquals(16, pending.get())
+                        assertFalse("The inclusive queue limit closed the socket", ownedSocket.isClosed)
+                        receiver.playbackError("Overflow")
+                        assertTrue("Overflow did not close the server socket", ownedSocket.isClosed)
+                        assertEquals("Overflow must not retain another task", 16, pending.get())
+                    }
+                    awaitTransportDisconnect(socket)
+                    eventually { client.get(receiver) == null }
+                    assertEquals(port, receiver.listeningPort)
+                }
+                eventually { pending.get() == 0 }
+            }
+            Socket(ip, port).use { next ->
+                next.soTimeout = 5_000
+                frame(next, 11)
+                receiver.playbackError("New client failure")
+                assertEquals("New client failure", JSONObject(frame(next, 9).body).getString("message"))
+                FCastFrame(12).writeTo(next.getOutputStream())
+                frame(next, 13)
+            }
+            eventually { pending.get() == 0 }
+            assertEquals(listOf("authorize:FCast", "authorize:FCast"), playback.events.toList())
+            assertTrue(playback.requests.isEmpty())
+        }
     }
 
     @Test fun fcastRateWindowRecoversForNormalTrafficButRejectsABurst() {
