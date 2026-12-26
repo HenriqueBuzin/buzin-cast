@@ -57,6 +57,7 @@ import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.jqssun.airplay.ui.AudioDurationText
+import io.github.jqssun.airplay.ui.AudioMiniRow
 import io.github.jqssun.airplay.ui.AudioPositionText
 import io.github.jqssun.airplay.ui.AudioProgressSlider
 import io.github.jqssun.airplay.ui.DpadSeekIndicator
@@ -622,6 +623,81 @@ class GestureIndicatorContractTest {
                 assertTrue("Unexpected position ${player.currentPosition}",
                     player.currentPosition in 59_000L..61_000L)
             }
+        } finally {
+            scenario.onActivity {
+                it.setContent { }
+                player.release()
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun audioMiniPlayerControlsNavigateTheRealPlaylistWithoutOpeningTheRow() = activity { scenario ->
+        lateinit var player: ExoPlayer
+        val openings = AtomicInteger()
+        val title = "Playlist controls"
+        val previous = context.getString(R.string.media_previous)
+        val next = context.getString(R.string.media_next)
+        val playPause = context.getString(R.string.cd_play_pause)
+        fun playerMatches(predicate: (ExoPlayer) -> Boolean): Boolean {
+            var matched = false
+            scenario.onActivity { matched = predicate(player) }
+            return matched
+        }
+        fun exposed(label: String) = withNode({ controlLabel(it, label) }) { true } == true
+
+        scenario.onActivity { target ->
+            player = ExoPlayer.Builder(target).build()
+            player.setMediaSources(List(3) {
+                SilenceMediaSource.Factory().setDurationUs(120_000_000L).createMediaSource()
+            })
+            player.seekTo(1, 0)
+            player.prepare()
+            target.setContent {
+                AirPlayTheme { AudioMiniRow(player, title) { openings.incrementAndGet() } }
+            }
+        }
+        try {
+            await("The middle playlist item and its controls were not ready") {
+                textVisible(title) && exposed(previous) && exposed(next) && exposed(playPause) &&
+                    playerMatches {
+                        it.playbackState == Player.STATE_READY && it.currentMediaItemIndex == 1 &&
+                            it.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS) &&
+                            it.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) &&
+                            it.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)
+                    }
+            }
+            activateControl(next)
+            await("Next did not select the third real media item") {
+                playerMatches { it.currentMediaItemIndex == 2 && it.playbackState == Player.STATE_READY }
+            }
+            activateControl(previous)
+            await("Previous did not restore the second media item") {
+                playerMatches { it.currentMediaItemIndex == 1 && it.playbackState == Player.STATE_READY }
+            }
+            activateControl(playPause)
+            await("Play did not start the real player") {
+                playerMatches { it.playWhenReady && it.isPlaying }
+            }
+            instrumentation.waitForIdleSync()
+            activateControl(playPause)
+            await("Pause did not stop playback") {
+                playerMatches { !it.playWhenReady && !it.isPlaying }
+            }
+            assertEquals("Nested transport controls opened the row", 0, openings.get())
+
+            activateControl(title)
+            await("The mini player row itself did not open") { openings.get() == 1 }
+            scenario.onActivity { player.clearMediaItems() }
+            await("Playlist commands did not reset after removing the items") {
+                playerMatches {
+                    it.mediaItemCount == 0 &&
+                        !it.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) &&
+                        !it.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
+                } && withNode({ controlLabel(it, next) }) { !it.isEnabled } == true &&
+                    withNode({ controlLabel(it, previous) }) { !it.isEnabled } == true
+            }
+            assertEquals("Removing the media opened the row", 1, openings.get())
         } finally {
             scenario.onActivity {
                 it.setContent { }
