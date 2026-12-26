@@ -22,7 +22,7 @@ struct AirPlayEvent {
   std::vector<uint8_t> bytes;
 };
 
-// Owns UxPlay, bounded callback queues, and DNS-SD for LAN video sessions.
+// Owns UxPlay, bounded callback queues, and DNS-SD for LAN media sessions.
 class AirPlaySession {
 public:
   AirPlaySession();

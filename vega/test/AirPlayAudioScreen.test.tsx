@@ -26,6 +26,16 @@ test('mostra observação nativa, encerra uma vez e libera os timers', () => {
   expect(Network.stopAirPlayAudio).toHaveBeenCalledTimes(1);
   expect(jest.getTimerCount()).toBe(0);
 });
+test('mostra descoberta de saída AirPlay e volta à porta manual se o anúncio cair', () => {
+  const screen = render(<AirPlayAudioScreen onBack={jest.fn()} />);
+  jest.mocked(Network.getAirPlayAudioState)
+    .mockReturnValueOnce('{"phase":"waiting","seconds":0,"advertising":true}')
+    .mockReturnValueOnce('{"phase":"waiting","seconds":0,"advertising":false}');
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.getByText(/saída de áudio AirPlay/)).toBeTruthy();
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.getByText(/TCP 7001/)).toBeTruthy();
+});
 test('erro nativo ou observação inválida desativa o receptor', () => {
   const screen = render(<AirPlayAudioScreen onBack={jest.fn()} />);
   jest.mocked(Network.getAirPlayAudioState).mockReturnValueOnce('{"phase":"error","seconds":0}');

@@ -1,5 +1,23 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Descoberta de áudio AirPlay no Vega
+
+**Estado do port → Testar áudio AirPlay** anuncia `_raop._tcp.local` na
+rede local. O anúncio usa a porta da sessão e informa os codecs
+comprimidos ALAC, AAC-LC e AAC-ELD, além de título, capa e progresso.
+A tela indica a porta de conexão manual quando o anúncio estiver
+indisponível. Consultas RTSP de descoberta ficam em conexões separadas
+e preservam o controle de uma sessão já aberta.
+
+No VVD ARM64, uma consulta multicast respondeu com os registros PTR,
+SRV, TXT e A esperados. Ao sair da tela e ao enviar o app ao segundo
+plano, o receptor retirou o anúncio com TTL zero. O teste RTSP com
+aprovação confirmou que uma segunda conexão pode consultar o receptor
+sem interromper o controle da primeira. A regressão de espelhamento,
+os 91 testes Jest, lint, TypeScript e a validação ABI ARM64, ARMv7 e
+x86_64 passaram. A descoberta por um emissor Apple em rede física
+segue pendente.
+
 ## Faixa em reprodução no áudio AirPlay
 
 **Estado do port → Testar áudio AirPlay** mostra título, artista, álbum,

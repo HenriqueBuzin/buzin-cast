@@ -124,7 +124,8 @@ std::string BuzinNetwork::getAirPlayAudioState() {
   output << "{\"phase\":\"" << (airplay.healthy() ? state.phase : "error")
     << "\",\"seconds\":" << state.seconds << ",\"accepted\":" << state.accepted
     << ",\"volumeDb\":" << state.volumeDb << ",\"dropped\":" << state.dropped << ",\"flushes\":" << state.flushes
-    << ",\"released\":" << (state.released ? "true" : "false") << "}";
+    << ",\"released\":" << (state.released ? "true" : "false")
+    << ",\"advertising\":" << (airplay.advertising() ? "true" : "false") << "}";
   // Drain non-media transport notifications in this audio-only mode.
   AirPlayEvent ignored;
   for (int count = 0; count < 16 && airplay.poll(ignored); ++count) {}

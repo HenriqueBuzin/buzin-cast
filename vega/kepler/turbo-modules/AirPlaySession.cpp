@@ -123,8 +123,10 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   raop_callbacks_t callbacks{};
   callbacks.cls = impl.get();
   callbacks.mirror_end_on_eof = video != nullptr;
-  const bool advertise = video && !loopbackOnly;
-  callbacks.require_verified_pin = advertise;
+  const bool advertiseMirror = video && !loopbackOnly;
+  const bool advertiseAudio = audio && !loopbackOnly;
+  callbacks.require_verified_pin = advertiseMirror;
+  callbacks.discovery_does_not_claim_session = advertiseAudio;
   callbacks.conn_admit_socket = [](void* cls, const char* peer, int fd) {
     auto& state = Impl::self(cls);
     in_addr ip{};
@@ -246,7 +248,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     if (audio) audio->start();
     if (video) video->start(true, options.fps, options.startupCushionMs);
     impl->receiver = raop_init(&callbacks);
-    if (!impl->receiver || raop_init2(impl->receiver, advertise ? 0 : 1, identity.c_str(), keyPath.c_str()) != 0)
+    if (!impl->receiver || raop_init2(impl->receiver, advertiseMirror ? 0 : 1, identity.c_str(), keyPath.c_str()) != 0)
       throw std::runtime_error("Could not initialize AirPlay session");
     raop_set_log_level(impl->receiver, 0);
     if (video &&
@@ -254,7 +256,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
          raop_set_plist(impl->receiver, "height", options.height) ||
          raop_set_plist(impl->receiver, "maxFPS", options.fps)))
       throw std::runtime_error("Could not configure AirPlay mirror mode");
-    if (advertise) {
+    if (advertiseMirror) {
       const int pin = random_pin();
       if (pin < 0 || pin > 9999) throw std::runtime_error("Could not generate AirPlay PIN");
       raop_set_plist(impl->receiver, "pin", 10000 + pin);
@@ -262,16 +264,21 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     }
     int error = 0;
     impl->discovery = dnssd_init(name.c_str(), static_cast<int>(name.size()),
-        address, sizeof(address), &error, advertise ? 1 : 0);
+        address, sizeof(address), &error, advertiseMirror ? 1 : 0);
     if (!impl->discovery) throw std::runtime_error("Could not initialize AirPlay identity");
     for (int bit = 0; bit < 64; ++bit) dnssd_set_airplay_features(impl->discovery, bit, 0);
-    if (advertise) {
+    if (advertiseMirror) {
       // H.264 mirroring, audio, FairPlay, and legacy pairing.
       for (int bit : {7, 9, 12, 14, 18, 19, 20, 21, 22, 27, 30})
         dnssd_set_airplay_features(impl->discovery, bit, 1);
-      android_dnssd_set_compressed_audio_only(impl->discovery);
     }
-    if (audio) android_dnssd_enable_metadata(impl->discovery);
+    if (audio) {
+      // Match the compressed audio capabilities used by the Fire OS receiver.
+      for (int bit : {9, 19, 20, 21})
+        dnssd_set_airplay_features(impl->discovery, bit, 1);
+      android_dnssd_enable_metadata(impl->discovery);
+    }
+    if (audio || advertiseMirror) android_dnssd_set_compressed_audio_only(impl->discovery);
     raop_set_dnssd(impl->receiver, impl->discovery);
     raop_set_plist(impl->receiver, "hls", audio || video ? 0 : 1);
     unsigned short port = 0;
@@ -282,19 +289,22 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     if (raop_start_httpd(impl->receiver, &port) < 0 || !port)
       throw std::runtime_error("Could not start AirPlay transport");
     raop_set_port(impl->receiver, port);
-    if (advertise) {
-      int airplayLength = 0;
+    if (advertiseMirror || advertiseAudio) {
       int raopLength = 0;
-      const char* airplayTxt = dnssd_get_airplay_txt(impl->discovery, &airplayLength);
       const char* raopTxt = dnssd_get_raop_txt(impl->discovery, &raopLength);
       const std::string raopName = android_dnssd_get_raop_servname(impl->discovery);
+      std::vector<MdnsDiscovery::Service> services{
+        {raopName, "_raop._tcp.local", port, {raopTxt, raopTxt + raopLength}}
+      };
+      if (advertiseMirror) {
+        int airplayLength = 0;
+        const char* airplayTxt = dnssd_get_airplay_txt(impl->discovery, &airplayLength);
+        services.push_back({name, "_airplay._tcp.local", port, {airplayTxt, airplayTxt + airplayLength}});
+      }
       std::string host = "buzincast-";
       for (const char c : identity) if (c != ':') host += c;
       try {
-        impl->mdns.start(host + ".local", {
-          {name, "_airplay._tcp.local", port, {airplayTxt, airplayTxt + airplayLength}},
-          {raopName, "_raop._tcp.local", port, {raopTxt, raopTxt + raopLength}},
-        });
+        impl->mdns.start(host + ".local", std::move(services));
       } catch (const std::runtime_error& error) {
         std::fprintf(stderr, "AirPlay discovery unavailable: %s\n", error.what());
       }

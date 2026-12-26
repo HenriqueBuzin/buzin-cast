@@ -37,7 +37,9 @@ def prepare(destination=DESTINATION):
     patches = sorted(PATCHES.glob('*.patch'))
     if len(patches) != 20:
         raise RuntimeError('Update the pinned patch inventory before preparing Vega')
-    patches.append(ROOT / 'vega/patches/uxplay-audio-session-end.patch')
+    patches.extend(ROOT / 'vega/patches' / name for name in (
+        'uxplay-audio-session-end.patch', 'uxplay-audio-discovery.patch',
+    ))
     specification = {
         'upstreamCommit': REVISION,
         'patches': {path.name: hashlib.sha256(path.read_bytes()).hexdigest() for path in patches},

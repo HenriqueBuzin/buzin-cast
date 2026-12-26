@@ -82,14 +82,15 @@ def main():
             time.sleep(0.15)
         raise RuntimeError(f'Native {mode} observation did not match: {last}')
 
-    def request(method, sequence, body=b'', path='/audio', content_type='text/parameters', status=200):
+    def request(method, sequence, body=b'', path='/audio', content_type='text/parameters', status=200, connection=None):
+        peer = client if connection is None else connection
         type_header = f'Content-Type: {content_type}\r\n' if content_type else ''
-        client.sendall(
+        peer.sendall(
             f'{method} rtsp://127.0.0.1{path} RTSP/1.0\r\nCSeq: {sequence}\r\n'
             f'{type_header}Content-Length: {len(body)}\r\n\r\n'.encode() + body)
         response = b''
         while b'\r\n\r\n' not in response:
-            packet = client.recv(4096)
+            packet = peer.recv(4096)
             if not packet or len(response) + len(packet) > 16384:
                 raise RuntimeError('Invalid RTSP response')
             response += packet
@@ -101,7 +102,7 @@ def main():
         if length > 16384:
             raise RuntimeError('RTSP response body exceeds probe limit')
         while len(data) < length:
-            packet = client.recv(length - len(data))
+            packet = peer.recv(length - len(data))
             if not packet:
                 raise RuntimeError('Truncated RTSP response body')
             data += packet
@@ -244,8 +245,13 @@ def main():
                 raop = txt_fields(info['txtRAOP'])
                 feature_bits = int(raop['ft'].split(',')[0], 16)
                 metadata_bits = (1 << 15) | (1 << 16) | (1 << 17)
-                if raop.get('md') != '0,1,2' or feature_bits & metadata_bits != metadata_bits:
-                    raise RuntimeError('AirPlay audio did not advertise text, artwork and progress')
+                audio_bits = (1 << 9) | (1 << 19) | (1 << 20) | (1 << 21)
+                if (raop.get('md') != '0,1,2' or raop.get('cn') != '1,2,3'
+                        or feature_bits & metadata_bits != metadata_bits or feature_bits & audio_bits != audio_bits
+                        or feature_bits & ((1 << 0) | (1 << 7))):
+                    raise RuntimeError('AirPlay audio advertised unexpected media capabilities')
+                if waiting.get('advertising') is not True:
+                    raise RuntimeError('AirPlay audio DNS-SD did not start')
                 report['metadataAdvertised'] = True
             if waiting.get('volumeDb') != 0:
                 raise RuntimeError('New receiver session inherited stale volume')
@@ -259,12 +265,15 @@ def main():
             else:
                 request('SET_PARAMETER', 2, b'volume: -18.000000\r\n')
                 gain = observation(lambda value: value.get('volumeDb') == -18)
+                with socket.create_connection(('127.0.0.1', port), timeout=3) as browser:
+                    request('OPTIONS', 3, connection=browser)
+                    request('GET', 4, path='/info', content_type=None, connection=browser)
                 request('SET_PARAMETER', 5, b'volume: -144.000000\r\n')
                 muted = observation(lambda value: value.get('volumeDb') == -144)
-                cycle_result = {'gain': gain, 'muted': muted}
+                cycle_result = {'gain': gain, 'muted': muted, 'discoveryPreservedControlSocket': True}
             shell('inputd-cli', 'button_press', 'KEY_HOMEPAGE' if cycle == last_cycle else 'KEY_BACK')
             stopped = observation(lambda value: value.get('phase') == 'stopped' and value.get('released') is True)
-            if args.video and stopped.get('advertising') is not False:
+            if stopped.get('advertising') is not False:
                 raise RuntimeError('The receiver kept advertising after shutdown')
             if client.recv(1) != b'':
                 raise RuntimeError('Leaving the screen did not close the native control socket')

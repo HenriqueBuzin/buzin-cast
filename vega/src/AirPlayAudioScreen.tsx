@@ -7,7 +7,11 @@ import type {ConnectionApprovalRequest} from './connectionApproval';
 import {updateNowPlaying} from './airPlayNowPlaying';
 import type {NowPlaying} from './airPlayNowPlaying';
 
-type Snapshot = {phase: 'waiting' | 'preparing' | 'playing' | 'stopped' | 'error'; seconds: number};
+type Snapshot = {
+  phase: 'waiting' | 'preparing' | 'playing' | 'stopped' | 'error';
+  seconds: number;
+  advertising?: boolean;
+};
 
 function clock(value: number) {
   const seconds = Math.floor(value);
@@ -68,7 +72,13 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   return (
     <View style={styles.screen}>
       <Text style={styles.title}>Áudio AirPlay experimental</Text>
-      <Text style={styles.details}>Conexão manual na rede local{port ? ` • TCP ${port}` : ''}.</Text>
+      {port > 0 && snapshot.phase !== 'error' && (
+        <Text style={styles.details}>
+          {snapshot.advertising
+            ? 'No dispositivo de origem, selecione este receptor na saída de áudio AirPlay da mesma rede.'
+            : `Conexão manual na rede local • TCP ${port}.`}
+        </Text>
+      )}
       {!trackVisible && <Text style={styles.details}>ALAC, AAC-LC e AAC-ELD estéreo a 44,1 kHz.</Text>}
       {trackVisible && (
         <View style={styles.nowPlaying}>
