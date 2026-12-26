@@ -6,6 +6,7 @@ maintainer; this tool never contacts the Appstore or handles a signing key.
 import argparse
 import hashlib
 import json
+import re
 from pathlib import Path
 import subprocess
 from zipfile import BadZipFile
@@ -17,6 +18,7 @@ from check_fireos_release import (
 
 LEGACY_EDITIONS = ("legacy.general", "legacy.nodownload")
 PREVIOUS_EDITIONS = ("compat.general", "compat.nodownload", "modern.general", "modern.nodownload")
+UPGRADE_PORT = 17070
 
 
 def sha256(path):
@@ -59,11 +61,54 @@ def previous_release(edition, path, candidates, aapt, apksigner):
             "versionCodeIncrease": destination["versionCode"] - actual["versionCode"]}
 
 
+def verify_upgrades(inputs, candidates, previous):
+    """Bind real API22 replacement evidence to the exact two signed files."""
+    verified = {}
+    for specification in inputs:
+        edition, filename = specification.split("=", 1)
+        if edition not in candidates or edition in verified:
+            raise ValueError("Unknown or repeated upgrade edition: "+edition)
+        destination = candidates[edition]
+        source_edition = "compat."+edition.split(".")[1]
+        source = previous.get(source_edition)
+        if source is None:
+            raise ValueError("Upgrade evidence requires the actual previous API22 APK: "+source_edition)
+        evidence = json.loads(Path(filename).read_text(encoding="utf-8"))
+        if not isinstance(evidence, dict):
+            raise ValueError("Expected a JSON object in upgrade report: "+edition)
+        required = {"status":"pass","cleanup":"uninstalled","replacement_install":"pass",
+                    "edition":edition,"previous_edition":source_edition,"device_sdk":22,
+                    "package":destination["package"],"candidate_apk_sha256":destination["sha256"],
+                    "previous_apk_sha256":source["sha256"],"certificate_sha256":destination["certificate_sha256"]}
+        if any(evidence.get(key) != value for key,value in required.items()):
+            raise ValueError("Upgrade did not pass or refers to different APKs/device: "+edition)
+        abi = evidence.get("installed_abi")
+        if abi not in ("armeabi-v7a","x86") or abi not in destination["nativeReceiverAbis"]:
+            raise ValueError("Upgrade native ABI differs from the candidate: "+edition)
+        old, new = evidence.get("previous_install"), evidence.get("legacy_install")
+        if (not isinstance(old,dict) or not isinstance(new,dict) or
+                old.get("versionCode") != source["versionCode"] or new.get("versionCode") != destination["versionCode"] or
+                old.get("abi") != abi or new.get("abi") != abi or
+                type(old.get("uid")) is not int or old["uid"] <= 0 or old["uid"] != new.get("uid") or
+                not isinstance(old.get("firstInstallTime"),str) or not old["firstInstallTime"] or
+                old["firstInstallTime"] != new.get("firstInstallTime")):
+            raise ValueError("Update did not preserve installed package identity: "+edition)
+        before, after = evidence.get("previous_rtsp"), evidence.get("legacy_rtsp")
+        if (not isinstance(before,dict) or not isinstance(after,dict) or before != after or
+                not isinstance(before.get("name"),str) or not re.fullmatch(r"BuzinUpgrade-[0-9a-f]{12}",before["name"]) or
+                before.get("port") != UPGRADE_PORT or before.get("native_rtsp") != "pass" or
+                evidence.get("preferences_preserved") != ["server_name","server_port"]):
+            raise ValueError("Update did not preserve the observed receiver name and port: "+edition)
+        verified[edition] = {"device_sdk":22,"installed_abi":abi,"previous_sha256":source["sha256"],
+                             "candidate_sha256":destination["sha256"],"preferences_preserved":["server_name","server_port"]}
+    return verified
+
+
 def check(args):
     # Keep partial results meaningful; no static check claims store/device readiness.
     report = {"status": "failed", "candidates": [], "previousApks": [],
               "previousIdentityVerified": False, "emulatorSmokeComplete": False,
-              "legacyGateMet": False, "submissionReady": False,
+              "legacyGateMet": False, "emulatorUpgradeComplete": False, "upgradeGateMet": False, "submissionReady": False,
               "scope": "API17 legacy pair only; no physical Fire TV or Appstore/LAT validation"}
     try:
         plan = load_plan(args.plan)
@@ -74,13 +119,15 @@ def check(args):
             candidates[edition] = item
             report["candidates"].append(item)
         seen = set()
+        previous = {}
         for specification in args.previous:
             edition, filename = specification.split("=", 1)
             if edition not in PREVIOUS_EDITIONS or edition in seen:
                 raise ValueError("Unknown or repeated previous APK edition: " + edition)
             seen.add(edition)
-            report["previousApks"].append(previous_release(edition, Path(filename), candidates,
-                                                          args.aapt, args.apksigner_jar))
+            item = previous_release(edition, Path(filename), candidates, args.aapt, args.apksigner_jar)
+            previous[edition] = item
+            report["previousApks"].append(item)
         report["previousIdentityVerified"] = seen == set(PREVIOUS_EDITIONS)
         if args.require_previous and not report["previousIdentityVerified"]:
             raise ValueError("Missing official previous APKs: " + ", ".join(sorted(set(PREVIOUS_EDITIONS) - seen)))
@@ -93,6 +140,12 @@ def check(args):
         if args.require_smoke and missing_smoke:
             raise ValueError("Missing legacy emulator evidence: " + ", ".join(missing_smoke))
         report["legacyGateMet"] = report["previousIdentityVerified"] and report["emulatorSmokeComplete"]
+        upgrades = verify_upgrades(args.upgrade, candidates, previous)
+        report["emulatorUpgrades"] = upgrades
+        report["emulatorUpgradeComplete"] = set(upgrades) == set(LEGACY_EDITIONS)
+        if args.require_upgrade and not report["emulatorUpgradeComplete"]:
+            raise ValueError("Missing API22 replacement evidence: "+", ".join(sorted(set(LEGACY_EDITIONS)-set(upgrades))))
+        report["upgradeGateMet"] = report["legacyGateMet"] and report["emulatorUpgradeComplete"]
         report["status"] = "pass"
     except (ValueError, KeyError, TypeError, OSError, BadZipFile, subprocess.SubprocessError) as error:
         report["error"] = str(error)
@@ -111,6 +164,9 @@ def main():
     parser.add_argument("--require-previous", action="store_true", help="Require all four signed previous APKs")
     parser.add_argument("--smoke", action="append", default=[], metavar="LEGACY_EDITION=JSON")
     parser.add_argument("--require-smoke", action="store_true", help="Require passing API17 and API22 smoke for both candidates")
+    parser.add_argument("--upgrade", action="append", default=[], metavar="LEGACY_EDITION=JSON",
+                        help="API22 in-place replacement report from test_legacy_upgrade.py")
+    parser.add_argument("--require-upgrade", action="store_true", help="Require real compatible APK replacement evidence for both editions")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
     report = check(args)

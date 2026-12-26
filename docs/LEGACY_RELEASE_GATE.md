@@ -53,9 +53,57 @@ caso `status: pass` significa apenas que as verificações fornecidas passaram.
 `legacyGateMet: true` exige os quatro APKs anteriores e os quatro cenários
 de smoke. Não é sinônimo de autorização para publicar: `submissionReady`
 permanece falso. O teste de instalação por cima do APK publicado no AFTM
-com Fire OS 5, preservação de preferências e funcionamento da licença em
-Live App Testing, assim como a atribuição manual de dispositivos na Amazon
-e a validação no AFTM físico, continuam etapas de lançamento.
+com Fire OS 5, funcionamento da licença em Live App Testing, atribuição manual
+de dispositivos na Amazon e validação no AFTM físico continuam etapas de
+lançamento.
+
+### Teste de atualização no Android 5.1 (API22)
+
+Além dos testes de instalação limpa, o executor
+`tools/test_legacy_upgrade.py` compara o APK **compat efetivamente publicado**
+com o candidato legado da mesma edição. Usar um emulador local limpo API22
+que exponha uma ABI nativa comum aos dois arquivos (normalmente ARMv7). O
+APK anterior moderno exige API25 e não pode ser instalado nesse teste;
+sua assinatura e numeração são conferidas no gate de identidade acima.
+
+```bash
+python3 tools/test_legacy_upgrade.py \
+  --edition legacy.general \
+  --previous-apk /caminho/local/publicados/compat.general.apk \
+  --candidate-apk outputs/fireos/coordinated/legacy.general.apk \
+  --adb "$ANDROID_HOME/platform-tools/adb" --adb-server-port 5037 \
+  --serial emulator-5554 --abi armeabi-v7a \
+  --aapt "$ANDROID_HOME/build-tools/37.0.0/aapt" \
+  --apksigner-jar "$ANDROID_HOME/build-tools/37.0.0/lib/apksigner.jar" \
+  --output outputs/fireos/legacy-upgrade-general
+```
+
+Executar também com `--edition legacy.nodownload`, os APKs correspondentes
+e `--output outputs/fireos/legacy-upgrade-nodownload`. O executor recusa um
+dispositivo físico, API diferente de 22, ABI incompatível, assinatura diferente,
+código que não aumente ou pacote da loja já instalado. Ele instala o APK
+publicado, grava um nome sintético e uma porta não padrão através da interface
+de configurações protegida do aplicativo anterior e confirma ambos pelo
+RTSP real. Depois usa exclusivamente `adb install -r`, verifica a versão,
+UID, data da primeira instalação, nome e porta novamente, e remove somente
+a instalação criada pelo próprio teste. Não limpa dados, não força downgrade
+e não utiliza chaves de assinatura privadas. A preservação desses dois
+campos não comprova a migração de todas as preferências.
+
+Acrescentar ao comando de verificação de release:
+
+```bash
+--upgrade legacy.general=outputs/fireos/legacy-upgrade-general/report.json \
+--upgrade legacy.nodownload=outputs/fireos/legacy-upgrade-nodownload/report.json \
+--require-upgrade
+```
+
+O relatório `emulatorUpgradeComplete` exige as duas substituições aprovadas,
+com os SHA-256 exatos dos APKs, certificado, API22, mesma identidade instalada
+e os dois campos preservados. `upgradeGateMet` também exige o gate de
+identidade e os quatro smokes de instalação limpa. Ausência dos relatórios
+não é evidência de atualização; `submissionReady` continua falso. A
+validação de licença e do AFTM físico permanece separada.
 
 Não enviar senhas, chaves privadas, keystores ou APKs de produção ao Git.
 Se algum código de versão publicado ou certificado divergir, interromper a

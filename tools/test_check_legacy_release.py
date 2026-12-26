@@ -8,7 +8,7 @@ import unittest
 from unittest.mock import patch
 
 from check_fireos_release import ROOT, expected, load_plan
-from check_legacy_release import LEGACY_EDITIONS, PREVIOUS_EDITIONS, check, sha256
+from check_legacy_release import LEGACY_EDITIONS, PREVIOUS_EDITIONS, UPGRADE_PORT, check, sha256
 
 
 class LegacyReleaseGateTest(unittest.TestCase):
@@ -32,7 +32,7 @@ class LegacyReleaseGateTest(unittest.TestCase):
             self.certificates[path] = ("a" if edition.endswith("general") else "b") * 64
         self.args = argparse.Namespace(plan=self.plan_path, general=self.apk["legacy.general"],
                                       nodownload=self.apk["legacy.nodownload"], aapt="aapt", apksigner_jar=Path("apksigner.jar"),
-                                      previous=[], smoke=[], require_previous=False, require_smoke=False)
+                                      previous=[], smoke=[], upgrade=[], require_previous=False, require_smoke=False, require_upgrade=False)
         for name, value in (("read_apk", lambda path, _: self.metadata[path]),
                             ("signer_fingerprint", lambda path, *_: self.certificates[path]),
                             ("receiver_abis", lambda *_: {"armeabi-v7a", "x86"})):
@@ -54,6 +54,73 @@ class LegacyReleaseGateTest(unittest.TestCase):
                                             "device_abi": "x86", "installed_abi": "x86"}))
                 self.args.smoke.append(f"{edition}={path}")
 
+    def upgrade_files(self):
+        for edition in LEGACY_EDITIONS:
+            source = "compat."+edition.split(".")[1]
+            path = self.root / f"{edition}-upgrade.json"
+            identity=dict(uid=10042,firstInstallTime="2026-12-26 10:00:00",abi="armeabi-v7a")
+            receiver=dict(name="BuzinUpgrade-abcdef123456",port=UPGRADE_PORT,native_rtsp="pass")
+            path.write_text(json.dumps(dict(
+                edition=edition, previous_edition=source, device_sdk=22, status="pass", cleanup="uninstalled",
+                replacement_install="pass", package=self.metadata[self.apk[edition]]["package"],
+                previous_apk_sha256=sha256(self.apk[source]), candidate_apk_sha256=sha256(self.apk[edition]),
+                certificate_sha256=self.certificates[self.apk[edition]], installed_abi="armeabi-v7a",
+                previous_install=dict(identity,versionCode=self.metadata[self.apk[source]]["versionCode"]),
+                legacy_install=dict(identity,versionCode=self.metadata[self.apk[edition]]["versionCode"]),
+                previous_rtsp=receiver, legacy_rtsp=receiver, preferences_preserved=["server_name","server_port"])))
+            self.args.upgrade.append(f"{edition}={path}")
+
+    def change_upgrade(self, index, change):
+        path=Path(self.args.upgrade[index].split("=",1)[1])
+        data=json.loads(path.read_text())
+        change(data)
+        path.write_text(json.dumps(data))
+
+    def test_real_upgrade_reports_are_a_separate_gate(self):
+        self.previous_files()
+        self.smoke_files()
+        self.upgrade_files()
+        self.args.require_upgrade=True
+        report=check(self.args)
+        self.assertEqual("pass",report["status"],report)
+        self.assertTrue(report["legacyGateMet"])
+        self.assertTrue(report["emulatorUpgradeComplete"])
+        self.assertTrue(report["upgradeGateMet"])
+        self.assertFalse(report["submissionReady"])
+
+    def test_missing_upgrade_evidence_fails_only_when_required(self):
+        self.previous_files()
+        self.smoke_files()
+        self.args.require_upgrade=True
+        report=check(self.args)
+        self.assertIn("Missing API22 replacement evidence",report["error"])
+        self.assertTrue(report["legacyGateMet"])
+        self.assertFalse(report["upgradeGateMet"])
+
+    def test_upgrade_rejects_different_signed_file_or_missing_previous(self):
+        self.previous_files()
+        self.upgrade_files()
+        self.change_upgrade(0,lambda data:data.update(previous_apk_sha256="wrong"))
+        self.assertIn("different APKs",check(self.args)["error"])
+        self.args.previous.pop(0)
+        self.assertIn("actual previous API22 APK",check(self.args)["error"])
+
+    def test_upgrade_refuses_reset_uid_name_or_port(self):
+        self.previous_files()
+        self.upgrade_files()
+        path=Path(self.args.upgrade[0].split("=",1)[1])
+        original=path.read_text()
+        for field,key,value,error in (
+            ("legacy_install","uid",10043,"installed package identity"),
+            ("legacy_install","firstInstallTime","different","installed package identity"),
+            ("legacy_rtsp","name","Buzin Cast","receiver name and port"),
+            ("legacy_rtsp","port",7000,"receiver name and port"),
+        ):
+            with self.subTest(field=field,key=key):
+                path.write_text(original)
+                self.change_upgrade(0,lambda data:data[field].update({key:value}))
+                self.assertIn(error,check(self.args)["error"])
+
     def test_static_check_does_not_claim_upgrade_or_runtime_readiness(self):
         report = check(self.args)
         self.assertEqual("pass", report["status"])
@@ -61,6 +128,8 @@ class LegacyReleaseGateTest(unittest.TestCase):
         self.assertFalse(report["previousIdentityVerified"])
         self.assertFalse(report["emulatorSmokeComplete"])
         self.assertFalse(report["submissionReady"])
+        self.assertFalse(report["emulatorUpgradeComplete"])
+        self.assertFalse(report["upgradeGateMet"])
 
     def test_complete_legacy_pair_accepts_all_four_previous_apks_and_both_apis(self):
         self.previous_files()
