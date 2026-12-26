@@ -862,6 +862,65 @@ class ReceiverIntegrationTest {
         }
     }
 
+    @Test fun dlnaSsdpCanRestartTheSameAgentWithoutReusingItsClosedSession() {
+        val lan = InetAddress.getByName(ip)
+        val network = requireNotNull(NetworkInterface.getByInetAddress(lan))
+        val identity = SsdpIdentity("uuid:${UUID.randomUUID()}", "http://$ip:49152/desc.xml",
+            "BuzinRestart/1", maxAgeSeconds = 1)
+        val invalid = SsdpAgent(identity.copy(maxAgeSeconds = 0), network = network)
+        assertThrows(IllegalArgumentException::class.java) { invalid.start() }
+        invalid.stop()
+
+        val agent = SsdpAgent(identity, network = network)
+        val sessionField = SsdpAgent::class.java.getDeclaredField("session").apply { isAccessible = true }
+        fun session() = requireNotNull(sessionField.get(agent))
+        fun resource(owner: Any, name: String) =
+            owner.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+        fun search() {
+            DatagramSocket(0, lan).use { client ->
+                client.connect(lan, SsdpAgent.PORT)
+                client.soTimeout = 5000
+                val request = ("M-SEARCH * HTTP/1.1\r\nHOST: ${SsdpAgent.GROUP}:${SsdpAgent.PORT}\r\n" +
+                    "MAN: \"ssdp:discover\"\r\nST: ${identity.uuid}\r\nMX: 0\r\n\r\n").toByteArray()
+                client.send(DatagramPacket(request, request.size))
+                val packet = DatagramPacket(ByteArray(2048), 2048)
+                client.receive(packet)
+                val response = String(packet.data, 0, packet.length, Charsets.UTF_8)
+                assertTrue(response, response.startsWith("HTTP/1.1 200 OK\r\n"))
+                assertTrue(response, "USN: ${identity.uuid}\r\n" in response)
+                assertTrue(response, "CACHE-CONTROL: max-age=1\r\n" in response)
+            }
+        }
+        try {
+            agent.start()
+            repeat(3) {
+                val old = session()
+                val oldSocket = resource(old, "socket") as MulticastSocket
+                val oldScheduler = resource(old, "scheduler") as ScheduledExecutorService
+                val oldThread = resource(old, "listener") as Thread
+                agent.start()
+                assertSame("Repeated start replaced an active SSDP session", old, session())
+                search()
+
+                agent.stop()
+                assertNull(sessionField.get(agent))
+                assertTrue(oldSocket.isClosed)
+                agent.stop()
+                // Restart before waiting for the old listener to exit.
+                agent.start()
+                val replacement = session()
+                assertNotSame(old, replacement)
+                assertNotSame(oldScheduler, resource(replacement, "scheduler"))
+                oldThread.join(5000)
+                assertFalse("A retired listener survived the new start", oldThread.isAlive)
+                assertTrue("A retired scheduler survived the new start", oldScheduler.awaitTermination(5, TimeUnit.SECONDS))
+                search()
+            }
+        } finally {
+            agent.stop()
+        }
+    }
+
     @Test fun dlnaControlFallsBackWhenItsPreferredPortIsOccupied() {
         val player = object : PlayerPort {
             override fun prepareAndPlay(uri: String) = Unit

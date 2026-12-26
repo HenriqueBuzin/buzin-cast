@@ -22,16 +22,18 @@ class SsdpAgent(
     private val responder: SsdpResponder = SsdpResponder(identity),
     private val network: NetworkInterface? = null,
 ) {
-    @Volatile private var running = false
-    private var socket: MulticastSocket? = null
-    private var listenThread: Thread? = null
-    private val scheduler: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor()
+    private class Session(val socket: MulticastSocket, val scheduler: ScheduledExecutorService) {
+        var listener: Thread? = null
+    }
+    @Volatile private var session: Session? = null
 
     @Synchronized
     fun start() {
-        if (running) return
+        if (session != null) return
+        require(identity.maxAgeSeconds > 0)
         val group = InetAddress.getByName(GROUP)
         val sock = MulticastSocket(null)
+        var created: Session? = null
         try {
             sock.reuseAddress = true
             sock.bind(InetSocketAddress(PORT))
@@ -41,75 +43,83 @@ class SsdpAgent(
                 sock.networkInterface = network
                 sock.joinGroup(InetSocketAddress(group, PORT), network)
             }
+            val active = Session(sock, Executors.newSingleThreadScheduledExecutor())
+            created = active
+            session = active
+
+            // UPnP recommends several announcements at startup.
+            repeat(3) { burst ->
+                active.scheduler.schedule({
+                    ifCurrent(active) { multicast(responder.aliveMessages(), sock, group) }
+                }, burst * 350L, TimeUnit.MILLISECONDS)
+            }
+            // Periodic refresh at max-age/2, including a one-second max age.
+            val refreshMs = identity.maxAgeSeconds * 500L
+            active.scheduler.scheduleAtFixedRate(
+                { ifCurrent(active) { multicast(responder.aliveMessages(), sock, group) } },
+                refreshMs, refreshMs, TimeUnit.MILLISECONDS,
+            )
+
+            active.listener = Thread({
+                val buf = ByteArray(2048)
+                while (session === active && !sock.isClosed) {
+                    try {
+                        val packet = DatagramPacket(buf, buf.size)
+                        sock.receive(packet)
+                        if (session !== active) break
+                        if (packet.address.isLoopbackAddress) continue
+                        val copy = packet.data.copyOf(packet.length)
+                        when (val msg = SsdpMessageParser.parse(copy, packet.address, packet.port)) {
+                            is SsdpInbound.MSearch -> scheduleResponses(msg, active)
+                            is SsdpInbound.Ignored -> Unit
+                        }
+                    } catch (_: Exception) {
+                        if (session !== active || sock.isClosed) break
+                    }
+                }
+            }, "ssdp-listener").apply { isDaemon = true; start() }
         } catch (e: Exception) {
+            session = null
+            created?.scheduler?.shutdownNow()
             sock.close()
             throw e
         }
-        socket = sock
-        running = true
-
-        listenThread = Thread {
-            val buf = ByteArray(2048)
-            while (running) {
-                try {
-                    val packet = DatagramPacket(buf, buf.size)
-                    sock.receive(packet)
-                    if (packet.address.isLoopbackAddress) continue
-                    val copy = packet.data.copyOf(packet.length)
-                    when (val msg = SsdpMessageParser.parse(copy, packet.address, packet.port)) {
-                        is SsdpInbound.MSearch -> scheduleResponses(msg, sock)
-                        is SsdpInbound.Ignored -> Unit
-                    }
-                } catch (_: Exception) {
-                    if (!running) break
-                }
-            }
-        }.apply {
-            name = "ssdp-listener"
-            isDaemon = true
-            start()
-        }
-
-        // UPnP recommends several announcements at startup.
-        repeat(3) { burst ->
-            scheduler.schedule({
-                multicast(responder.aliveMessages(), sock, group)
-            }, burst * 350L, TimeUnit.MILLISECONDS)
-        }
-        // Periodic refresh at max-age/2.
-        scheduler.scheduleAtFixedRate(
-            { multicast(responder.aliveMessages(), sock, group) },
-            (identity.maxAgeSeconds / 2).toLong(),
-            (identity.maxAgeSeconds / 2).toLong(),
-            TimeUnit.SECONDS,
-        )
     }
 
     @Synchronized
     fun stop() {
-        if (!running) return
-        running = false
-        socket?.let { sock ->
+        val active = session ?: return
+        session = null
+        // Retire the session and cancel its work before the final goodbye.
+        // ifCurrent uses this monitor, so no old scheduled send can follow it.
+        active.scheduler.shutdownNow()
+        try {
             runCatching {
                 val group = InetAddress.getByName(GROUP)
-                multicast(responder.byebyeMessages(), sock, group)
+                multicast(responder.byebyeMessages(), active.socket, group)
             }
+        } finally {
+            active.listener?.interrupt()
+            active.socket.close()
         }
-        scheduler.shutdownNow()
-        listenThread?.interrupt()
-        socket?.close()
-        socket = null
     }
 
-    private fun scheduleResponses(msg: SsdpInbound.MSearch, sock: MulticastSocket) {
+    @Synchronized
+    private fun ifCurrent(active: Session, action: () -> Unit) {
+        if (session === active) action()
+    }
+
+    private fun scheduleResponses(msg: SsdpInbound.MSearch, active: Session) {
         val responses = responder.responsesFor(msg)
         if (responses.isEmpty()) return
         val delayMs = responder.responseDelayMs(msg.mxSeconds)
-        scheduler.schedule({
-            responses.forEach { bytes ->
-                runCatching {
-                    val target = InetSocketAddress(msg.from, msg.fromPort)
-                    sock.send(DatagramPacket(bytes, bytes.size, target))
+        active.scheduler.schedule({
+            ifCurrent(active) {
+                responses.forEach { bytes ->
+                    runCatching {
+                        val target = InetSocketAddress(msg.from, msg.fromPort)
+                        active.socket.send(DatagramPacket(bytes, bytes.size, target))
+                    }
                 }
             }
         }, delayMs, TimeUnit.MILLISECONDS)

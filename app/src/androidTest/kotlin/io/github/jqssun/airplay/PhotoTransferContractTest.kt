@@ -124,6 +124,52 @@ class PhotoTransferContractTest {
         assertEquals(16 * 1024 * 1024, PhotoActivity.photoByteLimit(Long.MAX_VALUE))
     }
 
+    @Test fun decodedPhotoBudgetAccountsForPixelsRoundingAndViewportLimits() {
+        assertEquals(1, PhotoActivity.photoSampleSize(3840, 2160, Long.MAX_VALUE))
+        assertEquals(2, PhotoActivity.photoSampleSize(3841, 2160, Long.MAX_VALUE))
+        assertEquals(2, PhotoActivity.photoSampleSize(3840, 2161, Long.MAX_VALUE))
+        assertEquals(4, PhotoActivity.photoSampleSize(7681, 2160, Long.MAX_VALUE))
+        val exactBudget = 64L * 48 * 8
+        assertEquals(1, PhotoActivity.photoSampleSize(64, 48, exactBudget))
+        assertEquals(2, PhotoActivity.photoSampleSize(64, 48, exactBudget - 1))
+        assertEquals(1, PhotoActivity.photoSampleSize(1, 1, 8))
+        assertNull(PhotoActivity.photoSampleSize(1, 1, 7))
+        assertNull(PhotoActivity.photoSampleSize(64, 48, -1))
+        assertNull(PhotoActivity.photoSampleSize(Int.MAX_VALUE, Int.MAX_VALUE, 8))
+    }
+
+    @Test fun aSmallCompressedPhotoIsSampledToTheHeapAvailableAfterDownload() {
+        val encoded = png(256, 256)
+        val remainingHeap = 128L * 128 * 8
+        assertTrue("The compressed fixture must be smaller than its decoded bitmap", encoded.size < remainingHeap / 4)
+        Server(mapOf("/ok" to encoded)).use { server ->
+            var measurements = 0
+            val bitmap = PhotoActivity.loadPhoto(server.url("/ok")) {
+                if (++measurements == 1) 16L * 1024 * 1024 else remainingHeap
+            }
+            try {
+                assertEquals(2, measurements)
+                assertEquals(128, bitmap.width)
+                assertEquals(128, bitmap.height)
+                assertTrue(bitmap.allocationByteCount.toLong() <= remainingHeap / 2)
+            } finally { bitmap.recycle() }
+
+            // No heap before reading the encoded response, or after reading
+            // it, must fail gracefully instead of attempting a bitmap decode.
+            assertThrows(IllegalArgumentException::class.java) {
+                PhotoActivity.loadPhoto(server.url("/ok")) { 0L }
+            }
+            measurements = 0
+            assertThrows(IllegalArgumentException::class.java) {
+                PhotoActivity.loadPhoto(server.url("/ok")) {
+                    if (++measurements == 1) 16L * 1024 * 1024 else 0L
+                }
+            }
+            assertEquals(2, measurements)
+            assertEquals(3, server.requests["/ok"]?.get())
+        }
+    }
+
     @Test fun rejectsHttpErrorsInvalidImagesAndBothAdvertisedAndStreamedSizeOverflow() {
         Server(emptyMap()).use { server ->
             for(path in listOf("/missing","/invalid","/declared-oversize","/stream-oversize"))

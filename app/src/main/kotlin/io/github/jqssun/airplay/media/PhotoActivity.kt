@@ -103,14 +103,34 @@ class PhotoActivity : ComponentActivity() {
         internal fun photoByteLimit(availableHeap: Long): Int =
             (availableHeap.coerceAtLeast(0L) / 4).coerceAtMost(MAX_PHOTO_BYTES.toLong()).toInt()
 
-        private fun availablePhotoBytes(): Int {
+        private fun availablePhotoHeap(): Long {
             val runtime = Runtime.getRuntime()
-            return photoByteLimit(runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory()))
+            return runtime.maxMemory() - (runtime.totalMemory() - runtime.freeMemory())
+        }
+
+        // Encoded data can be tiny even when its decoded bitmap is huge.
+        // Reserve half of the remaining heap for the receiver, decoder
+        // workspace and the currently displayed photo. ARGB_8888 uses four
+        // bytes per pixel. Round up sampled dimensions to be conservative.
+        internal fun photoSampleSize(width: Int, height: Int, availableHeap: Long): Int? {
+            val maxPixels = availableHeap.coerceAtLeast(0L) / 8
+            if (maxPixels == 0L) return null
+            var sample = 1
+            while (true) {
+                val sampledWidth = (width.toLong() + sample - 1) / sample
+                val sampledHeight = (height.toLong() + sample - 1) / sample
+                if (sampledWidth <= 3840 && sampledHeight <= 2160 &&
+                    sampledWidth * sampledHeight <= maxPixels) return sample
+                if (sample > Int.MAX_VALUE / 2) return null
+                sample *= 2
+            }
         }
         private var current = java.lang.ref.WeakReference<PhotoActivity>(null)
         fun closePhoto() { current.get()?.let { activity -> activity.runOnUiThread { activity.finish() } } }
         fun isVisible() = current.get() != null
-        fun loadPhoto(location: String): Bitmap {
+        fun loadPhoto(location: String): Bitmap = loadPhoto(location, ::availablePhotoHeap)
+
+        internal fun loadPhoto(location: String, availableHeap: () -> Long): Bitmap {
             var url = URL(location)
             repeat(5) {
                 require(url.protocol in listOf("http", "https") && url.userInfo == null)
@@ -125,7 +145,7 @@ class PhotoActivity : ComponentActivity() {
                         return@repeat
                     }
                     require(connection.responseCode == 200) { "HTTP ${connection.responseCode}" }
-                    val maxBytes = availablePhotoBytes()
+                    val maxBytes = photoByteLimit(availableHeap())
                     if (maxBytes == 0 || connection.contentLength > maxBytes) {
                         throw PhotoLoadException(R.string.photo_error_size)
                     }
@@ -146,9 +166,14 @@ class PhotoActivity : ComponentActivity() {
                     if (options.outWidth <= 0 || options.outHeight <= 0) {
                         throw PhotoLoadException(R.string.photo_error_format)
                     }
-                    var sample = 1
-                    while (options.outWidth / sample > 3840 || options.outHeight / sample > 2160) sample *= 2
-                    return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply { inSampleSize = sample })
+                    // Re-read the available heap now that the encoded bytes
+                    // have been downloaded and the bounds have been decoded.
+                    val sample = photoSampleSize(options.outWidth, options.outHeight, availableHeap())
+                        ?: throw PhotoLoadException(R.string.photo_error_size)
+                    return BitmapFactory.decodeByteArray(data, 0, data.size, BitmapFactory.Options().apply {
+                        inSampleSize = sample
+                        inPreferredConfig = Bitmap.Config.ARGB_8888
+                    })
                         ?: throw PhotoLoadException(R.string.photo_error_format)
                 } finally { connection.disconnect() }
             }
