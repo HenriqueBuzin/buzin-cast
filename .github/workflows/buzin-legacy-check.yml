@@ -21,6 +21,7 @@ on:
       - 'tools/check_legacy_*.py'
       - 'tools/ci_legacy_preview.sh'
       - 'tools/legacy_ui_wait.py'
+      - 'tools/legacy_download_timing.py'
       - 'tools/test_check_legacy_*.py'
       - 'tools/check_fireos_release.py'
       - 'tools/test_legacy_*.py'

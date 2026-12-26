@@ -38,7 +38,11 @@ final class Mp4AudioPriming {
                         throw new IOException("Invalid AAC presentation metadata");
                     long samples=uint(stbl.child("stsz").data,stbl.child("stsz").header+8);
                     if(samples!=info.encodedFrames/1024 || samples>1000000)throw new IOException("AAC sample count differs from presentation metadata");
-                    stbl.replace("stts",aacTable((int)samples,info.rate,scale));setDuration(mdhd,info.encodedFrames*scale/info.rate,false);
+                    // Use actual PCM sample units for AAC edits. Some demuxers expose
+                    // media_time as Skip Samples; a generic 48 kHz clock for
+                    // 44.1 kHz AAC would discard 181 valid frames at 2048 priming.
+                    scale=info.rate;setTimescale(mdhd,scale);
+                    stbl.replace("stts",aacTable((int)samples));setDuration(mdhd,info.encodedFrames,false);
                     List<long[]> edits=new ArrayList<>();long cursor=0,previousFrameEnd=0;
                     for(int s=0;s<info.segments.size();s++) {
                         Segment segment=info.segments.get(s);
@@ -53,7 +57,7 @@ final class Mp4AudioPriming {
                         long at=ticks(start-originUs,movieScale),length=ticks(end-start,movieScale);
                         if(at<cursor)throw new IOException("Overlapping AAC presentation segments");
                         if(at>cursor)edits.add(new long[]{at-cursor,-1});
-                        long media=(segment.firstFrame+segment.delayFrames)*scale/info.rate+ticks(start-segment.startUs,scale);
+                        long media=segment.firstFrame+segment.delayFrames+ticks(start-segment.startUs,scale);
                         if(length>0)edits.add(new long[]{length,media});cursor=at+length;
                     }
                     if(previousFrameEnd!=info.encodedFrames || edits.isEmpty())throw new IOException("Incomplete AAC presentation segments");
@@ -76,17 +80,9 @@ final class Mp4AudioPriming {
             io.seek(io.length());io.write(replacement);io.seek(moovAt+4);io.writeInt(fourcc("free"));
         }
     }
-    private static Node aacTable(int samples,int rate,long scale) throws IOException {
-        ByteArrayOutputStream body=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(body);out.writeInt(0);out.writeInt(0);
-        long previous=0,last=-1,run=0;int entries=0;
-        for(int i=0;i<samples;i++) {
-            long next=(i+1L)*1024*scale/rate,delta=next-previous;previous=next;
-            if(delta<=0 || delta>0xffffffffL)throw new IOException("Invalid AAC sample duration");
-            if(delta!=last && run>0) {out.writeInt((int)run);out.writeInt((int)last);entries++;run=0;}
-            last=delta;run++;
-        }
-        if(run>0) {out.writeInt((int)run);out.writeInt((int)last);entries++;}
-        byte[] data=body.toByteArray();if(data.length>MAX_METADATA)throw new IOException("AAC timing table exceeded its budget");ByteBuffer.wrap(data).putInt(4,entries);return Node.leaf("stts",data);
+    private static Node aacTable(int samples) throws IOException {
+        ByteArrayOutputStream body=new ByteArrayOutputStream();DataOutputStream out=new DataOutputStream(body);
+        out.writeInt(0);out.writeInt(1);out.writeInt(samples);out.writeInt(1024);return Node.leaf("stts",body.toByteArray());
     }
     private static Node trimFirst(Node table,long amount) throws IOException {
         long entries=uint(table.data,table.header+4);if(entries<1 || table.data.length!=table.header+8+entries*8)throw new IOException("Invalid MP4 time table");

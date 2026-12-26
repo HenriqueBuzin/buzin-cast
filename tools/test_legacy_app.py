@@ -13,7 +13,7 @@ import time
 import xml.etree.ElementTree as ET
 from PIL import Image
 from check_fireos_release import read_apk
-from legacy_ui_wait import UiHierarchyUnavailable, wait_for_labels
+from legacy_ui_wait import UiHierarchyUnavailable, wait_for_labels, scroll_down
 
 
 def main():
@@ -91,6 +91,10 @@ def main():
 
     def expect(*texts,timeout=30,contains=False):
         return wait_for_labels(ui,texts,timeout,contains)
+
+    def expect_recording_state(button,status):
+        expect(button)
+        return wait_for_labels(ui,(button,status),30,reveal=lambda tree:scroll_down(tree,lambda *coords:adb('shell','input','swipe',*coords)))
 
     def tap(label,prefix=False):
         for attempt in range(6):
@@ -400,9 +404,9 @@ def main():
                     report['recording_ui']='disabled'
                 else:
                     expect(strings['tools_record_title'],strings['tools_record_prepare'])
-                    tap(strings['tools_record_prepare']);expect(strings['tools_record_stop'],strings['capture_waiting_keyframe'])
+                    tap(strings['tools_record_prepare']);expect_recording_state(strings['tools_record_stop'],strings['capture_waiting_keyframe'])
                     capture(args.output/(locale+'-tools-armed.png'))
-                    tap(strings['tools_record_stop']);expect(strings['tools_record_prepare'],strings['capture_no_keyframe'])
+                    tap(strings['tools_record_stop']);expect_recording_state(strings['tools_record_prepare'],strings['capture_no_keyframe'])
                     report['recording_ui']='prepare_stop_pass'
                 capture(args.output/(locale+'-tools.png'))
                 (args.output/(locale+'-tools.xml')).write_text(ET.tostring(ui(),encoding='unicode'),encoding='utf-8')

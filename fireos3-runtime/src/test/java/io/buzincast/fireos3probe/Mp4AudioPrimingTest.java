@@ -49,12 +49,15 @@ public class Mp4AudioPrimingTest {
         }finally {file.delete();}
     }
     @Test public void fractionalAudioScaleAndDelayedVideoRetainTheirPresentationClock() throws Exception {
-        File file=movie(track(90000,new long[]{48000,3000,3000}),track(48000,new long[]{1114,1115,1114}));
+        File file=movie(track(90000,new long[]{48000,3000,3000}),track(48000,new long[]{1114,1115,1114,1115}));
         try {
-            Mp4AudioPriming.repair(file,Arrays.asList(new Mp4AudioPriming.Track(500000,0,0,Collections.emptyList()),audio(44100,3072,new Mp4AudioPriming.Segment(0,3072,100,2900,0))),0,-1);
+            Mp4AudioPriming.repair(file,Arrays.asList(new Mp4AudioPriming.Track(500000,0,0,Collections.emptyList()),audio(44100,4096,new Mp4AudioPriming.Segment(0,4096,2048,2048,0))),0,-1);
             Node moov=read(file),video=moov.children.get(1),audio=moov.children.get(2);
             assertEquals(9000,duration(video.child("mdia").child("mdhd"),false));assertEquals(600,duration(video.child("tkhd"),true));
-            assertEquals(3343,duration(audio.child("mdia").child("mdhd"),false));assertEquals(108,ByteBuffer.wrap(audio.child("edts").child("elst").data).getLong(24));
+            Node mdhd=audio.child("mdia").child("mdhd"),stts=audio.child("mdia").child("minf").child("stbl").child("stts");
+            assertEquals(44100,timescale(mdhd));assertEquals(4096,duration(mdhd,false));
+            assertEquals(1,uint(stts.data,stts.header+4));assertEquals(4,uint(stts.data,stts.header+8));assertEquals(1024,uint(stts.data,stts.header+12));
+            assertEquals(2048,ByteBuffer.wrap(audio.child("edts").child("elst").data).getLong(24));
         }finally {file.delete();}
     }
     @Test public void rejectsMissingFlushBeforeChangingThePrivateFile() throws Exception {
@@ -66,8 +69,8 @@ public class Mp4AudioPrimingTest {
         File file=movie(track(48000,new long[]{1024,1024,1024,1024}));
         try {
             Mp4AudioPriming.repair(file,Collections.singletonList(audio(8000,4096,new Mp4AudioPriming.Segment(0,4096,1024,2048,0))),0,-1);
-            Node audio=audioTrack(read(file));assertEquals(6144,ByteBuffer.wrap(audio.child("edts").child("elst").data).getLong(24));
-            assertEquals(256,duration(audio.child("tkhd"),true));assertEquals(24576,duration(audio.child("mdia").child("mdhd"),false));
+            Node audio=audioTrack(read(file));assertEquals(1024,ByteBuffer.wrap(audio.child("edts").child("elst").data).getLong(24));
+            assertEquals(256,duration(audio.child("tkhd"),true));assertEquals(8000,timescale(audio.child("mdia").child("mdhd")));assertEquals(4096,duration(audio.child("mdia").child("mdhd"),false));
         }finally {file.delete();}
     }
     @Test public void measuresSignalDelayDespiteLossyGainAndRejectsUnrelatedAudio() throws Exception {

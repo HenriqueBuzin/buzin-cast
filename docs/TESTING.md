@@ -447,11 +447,17 @@ real por correlação entre um sinal sintético e sua saída codificada/decodifi
 não assume um atraso fixo para todos os aparelhos. A instrumentação inclui
 AAC mono a 8 kHz, além das conversões estéreo a 44,1/48 kHz. A cauda real
 recebe drenagem antes do EOS e `Mp4AudioPriming` recompõe STTS e edit lists,
-mantendo o preroll no arquivo e apresentando somente o conteúdo.
+mantendo o preroll no arquivo e apresentando somente o conteúdo. A escala
+de mídia do AAC é a taxa PCM real (por exemplo, 44.100), para que os
+decodificadores interpretem corretamente as amostras de priming.
 
 `tools/legacy_download_timing.py` compara PCM decodificado independentemente:
 início relativo ao vídeo dentro de 5 ms, duração dentro de 8 ms por período
-e energia dos últimos 20 ms preservada. O intervalo entre períodos é comparado
+e energia dos últimos 20 ms preservada. O início é medido a partir
+do primeiro frame PCM emitido, não do pacote de preroll Vorbis. A duração e
+a cauda são verificadas na apresentação indicada pelos edit lists, sem
+confundir o preenchimento do último pacote AAC com áudio exibido.
+O intervalo entre períodos é comparado
 com os segmentos DASH efetivamente usados, cuja origem já tem cerca de
 22,5 ms de lacuna; a exportação permite no máximo 10 ms adicionais.
 A lacuna interna de meio segundo precisa permanecer silenciosa entre os tons.

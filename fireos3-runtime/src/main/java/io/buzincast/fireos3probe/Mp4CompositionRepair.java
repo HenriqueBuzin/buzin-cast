@@ -71,6 +71,11 @@ final class Mp4CompositionRepair {
         return Node.leaf(type,bytes.toByteArray());
     }
     static long timescale(Node node) throws IOException {return uint(node.data,node.header+(version(node)==0?12:20));}
+    static void setTimescale(Node node,long value) throws IOException {
+        int at=node.header+(version(node)==0?12:20);
+        if(value<=0 || value>0xffffffffL)throw new IOException("Invalid MP4 timescale");
+        bounds(node.data,at,4);ByteBuffer.wrap(node.data).putInt(at,(int)value);
+    }
     static long duration(Node node,boolean track) throws IOException {
         int version=version(node),at=node.header+(track?(version==0?20:28):(version==0?16:24));
         if(version==0)return uint(node.data,at);
