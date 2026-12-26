@@ -34,6 +34,8 @@ install(TARGETS buzin-dlna-discovery-probe RUNTIME DESTINATION bin)
 add_executable(buzin-mdns-recovery-probe test/MdnsRecoveryProbe.cpp kepler/turbo-modules/ReceiverSettings.cpp)
 target_link_options(buzin-mdns-recovery-probe PRIVATE "LINKER:--wrap=getifaddrs")
 install(TARGETS buzin-mdns-recovery-probe RUNTIME DESTINATION bin)
+add_executable(buzin-dacp-sender-probe test/DacpSenderProbe.cpp)
+install(TARGETS buzin-dacp-sender-probe RUNTIME DESTINATION bin)
 
 include(cmake/AirPlayCore.cmake)
 include(cmake/AlacDecoder.cmake)
@@ -42,6 +44,7 @@ target_sources(BuzinNetwork PRIVATE kepler/turbo-modules/AlacAudioPlayer.cpp)
 target_link_libraries(BuzinNetwork PRIVATE BuzinAudioIdl BuzinAlacDecoder BuzinVideoOutput BuzinMediaDownload)
 target_sources(BuzinNetwork PRIVATE kepler/turbo-modules/ProtocolProbe.cpp
   kepler/turbo-modules/AirPlaySession.cpp
+  kepler/turbo-modules/AirPlayRemote.cpp
   "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp/android_dnssd_shim.c")
 target_include_directories(BuzinNetwork PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp")
 set_source_files_properties("${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp/android_dnssd_shim.c"

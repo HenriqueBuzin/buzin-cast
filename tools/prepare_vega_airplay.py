@@ -38,7 +38,7 @@ def prepare(destination=DESTINATION):
     if len(patches) != 20:
         raise RuntimeError('Update the pinned patch inventory before preparing Vega')
     patches.extend(ROOT / 'vega/patches' / name for name in (
-        'uxplay-audio-session-end.patch', 'uxplay-audio-discovery.patch',
+        'uxplay-audio-session-end.patch', 'uxplay-audio-discovery.patch', 'uxplay-audio-dacp.patch',
     ))
     specification = {
         'upstreamCommit': REVISION,

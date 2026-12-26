@@ -2,6 +2,7 @@
 
 #include <atomic>
 #include <cstdint>
+#include <functional>
 #include <string>
 #include <thread>
 #include <vector>
@@ -24,6 +25,9 @@ public:
   void start(const std::string& host, std::vector<Service> definitions, bool recoverNetwork = true);
   void stop() noexcept;
   bool running() const noexcept { return published.load(); }
+  // Resolve the SRV port offered by the current RTSP peer. IPv4 addresses are in network order.
+  static uint16_t resolveSenderPort(const std::string& service, uint32_t local, uint32_t peer,
+                                    const std::function<bool()>& cancelled);
 
 private:
   void run(bool recoverNetwork) noexcept;

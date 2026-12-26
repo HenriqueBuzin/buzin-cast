@@ -1,4 +1,6 @@
 #pragma once
+
+#include "AirPlayRemote.h"
 #include <cstdint>
 #include <memory>
 #include <string>
@@ -36,6 +38,8 @@ public:
   void stop() noexcept;
   std::string pollApproval();
   std::string pollNowPlaying();
+  AirPlayRemote::State remoteState() const;
+  bool sendAudioCommand(std::string_view action);
   void answerApproval(double requestId, bool allow);
   bool poll(AirPlayEvent& event);
   double volumeDb() const;

@@ -75,8 +75,10 @@ FFmpeg/PCM e uma sessão própria de foco; AAC usa MSSE.
 No VVD passaram áudio injetado, controles/vida útil por RTSP e o ensaio de
 desenvolvimento RTP/UDP com AES-CBC, NTP, duplicatas e liberação das portas.
 Esse ensaio usa chaves públicas de teste. A descoberta usa `_raop._tcp.local`,
-e a tela oferece conexão manual pela porta da sessão. Negociação completa e
-emissores Apple reais ainda precisam de validação.
+e a tela oferece conexão manual pela porta da sessão. Quando o emissor oferece
+DACP, o controle da TV pode reproduzir, pausar, trocar de faixa e ajustar o
+volume. Esses comandos passaram com um emissor de teste no VVD. Negociação
+completa e emissores Apple reais ainda precisam de validação.
 
 O modo **Receber → Espelhamento AirPlay** gera um PIN de quatro
 dígitos ao abrir. O receptor anuncia `_airplay._tcp.local` e

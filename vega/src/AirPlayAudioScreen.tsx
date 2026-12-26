@@ -11,7 +11,18 @@ type Snapshot = {
   phase: 'waiting' | 'preparing' | 'playing' | 'stopped' | 'error';
   seconds: number;
   advertising?: boolean;
+  remoteReady?: boolean;
+  remoteFailed?: boolean;
 };
+
+const controls = [
+  {action: 'previtem', label: 'Anterior'},
+  {action: 'play', label: 'Reproduzir'},
+  {action: 'pause', label: 'Pausar'},
+  {action: 'nextitem', label: 'Próxima'},
+  {action: 'volumedown', label: 'Volume −', accessibilityLabel: 'Diminuir volume'},
+  {action: 'volumeup', label: 'Volume +', accessibilityLabel: 'Aumentar volume'},
+] as const;
 
 function clock(value: number) {
   const seconds = Math.floor(value);
@@ -24,6 +35,8 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const [approval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
   const [snapshot, setSnapshot] = useState<Snapshot>({phase: 'waiting', seconds: 0});
   const [track, setTrack] = useState<NowPlaying>({});
+  const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
+  const [queueFailed, setQueueFailed] = useState(false);
   useEffect(() => {
     let stopped = false;
     let started = false;
@@ -47,6 +60,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
           if (!['waiting', 'preparing', 'playing', 'stopped', 'error'].includes(state.phase) ||
               !Number.isFinite(state.seconds) || state.seconds < 0) {throw new Error('Invalid audio observation');}
           setSnapshot(state);
+          if (!state.remoteReady) {setQueueFailed(false); setRemoteFocus(null);}
           if (state.phase === 'error') {setApproval(null); stop(); return;}
           const update = Network.pollAirPlayNowPlaying();
           if (update) {setTrack(current => updateNowPlaying(current, update));}
@@ -69,8 +83,9 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
     };
   }, [onBack]);
   const trackVisible = snapshot.phase !== 'error' && !!(track.title || track.artist || track.album || track.artwork || track.progress);
+  const remoteVisible = snapshot.remoteReady === true && !approval && snapshot.phase !== 'error';
   return (
-    <View style={styles.screen}>
+    <View style={[styles.screen, remoteVisible && styles.withControls]}>
       <Text style={styles.title}>Áudio AirPlay experimental</Text>
       {port > 0 && snapshot.phase !== 'error' && (
         <Text style={styles.details}>
@@ -96,11 +111,31 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
           : snapshot.phase === 'playing' ? `Reproduzindo áudio • ${snapshot.seconds.toFixed(1)} s`
           : snapshot.phase === 'preparing' ? 'Preparando áudio…' : 'Aguardando áudio compatível…'}
       </Text>
+      {remoteVisible && (
+        <View style={styles.controls}>
+          {controls.map(control => (
+            <TvButton key={control.action} role="button"
+              accessibilityLabel={'accessibilityLabel' in control ? control.accessibilityLabel : control.label}
+              onFocus={() => setRemoteFocus(control.action)}
+              onBlur={() => setRemoteFocus(current => current === control.action ? null : current)}
+              onPress={() => {
+                try {setQueueFailed(!Network.sendAirPlayAudioCommand(control.action));}
+                catch {setQueueFailed(true);}
+              }}
+              style={[styles.control, remoteFocus === control.action && styles.focused]}>
+              <Text style={styles.controlLabel}>{control.label}</Text>
+            </TvButton>
+          ))}
+        </View>
+      )}
+      {remoteVisible && (snapshot.remoteFailed || queueFailed) && (
+        <Text style={styles.details} aria-live="polite">O comando não foi confirmado pelo emissor.</Text>
+      )}
       {approval && (
         <ConnectionApprovalPrompt key={approval.id} request={approval} protocol="AirPlay"
           onAnswer={(id, allow) => Network.answerAirPlayApproval(id, allow)} />
       )}
-      <TvButton role="button" hasTVPreferredFocus={!approval} accessibilityHint="Desativa o receptor e retorna à lista de receptores"
+      <TvButton role="button" hasTVPreferredFocus={!approval && !remoteVisible} accessibilityHint="Desativa o receptor e retorna à lista de receptores"
         onPress={onBack} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
         style={[styles.button, focus && styles.focused]}>
         <Text style={styles.label}>Desativar e voltar</Text>
@@ -110,6 +145,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
 }
 const styles = StyleSheet.create({
   screen: {flex: 1, padding: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#081323', gap: 24},
+  withControls: {gap: 10},
   title: {fontSize: 28, color: 'white'},
   details: {fontSize: 20, color: '#B7C9DD', textAlign: 'center', maxWidth: 900},
   nowPlaying: {flexDirection: 'row', alignItems: 'center', gap: 28, width: '80%', maxWidth: 760},
@@ -117,6 +153,9 @@ const styles = StyleSheet.create({
   track: {flex: 1, gap: 8, alignItems: 'center'},
   trackTitle: {fontSize: 30, color: 'white', fontWeight: '600', textAlign: 'center'},
   status: {fontSize: 24, color: 'white', marginVertical: 24},
+  controls: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8},
+  control: {paddingVertical: 10, paddingHorizontal: 14, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
+  controlLabel: {fontSize: 18, color: 'white'},
   button: {paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
   focused: {borderColor: '#69D8FF'}, label: {fontSize: 24, color: 'white'},
 });

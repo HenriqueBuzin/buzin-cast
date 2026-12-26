@@ -44,6 +44,7 @@ struct AirPlaySession::Impl {
   raop_t* receiver = nullptr;
   dnssd_t* discovery = nullptr;
   MdnsDiscovery mdns;
+  AirPlayRemote remote;
 
   void push(AirPlayEvent event) noexcept {
     try {
@@ -194,8 +195,19 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   callbacks.audio_stop_coverart_rendering = [](void* cls) {
     auto& state = Impl::self(cls);
     if (state.audio) {
+      state.remote.reset();
       state.resetTrack();
       state.audio->flush();
+    }
+  };
+  if (audio) callbacks.audio_dacp = [](void* cls, const unsigned char* local, const unsigned char* peer,
+                                       const char* id, const char* token) {
+    auto& state = Impl::self(cls);
+    uint32_t localAddress, peerAddress;
+    std::memcpy(&localAddress, local, sizeof(localAddress));
+    std::memcpy(&peerAddress, peer, sizeof(peerAddress));
+    try {state.remote.update(localAddress, peerAddress, id, token);} catch (...) {
+      // Optional sender controls must never interrupt audio.
     }
   };
   callbacks.audio_set_progress = [](void* cls, uint32_t* start, uint32_t* current, uint32_t* end) {
@@ -287,6 +299,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
         dnssd_register_raop(impl->discovery, port) != 0)
       throw std::runtime_error("Could not prepare AirPlay identity records");
     impl->approval.start(requireApproval);
+    if (audio) impl->remote.start();
     if (raop_start_httpd(impl->receiver, &port) < 0 || !port)
       throw std::runtime_error("Could not start AirPlay transport");
     raop_set_port(impl->receiver, port);
@@ -314,6 +327,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   } catch (...) {stop(); throw;}
 }
 void AirPlaySession::stop() noexcept {
+  impl->remote.stop();
   impl->approval.stop();
   impl->mdns.stop();
   if (impl->receiver) {raop_destroy(impl->receiver); impl->receiver = nullptr;}
@@ -326,6 +340,8 @@ void AirPlaySession::stop() noexcept {
   impl->requestedVolumeDb = 0; impl->volumePending = false;
 }
 std::string AirPlaySession::pollApproval() {return impl->approval.poll();}
+AirPlayRemote::State AirPlaySession::remoteState() const {return impl->remote.state();}
+bool AirPlaySession::sendAudioCommand(std::string_view action) {return impl->remote.send(action);}
 std::string AirPlaySession::pollNowPlaying() {
   Impl::NowPlaying update;
   {

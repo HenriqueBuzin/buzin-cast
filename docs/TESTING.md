@@ -1686,6 +1686,21 @@ Não cobre negociação/criptografia/RTP de mídia completos ou emissores Apple.
 Resultados finais aprovados em `build/vega-airplay-audio-worker-verified`,
 `build/vega-airplay-audio-lifecycle-verified` e `build/vega-airplay-audio-smoke`.
 
+### Controle do emissor de áudio AirPlay no Vega
+
+```sh
+python3 tools/test_vega_airplay_audio.py --serial emulator-5554 \
+  --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg --dacp \
+  --output build/vega-airplay-dacp
+```
+
+O runner usa `bin/buzin-dacp-sender-probe`, gerado pelo build do Vega. O
+emissor sintético responde ao SRV por UDP e recebe os comandos HTTP acionados
+pelo controle da TV. O teste confere a ordem dos seis comandos, o identificador
+de cada sessão, o tratamento de HTTP 403 e a liberação após TEARDOWN e após
+desconexão. O relatório é de controle e ciclo de vida no VVD. A transmissão
+com emissores Apple físicos exige um teste à parte.
+
 ### Transporte RTP de áudio Vega — 18 de novembro de 2026
 
 Com build concluído e VVD ativo:

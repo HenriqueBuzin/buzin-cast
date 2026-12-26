@@ -1,5 +1,11 @@
 # Retomada — 19 de novembro de 2026
 
+## Controle do emissor AirPlay no Vega
+
+A tela de áudio envia reprodução, pausa, troca de faixa e volume por DACP
+quando o emissor disponibiliza o serviço. O VVD ARM64 verificou os comandos,
+uma recusa e a liberação após o fim da sessão. Veja [Retomada Vega](VEGA_HANDOFF.md).
+
 ## Download de vídeos no Vega
 
 O download por AirPlay salva MP4, converte VP8 para H.264 e Vorbis ou Opus

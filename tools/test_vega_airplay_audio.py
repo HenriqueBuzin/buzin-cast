@@ -38,12 +38,15 @@ def main():
     parser.add_argument('--video', action='store_true', help='Test video worker ownership; no Apple media negotiation or rendering proof')
     parser.add_argument('--profiles', action='store_true', help='Select all mirror profiles with the TV control and verify RTSP /info')
     parser.add_argument('--approval', action='store_true', help='Check TV approval before RTSP dispatch')
+    parser.add_argument('--dacp', action='store_true', help='Check controls against a synthetic AirPlay audio sender')
     parser.add_argument('--output', type=Path, default=Path('build/vega-airplay-audio'))
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only VVD is allowed')
     if args.profiles and not args.video:
         parser.error('--profiles requires --video')
+    if args.dacp and args.video:
+        parser.error('--dacp requires the audio receiver')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history, cycles, forwards = [], [], []
@@ -52,6 +55,9 @@ def main():
     client = None
     saved_approval = None
     saved_profile = None
+    dacp_sender = None
+    dacp_probe = '/data/buzin-dacp-sender-probe'
+    dacp_log = args.output / 'dacp-sender.log'
     observed_profiles = {}
     profiles = {
         'default': (0, {(1920, 1080, 30)}),
@@ -83,12 +89,13 @@ def main():
             time.sleep(0.15)
         raise RuntimeError(f'Native {mode} observation did not match: {last}')
 
-    def request(method, sequence, body=b'', path='/audio', content_type='text/parameters', status=200, connection=None):
+    def request(method, sequence, body=b'', path='/audio', content_type='text/parameters', status=200, connection=None,
+                headers=''):
         peer = client if connection is None else connection
         type_header = f'Content-Type: {content_type}\r\n' if content_type else ''
         peer.sendall(
             f'{method} rtsp://127.0.0.1{path} RTSP/1.0\r\nCSeq: {sequence}\r\n'
-            f'{type_header}Content-Length: {len(body)}\r\n\r\n'.encode() + body)
+            f'{type_header}{headers}Content-Length: {len(body)}\r\n\r\n'.encode() + body)
         response = b''
         while b'\r\n\r\n' not in response:
             packet = peer.recv(4096)
@@ -123,6 +130,58 @@ def main():
     def press_tv(name):
         shell('inputd-cli', 'button_press', 'KEY_' + name)
 
+    def wait_sender(predicate):
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline:
+            lines = dacp_log.read_text().splitlines()
+            if predicate(lines):
+                return lines
+            if dacp_sender.poll() is not None:
+                raise RuntimeError(f'Synthetic DACP sender stopped: {lines}')
+            time.sleep(0.1)
+        raise RuntimeError(f'Synthetic DACP sender did not report the expected requests: {lines}')
+
+    def check_dacp(cycle, port):
+        token = str(742300 + cycle)
+        headers = f'DACP-ID: AABBCCDDEEFF0011\r\nActive-Remote: {token}\r\n'
+
+        def setup(sequence, values, extra_headers=''):
+            data = request('SETUP', sequence, plistlib.dumps(values, fmt=plistlib.FMT_BINARY),
+                           content_type='application/x-apple-binary-plist', headers=extra_headers)
+            return plistlib.loads(data)
+
+        # This synthetic session checks control ownership, with no encrypted audio sent.
+        request('OPTIONS', 10, headers=headers)
+        observation(lambda value: value.get('remoteReady') is False)
+        setup(11, {'ekey': bytes(72), 'eiv': bytes(16), 'timingPort': 52001}, headers)
+        observation(lambda value: value.get('remoteReady') is False)
+        stream, = setup(12, {'streams': [{'type': 96, 'ct': 2, 'spf': 352, 'controlPort': 52002}]})['streams']
+        if not stream['dataPort'] or not stream['controlPort']:
+            raise RuntimeError('The synthetic AirPlay audio transport did not start')
+        request('RECORD', 13)
+        observation(lambda value: value.get('remoteReady') is True)
+        with socket.create_connection(('127.0.0.1', port), timeout=3) as browser:
+            request('OPTIONS', 14, connection=browser,
+                    headers='DACP-ID: AABBCCDDEEFF0011\r\nActive-Remote: 99999\r\n')
+
+        actions = ['previtem', 'play', 'pause', 'nextitem', 'volumedown', 'volumeup']
+        expected = [f'{action} {token}' for action in actions]
+        press_tv('UP')
+        for _ in actions:
+            press_tv('LEFT')
+        for index, action in enumerate(actions):
+            if index:
+                press_tv('RIGHT')
+            press_tv('ENTER')
+            wait_sender(lambda lines: f'{action} {token}' in lines)
+            if action == 'volumedown':
+                observation(lambda value: value.get('remoteFailed') is True)
+        observation(lambda value: value.get('remoteReady') is True and value.get('remoteFailed') is False)
+        lines = dacp_log.read_text().splitlines()
+        if lines[1:] != [f'{action} {742300 + previous}' for previous in range(cycle) for action in actions] + expected:
+            raise RuntimeError('DACP delivered an unexpected command, session token or order')
+        return {'commands': actions, 'failedCommandReported': True, 'unrelatedSocketPreservedOwner': True}
+
     def choose_profile(index, profile):
         for _ in range(5):
             press_tv('LEFT')
@@ -145,6 +204,15 @@ def main():
         if COMPONENT in shell('vlcm', 'list', '--app-id', COMPONENT):
             shell('vlcm', 'terminate-app', '--pkg-id', 'com.buzincast.tv')
         run('run-app', str(args.vpkg.resolve()), COMPONENT, '-d', args.serial, timeout=120)
+        if args.dacp:
+            probe = args.vpkg.parent / 'bin/buzin-dacp-sender-probe'
+            command = [sdk, 'exec', 'vda', '-s', args.serial, 'shell', '-T', '-c', COMPONENT]
+            subprocess.run([*command, f'cat > {dacp_probe}'], input=probe.read_bytes(), check=True, timeout=20)
+            shell('-c', COMPONENT, 'chmod', '700', dacp_probe)
+            with dacp_log.open('w') as output, (args.output / 'dacp-sender.stderr.log').open('w') as errors:
+                dacp_sender = subprocess.Popen([*command, dacp_probe], stdin=subprocess.PIPE,
+                                               stdout=output, stderr=errors)
+            wait_sender(lambda lines: lines == ['ready'])
         if args.approval:
             saved = shell('-c', COMPONENT, 'if test -f /data/dlna-approval; then cat /data/dlna-approval; fi')
             if saved not in ('', '0', '1'):
@@ -278,13 +346,24 @@ def main():
                 request('SET_PARAMETER', 5, b'volume: -144.000000\r\n')
                 muted = observation(lambda value: value.get('volumeDb') == -144)
                 cycle_result = {'gain': gain, 'muted': muted, 'discoveryPreservedControlSocket': True}
+                if args.dacp:
+                    cycle_result['dacp'] = check_dacp(cycle, port)
+                    if cycle == last_cycle:
+                        client.close()
+                        client = None
+                    else:
+                        command = plistlib.dumps({'streams': [{'type': 96}]}, fmt=plistlib.FMT_BINARY)
+                        request('TEARDOWN', 15, command, content_type='application/x-apple-binary-plist')
+                    observation(lambda value: value.get('remoteReady') is False)
+                    cycle_result['dacp']['released'] = 'disconnect' if client is None else 'teardown'
             shell('inputd-cli', 'button_press', 'KEY_HOMEPAGE' if cycle == last_cycle else 'KEY_BACK')
             stopped = observation(lambda value: value.get('phase') == 'stopped' and value.get('released') is True)
             if stopped.get('advertising') is not False:
                 raise RuntimeError('The receiver kept advertising after shutdown')
-            if client.recv(1) != b'':
-                raise RuntimeError('Leaving the screen did not close the native control socket')
-            client.close(); client = None
+            if client is not None:
+                if client.recv(1) != b'':
+                    raise RuntimeError('Leaving the screen did not close the native control socket')
+                client.close(); client = None
             cycles.append({**cycle_result, 'waiting': waiting, 'stopped': stopped,
                            'controlSocketClosed': True, 'rtspIdentityVerified': args.video})
         if observed_profiles:
@@ -297,6 +376,14 @@ def main():
     finally:
         if client:
             client.close()
+        if dacp_sender is not None:
+            dacp_sender.stdin.close()
+            try:
+                dacp_sender.wait(timeout=3)
+            except subprocess.TimeoutExpired:
+                dacp_sender.terminate()
+                dacp_sender.wait(timeout=3)
+            shell('-c', COMPONENT, 'rm', '-f', dacp_probe)
         if saved_approval is not None:
             restore = f'printf {saved_approval} > /data/dlna-approval' if saved_approval else 'rm -f /data/dlna-approval'
             shell('-c', COMPONENT, restore)

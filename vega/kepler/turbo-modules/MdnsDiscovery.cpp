@@ -144,8 +144,7 @@ std::vector<uint8_t> announcement(const MdnsDiscovery::Service& service,
   return out;
 }
 
-// Read only DNS questions, including compressed names; never search arbitrary
-// payload bytes for a service string. Bound pointer traversal to reject cycles.
+// Read DNS names, including compressed names. Bound pointer traversal to reject cycles.
 bool dnsName(const uint8_t* packet, size_t length, size_t& cursor, std::string& result) {
   size_t position = cursor;
   bool jumped = false;
@@ -200,9 +199,100 @@ bool asksForService(const uint8_t* packet, size_t length,
   }
   return matched;
 }
+
+uint16_t senderPort(const uint8_t* packet, size_t length, uint16_t id, const std::string& service) {
+  if (length < 12) return 0;
+  const auto word = [packet](size_t pos) {return (packet[pos] << 8) | packet[pos + 1];};
+  if (word(0) != id || (word(2) & 0xfa0f) != 0x8000 || word(4) != 1) return 0;
+  const size_t records = word(6) + word(8) + word(10);
+  if (records > 64) return 0;
+  size_t cursor = 12;
+  std::string question;
+  if (!dnsName(packet, length, cursor, question) || cursor + 4 > length ||
+      question != service || word(cursor) != 33 || word(cursor + 2) != 1) return 0;
+  cursor += 4;
+  uint16_t port = 0;
+  for (size_t index = 0; index < records; ++index) {
+    std::string owner;
+    if (!dnsName(packet, length, cursor, owner) || cursor + 10 > length) return 0;
+    const auto type = word(cursor), klass = word(cursor + 2) & 0x7fff;
+    const bool live = word(cursor + 4) || word(cursor + 6);
+    const auto end = cursor + 10 + word(cursor + 8);
+    cursor += 10;
+    if (end > length) return 0;
+    if (owner == service && type == 33 && klass == 1 && live) {
+      if (end - cursor < 7) return 0;
+      const auto value = word(cursor + 4);
+      cursor += 6;
+      std::string host;
+      if (!dnsName(packet, length, cursor, host) || cursor != end || host.empty() ||
+          !value || (port && port != value)) return 0;
+      port = static_cast<uint16_t>(value);
+    }
+    cursor = end;
+  }
+  return port;
+}
 }
 
 MdnsDiscovery::~MdnsDiscovery() { stop(); }
+
+uint16_t MdnsDiscovery::resolveSenderPort(const std::string& service, uint32_t local, uint32_t peer,
+                                          const std::function<bool()>& cancelled) {
+  if (cancelled()) return 0;
+  sockaddr_in source{};
+  source.sin_family = AF_INET;
+  source.sin_addr.s_addr = local;
+  sockaddr_in destination{};
+  destination.sin_family = AF_INET;
+  destination.sin_addr.s_addr = peer;
+  destination.sin_port = htons(MdnsPort);
+
+  const auto id = static_cast<uint16_t>(std::random_device{}());
+  std::vector<uint8_t> query;
+  u16(query, id);
+  query.resize(12);
+  query[5] = 1;
+  name(query, service);
+  u16(query, 33);
+  u16(query, 1);
+
+  struct Socket {int fd; ~Socket() {if (fd >= 0) close(fd);}};
+  const Socket socketHandle{socket(AF_INET, SOCK_DGRAM, 0)};
+  const int fd = socketHandle.fd;
+  if (fd < 0 || bind(fd, reinterpret_cast<const sockaddr*>(&source), sizeof(source))) return 0;
+  const auto sendQuery = [&] {
+    return sendto(fd, query.data(), query.size(), MSG_DONTWAIT,
+                  reinterpret_cast<const sockaddr*>(&destination), sizeof(destination));
+  };
+  // The ephemeral source port requests a legacy unicast response (RFC 6762 §6.7).
+  sendQuery();
+  if ((ntohl(peer) >> 24) != 127) {
+    const unsigned char ttl = 255;
+    const in_addr outgoing{local};
+    if (!setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &outgoing, sizeof(outgoing)) &&
+        !setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl))) {
+      destination.sin_addr.s_addr = htonl(MdnsGroup);
+      sendQuery();
+    }
+  }
+  const auto deadline = Clock::now() + std::chrono::milliseconds(850);
+  while (!cancelled() && Clock::now() < deadline) {
+    pollfd item{fd, POLLIN, 0};
+    if (poll(&item, 1, 50) < 0 && errno != EINTR) return 0;
+    if (item.revents & (POLLERR | POLLHUP | POLLNVAL)) return 0;
+    if (!(item.revents & POLLIN)) continue;
+    uint8_t reply[1500];
+    sockaddr_in sender{};
+    socklen_t fromLength = sizeof(sender);
+    const auto size = recvfrom(fd, reply, sizeof(reply), MSG_DONTWAIT | MSG_TRUNC,
+        reinterpret_cast<sockaddr*>(&sender), &fromLength);
+    if (size <= 0 || static_cast<size_t>(size) > sizeof(reply) || sender.sin_family != AF_INET ||
+        sender.sin_addr.s_addr != peer || sender.sin_port != htons(MdnsPort)) continue;
+    if (const auto port = senderPort(reply, static_cast<size_t>(size), id, service)) return port;
+  }
+  return 0;
+}
 
 void MdnsDiscovery::startFCast(uint16_t tcpPort, const std::string& receiverName, bool recoverNetwork) {
   validateReceiverName(receiverName);

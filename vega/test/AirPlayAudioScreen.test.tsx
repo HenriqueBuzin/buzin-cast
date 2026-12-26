@@ -7,6 +7,7 @@ import Network from '../src/turbo-modules/BuzinNetwork';
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   startAirPlayAudio: jest.fn(() => 7001), stopAirPlayAudio: jest.fn(),
   getAirPlayAudioState: jest.fn(() => '{"phase":"waiting","seconds":0}'),
+  sendAirPlayAudioCommand: jest.fn(() => true),
   pollAirPlayNowPlaying: jest.fn(() => ''),
   pollAirPlayApproval: jest.fn(() => ''), answerAirPlayApproval: jest.fn(),
 }}));
@@ -70,6 +71,28 @@ test('sair para segundo plano solicita o encerramento', () => {
   act(() => state('background'));
   expect(back).toHaveBeenCalledTimes(1);
   screen.unmount(); subscription.mockRestore();
+});
+
+test('envia comandos apenas com um emissor disponível e informa falhas sem encerrar o áudio', () => {
+  const screen = render(<AirPlayAudioScreen onBack={jest.fn()} />);
+  const button = (name: string) => screen.queryByRole('button', {name});
+  expect(button('Reproduzir')).toBeNull();
+  jest.mocked(Network.getAirPlayAudioState)
+    .mockReturnValueOnce('{"phase":"playing","seconds":1,"remoteReady":true}')
+    .mockReturnValueOnce('{"phase":"playing","seconds":1,"remoteReady":true,"remoteFailed":true}');
+  act(() => jest.advanceTimersByTime(250));
+  for (const [label, action] of [
+    ['Anterior', 'previtem'], ['Reproduzir', 'play'], ['Pausar', 'pause'], ['Próxima', 'nextitem'],
+    ['Diminuir volume', 'volumedown'], ['Aumentar volume', 'volumeup'],
+  ]) {
+    fireEvent.press(screen.getByRole('button', {name: label}));
+    expect(Network.sendAirPlayAudioCommand).toHaveBeenLastCalledWith(action);
+  }
+  act(() => jest.advanceTimersByTime(250));
+  expect(screen.getByText('O comando não foi confirmado pelo emissor.')).toBeTruthy();
+  expect(Network.stopAirPlayAudio).not.toHaveBeenCalled();
+  act(() => jest.advanceTimersByTime(250));
+  expect(button('Reproduzir')).toBeNull();
 });
 
 test('mostra dados da faixa e limpa a apresentação ao encerrar a sessão de áudio', () => {

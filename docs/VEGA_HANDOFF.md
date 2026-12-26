@@ -102,6 +102,19 @@ Jest cobriram também os dados exibidos, entradas inválidas e a limpeza da
 tela. Lint, TypeScript e a validação ABI das três arquiteturas passaram.
 A recepção de uma faixa a partir de um emissor Apple físico segue pendente.
 
+## Controle do emissor no áudio AirPlay
+
+Quando a sessão oferece DACP, a TV pode reproduzir, pausar, trocar de faixa
+e ajustar o volume do emissor. O Vega localiza a porta por mDNS e envia os
+comandos ao endereço IPv4 da própria conexão de áudio. O identificador da
+sessão fica em memória e os controles desaparecem ao encerrar a transmissão.
+
+No VVD ARM64, `tools/test_vega_airplay_audio.py --dacp` enviou os seis comandos
+pelo controle da TV, confirmou o erro de um comando recusado pelo emissor de
+teste e verificou a remoção dos controles após TEARDOWN e desconexão. Uma
+consulta de descoberta em outro socket não alterou a sessão. O uso com
+iPhone, iPad ou Mac em uma Fire TV Vega física segue pendente.
+
 ## Download de vídeos AirPlay no Vega
 
 **Receber → AirPlay por URL → Baixar vídeo** salva um MP4

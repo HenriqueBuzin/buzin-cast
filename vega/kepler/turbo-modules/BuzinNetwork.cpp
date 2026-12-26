@@ -122,13 +122,17 @@ std::string BuzinNetwork::getAirPlayVideoState() {
 }
 void BuzinNetwork::stopAirPlayAudio() {stopAirPlayUrl(); getAirPlayAudioState();}
 std::string BuzinNetwork::pollAirPlayNowPlaying() {return airplay.pollNowPlaying();}
+bool BuzinNetwork::sendAirPlayAudioCommand(std::string action) {return airplay.sendAudioCommand(action);}
 std::string BuzinNetwork::getAirPlayAudioState() {
   const auto state = audio.state();
+  const auto remote = airplay.remoteState();
   std::ostringstream output; output.imbue(std::locale::classic());
   output << "{\"phase\":\"" << (airplay.healthy() ? state.phase : "error")
     << "\",\"seconds\":" << state.seconds << ",\"accepted\":" << state.accepted
     << ",\"volumeDb\":" << state.volumeDb << ",\"dropped\":" << state.dropped << ",\"flushes\":" << state.flushes
     << ",\"released\":" << (state.released ? "true" : "false")
+    << ",\"remoteReady\":" << (remote.ready ? "true" : "false")
+    << ",\"remoteFailed\":" << (remote.failed ? "true" : "false")
     << ",\"advertising\":" << (airplay.advertising() ? "true" : "false") << "}";
   // Drain non-media transport notifications in this audio-only mode.
   AirPlayEvent ignored;
