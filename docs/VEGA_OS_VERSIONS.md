@@ -6,8 +6,8 @@ recente**, somente em Fire TV Stick, com edições com e sem download e
 gravação. Compilação e validação em macOS ou Ubuntu nativo.
 
 As edições geral e DE/AT usam os mesmos fontes da linha `vega/`. Os pacotes
-padrão exigem Vega OS 2.0. Os builds de compatibilidade aceitam o mínimo 1.2
-para testar os dois pacotes. Veja as
+padrão exigem Vega OS 2.0. O comando de compatibilidade gera candidatos para
+Vega OS 1.1 ou 1.2 nas duas edições. Veja as
 [instruções de build](../vega/README.md#edições-geral-e-deat).
 
 ## Matriz
@@ -16,7 +16,7 @@ para testar os dois pacotes. Veja as
 |---|---|---|---|---|
 | 2.0 | 2.0.13986 | 0.83 | `vega/` | Ambas as edições executadas no VVD ARM64 |
 | 1.2 | 2.0.13986 para compilar, 0.24.12112 para executar no VVD | 0.83 | AirPlay por HTTPS e mídia local no VVD. Player por URL exige HTTPS |
-| 1.1 | 0.21.x a 0.23.x (mais novo: 0.23.9221) | 0.72 | Nova, separada | Template compilado, port pendente |
+| 1.1 | 0.23.9221 para compilar e executar, 2.0.13986 para as definições IDL | 0.72 | `vega-rn072/` e fontes de `vega/` | Ambas as edições ARM64 passaram no diagnóstico e na reprodução local e por AirPlay HTTPS |
 | 1.0 | Nenhum listado | Desconhecido | — | Bloqueado |
 
 `vega sdk list-remote` lista do 2.0.13986 ao 0.21.4652 (setembro de 2025), o
@@ -27,9 +27,9 @@ descreve OS 1.0. Não anunciar suporte a 1.0 sem SDK que compile e meio de testa
 
 - O runtime React Native 0.83 só existe a partir do OS 1.2. Um app 0.83 não pode
   ter mínimo abaixo de 1.2; o menor `min` aceito nesse caminho é `1.2`.
-- Cada app roda em exatamente um runtime, definido pelas dependências
-  `@amazon-devices/react-native-*`. Portanto OS 1.1 exige outro projeto com
-  React Native 0.72, e não uma opção do projeto atual.
+- Cada pacote roda em um runtime definido pelas dependências
+  `@amazon-devices/react-native-*`. O candidato 1.1 compila os mesmos fontes
+  com a configuração e o lock para React Native 0.72 em `vega-rn072/`.
 - OS 1.2 e 2.0 cabem em uma só linha pelo intervalo do manifesto.
 
 ## Candidatos `vega/` para OS 1.2
@@ -79,19 +79,34 @@ confirma que a opção para esse tipo de URL chegou no OS 2.0.
 [Resposta da equipe Vega](https://community.amazondeveloper.com/t/recommended-media-player-for-http-hls-raw-mpeg-ts-live-streams-and-mkv-on-amazon-vega/29851/10).
 A validação em Fire TV física segue pendente.
 
-## Linha separada — OS 1.1 (ainda não criada)
+## Candidatos React Native 0.72 para OS 1.1
 
-- Gerar pelo template do SDK 0.23.9221 em uma pasta nova, por exemplo
-  `vega-rn072/`, ao lado de `vega/`, com manifesto, lock e `.nvmrc` próprios.
-- Não duplicar lógica. Compartilhar o C++ de protocolo (`vega/cmake`, submódulos
-  em `app/src/main/cpp/third_party`) e o TypeScript sem dependência de runtime,
-  como `fcastProtocol.ts`. A forma de compartilhar ainda precisa ser escolhida.
-- Refazer a verificação dos módulos nativos: Turbo Module, W3C Media e Media
-  Descriptor têm linhas próprias para React Native 0.72.
-- O SDK 0.23.9221 gera o template React Native 0.72 e inclui Node 18.20.4.
-  O template entregue hoje pede OS 1.2. Após ajustar a amostra ao formato
-  legado do manifesto, o SDK antigo gerou e validou seu VPKG ARM64. A amostra
-  ainda precisa rodar no VVD 1.1 antes do port dos receptores.
+Instale os SDKs 0.23.9221 e 2.0.13986 e prepare as dependências de `vega/`
+com `npm ci`. Na raiz do repositório, gere os pacotes ARM64 de teste.
+
+```sh
+python3 tools/build_vega_deat.py --edition general --os-min 1.1 --target aarch64
+python3 tools/build_vega_deat.py --edition deat --os-min 1.1 --target aarch64
+```
+
+O build usa o Node 18.20.4 do SDK 0.23.9221 e seu formato de manifesto.
+O pacote Kepler 2.1.0 seleciona `IKeplerScript_1`, presente no VVD 1.1.
+Com o Kepler 2.2.1, o template pede `IKeplerScript_2` e a instalação nessa
+imagem falha. W3C Media 2.1.99 e Media Descriptor 1.1.15 completam o lock
+da linha 0.72. O SDK 0.23.9221 gera as ligações nativas a partir dos arquivos
+IDL de áudio e mídia copiados localmente do SDK 2.0.13986. Os VPKGs usam
+os identificadores das edições geral e DE/AT.
+
+No VVD ARM64 com Vega OS 1.1 (TV Ship/101177590), as duas edições passaram no
+diagnóstico de rede, na consulta de codecs e na reprodução local, com pausa,
+retomada, liberação ao ir para segundo plano e reabertura pelo controle.
+AirPlay por URL HTTPS passou com busca e parada nas duas edições. O módulo
+nativo da edição geral reproduziu amostras AAC e ALAC em dois ciclos com
+liberação confirmada. O player dessa imagem recusou URLs HTTP. O caminho
+direto de reprodução com cabeçalhos HTTP personalizados exige uma API do W3C
+Media disponível na linha 0.83.
+A cobertura dos demais caminhos de mídia e a validação em Fire TV física
+seguem pendentes.
 
 ## Ferramentas lado a lado
 
@@ -111,9 +126,8 @@ separadas, com o SDK global em 2.0.13986.
 {"vegaSdkVersion": "0.23.9221"}
 ```
 
-O Node é por pasta, via nvm: `vega/.nvmrc` fixa 26.13.0. A linha 0.72 terá o seu
-`.nvmrc`, com a versão aceita pelo SDK antigo, ainda a confirmar. Rodar
-`nvm use` ao entrar em cada pasta.
+O Node da linha 0.83 segue `vega/.nvmrc`, que fixa 26.13.0. O candidato 0.72
+usa o Node incluído no SDK antigo durante suas etapas de build.
 
 Cada linha compila em seu próprio `build/`. Não trocar o SDK global enquanto
 outro build estiver em andamento.
@@ -121,12 +135,11 @@ outro build estiver em andamento.
 ## Em aberto
 
 - **Publicação:** a documentação lida não diz se a loja aceita VPKGs separados
-  por versão de OS no mesmo app. Confirmar antes de criar a segunda linha.
+  por versão de OS no mesmo app. A distribuição da linha 0.72 segue pendente.
   Pelo manifesto, `min = "1.2"` e `target = "2.0"` indicam um só pacote para a
   primeira linha.
-- **Teste em 1.1:** confirmar se o VVD do SDK 0.2x ainda inicia neste Mac. Os
-  aparelhos em 1.1 são elegíveis ao 2.0, então achar um físico nessa versão pode
-  ser difícil.
+- **Teste em 1.1:** o VVD do SDK 0.23.9221 iniciou no Mac. Os aparelhos em 1.1
+  são elegíveis ao 2.0, então achar um físico nessa versão pode ser difícil.
 - **Convivência:** não confirmado se um app 0.72 feito com SDK 0.23 também roda
   em OS 1.2 e 2.0. O SDK 2.0 ainda lista o runtime 0.72, com suporte anunciado
   até 2027 e sem novos recursos.

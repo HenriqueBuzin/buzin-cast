@@ -1,0 +1,34 @@
+{
+  "name": "@amazon-devices/buzincast",
+  "version": "0.6.0",
+  "private": true,
+  "files": [
+    "dist"
+  ],
+  "dependencies": {
+    "@amazon-devices/keplermediadescriptor": "1.1.15",
+    "@amazon-devices/keplerscript-turbomodule-api": "1.2.5",
+    "@amazon-devices/react-native-kepler": "2.1.0",
+    "@amazon-devices/react-native-w3cmedia": "2.1.99",
+    "@xmldom/xmldom": "0.9.12",
+    "base-64": "1.0.0",
+    "react": "18.2.0",
+    "react-native": "0.72.0"
+  },
+  "devDependencies": {
+    "@amazon-devices/kepler-cli-platform": "0.22.14",
+    "@react-native-community/cli": "11.3.2",
+    "@react-native/metro-config": "^0.72.6",
+    "metro-react-native-babel-preset": "^0.76.5"
+  },
+  "kepler": {
+    "projectType": "application",
+    "appName": "BuzinCast",
+    "targets": [
+      "tv"
+    ]
+  },
+  "engines": {
+    "node": "18.20.4"
+  }
+}

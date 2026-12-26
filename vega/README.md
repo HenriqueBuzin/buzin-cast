@@ -206,6 +206,22 @@ O VVD 1.2 reproduziu vídeos por AirPlay com uma URL HTTPS nas duas edições
 e abriu a amostra local. Nessa imagem, o player exige HTTPS para URLs de rede.
 [Resultados por versão](../docs/VEGA_OS_VERSIONS.md).
 
+### Candidatos para Vega OS 1.1
+
+Instale os SDKs 0.23.9221 e 2.0.13986 para gerar os candidatos com React Native
+0.72. O build usa o SDK antigo para compilar e as definições de áudio e mídia
+do SDK 2.0.13986 para gerar as ligações nativas.
+
+```sh
+python3 tools/build_vega_deat.py --edition general --os-min 1.1 --target aarch64
+python3 tools/build_vega_deat.py --edition deat --os-min 1.1 --target aarch64
+```
+
+Os pacotes ficam em `build/vega-1.1-general/` e `build/vega-1.1-deat/`.
+Para iniciar o VVD 1.1, selecione o SDK 0.23.9221 na pasta de testes e passe
+`--expect-os 1.1` ao executar `tools/test_vega.py`.
+[Resultados e limitações dos candidatos](../docs/VEGA_OS_VERSIONS.md#candidatos-react-native-072-para-os-11).
+
 ## Idioma da interface
 
 As duas edições seguem o idioma do aparelho. Português do Brasil, inglês e

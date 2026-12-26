@@ -2,6 +2,7 @@
 """Build a Vega edition in an isolated staging directory (DE/AT by default)."""
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import shutil
@@ -17,6 +18,55 @@ GENERAL_ID = 'com.buzincast.tv'
 REGIONAL_ID = 'com.buzincast.tv.deat'
 ARCHITECTURES = ('armv7', 'aarch64', 'x86_64')
 RN_1_2 = '@amazon-devices/react-native-kepler@4.0.0+rn0.83.0'
+LEGACY_RUNTIME = '/com.amazon.kepler.keplerscript.runtime.loader_2@IKeplerScript_2_0'
+MEDIA_INTERFACE_SDK = '2.0.13986'
+
+
+def stage_legacy_runtime(project):
+    profile = ROOT / 'vega-rn072'
+    sdk_requirements = json.loads((profile / 'vega-sdk-requirements.json').read_text())
+    legacy_version = sdk_requirements['vegaSdkVersion']
+    installed = json.loads(subprocess.check_output(['vega', 'sdk', 'ls', '--json']))
+    sdks = {entry['semver']: Path(entry['sdkPath']) for entry in installed['versions']
+            if entry['channel'] == 'main' and not entry['isCorrupted']}
+    for version in (legacy_version, MEDIA_INTERFACE_SDK):
+        if version not in sdks:
+            raise RuntimeError(f'Install Vega SDK {version} to build the OS 1.1 candidate')
+    for filename in ('package.json', 'package-lock.json', 'babel.config.js', 'metro.config.js',
+                     'vega-sdk-requirements.json'):
+        shutil.copy2(profile / filename, project / filename)
+
+    # SDK 0.23 accepts the legacy manifest format and RN 0.72 loader.
+    manifest = project / 'manifest.toml'
+    text = re.sub(r'(?ms)^\[(os\.version|network-traffic-policy\.cleartext)\]\n.*?(?=^\[|\Z)',
+                  '', manifest.read_text(encoding='utf-8'))
+    text = re.sub(r'(?m)^runtime-module = ".*"$', f'runtime-module = "{LEGACY_RUNTIME}"', text)
+    manifest.write_text(text, encoding='utf-8')
+
+    # The old SDK can compile the import bindings but lacks the media IDL inputs.
+    interface_dir = project / 'apmf/iface/com/amazon/kepler'
+    interface_dir.mkdir(parents=True)
+    packages = sdks[MEDIA_INTERFACE_SDK] / 'packages'
+    for package, filename in {
+        'W3CMediaInterface': 'w3cmedia.idl',
+        'KeplerAudioInterface': 'audio.idl',
+        'KeplerGraphicsInterface': 'graphics.idl',
+        'KeplerMediaDescriptorInterface': 'media_descriptor.idl',
+    }.items():
+        include_path = f'*/*/*/build/aarch64/include/apmf/iface/com/amazon/kepler/{filename}'
+        matches = list((packages / package).glob(include_path))
+        if len(matches) != 1:
+            raise RuntimeError(f'Expected {filename} in the installed Vega SDK {MEDIA_INTERFACE_SDK}')
+        shutil.copy2(matches[0], interface_dir / filename)
+        for document in matches[0].parent.glob('*.md'):
+            shutil.copy2(document, interface_dir / document.name)
+
+    node_bin = sdks[legacy_version] / 'runtimes/node/bin'
+    if not (node_bin / 'node').is_file():
+        raise RuntimeError(f'Vega SDK {legacy_version} is missing its Node runtime')
+    env = {**os.environ, 'PATH': f'{node_bin}{os.pathsep}{os.environ.get("PATH", os.defpath)}'}
+    subprocess.run(['npm', 'ci', '--ignore-scripts', '--no-audit', '--no-fund'], cwd=project, env=env, check=True)
+    return env
 
 
 def check_identity(manifest, app, package_id):
@@ -57,7 +107,7 @@ def stage_edition(workspace, package_id, os_min):
         check_identity(tomllib.loads(manifest_text), app, package_id)
         manifest_file.write_text(manifest_text, encoding='utf-8')
         app_file.write_text(json.dumps(app, indent=2) + '\n', encoding='utf-8')
-    if os_min:
+    if os_min == '1.2':
         target = manifest['os']['version']['target']
         subprocess.run(['vega', 'project', 'update-manifest', '--os-min', os_min,
                         '--os-version', target], cwd=project, check=True)
@@ -65,7 +115,8 @@ def stage_edition(workspace, package_id, os_min):
         if staged_os != {'min': os_min, 'target': target}:
             raise RuntimeError('The SDK did not write the requested OS version range')
 
-    shutil.copytree(ROOT / 'vega/node_modules', project / 'node_modules', symlinks=True)
+    if os_min != '1.1':
+        shutil.copytree(ROOT / 'vega/node_modules', project / 'node_modules', symlinks=True)
     if os_min == '1.2':
         # The 1.2 W3C system bundle reads the PlayerSession error enum. The
         # 4.0.2 npm package ships an empty module at that import path.
@@ -80,15 +131,21 @@ def stage_edition(workspace, package_id, os_min):
     return project
 
 
-def verify_package(package, architecture, build_number, package_id, os_version):
+def verify_package(package, architecture, build_number, package_id, os_version, project):
     def read(entry):
-        return subprocess.check_output(['vega', 'exec', 'vpt', 'dump', package, entry])
+        return subprocess.check_output(['vega', 'exec', 'vpt', 'dump', package, entry], cwd=project)
 
     manifest = tomllib.loads(read('manifest.toml').decode('utf-8'))
     app = json.loads(read('bundle/assets/app.json'))
     check_identity(manifest, app, package_id)
-    if manifest['os']['version'] != os_version:
+    if manifest.get('os', {}).get('version') != os_version:
         raise RuntimeError(f'{package.name} has an unexpected OS version range')
+    if os_version is None:
+        modules = {entry['id'] for entry in manifest['needs']['module']}
+        if (manifest['components']['interactive'][0]['runtime-module'] != LEGACY_RUNTIME
+                or '/com.amazon.kepler.keplerscript_2@IKeplerScript_1' not in modules
+                or '/com.amazon.kepler.w3cmedia_2@IW3cmedia_1' not in modules):
+            raise RuntimeError(f'{package.name} has unexpected legacy runtime dependencies')
     if build_number is not None:
         # The SDK writes the build-number override to the package metadata.
         built = json.loads(read('meta-info/build-info.json'))['data']['build-number']
@@ -97,7 +154,7 @@ def verify_package(package, architecture, build_number, package_id, os_version):
     with tempfile.TemporaryDirectory(prefix='vega-edition-check-') as work:
         library = Path(work) / 'libBuzinNetwork.so'
         subprocess.run(['vega', 'exec', 'vpt', 'dump', '--dest-path', library, package,
-                        f'lib/{architecture}/libBuzinNetwork.so'], check=True, stdout=subprocess.DEVNULL)
+                        f'lib/{architecture}/libBuzinNetwork.so'], cwd=project, check=True, stdout=subprocess.DEVNULL)
         native = library.read_bytes()
     saving_markers = (b'/data/recordings', b'/data/downloads', b'libopenh264')
     saving_unavailable = b'Media saving is unavailable in this edition' in native
@@ -112,7 +169,7 @@ def verify_package(package, architecture, build_number, package_id, os_version):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--edition', choices=('general', 'deat'), default='deat')
-    parser.add_argument('--os-min', choices=('1.2',), help='Build a Vega OS 1.2 test candidate')
+    parser.add_argument('--os-min', choices=('1.1', '1.2'), help='Build a Vega OS compatibility candidate')
     parser.add_argument('--target', choices=ARCHITECTURES, help='Build a single architecture')
     parser.add_argument('--build-number', type=int)
     parser.add_argument('--output', type=Path)
@@ -129,17 +186,18 @@ def main():
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.stage-', dir=output) as work:
         project = stage_edition(Path(work), package_id, args.os_min)
-        os_version = tomllib.loads((project / 'manifest.toml').read_text(encoding='utf-8'))['os']['version']
+        env = stage_legacy_runtime(project) if args.os_min == '1.1' else None
+        os_version = tomllib.loads((project / 'manifest.toml').read_text(encoding='utf-8')).get('os', {}).get('version')
         command = ['node_modules/.bin/react-native', 'build-vega', '--build-type', 'Release']
         if args.target:
             command += ['--target', args.target]
         if args.build_number is not None:
             command += ['--build-number', str(args.build_number)]
-        subprocess.run(command, cwd=project, check=True)
+        subprocess.run(command, cwd=project, env=env, check=True)
         packages = {}
         for architecture in (args.target,) if args.target else ARCHITECTURES:
             source = project / f'build/{architecture}-release/buzincast_{architecture}.vpkg'
-            verify_package(source, architecture, args.build_number, package_id, os_version)
+            verify_package(source, architecture, args.build_number, package_id, os_version, project)
             packages[architecture] = source
         for architecture, source in packages.items():
             destination = output / f'{filename}_{architecture}.vpkg'
