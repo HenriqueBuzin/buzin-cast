@@ -18,8 +18,9 @@ on:
       - 'build.gradle.kts'
       - 'settings.gradle.kts'
       - '.gitmodules'
-      - 'tools/check*legacy_release.py'
-      - 'tools/test_check_legacy_release.py'
+      - 'tools/check_legacy_*.py'
+      - 'tools/ci_legacy_preview.sh'
+      - 'tools/test_check_legacy_*.py'
       - 'tools/check_fireos_release.py'
       - 'tools/test_legacy_*.py'
       - 'tools/install_cmake.py'
@@ -38,7 +39,7 @@ concurrency:
 jobs:
   legacy:
     runs-on: ubuntu-latest
-    timeout-minutes: 75
+    timeout-minutes: 100
     strategy:
       fail-fast: false
       matrix:
@@ -77,19 +78,25 @@ jobs:
           ndk="$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)"
           sdkmanager "ndk;23.2.8568313" "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
       - name: Check legacy release gate
-        run: python3 -m unittest discover -s tools -p 'test_check_legacy_release.py' -v
+        run: python3 -m unittest discover -s tools -p 'test_check_legacy_*.py' -v
       - name: Build and check API17 preview
+        id: build
         run: |
           bash ./gradlew -PbuzinFireOsLegacy=true "-PbuzinNoDownload=$NO_DOWNLOAD" \
             :fireos3-runtime:testDebugUnitTest :fireos3-runtime:lintDebug \
             :fireos-legacy:testDebugUnitTest :fireos-legacy:lintDebug \
             :fireos-legacy:assembleDebug :fireos-legacy:assembleDebugAndroidTest --console=plain
       - name: Enable KVM and prepare legacy UI checks
+        id: prepare
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
           python3 -m pip install Pillow
+          if ! command -v ffmpeg || ! command -v ffprobe; then
+            sudo apt-get update
+            sudo apt-get install -y ffmpeg
+          fi
       - name: Exercise API17 preview on emulator
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
@@ -99,10 +106,24 @@ jobs:
           profile: tv_720p
           disable-animations: false
           emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -skin 1280x720 -dpi-device 160
-          script: |
-            mkdir -p build/legacy-ci
-            python3 tools/test_legacy_app.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --apk "$APK_BUILD/outputs/apk/debug/fireos-legacy-debug.apk" --package "$PACKAGE" --locales en --about-only --output build/legacy-ci/about
-            python3 tools/test_legacy_gestures.py --adb "$ANDROID_HOME/platform-tools/adb" --serial emulator-5554 --apk "$APK_BUILD/outputs/apk/debug/fireos-legacy-debug.apk" --test-apk "$APK_BUILD/outputs/apk/androidTest/debug/fireos-legacy-debug-androidTest.apk" --package "$PACKAGE" --controls --output build/legacy-ci/controls
+          script: bash tools/ci_legacy_preview.sh 17
+      - name: Exercise the same preview on API22
+        if: ${{ !cancelled() && steps.build.outcome == 'success' && steps.prepare.outcome == 'success' }}
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 22
+          arch: x86
+          target: google_apis
+          profile: tv_720p
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none -skin 1280x720 -dpi-device 160
+          script: bash tools/ci_legacy_preview.sh 22
+      - name: Verify the complete preview evidence matrix
+        if: ${{ !cancelled() && steps.build.outcome == 'success' }}
+        run: |
+          python3 tools/check_legacy_preview.py --apk "$APK_BUILD/outputs/apk/debug/fireos-legacy-debug.apk" \
+            --test-apk "$APK_BUILD/outputs/apk/androidTest/debug/fireos-legacy-debug-androidTest.apk" \
+            --package "$PACKAGE" --evidence build/legacy-ci --output build/legacy-ci/report.json
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

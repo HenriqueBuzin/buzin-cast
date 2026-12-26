@@ -71,7 +71,7 @@ def main():
         display=list(map(int,size.groups()))
     args.output.mkdir(parents=True,exist_ok=True)
     report={'status':'running','scope':('Native RTSP identity, real multicast DNS/HTTP, touch/media keys and replacement sender' if args.controls else 'Real touch/DPAD gestures during a native receiver stop/start')+'; not a physical sender interoperability test',
-        'device_sdk':17,'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),
+        'device_sdk':17,'device_abi':adb('shell','getprop','ro.product.cpu.abi').strip(),'package':args.package,
         'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
@@ -192,6 +192,7 @@ def main():
         if args.relay:expected='relay=shared_channel_native_gcm_independent_peer_both_directions_and_bounds'
         if args.relay_app:expected='relay_app=tools_service_avc_pcm_surface_focus_native_capture_and_takeover'
         if 'INSTRUMENTATION_RESULT: '+expected not in result:raise AssertionError('Test APK did not run the requested scenario')
+        report['instrumentation_result']=expected
         if args.approval:capture_native_view('legacy-approval.b64','approval-ui.png')
         if args.pin:capture_native_view('legacy-pin.b64','pin-ui.png')
         if args.download and not args.package.endswith('deat.legacy.preview'):

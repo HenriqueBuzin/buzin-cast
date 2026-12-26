@@ -1,6 +1,7 @@
-"""Exercise the native API17 frontend and capture all locales, without touching a physical TV."""
+"""Exercise native legacy UI/RTSP on an isolated API17 or API22 emulator."""
 import argparse
 import datetime
+import hashlib
 import json
 from pathlib import Path
 import plistlib
@@ -11,6 +12,7 @@ import tempfile
 import time
 import xml.etree.ElementTree as ET
 from PIL import Image
+from check_fireos_release import read_apk
 
 
 def main():
@@ -18,6 +20,8 @@ def main():
     parser.add_argument('--adb',default='adb')
     parser.add_argument('--adb-server-port',type=int,default=5037,help='ADB server port; isolate concurrent emulator runs when needed.')
     parser.add_argument('--serial',required=True)
+    parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='API17 or API22 (About/Tools smoke only on API22).')
+    parser.add_argument('--aapt',help='Verify the APK preview identity before installing.')
     parser.add_argument('--apk',type=Path,required=True)
     parser.add_argument('--package',default='com.buzincast.tv.legacy.preview',choices=[
         'com.buzincast.tv.legacy.preview','com.buzincast.tv.deat.legacy.preview'])
@@ -30,6 +34,7 @@ def main():
     args=parser.parse_args()
     if args.about_only and (args.lifecycle_only or args.lifecycle_checks):parser.error('Choose About-only or lifecycle checks.')
     if args.tools_only and (args.about_only or args.lifecycle_only or args.lifecycle_checks):parser.error('Choose Tools-only or another UI scenario.')
+    if args.device_sdk==22 and not (args.about_only or args.tools_only):parser.error('API22 supports the About-only or Tools-only smoke in this runner.')
     if not 1 <= args.adb_server_port <= 65535: parser.error('Invalid ADB server port.')
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
     local_emulator=local and 5555<=int(local[1])<=5683 and int(local[1])%2==1
@@ -43,7 +48,15 @@ def main():
     wanted=args.locales or (['en'] if args.lifecycle_only else sorted(locales))
     if any(locale not in locales for locale in wanted): parser.error('Unsupported app locale.')
     args.output.mkdir(parents=True,exist_ok=True)
-    report={'locales':{},'scope':'Native API17 UI and receiver control, not a real sender session','status':'running'}
+    report={'locales':{},'scope':'Native legacy UI and receiver control, not a real sender session or physical Fire OS',
+            'status':'running','scenario':'about' if args.about_only else 'tools' if args.tools_only else 'full',
+            'package':args.package,'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
+            'native_rtsp':'not_run','apk_identity':'not_checked'}
+    if args.aapt:
+        actual=read_apk(args.apk,args.aapt)
+        if (actual['package']!=args.package or actual['minSdk']!=17 or actual['versionCode']!=1 or not actual['debuggable']):
+            parser.error('Expected the matching API17 debug preview APK, not a signed store candidate.')
+        report['apk_identity']='pass'
     forwards=[]
 
     def adb(*command):
@@ -346,7 +359,11 @@ def main():
         open_app();expect(strings['buzin_ready']);wait_receiver(True)
         report['boot_opt_in_out_after_real_emulator_reboots']='pass'
 
-    if adb('shell','getprop','ro.build.version.sdk').strip()!='17' or adb('shell','getprop','ro.kernel.qemu').strip()!='1':parser.error('Use an isolated API17 emulator.')
+    device_sdk=adb('shell','getprop','ro.build.version.sdk').strip()
+    if device_sdk!=str(args.device_sdk) or adb('shell','getprop','ro.kernel.qemu').strip()!='1':
+        parser.error('Use an isolated emulator matching --device-sdk.')
+    report['device_sdk']=int(device_sdk)
+    report['device_abi']=adb('shell','getprop','ro.product.cpu.abi').strip()
     # A physical Stick has a fixed TV display, without a phone accelerometer.
     # API17's emulator can otherwise freeze input while rotating after reboot.
     if args.lifecycle_checks or args.lifecycle_only:
@@ -354,8 +371,16 @@ def main():
         adb('shell','settings','put','system','accelerometer_rotation',0)
         adb('shell','settings','put','system','user_rotation',0)
     adb('shell','input','keyevent',82) # Dismiss the fresh API17 emulator's keyguard.
-    adb('install','-r',args.apk.resolve());adb('shell','pm','clear',args.package)
+    installed=False
     try:
+        installation=adb('install','-r',args.apk.resolve())
+        if not re.search(r'(?m)^Success\s*$',installation):
+            raise AssertionError('APK installation failed: '+installation.strip())
+        installed=True
+        if not adb('shell','pm','path',args.package).strip().startswith('package:'):
+            raise AssertionError('Expected preview package is not installed')
+        if adb('shell','pm','clear',args.package).strip()!='Success':
+            raise AssertionError('Could not reset preview data')
         for index,locale in enumerate(wanted):
             print('Checking '+locale,flush=True); strings=labels(locale)
             adb('shell','am','force-stop',args.package)
@@ -363,18 +388,24 @@ def main():
             home_tree=expect(strings['buzin_ready'],strings['buzin_hero'],'Buzin Cast')
             if args.lifecycle_only:
                 lifecycle(strings,locale);report['locales'][locale]='pass';continue
-            if index==0 and rtsp(7000)['name']!='Buzin Cast':raise AssertionError('Native receiver name differs from UI')
+            if index==0:
+                if rtsp(7000)['name']!='Buzin Cast':raise AssertionError('Native receiver name differs from UI')
+                report['native_rtsp']='pass'
             capture(args.output/(locale+'-home.png'))
             if args.tools_only:
                 tap(strings['tab_tools'])
                 if args.package.endswith('deat.legacy.preview'):
                     tree=expect(strings['tools_calibrate'],strings['tools_connection_diagnostics'])
-                    if strings['tools_record_prepare'] in {n.get('text') for n in tree.iter()}:raise AssertionError('DE/AT exposed the recording button')
+                    actual_texts={n.get('text') for n in tree.iter()}
+                    if any(strings[key] in actual_texts for key in ('tools_record_title','tools_record_prepare','tools_record_stop')):
+                        raise AssertionError('DE/AT exposed recording controls')
+                    report['recording_ui']='disabled'
                 else:
                     expect(strings['tools_record_title'],strings['tools_record_prepare'])
                     tap(strings['tools_record_prepare']);expect(strings['tools_record_stop'],strings['capture_waiting_keyframe'])
                     capture(args.output/(locale+'-tools-armed.png'))
                     tap(strings['tools_record_stop']);expect(strings['tools_record_prepare'],strings['capture_no_keyframe'])
+                    report['recording_ui']='prepare_stop_pass'
                 capture(args.output/(locale+'-tools.png'))
                 (args.output/(locale+'-tools.xml')).write_text(ET.tostring(ui(),encoding='unicode'),encoding='utf-8')
                 report['locales'][locale]='pass';continue
@@ -444,8 +475,11 @@ def main():
         try:
             for port in forwards:adb('forward','--remove','tcp:'+str(port))
             adb('shell','rm','-f','/data/local/tmp/buzin-legacy-ui.xml')
-            adb('shell','am','force-stop',args.package);adb('uninstall',args.package)
-            report['cleanup']='uninstalled'
+            if installed:
+                adb('shell','am','force-stop',args.package)
+                if adb('uninstall',args.package).strip()!='Success':
+                    raise AssertionError('APK cleanup did not succeed')
+                report['cleanup']='uninstalled'
         except Exception as error:
             report['status']='failed';report['cleanup_error']=str(error);raise
         finally:(args.output/'report.json').write_text(json.dumps(report,indent=2,ensure_ascii=False),encoding='utf-8')

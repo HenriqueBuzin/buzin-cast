@@ -64,7 +64,7 @@ publicação e revisar o plano com as demais frentes, não forçar downgrade.
 ## Verificações automatizadas sem credenciais
 
 ```bash
-python3 -m unittest discover -s tools -p 'test_check_legacy_release.py' -v
+python3 -m unittest discover -s tools -p 'test_check_legacy_*.py' -v
 bash ./gradlew -PbuzinFireOsLegacy=true :fireos3-runtime:testDebugUnitTest \
   :fireos3-runtime:lintDebug :fireos-legacy:testDebugUnitTest \
   :fireos-legacy:lintDebug :fireos-legacy:assembleDebug \
@@ -75,6 +75,26 @@ bash ./gradlew -PbuzinFireOsLegacy=true -PbuzinNoDownload=true \
 ```
 
 A CI exclusiva dos APKs antigos usa as duas variantes de desenvolvimento,
-compila o runtime API17 com NDK r23c, executa testes unitários, lint e smoke
-no emulador x86 API17. Ela é separada da CI dos quatro APKs publicados e
-não contabiliza cobertura nem aprovação de release assinada.
+compila o runtime API17 com NDK r23c, executa testes unitários e lint. A [primeira matriz aprovada](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51949415590)
+comprovou build, Sobre e controles nativos em x86/API17 para as duas edições.
+
+A matriz ampliada reutiliza o **mesmo APK** e APK de instrumentação em todos
+os cenários, sem recompilar entre emuladores:
+
+| API x86 | Cenários exigidos por edição |
+| --- | --- |
+| 17 | Sobre, Ferramentas, controles nativos, DLNA, FCast, gravação, download |
+| 22 | Sobre e Ferramentas (com verificação RTSP real em ambos) |
+
+O teste de Ferramentas verifica preparação/parada de gravação na edição geral
+e ausência dos controles na DE/AT. A instrumentação API17 também verifica
+gravação/exportação real com mídia sintética e download local ou o bloqueio
+regional, conforme a edição. FFprobe e FFmpeg são usados para verificar, de
+forma independente, os pacotes/codecs e os 15 artefatos de download da geral.
+
+O comando `tools/check_legacy_preview.py` exige nove relatórios por edição,
+com SHA-256 do APK, pacote, API e resultado correspondente ao cenário. Os
+casos instrumentados também são vinculados ao SHA-256 do APK de testes.
+Não confundir essa evidência com o gate de release assinado acima, nem com
+a cobertura completa dos demais protocolos e funções. A matriz é isolada
+da CI dos quatro APKs publicados e não valida, por si só, o AFTM físico.
