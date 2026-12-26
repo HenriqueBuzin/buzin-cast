@@ -10,6 +10,7 @@ Na versão 0.2.0, o código Buzin Cast também acrescenta muxer Matroska, transp
 - LeanCast: https://github.com/addozhang/leancast — Apache 2.0, commit `cf535945a119202b56d8481c707f78aee33e13b5`. Importados o módulo de domínio DLNA, seus testes e os adaptadores `ControlServer`, `SubscriptionRegistry`, `SsdpAgent` e `Net`. Licença integral em `licenses/LeanCast-Apache-2.0.txt`. Alterações Buzin Cast: integração com o player existente, sincronização de sessão, limite de concorrência HTTP e restrição do endereço de callback GENA ao dispositivo solicitante.
 - UxPlay: https://github.com/FDH2/UxPlay — GNU GPL v3 e avisos específicos dos componentes internos; consultar `app/src/main/cpp/third_party/UxPlay`.
 - FFmpeg: https://github.com/FFmpeg/FFmpeg — LGPL 2.1 ou posterior para a configuração sem componentes GPL; consultar `COPYING*` e `LICENSE.md` no submódulo.
+- OpenH264 2.7.0: https://github.com/cisco/openh264/releases/tag/v2.7.0 — BSD de duas cláusulas; compilado a partir do código-fonte para os downloads do Vega OS. Licença em `vega/assets/raw/licenses/OpenH264-BSD-2-Clause.txt`.
 - libplist: https://github.com/libimobiledevice/libplist — LGPL 2.1 ou posterior; consultar o submódulo.
 - openssl-cmake: https://github.com/viaduck/openssl-cmake — MIT; aviso no `CMakeLists.txt` do submódulo.
 - OpenSSL 3.5.9 LTS: https://github.com/openssl/openssl — Apache 2.0; baixado pelo processo de compilação.

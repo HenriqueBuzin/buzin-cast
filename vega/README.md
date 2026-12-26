@@ -55,9 +55,9 @@ sem descoberta ou PIN. Isso ainda não comprova recepção com iPhone/Mac, HLS p
 AirPlay ou espelhamento. Identidade/chave ficam apenas no sandbox.
 
 **Receber → AirPlay por URL → Baixar vídeo** salva mídia sob demanda em
-MP4. Preserva o vídeo compatível e converte áudio Vorbis ou Opus para
-AAC-LC quando necessário. **Mídia → Biblioteca de downloads** reproduz,
-exporta e exclui os arquivos salvos.
+MP4. Preserva as faixas compatíveis, converte vídeo VP8 para H.264 e áudio
+Vorbis ou Opus para AAC-LC quando necessário. **Mídia → Biblioteca de
+downloads** reproduz, exporta e exclui os arquivos salvos.
 
 O nome do receptor pode ser editado em Configurações e é preservado no sandbox.
 Ele será usado no próximo anúncio FCast, AirPlay, DLNA ou Cast V2.

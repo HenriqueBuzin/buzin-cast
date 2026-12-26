@@ -20,28 +20,81 @@ from legacy_download_timing import check_audio_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = 'com.buzincast.tv.main'
+DEFAULT_MEDIA_FILE = ROOT / 'vega/assets/raw/media/playback-sample.mp4'
 VORBIS_FIXTURES = {
     'vorbis': 'avc-vorbis.mkv',
     'vorbis-gap': 'avc-vorbis-gap.mkv',
     'vorbis-offset': 'avc-vorbis-offset.mkv',
 }
+VP8_FIXTURES = {'vp8-vorbis': 'vp8-vorbis.webm', 'vp8-aac': 'vp8-aac.mkv'}
+
+
+def packet_hashes(file, stream):
+    packets = subprocess.check_output([
+        'ffprobe', '-v', 'error', '-select_streams', stream, '-show_packets',
+        '-show_data_hash', 'SHA256', '-show_entries', 'packet=data_hash',
+        '-of', 'json', str(file)], timeout=20)
+    return [packet['data_hash'] for packet in json.loads(packets)['packets']]
+
+
+def check_video_conversion(original, converted):
+    def video(file):
+        info = json.loads(subprocess.check_output([
+            'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_frames', '-show_streams',
+            '-show_entries', 'frame=pts_time,width,height:stream_side_data', '-of', 'json', str(file)], timeout=20))
+        crop = next((entry for entry in info['streams'][0].get('side_data_list', [])
+                     if entry['side_data_type'] == 'Frame Cropping'), {})
+        return info['frames'], tuple(crop.get(f'crop_{edge}', 0) for edge in ('left', 'top', 'right', 'bottom'))
+
+    def size(frame, crop):
+        left, top, right, bottom = crop
+        return frame['width'] - left - right, frame['height'] - top - bottom
+
+    def rgb(file, frame, crop):
+        width, height = size(frame, crop)
+        left, top, _, _ = crop
+        filters = ['-vf', f'crop={width}:{height}:{left}:{top}:exact=1'] if any(crop) else []
+        return subprocess.check_output([
+            'ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-apply_cropping', 'codec', '-noautorotate',
+            '-i', str(file), '-map', '0:v:0', *filters,
+            '-fps_mode', 'passthrough', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-'], timeout=25)
+
+    source_frames, source_crop = video(original)
+    output_frames, output_crop = video(converted)
+    if not source_frames or len(source_frames) != len(output_frames):
+        raise RuntimeError('H.264 output did not preserve the number of VP8 frames')
+    origin = float(source_frames[0]['pts_time'])
+    output_origin = float(output_frames[0]['pts_time'])
+    for source, output in zip(source_frames, output_frames):
+        if size(source, source_crop) != size(output, output_crop):
+            raise RuntimeError('H.264 output changed the visible dimensions')
+        timing_error = (float(source['pts_time']) - origin) - (float(output['pts_time']) - output_origin)
+        if abs(timing_error) > 0.002:
+            raise RuntimeError('H.264 output changed the frame timeline')
+    before, after = rgb(original, source_frames[0], source_crop), rgb(converted, output_frames[0], output_crop)
+    if not before or len(before) != len(after):
+        raise RuntimeError('Decoded H.264 frame dimensions or count changed')
+    error = sum(abs(a - b) for a, b in zip(before, after)) / len(before)
+    if error > 10:
+        raise RuntimeError(f'H.264 encoding introduced excessive pixel differences: {error:.3f}')
+    return {'frames': len(source_frames), 'meanAbsoluteRgbError': round(error, 4)}
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
     parser.add_argument('--vpkg', type=Path, required=True)
-    parser.add_argument('--media-file', type=Path, default=ROOT / 'vega/assets/raw/media/playback-sample.mp4')
+    parser.add_argument('--media-file', type=Path, help='Use a custom source for playback or a codec conversion test')
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
     parser.add_argument('--volume', action='store_true', help='Verify RTSP gain and mute reach the active Vega player')
     parser.add_argument('--approval', action='store_true', help='Approve the actual HTTP play request with TV controls')
-    parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, 'opus'],
+    parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, *VP8_FIXTURES, 'opus'],
                         help='Save the active on-demand video and verify its MP4')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-airplay-url')
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
-    if args.download == 'opus' and args.media_file.suffix.lower() != '.mkv':
+    if args.download == 'opus' and (args.media_file is None or args.media_file.suffix.lower() != '.mkv'):
         parser.error('--download opus requires --media-file pointing to a Matroska fixture with Opus audio')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
@@ -60,10 +113,11 @@ def main():
     download_requested = threading.Event()
     release_download = threading.Event()
 
-    content = args.media_file.read_bytes()
     fixture_dir = ROOT / 'fireos3-probe/src/main/assets/download_formats'
-    vorbis_fixture = VORBIS_FIXTURES.get(args.download)
-    converted_fixture = fixture_dir / vorbis_fixture if vorbis_fixture else None
+    conversion_fixture = (VORBIS_FIXTURES | VP8_FIXTURES).get(args.download)
+    converted_fixture = None
+    if conversion_fixture:
+        converted_fixture = args.media_file or fixture_dir / conversion_fixture
     if args.download == 'opus':
         converted_fixture = args.media_file
         codec = subprocess.check_output([
@@ -72,6 +126,7 @@ def main():
         ], text=True, timeout=10).strip()
         if codec != 'opus':
             parser.error('--download opus requires an Opus audio track')
+    content = (DEFAULT_MEDIA_FILE if converted_fixture else args.media_file or DEFAULT_MEDIA_FILE).read_bytes()
     location = converted_fixture.name if converted_fixture else {'hls': 'movie.m3u8', 'dash': 'movie.mpd'}.get(args.download, 'playback-sample.mp4')
     adaptive_types = {'.m3u8': 'application/vnd.apple.mpegurl', '.mpd': 'application/dash+xml',
                       '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment'}
@@ -90,7 +145,7 @@ def main():
                 content_type = 'video/mp4'
             elif converted_fixture and filename == location:
                 source = converted_fixture.read_bytes()
-                content_type = 'video/x-matroska'
+                content_type = 'video/webm' if converted_fixture.suffix == '.webm' else 'video/x-matroska'
             elif args.download in {'hls', 'dash'} and re.fullmatch(r'[A-Za-z0-9.-]+', filename):
                 fixture = fixture_dir / filename
                 content_type = adaptive_types.get(fixture.suffix)
@@ -326,19 +381,22 @@ def main():
                                check=True, capture_output=True, timeout=30)
                 result['checks']['downloaded'] = {'input': args.download, 'codecs': codecs, 'duration': float(data['format']['duration'])}
                 if converted_fixture:
-                    def video_packet_hashes(file):
-                        packets = subprocess.check_output([
-                            'ffprobe', '-v', 'error', '-select_streams', 'v:0', '-show_packets',
-                            '-show_data_hash', 'SHA256', '-show_entries', 'packet=data_hash',
-                            '-of', 'json', str(file)], timeout=20)
-                        return [packet['data_hash'] for packet in json.loads(packets)['packets']]
-
-                    original = video_packet_hashes(converted_fixture)
-                    if not original or original != video_packet_hashes(downloaded):
-                        raise RuntimeError('Audio conversion unexpectedly changed the H.264 packets')
-                    result['checks']['downloaded']['videoPacketsPreserved'] = len(original)
-                    result['checks']['downloaded']['audioPresentation'] = check_audio_presentation(
-                        downloaded, converted_fixture, 'ffmpeg', 'ffprobe', gap=args.download == 'vorbis-gap')
+                    download = result['checks']['downloaded']
+                    if args.download in VP8_FIXTURES:
+                        download['videoConversion'] = check_video_conversion(converted_fixture, downloaded)
+                    else:
+                        original = packet_hashes(converted_fixture, 'v:0')
+                        if not original or original != packet_hashes(downloaded, 'v:0'):
+                            raise RuntimeError('Audio conversion unexpectedly changed the H.264 packets')
+                        download['videoPacketsPreserved'] = len(original)
+                    if args.download == 'vp8-aac':
+                        original = packet_hashes(converted_fixture, 'a:0')
+                        if not original or original != packet_hashes(downloaded, 'a:0'):
+                            raise RuntimeError('Video conversion unexpectedly changed the AAC packets')
+                        download['audioPacketsPreserved'] = len(original)
+                    else:
+                        download['audioPresentation'] = check_audio_presentation(
+                            downloaded, converted_fixture, 'ffmpeg', 'ffprobe', gap=args.download == 'vorbis-gap')
             resume_at = held['position'] + 0.3
             # The Matroska fixtures can seek to the previous keyframe on VVD.
             # Precise remote seeking is checked with the indexed MP4 fixtures.

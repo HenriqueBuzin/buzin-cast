@@ -1,5 +1,6 @@
 # Reuse the pinned FFmpeg source for audio, MP4 output and media downloads.
 include(ExternalProject)
+include("${CMAKE_CURRENT_LIST_DIR}/OpenH264.cmake")
 set(_xml_prefix "${CMAKE_CURRENT_BINARY_DIR}/download-libxml2")
 ExternalProject_Add(buzin_download_xml
   URL https://download.gnome.org/sources/libxml2/2.15/libxml2-2.15.4.tar.xz
@@ -28,11 +29,11 @@ endif()
 set(_alac_prefix "${CMAKE_CURRENT_BINARY_DIR}/alac-ffmpeg")
 file(MAKE_DIRECTORY "${_alac_prefix}/include")
 ExternalProject_Add(buzin_alac_ffmpeg
-  DEPENDS buzin_openssl buzin_download_xml
+  DEPENDS buzin_openssl buzin_download_xml buzin_download_openh264
   SOURCE_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp/third_party/ffmpeg"
   DOWNLOAD_COMMAND "" UPDATE_COMMAND ""
   CONFIGURE_COMMAND ${CMAKE_COMMAND} -E env
-    "PKG_CONFIG_LIBDIR=${_xml_prefix}/lib/pkgconfig:${_crypto_prefix}/lib/pkgconfig" PKG_CONFIG_PATH=
+    "PKG_CONFIG_LIBDIR=${_xml_prefix}/lib/pkgconfig:${_crypto_prefix}/lib/pkgconfig:${_openh264_prefix}/lib/pkgconfig" PKG_CONFIG_PATH=
     bash <SOURCE_DIR>/configure
     --prefix=${_alac_prefix} --target-os=linux --arch=${_alac_arch} --enable-cross-compile
     --cc=${CMAKE_C_COMPILER} --ar=${CMAKE_AR} --ranlib=${CMAKE_RANLIB} --nm=${CMAKE_NM}
@@ -40,10 +41,10 @@ ExternalProject_Add(buzin_alac_ffmpeg
     "--extra-ldflags=${CMAKE_C_FLAGS} ${CMAKE_EXE_LINKER_FLAGS}"
     --enable-pic --disable-asm --disable-x86asm --disable-all --disable-debug
     --enable-network --disable-autodetect --disable-doc --disable-programs
-    --enable-version3 --enable-openssl --enable-libxml2 --pkg-config-flags=--static
+    --enable-version3 --enable-openssl --enable-libxml2 --enable-libopenh264 --pkg-config-flags=--static
     --enable-protocol=http,https,tcp,tls,crypto
     --enable-demuxer=mov,hls,dash,mpegts,matroska --enable-parser=h264,hevc,aac --enable-bsf=extract_extradata
-    --enable-avcodec --enable-decoder=alac,aac,h264,vorbis,opus,flac,mp3,ac3,eac3 --enable-encoder=aac
+    --enable-avcodec --enable-decoder=alac,aac,h264,vp8,vorbis,opus,flac,mp3,ac3,eac3 --enable-encoder=aac,libopenh264
     --enable-swresample --enable-avformat --enable-muxer=mp4 --enable-static --disable-shared
   BUILD_COMMAND ${BUZIN_MAKE} -j2
     COMMAND ${BUZIN_MAKE} DESTDIR= install
@@ -56,7 +57,7 @@ add_library(BuzinAlacDecoder STATIC
 add_dependencies(BuzinAlacDecoder buzin_alac_ffmpeg)
 target_include_directories(BuzinAlacDecoder PRIVATE "${_alac_prefix}/include")
 target_link_libraries(BuzinAlacDecoder PUBLIC "${_alac_prefix}/lib/libavcodec.a" "${_alac_prefix}/lib/libswresample.a"
-  "${_alac_prefix}/lib/libavutil.a" m pthread)
+  "${_openh264_prefix}/lib/libopenh264.a" "${_alac_prefix}/lib/libavutil.a" m pthread)
 
 add_library(BuzinVideoMuxer STATIC kepler/turbo-modules/H264Fmp4Muxer.cpp
   kepler/turbo-modules/AlacAacTranscoder.cpp
@@ -67,7 +68,7 @@ target_link_libraries(BuzinVideoMuxer PUBLIC "${_alac_prefix}/lib/libavformat.a"
   BuzinAlacDecoder buzin_ssl "${_xml_prefix}/lib/libxml2.a")
 
 add_library(BuzinMediaDownload STATIC kepler/turbo-modules/MediaDownload.cpp
-  kepler/turbo-modules/DownloadAudio.cpp)
+  kepler/turbo-modules/DownloadAudio.cpp kepler/turbo-modules/DownloadVideo.cpp)
 add_dependencies(BuzinMediaDownload buzin_alac_ffmpeg)
 target_compile_definitions(BuzinMediaDownload PRIVATE _FILE_OFFSET_BITS=64)
 target_include_directories(BuzinMediaDownload PRIVATE "${_alac_prefix}/include")

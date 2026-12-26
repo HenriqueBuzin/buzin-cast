@@ -1,5 +1,11 @@
 # Retomada — 19 de novembro de 2026
 
+## Download de vídeos no Vega
+
+O download por AirPlay salva MP4, converte VP8 para H.264 e Vorbis ou Opus
+para AAC-LC quando necessário. No VVD ARM64, passaram MP4, HLS, DASH e
+os testes de conversão de WebM e Matroska. Veja [Retomada Vega](VEGA_HANDOFF.md).
+
 ## Perfis AirPlay no Vega
 
 Configurações salva Padrão, Cinema, Apresentação e Jogos. O AirPlay

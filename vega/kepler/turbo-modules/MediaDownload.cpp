@@ -1,5 +1,6 @@
 #include "MediaDownload.h"
 #include "DownloadAudio.h"
+#include "DownloadVideo.h"
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -203,7 +204,14 @@ struct MediaDownload::Impl {
 
     Output output;
     checked(avformat_alloc_output_context2(&output.context, nullptr, "mp4", nullptr));
-    const int videoOut = track(input.context, output.context, video);
+    const auto& sourceVideo = *input.context->streams[video];
+    std::unique_ptr<DownloadVideo> convertedVideo;
+    int videoOut = -1;
+    if (sourceVideo.codecpar->codec_id == AV_CODEC_ID_VP8) {
+      convertedVideo = std::make_unique<DownloadVideo>(sourceVideo, *output.context, [this] {return interrupted(this);});
+    } else {
+      videoOut = track(input.context, output.context, video);
+    }
     std::unique_ptr<DownloadAudio> convertedAudio;
     int audioOut = -1;
     if (audio >= 0) {
@@ -248,7 +256,9 @@ struct MediaDownload::Impl {
           progress = std::max(progress, std::clamp(elapsed, 0.0, static_cast<double>(duration)));
           percent = static_cast<int>(std::min(99.0, 100.0 * progress / duration));
         }
-        if (!isVideo && convertedAudio) {
+        if (isVideo && convertedVideo) {
+          convertedVideo->append(*packet);
+        } else if (!isVideo && convertedAudio) {
           convertedAudio->append(*packet);
         } else {
           const int destination = isVideo ? videoOut : audioOut;
@@ -264,6 +274,7 @@ struct MediaDownload::Impl {
     if (!wroteVideo || (input.context->pb && input.context->pb->error < 0) ||
         duration - progress > std::max<int64_t>(500000, duration / 30))
       throw std::runtime_error("Incomplete source");
+    if (convertedVideo) convertedVideo->finish();
     if (convertedAudio) convertedAudio->finish();
     checked(av_write_trailer(output.context));
     avio_flush(output.context->pb);

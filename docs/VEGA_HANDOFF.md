@@ -106,17 +106,17 @@ A recepção de uma faixa a partir de um emissor Apple físico segue pendente.
 
 **Receber → AirPlay por URL → Baixar vídeo** salva um MP4
 a partir de um vídeo sob demanda, enquanto o player estiver disponível.
-O worker preserva as faixas compatíveis e converte áudio Vorbis ou Opus
-para AAC-LC. Aceita fontes HTTP(S) em MP4, HLS, DASH e Matroska com vídeo
-compatível. A conversão mantém o início da faixa e os intervalos de
-silêncio. Pode ajustar a frequência a até 48 kHz e reduzir áudio
-multicanal para estéreo. O botão informa progresso e cancela a operação.
+O worker preserva as faixas compatíveis, converte vídeo VP8 para H.264 e
+áudio Vorbis ou Opus para AAC-LC. Aceita fontes HTTP(S) em MP4, HLS, DASH,
+Matroska e WebM com faixas compatíveis ou conversíveis. A conversão de áudio
+mantém o início da faixa e os intervalos de silêncio. Pode ajustar a frequência
+a até 48 kHz e reduzir áudio multicanal para estéreo. O botão informa progresso
+e cancela a operação.
 O arquivo parcial fica no sandbox durante o trabalho.
 
 **Mídia → Biblioteca de downloads** permite acompanhar ou cancelar o
 download, reproduzir o MP4, exportá-lo para outro aparelho na rede ou
-excluí-lo após confirmar. A conversão de codecs de vídeo e a validação em
-uma Fire TV Vega física seguem pendentes.
+excluí-lo após confirmar. A validação em uma Fire TV Vega física segue pendente.
 
 No VVD ARM64, `tools/test_vega_airplay_url.py --download` verificou MP4,
 HLS e DASH pelo controle. O FFmpeg decodificou por completo cada MP4
@@ -127,6 +127,13 @@ silêncio, reproduziu o resultado pela biblioteca e confirmou 120 pacotes
 H.264 idênticos aos da origem. Um Matroska sintético com Opus também
 passou pela conversão e pela reprodução na biblioteca. O teste aceita
 esse arquivo em `--download opus --media-file ARQUIVO.mkv`.
+Os testes `--download vp8-vorbis` e `--download vp8-aac` converteram WebM
+e Matroska respectivamente, preservaram os 120 quadros e a linha do tempo,
+e reproduziram os MP4 na biblioteca. O Matroska manteve os 346 pacotes de
+áudio AAC idênticos aos da origem. No WebM, o áudio convertido manteve o
+início da faixa e o teste mediu 99,8% do nível RMS no trecho final.
+Um Matroska sintético de 161×91 também passou pela biblioteca. A verificação
+do arquivo confirmou a área visível de 161×91 no recorte do MP4.
 A verificação independente no Mac conferiu
 a filtragem de 96 para 48 kHz e a distribuição dos seis canais para
 estéreo. Lint, TypeScript, 99 testes Jest e a validação ABI ARM64, ARMv7
