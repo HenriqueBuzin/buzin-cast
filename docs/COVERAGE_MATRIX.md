@@ -4851,3 +4851,45 @@ There are 166 selected API25 methods, 52 API22, 43 each API31/32 and 19
 API37. The 105 local automation tests pass, and both edited workflows
 parse as YAML. Actual Android build/runtime and all 48 exact coverage
 metrics still require new hosted evidence.
+
+### Focused measurement from verified class profiles
+
+Workflow 51984435859 on `37773465cc99aac3cfc0fbdc92e252bb48316dbf`
+completed with the following independently checksum-verified evidence:
+
+| API | Successful / selected | Artifact and SHA-256 |
+|---|---:|---|
+| 22 compat | 51/52 | 17926567529 / `01dde33606f08389dd341a358f13bdc6485c993d163543f832179354d5f51d07` |
+| 25 normal | 165/166 | 17926259266 / `8a38ffdf621f2d2ca364062d11bb4d07bfd40ce4d3a3083a2348fd600a3abd58` |
+| 31 normal | 34/43 | 17926218746 / `d108f33e28bab950aad17592fea7660e3f4b9b1128bbe80778b8a6dc5f8241ec` |
+| 32 normal | 21/43 | 17927921163 / `6d8fcdd0b021e303cf2fa1ffe3710a036d25371bbc40446b6d552c254efb8062` |
+| 37 normal | 19/19 | 17927033119 / `2f3697c0e96d95e8c7632bafceade10300ef984664e23864cb86843940f5b483` |
+
+These are 290/323 focused methods (89.78%), **not** code
+coverage or full runtime acceptance. All seven MirrorCapture and 13 DLNA
+boundary methods pass on API25 including the three new recovery contracts.
+The settings test still fails on API25 at the framework touch-mode check,
+and on API22 after the shell touch fails to focus the receiver editor.
+The direct SwiftShader GPU with Vulkan disabled did not resolve the nine
+video-pixel failures on either API31 or API32. API31's other 23 selected
+methods all passed; API32 still has additional UI failures.
+
+A new graphics differential uses the real EGL window producer and an
+independent SurfaceTexture GPU consumer. It requires three new frame
+notifications, distinct timestamps, a successfully linked external-OES shader,
+and exact green/red/blue GPU readback after each swap. The original CPU
+ImageReader tests and all acceptance criteria remain mandatory. The new
+method is not a validated workaround until its hosted execution succeeds.
+
+API22 focused diagnostics now fingerprint the compiled classes, sources,
+native library and installed APKs before runtime, and store SHA-256 for every
+class's raw profiles. After runtime, even when a class fails, the workflow
+generates a separate partial report from strictly verified successful class
+pairs and the ordinary JVM unit tests. Failed/unexecuted groups are listed
+but excluded, the native library is checked against the APK, and the compiled
+identity is rechecked after reporting. It uses the existing full production
+class inventory and native report collector, with no coverage thresholds
+changed. The artifact has an explicit non-certification manifest; the native
+unit test executable and the complete 28 replays are still only part of the
+strict matrix. Local coverage-automation tests: 111/111. Hosted compilation
+and the new partial measurements are pending.

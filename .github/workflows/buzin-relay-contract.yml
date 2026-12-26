@@ -12,6 +12,8 @@ on:
       - tools/ci_emulator_root.sh
       - tools/ci_replay_android.sh
       - tools/test_coverage_replay_root.py
+      - tools/ci_contract_report.py
+      - tools/test_coverage_contract_report.py
       - tools/ci_android_contracts.py
       - tools/test_coverage_contracts.py
       - tools/test_emulator.py
@@ -116,6 +118,7 @@ jobs:
           test -n "$ndk"
           sdkmanager "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
       - name: Compile the selected debug APK and instrumentation tests
+        id: compile
         run: |
           mkdir -p build/android-contracts
           set -o pipefail
@@ -140,6 +143,9 @@ jobs:
           disable-animations: false
           emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
           script: bash tools/ci_relay_contract.sh
+      - name: Measure successful compat groups (diagnostic only)
+        if: always() && matrix.profile == 'compat' && steps.compile.outcome == 'success'
+        run: python3 tools/ci_contract_report.py measure --output build/android-contracts
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:

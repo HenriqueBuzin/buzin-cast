@@ -1,5 +1,6 @@
 """Run independent Android runtime diagnostics without claiming coverage acceptance."""
 import argparse
+import hashlib
 import json
 import re
 import shlex
@@ -129,11 +130,13 @@ def run_contract_group(serial, output, class_name, prefix, coverage=False):
             entry["logcat_error"] = str(failure)
         if coverage and fresh:
             entry["profiles"] = {}
+            entry["profile_sha256"] = {}
             for name in profiles:
                 destination = output / "coverage" / f"{class_name}-{name}"
                 try:
                     collect_file(adb + ["exec-out"] + run_as + ["cat", f"files/coverage/{name}"], destination)
                     entry["profiles"][name] = destination.stat().st_size
+                    entry["profile_sha256"][name] = hashlib.sha256(destination.read_bytes()).hexdigest()
                 except Exception as failure:
                     entry.setdefault("profile_errors", {})[name] = str(failure)
                     entry["passed"] = False

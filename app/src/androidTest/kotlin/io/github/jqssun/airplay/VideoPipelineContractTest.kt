@@ -11,6 +11,8 @@ import android.media.MediaCodecList
 import android.opengl.EGL14
 import android.opengl.EGLConfig
 import android.opengl.GLES20
+import android.opengl.GLES11Ext
+import android.opengl.Matrix
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -253,6 +255,124 @@ class VideoPipelineContractTest {
                     egl.makeCurrent()
                     egl.destroySurface(window)
                 }
+            }
+        }
+    }
+
+    @Test fun pipelineLifecycleEglWindowPublishesSuccessiveColorsToGpuConsumer() {
+        // Independent real BufferQueue consumer: sample the published external
+        // texture on the GPU instead of reading ImageReader's CPU-mapped buffer.
+        // The original ImageReader contract remains mandatory and unchanged.
+        val size = 64
+        EglCore().use { egl ->
+            assertTrue(egl.makeCurrent())
+            val textures = IntArray(1)
+            GLES20.glGenTextures(1, textures, 0)
+            assertNotEquals(0, textures[0])
+            val target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
+            GLES20.glBindTexture(target, textures[0])
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            val consumer = SurfaceTexture(textures[0])
+            val surface = Surface(consumer)
+            val frames = AtomicInteger()
+            consumer.setDefaultBufferSize(size, size)
+            consumer.setOnFrameAvailableListener({ frames.incrementAndGet() }, Handler(Looper.getMainLooper()))
+            var program = 0
+            var vertex = 0
+            var fragment = 0
+            val window = egl.windowSurface(surface)
+            try {
+                assertNotEquals(EGL14.EGL_NO_SURFACE, window)
+                fun shader(type: Int, source: String): Int {
+                    val id = GLES20.glCreateShader(type)
+                    GLES20.glShaderSource(id, source)
+                    GLES20.glCompileShader(id)
+                    val status = IntArray(1)
+                    GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, status, 0)
+                    if (status[0] != GLES20.GL_TRUE) {
+                        val error = GLES20.glGetShaderInfoLog(id)
+                        GLES20.glDeleteShader(id)
+                        throw AssertionError("GPU observer shader: $error")
+                    }
+                    return id
+                }
+                vertex = shader(GLES20.GL_VERTEX_SHADER,
+                    "attribute vec2 position; void main(){gl_Position=vec4(position,0.0,1.0);}")
+                fragment = shader(GLES20.GL_FRAGMENT_SHADER, """
+                    #extension GL_OES_EGL_image_external : require
+                    precision mediump float;
+                    uniform samplerExternalOES frame;
+                    uniform vec2 uv;
+                    void main(){gl_FragColor=texture2D(frame,uv);}
+                """.trimIndent())
+                program = GLES20.glCreateProgram()
+                GLES20.glAttachShader(program, vertex)
+                GLES20.glAttachShader(program, fragment)
+                GLES20.glLinkProgram(program)
+                val linked = IntArray(1)
+                GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0)
+                assertEquals(GLES20.glGetProgramInfoLog(program), GLES20.GL_TRUE, linked[0])
+                val position = GLES20.glGetAttribLocation(program, "position")
+                val uv = GLES20.glGetUniformLocation(program, "uv")
+                val sampler = GLES20.glGetUniformLocation(program, "frame")
+                assertTrue(position >= 0 && uv >= 0 && sampler >= 0)
+                val quad = ByteBuffer.allocateDirect(8 * 4).order(java.nio.ByteOrder.nativeOrder())
+                    .asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
+                var previousTimestamp = Long.MIN_VALUE
+                for ((expected, rgb) in listOf(
+                    Color.GREEN to floatArrayOf(0f, 1f, 0f),
+                    Color.RED to floatArrayOf(1f, 0f, 0f),
+                    Color.BLUE to floatArrayOf(0f, 0f, 1f),
+                )) {
+                    val before = frames.get()
+                    assertTrue(egl.makeCurrent(window))
+                    GLES20.glViewport(0, 0, size, size)
+                    GLES20.glClearColor(rgb[0], rgb[1], rgb[2], 1f)
+                    GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                    assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+                    assertTrue(egl.swap(window))
+                    val deadline = SystemClock.uptimeMillis() + 10_000
+                    while (frames.get() == before && SystemClock.uptimeMillis() < deadline) {
+                        SystemClock.sleep(10)
+                    }
+                    assertTrue("GPU consumer did not receive a new published frame", frames.get() > before)
+                    assertTrue(egl.makeCurrent())
+                    consumer.updateTexImage()
+                    assertTrue("GPU consumer retained its previous frame", consumer.timestamp != previousTimestamp)
+                    previousTimestamp = consumer.timestamp
+                    val transform = FloatArray(16)
+                    val center = FloatArray(4)
+                    consumer.getTransformMatrix(transform)
+                    Matrix.multiplyMV(center, 0, transform, 0, floatArrayOf(0.5f, 0.5f, 0f, 1f), 0)
+                    GLES20.glViewport(0, 0, 1, 1)
+                    GLES20.glUseProgram(program)
+                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+                    GLES20.glBindTexture(target, textures[0])
+                    GLES20.glUniform1i(sampler, 0)
+                    GLES20.glUniform2f(uv, center[0], center[1])
+                    GLES20.glEnableVertexAttribArray(position)
+                    GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, quad)
+                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+                    GLES20.glDisableVertexAttribArray(position)
+                    val pixel = ByteBuffer.allocateDirect(4)
+                    GLES20.glReadPixels(0, 0, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+                    assertEquals("GPU consumer GL error", GLES20.GL_NO_ERROR, GLES20.glGetError())
+                    val actual = Color.rgb(pixel.get(0).toInt() and 0xff, pixel.get(1).toInt() and 0xff,
+                        pixel.get(2).toInt() and 0xff)
+                    assertEquals("GPU consumer received the wrong published frame", expected, actual)
+                }
+            } finally {
+                egl.makeCurrent()
+                if (window != EGL14.EGL_NO_SURFACE) egl.destroySurface(window)
+                surface.release()
+                consumer.release()
+                if (program != 0) GLES20.glDeleteProgram(program)
+                if (vertex != 0) GLES20.glDeleteShader(vertex)
+                if (fragment != 0) GLES20.glDeleteShader(fragment)
+                GLES20.glDeleteTextures(1, textures, 0)
             }
         }
     }

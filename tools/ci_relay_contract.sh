@@ -27,6 +27,9 @@ app_apk="$build/outputs/apk/debug/app-debug.apk"
 test_apk="$build/outputs/apk/androidTest/debug/app-debug-androidTest.apk"
 printf 'api=%s\nprofile=%s\nlegacy=%s\n' "$observed_api" "$profile" "$legacy" > "$out/platform.txt"
 sha256sum "$app_apk" "$test_apk" > "$out/apk-sha256.txt"
+if [[ "$profile" == compat ]]; then
+    python3 tools/ci_contract_report.py record --output "$out"
+fi
 install_flags=(-r)
 if (( api >= 23 )); then install_flags+=(-g); fi
 "${adb_command[@]}" install "${install_flags[@]}" "$app_apk"
