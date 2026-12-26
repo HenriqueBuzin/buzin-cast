@@ -37,6 +37,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {
     supportsMediaSaving: jest.fn(() => true),
+    getAirPlayAutoStart: jest.fn(() => false),
     getVegaOsVersion: jest.fn(() => '1.1'),
     getVideoMargin: jest.fn(() => 2),
     setVideoMargin: jest.fn(),
@@ -97,6 +98,22 @@ test('abre no menu principal com Receber como ação preferida', () => {
   const screen = render(<App />);
   expect(screen.getByLabelText('Buzin Cast')).toBeTruthy();
   expect(screen.getByRole('button', {name: 'Receber'}).props.hasTVPreferredFocus).toBe(true);
+});
+
+test('inicia o AirPlay quando habilitado e permite encerrar o receptor com Voltar', () => {
+  jest.mocked(Network.getAirPlayAutoStart).mockReturnValueOnce(true);
+  const screen = render(<App />);
+  expect(screen.getByText('mirror')).toBeTruthy();
+  remoteKey('BACK', 'RELEASED');
+  expect(screen.queryByText('mirror')).toBeNull();
+  expect(screen.getByRole('button', {name: 'Espelhamento AirPlay'}).props.hasTVPreferredFocus).toBe(true);
+  remoteKey('BACK', 'RELEASED');
+  expect(screen.getByRole('button', {name: 'Receber'})).toBeTruthy();
+});
+
+test('abre o menu quando não consegue ler a preferência de início', () => {
+  jest.mocked(Network.getAirPlayAutoStart).mockImplementationOnce(() => {throw new Error('invalid preference');});
+  expect(render(<App />).getByRole('button', {name: 'Receber'})).toBeTruthy();
 });
 
 test('separa o diagnóstico de rede e permite voltar ao menu', () => {

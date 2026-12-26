@@ -40,6 +40,8 @@ public:
   void setVideoMargin(double percent) override;
   double startAirPlayVideo(double width, double height, double fps) override;
   bool supportsMediaSaving() override;
+  bool getAirPlayAutoStart() override;
+  void setAirPlayAutoStart(bool enabled) override;
   std::string getMirrorRecordingState() override;
   void startMirrorRecording() override;
   void stopMirrorRecording() override;

@@ -25,6 +25,7 @@ const receiverRows = [
   ['relay'],
 ] as const;
 type Receiver = typeof receiverRows[number][number];
+type Page = 'home' | 'receivers' | 'status' | 'about' | 'media' | 'playback' | 'settings' | 'calibration' | 'recordings' | 'recording' | 'downloads' | 'download' | Receiver;
 const receivers = receiverRows.flat();
 const menuItems = ['receivers', 'media', 'about', 'status', 'settings'];
 const codecFields = [
@@ -45,9 +46,10 @@ function AppNavigation() {
     airplayVideo: t('mirror'), airplayAudio: t('airplayAudio'), airplay: t('airplayUrl'),
     dlna: 'DLNA', fcast: 'FCast', castv2: 'Cast V2', relay: t('relay'),
   };
-  const [page, setPage] = useState<
-    'home' | 'receivers' | 'status' | 'about' | 'media' | 'playback' | 'settings' | 'calibration' | 'recordings' | 'recording' | 'downloads' | 'download' | Receiver
-  >('home');
+  const [page, setPage] = useState<Page>(() => {
+    try {return Network.getAirPlayAutoStart() ? 'airplayVideo' : 'home';}
+    catch {return 'home';}
+  });
   const goHome = useCallback(() => setPage('home'), []);
   const goLibrary = useCallback(() => setPage('recordings'), []);
   const goDownloads = useCallback(() => setPage('downloads'), []);

@@ -37,6 +37,8 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("getRelaySenderState", &BuzinNetworkSpec::getRelaySenderState);
   methodAggregator.addMethod("stopRelaySender", &BuzinNetworkSpec::stopRelaySender);
   methodAggregator.addMethod("supportsMediaSaving", &BuzinNetworkSpec::supportsMediaSaving);
+  methodAggregator.addMethod("getAirPlayAutoStart", &BuzinNetworkSpec::getAirPlayAutoStart);
+  methodAggregator.addMethod("setAirPlayAutoStart", &BuzinNetworkSpec::setAirPlayAutoStart);
   methodAggregator.addMethod("getMirrorRecordingState", &BuzinNetworkSpec::getMirrorRecordingState);
   methodAggregator.addMethod("startMirrorRecording", &BuzinNetworkSpec::startMirrorRecording);
   methodAggregator.addMethod("stopMirrorRecording", &BuzinNetworkSpec::stopMirrorRecording);

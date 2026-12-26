@@ -69,6 +69,20 @@ um toque abriu o áudio AirPlay e outro voltou à lista com a opção em foco.
 Pressionar OK no controle reabriu o áudio. A validação com emissores em
 uma Fire TV Vega física segue pendente.
 
+## Início automático do receptor AirPlay
+
+**Configurações → Iniciar ao abrir o app** abre o Espelhamento AirPlay na
+próxima inicialização do Buzin Cast. O Vega começa com a opção desligada.
+Com a opção ligada, Voltar fecha o receptor e restaura o foco em
+Espelhamento AirPlay. A aprovação de conexões vale também nesse fluxo.
+O receptor é encerrado ao sair do primeiro plano. A execução em segundo
+plano e a inicialização junto com o dispositivo seguem pendentes.
+
+O ensaio no VVD ARM64 verifica a preferência por toque, a resposta RTSP
+após encerrar e reabrir o app, o encerramento pelo controle e o retorno
+ao menu inicial após desligar a opção. O ensaio de aprovação do AirPlay
+verifica também cancelamento, recusa e encerramento ao ir para segundo plano.
+
 ## Recuperação da descoberta após mudança de rede
 
 O anúncio DNS-SD de AirPlay, FCast e Cast V2 volta quando o Vega obtém

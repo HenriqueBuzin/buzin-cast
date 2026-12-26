@@ -18,6 +18,7 @@
 namespace BuzinNetworkTurboModule {
 namespace {
 constexpr auto NetworkRecoveryPath = "/data/network-recovery";
+constexpr auto AirPlayAutoStartPath = "/data/airplay-auto-start";
 }
 
 BuzinNetwork::BuzinNetwork() : audio([] {return std::make_unique<AirPlayAudioPlayer>();}),
@@ -58,6 +59,8 @@ double BuzinNetwork::startAirPlayVideo(double width, double height, double fps) 
   });
 }
 bool BuzinNetwork::supportsMediaSaving() {return BUZIN_MEDIA_SAVING;}
+bool BuzinNetwork::getAirPlayAutoStart() {return readBooleanSetting(AirPlayAutoStartPath, false);}
+void BuzinNetwork::setAirPlayAutoStart(bool enabled) {writeBooleanSetting(AirPlayAutoStartPath, enabled);}
 #if BUZIN_MEDIA_SAVING
 std::string BuzinNetwork::getMirrorRecordingState() {return recording.state();}
 void BuzinNetwork::startMirrorRecording() {

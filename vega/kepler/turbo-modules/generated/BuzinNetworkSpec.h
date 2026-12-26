@@ -51,6 +51,8 @@ public:
   virtual std::string getRelaySenderState() = 0;
   virtual void stopRelaySender() = 0;
   virtual bool supportsMediaSaving() = 0;
+  virtual bool getAirPlayAutoStart() = 0;
+  virtual void setAirPlayAutoStart(bool enabled) = 0;
   virtual std::string getMirrorRecordingState() = 0;
   virtual void startMirrorRecording() = 0;
   virtual void stopMirrorRecording() = 0;

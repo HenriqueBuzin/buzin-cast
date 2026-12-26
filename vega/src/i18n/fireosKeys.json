@@ -6,6 +6,8 @@
   "audioNext": "media_next",
   "audioPrevious": "media_previous",
   "audioUnknown": "unknown_track",
+  "autoStart": "setting_auto_start",
+  "autoStartHelp": "setting_auto_start_desc",
   "back": "cd_back",
   "calibrate": "tools_calibrate",
   "calibrationAdjustHint": "calibration_adjust_hint",

@@ -17,6 +17,9 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
     try {return Network.getReceiverName();} catch {return '';}
   });
   const [message, setMessage] = useState<Message | null>(null);
+  const [autoStart, setAutoStart] = useState<boolean | null>(() => {
+    try {return Network.getAirPlayAutoStart();} catch {return null;}
+  });
   const [approval, setApproval] = useState<boolean | null>(() => {
     try {return Network.getConnectionApproval();} catch {return null;}
   });
@@ -36,6 +39,11 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
     {id: 'back', label: t('back'), hint: t('returnHome'), onPress: onBack},
   ];
   const switches = [
+    {
+      id: 'autoStart', label: t('autoStart'), value: autoStart,
+      hint: t('autoStartHelp'),
+      save: (enabled: boolean) => {Network.setAirPlayAutoStart(enabled); setAutoStart(enabled);},
+    },
     {
       id: 'approval', label: t('approval'), value: approval,
       hint: t('approvalHelp'),

@@ -6,11 +6,25 @@ jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
+    getAirPlayAutoStart: jest.fn(() => false), setAirPlayAutoStart: jest.fn(),
     getConnectionApproval: jest.fn(() => false), setConnectionApproval: jest.fn(),
     getNetworkRecovery: jest.fn(() => true), setNetworkRecovery: jest.fn(),
     getExperienceProfile: jest.fn(() => 'default'), setExperienceProfile: jest.fn()},
 }));
 afterEach(() => jest.clearAllMocks());
+test('salva a preferência de iniciar o AirPlay e mantém o valor se a escrita falhar', () => {
+  const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const autoStart = () => screen.getByRole('switch', {name: 'Iniciar ao abrir o app'});
+  expect(autoStart().props.accessibilityState.checked).toBe(false);
+  fireEvent.press(autoStart());
+  expect(Network.setAirPlayAutoStart).toHaveBeenCalledWith(true);
+  expect(autoStart().props.accessibilityState.checked).toBe(true);
+  jest.mocked(Network.setAirPlayAutoStart).mockImplementationOnce(() => {throw new Error('disk full');});
+  fireEvent.press(autoStart());
+  expect(screen.getByText('Não foi possível salvar a preferência.')).toBeTruthy();
+  expect(autoStart().props.accessibilityState.checked).toBe(true);
+});
+
 test('edita e salva o nome, preservando a tela em falha de armazenamento', () => {
   const back = jest.fn();
   const screen = render(<SettingsScreen onBack={back} onCalibration={jest.fn()} />);
