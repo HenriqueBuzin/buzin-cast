@@ -30,6 +30,9 @@ public final class LegacyReceiverSession {
         default void controlsChanged() {}
         default void mediaChanged() {}
         default void streamChanged() {}
+        default void connectionChanged(int count) {}
+        default void senderVolumeChanged(float db) {}
+        default double senderVolumeQuery(double raw) {return raw;}
         /** Runs on the native admission worker, never on the UI or decoder thread. */
         default boolean authorize(String peer) {return true;}
         default void pin(String code) {}
@@ -97,6 +100,11 @@ public final class LegacyReceiverSession {
             @Override public void stop(long token) {listener.urlStop(token);}
         });
         queue.connections(listener::streamChanged);
+        queue.connectionEvents(listener::connectionChanged);
+        queue.volume(new VideoFrameQueue.Volume() {
+            @Override public void changed(float db) {listener.senderVolumeChanged(db);}
+            @Override public double query(double raw) {return listener.senderVolumeQuery(raw);}
+        });
         queue.admission(peer->!stopping.get() && listener.authorize(peer) && !stopping.get());
         if(options!=null && options.requirePin)queue.pin(listener::pin);
         queue.media(new VideoFrameQueue.Media() {
@@ -283,6 +291,8 @@ public final class LegacyReceiverSession {
         }
     }
     public void configureAudioBuffer(int cushionMs,int percentile) {audioPlayer.configureBuffer(cushionMs,percentile);}
+    /** Negative gain selects the standalone probe's original raw-dB path. */
+    public void clientVolumeGain(float gain) {audioPlayer.clientGain=gain<0?-1:Math.min(1,gain);}
     public void audioFocusGain(float gain) {audioPlayer.focusGain=Math.max(0,Math.min(1,gain));}
     public void control(LegacyDacp.Command command,LegacyDacp.Completion completion) {
         LegacyDacp current=controls;

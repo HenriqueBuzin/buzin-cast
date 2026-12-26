@@ -8,6 +8,7 @@ import android.app.Service;
 import android.content.Context;
 import android.content.Intent;
 import android.content.pm.ServiceInfo;
+import android.media.AudioManager;
 import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
@@ -199,7 +200,24 @@ public final class LegacyReceiverService extends Service {
     private boolean urlRequested,urlStopping,urlPlay=true;
     private LegacyReceiverSession parkedNative,detachingNative;
     private int outputEpoch;
-    private float systemGain;
+    private float systemGain,airplayGain=1;
+    private LegacyVolumePolicy volume;
+    private final Runnable volumePoll=new Runnable() {
+        @Override public void run() {
+            if(destroyed || stopping || session==null || session.connectionCount()==0)return;
+            updateVolumeOwner();volume.poll(SystemClock.elapsedRealtime());
+            main.postDelayed(this,200);
+        }
+    };
+    private boolean ownsAirplayVolume() {
+        return !stopping && session!=null && session.connectionCount()>0 &&
+            (!urlRequested || urlOwner==Protocol.AIRPLAY) && !relay.receiving();
+    }
+    private void updateVolumeOwner() {volume.connected(ownsAirplayVolume());}
+    private void applyUrlGain() {
+        if(urlPlayer!=null && !urlStopping)urlPlayer.gain(urlGain*(urlOwner==Protocol.AIRPLAY?airplayGain:1));
+    }
+    private void endVolume() {main.removeCallbacks(volumePoll);if(volume!=null)volume.connected(false);}
     private LegacyReceiverSession urlStreamSession,nativeUrlSession;
     private long urlStreamEpoch,nativeUrlToken;
     private float urlGain=1,urlSpeed=1;
@@ -281,6 +299,27 @@ public final class LegacyReceiverService extends Service {
             }
             reconcile();
         }),BuildConfig.VIDEO_DOWNLOAD_ENABLED);
+        AudioManager audio=(AudioManager)getSystemService(AUDIO_SERVICE);
+        volume=new LegacyVolumePolicy(new LegacyVolumePolicy.Output() {
+            public int index() {return audio.getStreamVolume(AudioManager.STREAM_MUSIC);}
+            public int maximum() {return audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC);}
+            public void index(int value) {
+                try {audio.setStreamVolume(AudioManager.STREAM_MUSIC,value,0);}
+                catch(RuntimeException unavailable) {record("AirPlay volume unavailable: "+unavailable.getClass().getSimpleName());}
+            }
+            public void gain(float gain) {
+                airplayGain=gain<0?1:gain;
+                if(session!=null)session.clientVolumeGain(gain);
+                applyUrlGain();
+            }
+            public boolean step(int direction) {
+                LegacyReceiverSession current=session;
+                if(!ownsAirplayVolume() || !current.controls().ready)return false;
+                current.control(direction>0?LegacyDacp.Command.VOLUME_UP:LegacyDacp.Command.VOLUME_DOWN,null);
+                return true;
+            }
+        });
+        volume.configure(prefs.syncClientVolume());
         systemMedia=new LegacySystemMedia(this,new LegacySystemMedia.Sink() {
             @Override public void command(LegacyDacp.Command command) {control(command,null);}
             @Override public void gain(float gain) {
@@ -333,6 +372,7 @@ public final class LegacyReceiverService extends Service {
                 pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();pinCode=null;
                 if(session!=null)stopNative();
             } else if(wanted())approval.open();
+            volume.configure(prefs.syncClientVolume());
             if(session!=null && !stopping) {
                 io.buzincast.fireos3probe.ReceiverOptions options=prefs.options();
                 session.configureAudioBuffer(options.cushionMs,options.percentile);
@@ -371,7 +411,7 @@ public final class LegacyReceiverService extends Service {
                     if(state!=null && state.durationMs>0)urlPlayer.seek(Math.min(LegacyUrlRequest.MAX_POSITION_MS,Math.min(state.durationMs,Math.max(0,state.positionMs+(command==LegacyDacp.Command.REWIND?-10000:10000)))));
                     break;
                 case VOLUME_UP: case VOLUME_DOWN:
-                    urlGain=Math.max(0,Math.min(1,urlGain+(command==LegacyDacp.Command.VOLUME_UP?.05f:-.05f)));urlPlayer.gain(urlGain);break;
+                    urlGain=Math.max(0,Math.min(1,urlGain+(command==LegacyDacp.Command.VOLUME_UP?.05f:-.05f)));applyUrlGain();break;
                 default: break;
             }
             return;
@@ -442,7 +482,7 @@ public final class LegacyReceiverService extends Service {
         relay.stop();
         currentUrlRequest=request;
         urlRequestEpoch++;pendingUrl=request;urlPlay=true;urlRequested=true;urlFailure=null;urlGain=urlSpeed=1;urlOwner=protocol;
-        urlStreamSession=session;urlStreamEpoch=session==null?0:session.streamEpoch();
+        updateVolumeOwner();urlStreamSession=session;urlStreamEpoch=session==null?0:session.streamEpoch();
         if(protocol!=Protocol.LOCAL)launchReceiverIfRequested();
         reconcile();
     }
@@ -477,7 +517,7 @@ public final class LegacyReceiverService extends Service {
             acquireWakeLock();urlPlayer.focusGain(systemGain);bindSurface();
         }
         LegacyUrlRequest request=pendingUrl;pendingUrl=null;
-        urlPlayer.gain(urlGain);urlGeneration=urlPlayer.load(request,urlPlay);urlPlayer.speed(urlSpeed);
+        applyUrlGain();urlGeneration=urlPlayer.load(request,urlPlay);urlPlayer.speed(urlSpeed);
     }
     void urlSpeed(float speed) {
         if(Float.isNaN(speed) || Float.isInfinite(speed) || speed<.25f || speed>4)throw new IllegalArgumentException("Invalid playback speed");
@@ -650,7 +690,7 @@ public final class LegacyReceiverService extends Service {
         @Override public void gain(Protocol protocol,float gain) {
             owns(protocol);
             if(Float.isNaN(gain) || Float.isInfinite(gain) || gain<0 || gain>1)throw new IllegalArgumentException("Invalid media gain");
-            urlGain=gain;if(urlPlayer!=null && !urlStopping)urlPlayer.gain(gain);
+            urlGain=gain;applyUrlGain();
         }
         @Override public void speed(Protocol protocol,float speed) {
             owns(protocol);
@@ -665,7 +705,7 @@ public final class LegacyReceiverService extends Service {
         }
     }
     private void startNative() {
-        approval.open();
+        approval.open();volume.configure(prefs.syncClientVolume());
         main.removeCallbacks(retry);main.removeCallbacks(stable);
         busy=true;stopping=false;failure=null;name=prefs.name();final int owner=++generation;
         acquireWakeLock();
@@ -706,7 +746,7 @@ public final class LegacyReceiverService extends Service {
             @Override public void stopped() {post(()-> {
                 pinCode=null;
                 if(nativeUrlSession==session && urlOwner==Protocol.AIRPLAY)stopUrl();
-                session=null;parkedNative=detachingNative=null;++outputEpoch;
+                endVolume();session=null;parkedNative=detachingNative=null;++outputEpoch;
                 running=busy=video=stopping=false;width=height=0;if(!urlRequested)releaseWakeLock();
                 record(getString(R.string.server_stopped));reconcile();
             });}
@@ -723,6 +763,19 @@ public final class LegacyReceiverService extends Service {
                     (session.mirroring() || session.audioActive()))stopUrl();
                 publish();
             });}
+            @Override public void connectionChanged(int count) {post(()-> {
+                if(stopping)return;
+                if(count==0)endVolume();
+                else if(count==1) {
+                    updateVolumeOwner();main.removeCallbacks(volumePoll);main.post(volumePoll);
+                }
+            });}
+            @Override public void senderVolumeChanged(float db) {post(()-> {
+                if(ownsAirplayVolume()) {updateVolumeOwner();volume.sender(db,SystemClock.elapsedRealtime());}
+            });}
+            @Override public double senderVolumeQuery(double raw) {
+                return owner==generation && !stopping && !destroyed?volume.query():raw;
+            }
             @Override public boolean acceptsUrl() {return true;}
             @Override public void urlPlay(long token,LegacyUrlRequest request) {post(()-> {
                 if(stopping || session==null || failure!=null || session.isClosed()) {if(session!=null)session.finishUrl(token);return;}
@@ -768,7 +821,7 @@ public final class LegacyReceiverService extends Service {
             public void ended() {capture.ended();relay.ended();}
         });session.audioFocusGain(0);bindSurface();session.start();
     }
-    private void stopNative() {pinCode=null;approval.close();main.removeCallbacks(stable);video=false;if(!stopping) {stopping=busy=true;session.stop();}}
+    private void stopNative() {pinCode=null;approval.close();main.removeCallbacks(stable);video=false;if(!stopping) {stopping=busy=true;endVolume();session.stop();}}
     private void record(String text) {if(events.size()==100)events.removeFirst();events.addLast(text);}
     private void publish() {
         relayAvailable=(visible || prefs.background() || bootSession) && reconnect.online() && !urlRequested && !destroyed && !stopping;
@@ -835,7 +888,7 @@ public final class LegacyReceiverService extends Service {
     }
     private void demote() {if(promoted) {stopForeground(true);promoted=false;}}
     @Override public void onDestroy() {
-        destroyed=true;++outputEpoch;client=null;observer=null;target=null;closeWatcher();
+        destroyed=true;endVolume();++outputEpoch;client=null;observer=null;target=null;closeWatcher();
         pinCode=null;
         approval.close();
         if(capture!=null)capture.close();

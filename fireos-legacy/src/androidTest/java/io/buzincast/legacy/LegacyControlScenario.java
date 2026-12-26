@@ -41,6 +41,7 @@ final class LegacyControlScenario {
         if(findOnUi(runner,activity,"sender-0").isShown())throw new AssertionError("Controls visible without a resolved sender");
         if(systemMedia)LegacyPlainAudioScenario.check(runner,activity);
         try(Peer first=new Peer(address,"17017");Peer second=new Peer(address,"27017")) {
+            if(!metadata)volumeChecks(runner,activity,first);
             first.identify();
             try {await(runner,()->find(activity,"sender-0").isShown());}
             catch(AssertionError error) {throw new AssertionError(error.getMessage()+"; "+controlDiagnostic(runner,activity),error);}
@@ -72,6 +73,81 @@ final class LegacyControlScenario {
             if(systemMedia)LegacySystemMediaScenario.stopped(runner,activity);
         }
         return activity;
+    }
+    /** A held RTSP connection, real Android music-stream indices and a DNS-SD-resolved DACP peer. */
+    private static void volumeChecks(Instrumentation runner,Activity activity,Peer peer) throws Exception {
+        android.media.AudioManager audio=(android.media.AudioManager)activity.getSystemService(Activity.AUDIO_SERVICE);
+        int stream=android.media.AudioManager.STREAM_MUSIC,max=audio.getStreamMaxVolume(stream),original=audio.getStreamVolume(stream);
+        if(max<3)throw new AssertionError("Music stream has insufficient volume steps");
+        LegacyReceiverService service=(LegacyReceiverService)LegacyApprovalScenario.read(runner,activity,"service");
+        io.buzincast.fireos3probe.LegacyReceiverSession live=(io.buzincast.fireos3probe.LegacyReceiverSession)LegacyApprovalScenario.read(runner,service,"session");
+        LegacyPreferences prefs=new LegacyPreferences(activity);
+        if(!prefs.syncClientVolume())throw new AssertionError("Sync sender volume must be enabled by default");
+        int half=max/2,next=half+1;
+        float halfDb=LegacyVolumePolicy.db((float)half/max),nextDb=LegacyVolumePolicy.db((float)next/max);
+        try {
+            try(Socket connection=new Socket("127.0.0.1",live.listeningPort())) {
+                connection.setSoTimeout(5000);
+                exchange(connection,"OPTIONS * RTSP/1.0",1,"DACP-ID: "+peer.id+"\r\nActive-Remote: "+peer.token+"\r\n","");
+                LegacyApprovalScenario.await(()->live.connectionCount()>0 && live.controls().ready);
+                Object player=LegacyApprovalScenario.read(runner,live,"audioPlayer");
+                exchange(connection,"SET_PARAMETER * RTSP/1.0",2,"","volume: "+halfDb+"\r\n");
+                LegacyApprovalScenario.await(()->audio.getStreamVolume(stream)==half && (Float)LegacyApprovalScenario.read(runner,player,"clientGain")==1f);
+                expectVolume(connection,3,halfDb);
+                int base=peer.size();audio.setStreamVolume(stream,next,0);peer.expect(base,"volumeup");
+                exchange(connection,"SET_PARAMETER * RTSP/1.0",4,"","volume: "+nextDb+"\r\n");
+                SystemClock.sleep(1000);
+                if(peer.size()!=base+1 || audio.getStreamVolume(stream)!=next)throw new AssertionError("Local volume caused an echo or changed after acknowledgement");
+                expectVolume(connection,5,nextDb);
+                ui(runner,()-> {
+                    LegacyRecordingScenario.click(activity,"nav-settings");
+                    LegacyRecordingScenario.click(activity,"sync_client_volume");
+                });
+                LegacyApprovalScenario.await(()->!prefs.syncClientVolume() && Math.abs((Float)LegacyApprovalScenario.read(runner,player,"clientGain")-LegacyVolumePolicy.gain((float)next/max))<.001f);
+                exchange(connection,"SET_PARAMETER * RTSP/1.0",6,"","volume: -12.0\r\n");
+                LegacyApprovalScenario.await(()->Math.abs((Float)LegacyApprovalScenario.read(runner,player,"clientGain")-(float)Math.pow(10,-12.0/20))<.001f);
+                if(audio.getStreamVolume(stream)!=next)throw new AssertionError("Unsynced sender changed system volume");
+                expectVolume(connection,7,-12);
+                exchange(connection,"SET_PARAMETER * RTSP/1.0",8,"","volume: -30.0\r\n");
+                LegacyApprovalScenario.await(()->(Float)LegacyApprovalScenario.read(runner,player,"clientGain")==0f);
+                expectVolume(connection,9,-144);
+                ui(runner,()->LegacyRecordingScenario.click(activity,"sync_client_volume"));
+                LegacyApprovalScenario.await(()->prefs.syncClientVolume() && audio.getStreamVolume(stream)==0 &&
+                    (Float)LegacyApprovalScenario.read(runner,player,"clientGain")==1f);
+                if(LegacyApprovalScenario.read(runner,service,"session")!=live)throw new AssertionError("Volume toggle restarted receiver");
+                expectVolume(connection,10,-144);
+            }
+            LegacyApprovalScenario.await(()->live.connectionCount()==0 && audio.getStreamVolume(stream)==next);
+        } finally {
+            ui(runner,()-> {
+                prefs.bool("sync_client_volume",true);LegacyReceiverService.dispatch(activity,LegacyReceiverService.CONFIGURE);
+                LegacyRecordingScenario.click(activity,"nav-overview");
+            });
+            audio.setStreamVolume(stream,original,0);
+        }
+    }
+    private static String exchange(Socket socket,String first,int seq,String extra,String body) throws Exception {
+        socket.getOutputStream().write((first+"\r\nCSeq: "+seq+"\r\n"+extra+
+            "Content-Type: text/parameters\r\nContent-Length: "+body.length()+"\r\n\r\n"+body).getBytes("US-ASCII"));
+        java.io.InputStream in=socket.getInputStream();
+        ByteArrayOutputStream header=new ByteArrayOutputStream();
+        while(!header.toString("US-ASCII").endsWith("\r\n\r\n")) {
+            int value=in.read();if(value<0 || header.size()>8192)throw new AssertionError("Truncated RTSP response");
+            header.write(value);
+        }
+        String response=header.toString("US-ASCII");
+        if(!response.startsWith("RTSP/1.0 200 OK"))throw new AssertionError(response);
+        int length=0;
+        for(String line:response.split("\r\n"))
+            if(line.toLowerCase(java.util.Locale.US).startsWith("content-length:"))length=Integer.parseInt(line.substring(15).trim());
+        if(length<0 || length>8192)throw new AssertionError("Invalid RTSP response length");
+        byte[] bytes=new byte[length];new java.io.DataInputStream(in).readFully(bytes);
+        return new String(bytes,"US-ASCII");
+    }
+    private static void expectVolume(Socket socket,int seq,float expected) throws Exception {
+        String response=exchange(socket,"GET_PARAMETER * RTSP/1.0",seq,"","volume\r\n").trim();
+        if(!response.startsWith("volume:") || Math.abs(Double.parseDouble(response.substring(7).trim())-expected)>.02)
+            throw new AssertionError("Wrong RTSP volume: "+response+" expected "+expected);
     }
     private static void systemChecks(Instrumentation runner,Activity activity,Peer peer) throws Exception {
         LegacySystemMediaScenario.metadata(runner,activity);

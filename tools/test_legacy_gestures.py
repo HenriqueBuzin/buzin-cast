@@ -199,6 +199,7 @@ def main():
         else:result=system_instrument(options) if args.system_media else adb('shell','am','instrument','-w',*options,args.package+'.test/io.buzincast.legacy.LegacyGestureChecks',timeout=420 if args.advertisement else 300 if args.https or args.orientation else 180)
         (args.output/'instrumentation.txt').write_text(result,encoding='utf-8')
         if 'INSTRUMENTATION_RESULT: status=pass' not in result or 'INSTRUMENTATION_CODE: -1' not in result:
+            print(result[-12000:],flush=True)
             raise AssertionError('Instrumentation did not pass; inspect instrumentation.txt')
         expected=('download=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'download=mp4_hls_dash_multiperiod_bframes_cancel_local_library') if args.download else ('recording=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'recording=native_h264_pcm_mkv_local_play_export_delete') if args.recording else 'native_url=native_http_play_info_rate_seek_stop_and_lifecycle' if args.native_url else 'dlna=shared_soap_playback_photos_and_lifecycle' if args.dlna else 'fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle' if args.fcast else 'url_service=native_handoff_http_controls_error_recovery_and_cleanup' if args.url_service else 'controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement' if args.controls else 'gestures=touch_and_dpad_across_receiver_restart'
         if args.orientation:expected='orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface'
@@ -213,6 +214,10 @@ def main():
         if args.relay_app:expected='relay_app=tools_service_avc_pcm_surface_focus_native_capture_and_takeover'
         if 'INSTRUMENTATION_RESULT: '+expected not in result:raise AssertionError('Test APK did not run the requested scenario')
         report['instrumentation_result']=expected
+        if args.controls and not args.metadata and not args.system_media:
+            if 'INSTRUMENTATION_RESULT: sender_volume=rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore' not in result:
+                raise AssertionError('Missing AirPlay sender volume scenario')
+            report['sender_volume_runtime']='pass'
         if args.orientation or args.advertisement:
             from check_legacy_wire_settings import evidence, filenames
             scenario='orientation' if args.orientation else 'advertisement'

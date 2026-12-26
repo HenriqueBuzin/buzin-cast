@@ -53,6 +53,7 @@ public final class LegacyGestureChecks extends Instrumentation {
             if(controls) {
                 activity=LegacyControlScenario.run(this,metadata,systemMedia);result.putString("status","pass");
                 result.putString("controls","native_rtsp_mdns_http_touch_media_keys_and_sender_replacement");
+                if(!metadata)result.putString("sender_volume","rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore");
                 if(metadata)result.putString("metadata","synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup");
                 if(systemMedia) {
                     result.putString("system_media","platform_metadata_artwork_background_keys_and_cleanup");

@@ -53,6 +53,8 @@ class PreviewGateTest(unittest.TestCase):
                         for name,samples in zip(LATENCY_NAMES,(11025,0,22050,11025)):
                             (folder/f"advertisement-{name}.rtsp").write_bytes(f"RTSP/1.0 200 OK\r\nAudio-Latency: {samples}\r\n\r\n".encode())
                     data["wire_settings"]=wire_evidence(folder,scenario)
+                if scenario == "controls":
+                    data["sender_volume_runtime"] = "pass"
                 if scenario == "media_settings":
                     data["media_settings_runtime"] = "pass"
                 if scenario == "discovery":
@@ -120,6 +122,14 @@ class PreviewGateTest(unittest.TestCase):
         self.write_reports(PACKAGES[0])
         self.path(17, "discovery").unlink()
         self.modify(22, "discovery", instrumentation_result="generic_smoke")
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(20, len(report["verified"]))
+
+    def test_requires_sender_volume_in_both_apis(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17, "controls", sender_volume_runtime="fail")
+        self.modify(22, "controls", sender_volume_runtime=None)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
         self.assertEqual(20, len(report["verified"]))

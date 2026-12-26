@@ -125,6 +125,30 @@ reais nas duas versões e nos dispositivos-alvo.
   Android; decodificação de dimensões retrato reais e hardware físico seguem
   pendentes.
 
+### Sincronização do volume AirPlay
+
+- O controle de configurações `sync_client_volume` usa a chave, a tradução e o
+  default da versão atual. A alteração é aplicada durante a mesma sessão:
+  com sincronização, o volume do emissor passa ao stream de música Android
+  sem aplicar atenuação duplicada; sem sincronização, o volume do Android
+  permanece independente e o ganho do emissor afeta PCM e mídia URL AirPlay.
+- O receptor responde a GET_PARAMETER de volume com o valor do stream de
+  música (sincronizado) ou do emissor (não sincronizado). O mute de -30 dB
+  equivale a -144 dB, tal como na edição moderna.
+- A leitura do índice Android durante conexões AirPlay evita o eco de uma
+  alteração própria. Alterações locais geram comandos DACP limitados por
+  direção, 32 passos e 800 ms de espera por confirmação. O volume anterior
+  é restaurado quando o último cliente sai após silenciar o stream, desde
+  que ele ainda esteja silenciado. A política não modifica playback local,
+  FCast/DLNA ou relé quando estes são donos da saída.
+- O cenário `controls` agora exige a evidência de volume com RTSP persistente,
+  índices reais de AudioManager, alteração de configuração sem reinício,
+  consultas, ganho configurado, retorno DACP e restauração após mute, nas
+  duas APIs e edições. Não mede amplitude física de HDMI, controle remoto
+  real ou rotas de volume fixo; estas continuam pendentes de validação.
+  A consulta usa um snapshot atualizado no thread principal; mudanças
+  externas de volume são observadas a cada 200 ms durante a conexão.
+
 ### Evidência CI de regressão
 
 No run 51956406833, a edição geral passou os 14 cenários anteriores e
@@ -138,5 +162,15 @@ No run 51957860448, a edição DE/AT não chegou a compilar por falha na
 resolução do plugin Gradle Kotlin 2.4.21; a edição Geral concluiu o job
 com sucesso em ambas as APIs. Não é
 evidência de regressão funcional nem aprovação da edição regional.
+
+No run 51959666239, o relatório da edição DE/AT localizou a falha de API17
+em `LegacyDiscoveryScenario.returnToApp`: a Activity original não voltou
+ao primeiro plano após o teste de abertura desativada. O log do Android
+registra dois START com as flags antigas, sem uma nova exibição. O retorno
+manual agora segue o Intent de launcher usado pelo teste de relé, acompanha
+a Activity realmente retomada e exige que ela esteja ligada ao mesmo
+serviço. A abertura automática continua sendo testada por RTSP real com
+o app em segundo plano, não por chamada direta da Activity. A correção
+precisa ser confirmada no CI.
 
 A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).

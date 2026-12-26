@@ -111,6 +111,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing native orientation evidence")
                 if scenario == "advertisement" and item.get("advertisement_runtime") != "pass":
                     raise ValueError("Missing wire advertisement evidence")
+                if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
+                    raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":
                     raise ValueError("Missing native media settings evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":

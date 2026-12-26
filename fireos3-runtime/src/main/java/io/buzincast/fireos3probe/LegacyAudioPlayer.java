@@ -21,7 +21,7 @@ final class LegacyAudioPlayer {
     volatile int playEvents;
     volatile int tunedCushionMs;
     volatile boolean running, outputActive;
-    volatile float focusGain=1;
+    volatile float focusGain=1,clientGain=-1;
     private final Runnable outputChanged;
     interface PcmTap {void decoded(short[] pcm,int offset,int count,long ptsNs);}
     volatile PcmTap tap;
@@ -114,7 +114,8 @@ final class LegacyAudioPlayer {
                         firstSignalFrame = writtenFrames + i/2; break;
                     }
                 }
-                float gain = muted ? 0 : queue.gain()*focusGain;
+                float override=clientGain;
+                float gain = muted ? 0 : (override<0?queue.gain():override)*focusGain;
                 if (gain != lastGain) { track.setStereoVolume(gain, gain); lastGain = gain; }
                 int offset = 0;
                 while (offset < pcm.length && !stop.stopped() && generation == queue.generation()) {

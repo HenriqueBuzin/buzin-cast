@@ -67,6 +67,7 @@ final class LegacyPreferences {
         if(value<0 || value>=LegacyProfiles.PERCENTILES.length)throw new IllegalArgumentException("Invalid adaptive step");
         preferences.edit().putInt("audio_adaptive_step",value).apply();
     }
+    boolean syncClientVolume() {return LegacyMediaSettings.bool(preferences.getAll(),"sync_client_volume",true);}
     boolean advertiseVideo() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_video",true);}
     boolean advertiseMirroring() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_mirroring",true);}
     boolean advertiseAudio() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_audio",true);}

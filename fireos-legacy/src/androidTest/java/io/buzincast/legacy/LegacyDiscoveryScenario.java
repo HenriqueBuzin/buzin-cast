@@ -2,7 +2,6 @@ package io.buzincast.legacy;
 
 import android.app.Activity;
 import android.app.Instrumentation;
-import android.content.Intent;
 import android.os.SystemClock;
 import android.view.View;
 import io.buzincast.fireos3probe.LegacyNetwork;
@@ -28,10 +27,19 @@ final class LegacyDiscoveryScenario {
             setting.performClick();
         });
     }
-    private static void returnToApp(Instrumentation runner,Activity activity) throws Exception {
-        ui(runner,()->activity.startActivity(new Intent(activity,LegacyActivity.class)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP)));
-        await(()->(Boolean)read(runner,activity,"foreground"));
+    private static void returnToApp(Instrumentation runner,AtomicReference<Activity> current) throws Exception {
+        // On API17 the activity-context CLEAR_TOP/SINGLE_TOP path can deliver
+        // an intent without foregrounding the task. Use the launcher path.
+        if(!(Boolean)read(runner,current.get(),"foreground"))
+            current.set(LegacyRelayAppScenario.launch(runner,current.get()));
+    }
+    private static boolean foreground(Instrumentation runner,AtomicReference<Activity> current,
+            Instrumentation.ActivityMonitor monitor,LegacyReceiverService owner) {
+        Activity newActivity=monitor.getLastActivity();
+        if(newActivity!=null && newActivity!=current.get() && (Boolean)read(runner,newActivity,"foreground")) {
+            current.set(newActivity);((LegacyGestureChecks)runner).activeActivity(newActivity);
+        }
+        return (Boolean)read(runner,current.get(),"foreground") && read(runner,current.get(),"service")==owner;
     }
     private static Socket options(int port) throws IOException {
         Socket socket=new Socket("127.0.0.1",port);
@@ -78,37 +86,44 @@ final class LegacyDiscoveryScenario {
         LegacyReceiverSession initial=(LegacyReceiverSession)read(runner,service,"session");
         int port=initial.listeningPort();
         InetAddress lan=LegacyNetwork.select().address;
+        AtomicReference<Activity> current=new AtomicReference<>(activity);
+        boolean completed=false;
         try {
             // Real RTSP connection with the app backgrounded: disabled, then enabled.
-            toggle(runner,activity,"launch_on_connect");
+            toggle(runner,current.get(),"launch_on_connect");
             if(prefs.launchOnConnect())throw new AssertionError("Launch setting did not persist");
-            ui(runner,()->activity.moveTaskToBack(true));
-            await(()->!(Boolean)read(runner,activity,"foreground"));
+            ui(runner,()->current.get().moveTaskToBack(true));
+            await(()->!(Boolean)read(runner,current.get(),"foreground"));
+            Instrumentation.ActivityMonitor disabledMonitor=runner.addMonitor(LegacyActivity.class.getName(),null,false);
             try(Socket peer=options(port)) {
                 await(()->initial.connectionCount()>0);
                 SystemClock.sleep(800);
-                if((Boolean)read(runner,activity,"foreground"))throw new AssertionError("Disabled setting launched app");
-            }
+                Activity shown=disabledMonitor.getLastActivity();
+                if((Boolean)read(runner,current.get(),"foreground") ||
+                    shown!=null && (Boolean)read(runner,shown,"foreground"))throw new AssertionError("Disabled setting launched app");
+            } finally {runner.removeMonitor(disabledMonitor);}
             await(()->initial.connectionCount()==0);
-            returnToApp(runner,activity);
-            toggle(runner,activity,"launch_on_connect");
+            returnToApp(runner,current);
+            await(()->read(runner,current.get(),"service")==service);
+            toggle(runner,current.get(),"launch_on_connect");
             if(!prefs.launchOnConnect())throw new AssertionError("Launch setting did not persist");
-            ui(runner,()->activity.moveTaskToBack(true));
-            await(()->!(Boolean)read(runner,activity,"foreground"));
+            ui(runner,()->current.get().moveTaskToBack(true));
+            await(()->!(Boolean)read(runner,current.get(),"foreground"));
+            Instrumentation.ActivityMonitor monitor=runner.addMonitor(LegacyActivity.class.getName(),null,false);
             try(Socket peer=options(port)) {
-                await(()->(Boolean)read(runner,activity,"foreground") && initial.connectionCount()>0);
-            }
+                await(()->foreground(runner,current,monitor,service) && initial.connectionCount()>0);
+            } finally {runner.removeMonitor(monitor);}
             await(()->initial.connectionCount()==0);
 
             // All extra receivers enabled first, with actual sockets on the LAN.
             ui(runner,()-> {
                 prefs.bool("fcast_enabled",true);prefs.bool("dlna_enabled",true);prefs.bool("castv2_enabled",true);
                 prefs.bool("network_recovery",false);
-                LegacyReceiverService.dispatch(activity,LegacyReceiverService.CONFIGURE);
+                LegacyReceiverService.dispatch(current.get(),LegacyReceiverService.CONFIGURE);
             });
             await(()->listener(runner,service,"fcast")>0 && listener(runner,service,"dlna")>0 && listener(runner,service,"castV2")>0);
             int fcast=listener(runner,service,"fcast"),dlna=listener(runner,service,"dlna"),cast=listener(runner,service,"castV2");
-            toggle(runner,activity,"usb_only");
+            toggle(runner,current.get(),"usb_only");
             await(()->read(runner,service,"session")==null && read(runner,service,"selectedNetwork")==null &&
                     ((LegacyReconnect)read(runner,service,"reconnect")).initialized() && !((LegacyReconnect)read(runner,service,"reconnect")).online() &&
                     read(runner,service,"fcast")==null && read(runner,service,"dlna")==null && read(runner,service,"castV2")==null &&
@@ -118,20 +133,27 @@ final class LegacyDiscoveryScenario {
                     !prefs.fcast() || !prefs.dlna() || !prefs.castV2())
                 throw new AssertionError("USB mode lost user preferences or attempted network fallback");
             assertClosed(lan,port);assertClosed(lan,fcast);assertClosed(lan,dlna);assertClosed(lan,cast);
-            toggle(runner,activity,"usb_only");
+            toggle(runner,current.get(),"usb_only");
             await(()->(Boolean)read(runner,service,"running") && listener(runner,service,"fcast")>0 &&
                     listener(runner,service,"dlna")>0 && listener(runner,service,"castV2")>0);
             LegacyReceiverSession restored=(LegacyReceiverSession)read(runner,service,"session");
             if(prefs.usbOnly() || restored==initial)throw new AssertionError("Old receiver retained after discovery change");
             try(Socket peer=options(restored.listeningPort())) {await(()->restored.connectionCount()>0);}
+            completed=true;
         } finally {
-            returnToApp(runner,activity);
-            ui(runner,()-> {
-                prefs.bool("usb_only",false);prefs.bool("launch_on_connect",true);prefs.bool("network_recovery",true);
-                prefs.bool("fcast_enabled",false);prefs.bool("dlna_enabled",false);prefs.bool("castv2_enabled",false);
-                LegacyReceiverService.dispatch(activity,LegacyReceiverService.CONFIGURE);
-            });
-            await(()->(Boolean)read(runner,service,"running"));
+            // Do not mask a scenario failure with a second foregrounding error.
+            try {
+                returnToApp(runner,current);
+                ui(runner,()-> {
+                    prefs.bool("usb_only",false);prefs.bool("launch_on_connect",true);prefs.bool("network_recovery",true);
+                    prefs.bool("fcast_enabled",false);prefs.bool("dlna_enabled",false);prefs.bool("castv2_enabled",false);
+                    LegacyReceiverService.dispatch(current.get(),LegacyReceiverService.CONFIGURE);
+                });
+                await(()->(Boolean)read(runner,service,"running"));
+            } catch(Exception | AssertionError cleanup) {
+                if(completed)throw cleanup;
+                android.util.Log.e("LegacyDiscoveryScenario","Cleanup after failed discovery scenario",cleanup);
+            }
         }
     }
 }

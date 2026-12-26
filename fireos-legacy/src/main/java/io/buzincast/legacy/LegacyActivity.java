@@ -587,6 +587,7 @@ public final class LegacyActivity extends Activity {
                 new int[]{24,30,60,120},prefs::maxFps,this::restart));
         fps.setTag("max_fps");addSpaced(body,fps,-2);
         restartToggle(body,R.string.setting_overscanned,R.string.setting_overscanned_desc,"overscanned",prefs.overscanned());
+        toggle(body,R.string.setting_sync_client_volume,R.string.setting_sync_client_volume_desc,"sync_client_volume",prefs.syncClientVolume());
         toggle(body,R.string.setting_keep_screen_on,R.string.setting_keep_screen_on_desc,"keep_screen_on",prefs.keepScreenOn());
         toggle(body,R.string.setting_fcast,R.string.setting_fcast_desc,"fcast_enabled",prefs.fcast());
         toggle(body,R.string.setting_dlna,R.string.setting_dlna_desc,"dlna_enabled",prefs.dlna());

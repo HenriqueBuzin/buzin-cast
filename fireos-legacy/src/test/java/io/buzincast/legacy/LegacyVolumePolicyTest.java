@@ -1,0 +1,80 @@
+package io.buzincast.legacy;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+import org.junit.Test;
+import static org.junit.Assert.*;
+
+public class LegacyVolumePolicyTest {
+    private static final class Output implements LegacyVolumePolicy.Output {
+        int index=8,writes;
+        float gain;
+        boolean fixed,available=true;
+        final List<Integer> steps=new ArrayList<>();
+        public int index() {return index;}
+        public int maximum() {return 10;}
+        public void index(int value) {writes++;if(!fixed)index=value;}
+        public void gain(float value) {gain=value;}
+        public boolean step(int direction) {if(!available)return false;steps.add(direction);return true;}
+    }
+    @Test public void senderUsesSystemStreamWithoutDoubleAttenuationOrEcho() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-12,0);
+        assertEquals(6,audio.index);assertEquals(1,audio.gain,0);assertEquals(-12,policy.query(),.0001);
+        policy.poll(200);assertTrue(audio.steps.isEmpty());assertEquals(1,audio.writes);
+        policy.sender(Float.NaN,300);policy.sender(Float.POSITIVE_INFINITY,301);
+        assertEquals(6,audio.index);assertEquals(1,audio.writes);
+        policy.connected(false);assertEquals(6,audio.index);assertEquals(-1,audio.gain,0);
+    }
+    @Test public void unsyncedSenderUsesSoftwareGainAndNormalizesMute() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.configure(false);policy.connected(true);policy.sender(-12,0);
+        assertEquals(8,audio.index);assertEquals(Math.pow(10,-12.0/20),audio.gain,.0001);
+        assertEquals(-12,policy.query(),.0001);
+        audio.index=3;policy.poll(200);assertTrue(audio.steps.isEmpty());assertEquals(-12,policy.query(),.0001);
+        policy.sender(-30,300);assertEquals(0,audio.gain,0);assertEquals(-144,policy.query(),0);
+        assertEquals(0,audio.writes);policy.configure(true);assertEquals(0,audio.index);assertEquals(1,audio.gain,0);
+        policy.connected(false);assertEquals(3,audio.index);
+    }
+    @Test public void driveReceiverVolumeOneDacpStepAtATime() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-18,0);audio.index=7;policy.poll(200);
+        assertEquals(Arrays.asList(1),audio.steps);assertEquals(-9,policy.query(),.0001);
+        policy.poll(400);assertEquals(1,audio.steps.size());
+        policy.sender(-15,450);assertEquals(Arrays.asList(1,1),audio.steps);
+        policy.sender(-9,500);policy.poll(700);assertEquals(2,audio.steps.size());
+        assertEquals(7,audio.index);assertEquals(1,audio.writes);
+    }
+    @Test public void reverseOvershootAndTimeoutDoNotIssueExtraCommands() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-12,0);audio.index=4;policy.poll(100);
+        assertEquals(Arrays.asList(-1),audio.steps);
+        policy.sender(-24,200);assertEquals(1,audio.steps.size());assertEquals(4,audio.index);
+        audio.index=5;policy.poll(300);assertEquals(Arrays.asList(-1,1),audio.steps);
+        policy.poll(1200);policy.sender(-6,1300);assertEquals(8,audio.index);
+        assertEquals(2,audio.steps.size());
+    }
+    @Test public void commandLimitAndUnavailableSenderAreBounded() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-21,0);audio.index=9;policy.poll(100);
+        for(int i=0;i<40;i++)policy.sender(-21,101+i);
+        assertEquals(32,audio.steps.size());
+        audio.available=false;audio.index=6;policy.poll(300);
+        assertEquals(32,audio.steps.size());policy.sender(-6,400);assertEquals(8,audio.index);
+    }
+    @Test public void onlyRestoresVolumeParkedAtMuteAndNeverTouchesUnownedStream() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.sender(-144,0);assertEquals(8,audio.index);
+        policy.connected(true);policy.sender(-144,0);policy.sender(-30,1);assertEquals(0,audio.index);
+        policy.connected(false);assertEquals(8,audio.index);
+        policy.connected(true);policy.sender(-144,0);audio.index=4;policy.connected(false);
+        assertEquals(4,audio.index);
+    }
+    @Test public void fixedVolumeRouteUsesSoftwareGain() {
+        Output audio=new Output();audio.fixed=true;
+        LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-144,0);assertEquals(8,audio.index);assertEquals(0,audio.gain,0);
+        policy.sender(0,1);assertEquals(1,audio.gain,0);policy.connected(false);assertEquals(8,audio.index);
+    }
+}

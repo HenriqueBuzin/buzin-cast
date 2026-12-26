@@ -63,14 +63,19 @@ final class VideoFrameQueue {
         if(!abandoned || state.ready && !state.buffering && state.rate==0)url.stop();
     }
     private volatile Runnable connectionsChanged;
+    interface ConnectionCount {void changed(int count);}
+    private volatile ConnectionCount connectionCountChanged;
+    void connectionEvents(ConnectionCount changed) {connectionCountChanged=changed;}
     void connections(Runnable changed) {connectionsChanged=changed;}
     int connectionCount() {return activeConnections;}
     @SuppressWarnings("unused") public void onConnectionChanged(boolean connected) {
-        Runnable changed;
+        Runnable changed;ConnectionCount event;int count;
         synchronized(this) {
             if(closed)return;
             activeConnections=Math.max(0,activeConnections+(connected?1:-1));changed=connectionsChanged;
+            count=activeConnections;event=connectionCountChanged;
         }
+        if(event!=null)event.changed(count);
         if(changed!=null)changed.run();
     }
     private String failure;
@@ -114,8 +119,20 @@ final class VideoFrameQueue {
     }
     @SuppressWarnings("unused") public void onAudioFormat(int codec, int spf) { if (audio != null) audio.format(codec, spf); }
     @SuppressWarnings("unused") public void onAudioFlush() { if (audio != null) audio.flush(); }
-    @SuppressWarnings("unused") public void onAudioVolume(float db) { if (audio != null) audio.volume(db); }
-    @SuppressWarnings("unused") public double getAudioVolume() { return audio == null ? 0 : audio.volumeDb(); }
+    interface Volume {void changed(float db);double query(double raw);}
+    private volatile Volume volume;
+    void volume(Volume callbacks) {volume=callbacks;}
+    @SuppressWarnings("unused") public void onAudioVolume(float db) {
+        if(closed || audio==null || Float.isNaN(db) || Float.isInfinite(db))return;
+        audio.volume(db);
+        Volume sink=volume;
+        if(sink!=null && activeConnections>0)sink.changed((float)audio.volumeDb());
+    }
+    @SuppressWarnings("unused") public double getAudioVolume() {
+        double raw=audio==null?0:audio.volumeDb();
+        Volume sink=volume;
+        return sink!=null && activeConnections>0?sink.query(raw):raw;
+    }
 
     static final class Frame {
         final byte[] data;
@@ -223,7 +240,7 @@ final class VideoFrameQueue {
         closed = true;
         trustedKeys.clear();pin=null;
         url.close();
-        activeConnections=0;connectionsChanged=null;
+        activeConnections=0;connectionsChanged=null;connectionCountChanged=null;volume=null;
         mirrorMode(false);
         controls=null;
         media=null;
