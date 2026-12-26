@@ -89,6 +89,8 @@ public:
   std::string startDlna() override;
   bool getConnectionApproval() override;
   void setConnectionApproval(bool enabled) override;
+  bool getNetworkRecovery() override;
+  void setNetworkRecovery(bool enabled) override;
   void answerDlnaApproval(double requestId, bool allow) override;
   void stopDlna() override;
   std::string pollDlnaRequest() override;

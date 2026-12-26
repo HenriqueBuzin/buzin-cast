@@ -126,7 +126,7 @@ def main():
     def choose_profile(index, profile):
         for _ in range(5):
             press_tv('LEFT')
-        for name in ('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'ENTER', 'UP', 'LEFT', 'LEFT', 'LEFT'):
+        for name in ('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'ENTER', 'UP'):
             press_tv(name)
         for _ in range(index):
             press_tv('RIGHT')

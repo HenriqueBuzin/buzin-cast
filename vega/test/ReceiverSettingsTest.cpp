@@ -32,15 +32,21 @@ int main() {
     writeReceiverName(path, "Restored");
     check(readReceiverName(path) == "Restored");
     const auto approval = std::string(folder) + "/approval";
-    check(!readApprovalSetting(approval));
-    writeApprovalSetting(approval, true);
-    check(readApprovalSetting(approval));
-    writeApprovalSetting(approval, false);
-    check(!readApprovalSetting(approval));
+    check(!readBooleanSetting(approval, false));
+    writeBooleanSetting(approval, true);
+    check(readBooleanSetting(approval, false));
+    writeBooleanSetting(approval, false);
+    check(!readBooleanSetting(approval, false));
     {std::ofstream corrupt(approval); corrupt << "10";}
     bool approvalRejected = false;
-    try {readApprovalSetting(approval);} catch (const std::runtime_error&) {approvalRejected = true;}
+    try {readBooleanSetting(approval, false);} catch (const std::runtime_error&) {approvalRejected = true;}
     check(approvalRejected);
+    const auto recovery = std::string(folder) + "/network-recovery";
+    check(readBooleanSetting(recovery, true));
+    writeBooleanSetting(recovery, false);
+    check(!readBooleanSetting(recovery, true));
+    writeBooleanSetting(recovery, true);
+    check(readBooleanSetting(recovery, false));
     const auto margin = std::string(folder) + "/video-margin";
     check(readVideoMargin(margin) == 2);
     writeVideoMargin(margin, 0);

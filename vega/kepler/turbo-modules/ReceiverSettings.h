@@ -9,5 +9,5 @@ std::string readExperienceProfile(const std::string& path);
 void writeExperienceProfile(const std::string& path, const std::string& profile);
 int readVideoMargin(const std::string& path);
 void writeVideoMargin(const std::string& path, double percent);
-bool readApprovalSetting(const std::string& path);
-void writeApprovalSetting(const std::string& path, bool enabled);
+bool readBooleanSetting(const std::string& path, bool defaultValue);
+void writeBooleanSetting(const std::string& path, bool enabled);

@@ -204,7 +204,7 @@ bool asksForService(const uint8_t* packet, size_t length,
 
 MdnsDiscovery::~MdnsDiscovery() { stop(); }
 
-void MdnsDiscovery::startFCast(uint16_t tcpPort, const std::string& receiverName) {
+void MdnsDiscovery::startFCast(uint16_t tcpPort, const std::string& receiverName, bool recoverNetwork) {
   validateReceiverName(receiverName);
   std::random_device random;
   char suffix[7];
@@ -216,10 +216,10 @@ void MdnsDiscovery::startFCast(uint16_t tcpPort, const std::string& receiverName
   }
   start(std::string("buzincast-") + suffix + ".local", {{
       receiverName + "-" + suffix, "_fcast._tcp.local", tcpPort, std::move(txt),
-  }});
+  }}, recoverNetwork);
 }
 
-void MdnsDiscovery::start(const std::string& host, std::vector<Service> definitions) {
+void MdnsDiscovery::start(const std::string& host, std::vector<Service> definitions, bool recoverNetwork) {
   if (worker.joinable()) throw std::runtime_error("mDNS discovery already started");
   if (definitions.empty()) throw std::invalid_argument("Missing mDNS services");
   for (const auto& service : definitions) {
@@ -231,7 +231,7 @@ void MdnsDiscovery::start(const std::string& host, std::vector<Service> definiti
   hostName = host;
   services = std::move(definitions);
   active = true;
-  try { worker = std::thread([this] { run(); }); }
+  try { worker = std::thread([this, recoverNetwork] { run(recoverNetwork); }); }
   catch (...) { stop(); throw; }
 }
 
@@ -241,7 +241,7 @@ void MdnsDiscovery::stop() noexcept {
   services.clear();
 }
 
-void MdnsDiscovery::run() noexcept {
+void MdnsDiscovery::run(bool recoverNetwork) noexcept {
   struct Packets {std::vector<uint8_t> records, goodbye;};
   std::vector<Packets> packets;
   LanInterface boundNetwork;
@@ -274,15 +274,16 @@ void MdnsDiscovery::run() noexcept {
 
   auto nextInterfaceCheck = Clock::now();
   auto nextAnnouncement = Clock::time_point::max();
+  bool mayBind = true;
   try {
-    while (active) {
+    while (active && (mayBind || fd >= 0)) {
       const auto now = Clock::now();
       if (now >= nextInterfaceCheck) {
         nextInterfaceCheck = now + InterfaceInterval;
         const auto network = lanInterface(boundNetwork);
         if (network != boundNetwork) {
           withdraw();
-          if (network.address) {
+          if (mayBind && network.address) {
             fd = openMulticast(network);
             if (fd >= 0) {
               for (const auto& service : services) {
@@ -299,6 +300,9 @@ void MdnsDiscovery::run() noexcept {
             }
           }
         }
+        // Always attempt initial discovery. With recovery disabled, keep the
+        // original publication until it is lost and leave the listener open.
+        mayBind = recoverNetwork;
       }
 
       if (fd >= 0 && now >= nextAnnouncement) {

@@ -80,6 +80,8 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("startDlna", &BuzinNetworkSpec::startDlna);
   methodAggregator.addMethod("getConnectionApproval", &BuzinNetworkSpec::getConnectionApproval);
   methodAggregator.addMethod("setConnectionApproval", &BuzinNetworkSpec::setConnectionApproval);
+  methodAggregator.addMethod("getNetworkRecovery", &BuzinNetworkSpec::getNetworkRecovery);
+  methodAggregator.addMethod("setNetworkRecovery", &BuzinNetworkSpec::setNetworkRecovery);
   methodAggregator.addMethod("answerDlnaApproval", &BuzinNetworkSpec::answerDlnaApproval);
   methodAggregator.addMethod("stopDlna", &BuzinNetworkSpec::stopDlna);
   methodAggregator.addMethod("pollDlnaRequest", &BuzinNetworkSpec::pollDlnaRequest);

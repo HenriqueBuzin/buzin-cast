@@ -94,6 +94,8 @@ public:
   virtual std::string startDlna() = 0;
   virtual bool getConnectionApproval() = 0;
   virtual void setConnectionApproval(bool enabled) = 0;
+  virtual bool getNetworkRecovery() = 0;
+  virtual void setNetworkRecovery(bool enabled) = 0;
   virtual void answerDlnaApproval(double requestId, bool allow) = 0;
   virtual void stopDlna() = 0;
   virtual std::string pollDlnaRequest() = 0;

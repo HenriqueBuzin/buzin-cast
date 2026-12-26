@@ -43,6 +43,11 @@ falhas transitórias de rede. A tela mostra **Reconectando**, e a reprodução
 retoma da posição anterior quando a origem volta a responder. Voltar ou
 parar a mídia cancela as tentativas.
 
+**Configurações → Recuperar após queda de rede** vem ativada e controla
+as novas tentativas de reprodução por URL e a republicação de AirPlay,
+FCast e Cast V2 quando a rede volta. A escolha é salva para a próxima
+vez que o app abrir.
+
 AirPlay por URL passou no VVD ARM64 com MP4 HTTP, posição inicial, relógio
 avançando, pausa, busca, retomada, Stop e liberação ao Voltar. É ativado em
 **Receber → AirPlay por URL**, por conexão manual em porta dinâmica,

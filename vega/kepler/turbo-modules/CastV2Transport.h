@@ -11,7 +11,7 @@ public:
   CastV2Transport(const CastV2Transport&) = delete;
   CastV2Transport& operator=(const CastV2Transport&) = delete;
 
-  uint16_t start(const std::string& name, const std::string& keyPath, bool requireApproval);
+  uint16_t start(const std::string& name, const std::string& keyPath, bool requireApproval, bool recoverNetwork = true);
   void stop() noexcept;
   std::string poll();
   void answerApproval(double id, bool allow);

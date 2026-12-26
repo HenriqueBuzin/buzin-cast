@@ -1,4 +1,5 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- Native player is replaced by a controllable lifecycle double. */
+/* global globalThis */
 import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {createPlaybackSession} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
@@ -7,11 +8,11 @@ jest.mock('../src/adaptivePlayback', () => ({createAdaptivePlayback: jest.fn()})
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({
   VideoPlayer: jest.fn(),
-  MediaError: {MEDIA_ERR_NETWORK: 2},
+  MediaError: {MEDIA_ERR_NETWORK: 2, MEDIA_ERR_DECODE: 3},
 }));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
-  default: {recordPlaybackState: jest.fn(), recordVideoPlaybackQuality: jest.fn()},
+  default: {recordPlaybackState: jest.fn(), recordVideoPlaybackQuality: jest.fn(), getNetworkRecovery: jest.fn(() => true)},
 }));
 
 function fakePlayer() {
@@ -467,3 +468,55 @@ test('reabre o manifesto com os mesmos cabeçalhos após um erro de rede do Shak
   expect(changed).toHaveBeenLastCalledWith({state: 'error', seconds: 5});
   await session.stop();
 });
+
+test('respeita a recuperação desligada sem reabrir uma URL com falha de rede', async () => {
+  jest.useFakeTimers();
+  const player = {...fakePlayer(), setSrcWithCustomHeaders: jest.fn()};
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  jest.mocked(Network.getNetworkRecovery).mockReturnValueOnce(false);
+  let opened!: () => void;
+  const ready = new Promise<void>(resolve => {opened = resolve;});
+  const changed = jest.fn();
+  const session = createPlaybackSession(opened, changed, null);
+  await ready;
+  await session.load({url: 'https://example.com/clip.mp4', headers: {'X-Media': 'fixture'}, position: 0, speed: 1});
+  player.error.code = 2;
+  player.listeners.get('error')?.();
+  await jest.advanceTimersByTimeAsync(9000);
+  expect(changed).toHaveBeenLastCalledWith({state: 'error', seconds: 1.5});
+  expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(1);
+  await session.stop();
+});
+
+test.each([
+  {status: 503, retries: 2, diagnostic: 'gst_base_src_loop (): GstSoupHTTPSrc:httpsrc-url'},
+  {status: 200, retries: 1, diagnostic: 'gst_type_find_element_chain_do_typefinding (): empty stream'},
+])(
+  'confirma a falha HTTP antes de reabrir um MP4 quando o SDK perde a causa ($status)',
+  async ({status, retries, diagnostic}) => {
+    jest.useFakeTimers();
+    const player = {...fakePlayer(), setSrcWithCustomHeaders: jest.fn()};
+    jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+    const head = jest.spyOn(globalThis, 'fetch').mockResolvedValue({status} as Awaited<ReturnType<typeof fetch>>);
+    let opened!: () => void;
+    const ready = new Promise<void>(resolve => {opened = resolve;});
+    const changed = jest.fn();
+    const session = createPlaybackSession(opened, changed, null);
+    try {
+      await ready;
+      const source = {url: 'https://example.com/clip.mp4', headers: {'X-Media': 'fixture'}, position: 0, speed: 1};
+      await session.load(source);
+      player.error = {code: 3, message: diagnostic};
+      player.listeners.get('error')?.();
+      player.listeners.get('error')?.();
+      await jest.advanceTimersByTimeAsync(1500);
+      expect(head).toHaveBeenCalledTimes(1);
+      expect(head).toHaveBeenCalledWith(source.url, expect.objectContaining({method: 'HEAD', headers: source.headers}));
+      expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(retries);
+      expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({state: status === 503 ? 'loading' : 'error'}));
+    } finally {
+      head.mockRestore();
+      await session.stop();
+    }
+  },
+);

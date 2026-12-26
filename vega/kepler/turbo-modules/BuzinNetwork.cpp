@@ -16,6 +16,10 @@
 #include <random>
 
 namespace BuzinNetworkTurboModule {
+namespace {
+constexpr auto NetworkRecoveryPath = "/data/network-recovery";
+}
+
 BuzinNetwork::BuzinNetwork() : audio([] {return std::make_unique<AirPlayAudioPlayer>();}),
   recording("/data/recordings"),
   downloads("/data/downloads"),
@@ -153,7 +157,7 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
       throw std::runtime_error("Could not save local AirPlay identity");
   }
   const auto port = airplay.start("/data/airplay.key", getReceiverName(), identity, false,
-    audioMode ? &audio : nullptr, videoMode ? &video : nullptr, getConnectionApproval(), options);
+    audioMode ? &audio : nullptr, videoMode ? &video : nullptr, getConnectionApproval(), options, getNetworkRecovery());
   videoModeActive = videoMode;
   std::ofstream report(videoMode ? "/data/airplay-video-port.json" : audioMode ? "/data/airplay-audio-port.json" : "/data/airplay-port.json", std::ios::trunc);
   report << "{\"port\":" << port;
@@ -219,7 +223,7 @@ std::string BuzinNetwork::startSubtitleUpload() {return subtitles.start();}
 std::string BuzinNetwork::pollSubtitleUpload() {return subtitles.poll();}
 void BuzinNetwork::stopSubtitleUpload() {subtitles.stop();}
 double BuzinNetwork::startCastV2() {
-  const auto port = castV2.start(getReceiverName(), "/data/cast-v2.pem", getConnectionApproval());
+  const auto port = castV2.start(getReceiverName(), "/data/cast-v2.pem", getConnectionApproval(), getNetworkRecovery());
   std::ofstream report("/data/cast-v2-port.json.tmp", std::ios::trunc);
   report << "{\"port\":" << port << '}';
   report.close();
@@ -241,7 +245,7 @@ void BuzinNetwork::answerCastV2Approval(double requestId, bool allow) {castV2.an
 double BuzinNetwork::startFCast() {
   const auto listeningPort = fcast.start(46899, false, getConnectionApproval());
   try {
-    discovery.startFCast(static_cast<uint16_t>(listeningPort), getReceiverName());
+    discovery.startFCast(static_cast<uint16_t>(listeningPort), getReceiverName(), getNetworkRecovery());
     return listeningPort;
   } catch (...) {
     fcast.stop();
@@ -256,8 +260,13 @@ void BuzinNetwork::disconnectFCastClient(double client) {fcast.disconnect(client
 void BuzinNetwork::fcastError(double client, std::string message) {fcast.error(client, message);}
 void BuzinNetwork::updateFCastState(std::string playback, std::string volume) {fcast.update(playback, volume);}
 // Retain the original path so an existing DLNA preference also applies to the other receivers.
-bool BuzinNetwork::getConnectionApproval() {return readApprovalSetting("/data/dlna-approval");}
-void BuzinNetwork::setConnectionApproval(bool enabled) {writeApprovalSetting("/data/dlna-approval", enabled);}
+bool BuzinNetwork::getConnectionApproval() {return readBooleanSetting("/data/dlna-approval", false);}
+void BuzinNetwork::setConnectionApproval(bool enabled) {writeBooleanSetting("/data/dlna-approval", enabled);}
+bool BuzinNetwork::getNetworkRecovery() {
+  try {return readBooleanSetting(NetworkRecoveryPath, true);}
+  catch (const std::runtime_error&) {return true;}
+}
+void BuzinNetwork::setNetworkRecovery(bool enabled) {writeBooleanSetting(NetworkRecoveryPath, enabled);}
 void BuzinNetwork::answerDlnaApproval(double requestId, bool allow) {dlna.answerApproval(requestId, allow);}
 std::string BuzinNetwork::startDlna() {
   const auto name = getReceiverName();

@@ -1,5 +1,24 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Preferência de recuperação de rede
+
+**Configurações → Recuperar após queda de rede** vem ativada e guarda a
+escolha ao reabrir o app. A opção controla as novas tentativas de reprodução
+por URL e o retorno automático dos anúncios DNS-SD de AirPlay, FCast e
+Cast V2. Com a opção desligada, o receptor ainda anuncia ao abrir e retira
+o anúncio antigo quando a interface muda. Para anunciar na nova rede,
+volte e abra o receptor de novo.
+
+No VVD ARM64, `tools/test_vega_fcast.py --recovery-off` salvou a opção
+pelo controle, reiniciou o app e verificou que um HTTP 503 exigiu novo
+comando de reprodução. Com a opção ativada, `--recover` confirmou a
+retomada após o 503. O toque também mudou a opção e manteve o foco nela,
+e OK a ativou de novo. O probe DNS-SD confirmou a
+publicação inicial nos dois modos, a retirada do anúncio antigo e a
+republicação automática com a opção ativada. Passaram 99 testes Jest,
+o teste nativo de configurações, lint, TypeScript e a validação ABI
+de ARM64, ARMv7 e x86_64.
+
 ## Recuperação da reprodução por URL
 
 O Vega tenta reabrir a mídia HTTP(S) até três vezes após uma falha de
@@ -15,8 +34,7 @@ voltaram a reproduzir a partir da posição pedida e aceitaram pausa, busca,
 volume, velocidade e parada após a recuperação. Os 95 testes Jest
 cobriram também o limite de tentativas, os comandos durante a espera e
 o cancelamento. Lint, TypeScript e a validação ABI de ARM64, ARMv7 e x86_64
-passaram. A configuração de recuperação do Fire OS e os testes em rede
-com uma TV Vega física seguem pendentes.
+passaram. A troca de rede em uma sessão com uma TV Vega física segue pendente.
 
 ## Entrada dos receptores na tela inicial
 

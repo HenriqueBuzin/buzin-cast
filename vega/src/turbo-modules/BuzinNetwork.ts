@@ -64,6 +64,8 @@ export interface BuzinNetwork extends KeplerTurboModule {
   startDlna: () => string;
   getConnectionApproval: () => boolean;
   setConnectionApproval: (enabled: boolean) => void;
+  getNetworkRecovery: () => boolean;
+  setNetworkRecovery: (enabled: boolean) => void;
   answerDlnaApproval: (requestId: number, allow: boolean) => void;
   stopDlna: () => void;
   pollDlnaRequest: () => string;

@@ -32,7 +32,7 @@ public:
   uint16_t start(const std::string& keyPath, const std::string& name,
                  const std::string& identity, bool loopbackOnly = true,
                  AirPlayAudioWorker* audio = nullptr, AirPlayVideoWorker* video = nullptr,
-                 bool requireApproval = false, AirPlayMirrorOptions options = {});
+                 bool requireApproval = false, AirPlayMirrorOptions options = {}, bool recoverNetwork = true);
   void stop() noexcept;
   std::string pollApproval();
   std::string pollNowPlaying();

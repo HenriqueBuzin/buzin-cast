@@ -102,16 +102,16 @@ void writeVideoMargin(const std::string& path, double percent) {
   writeSetting(path, std::to_string(static_cast<int>(percent)));
 }
 
-bool readApprovalSetting(const std::string& path) {
+bool readBooleanSetting(const std::string& path, bool defaultValue) {
   errno = 0;
   std::ifstream input(path, std::ios::binary);
-  if (!input && errno == ENOENT) return false;
+  if (!input && errno == ENOENT) return defaultValue;
   const auto value = input.get();
   if ((value != '1' && value != '0') || input.peek() != std::char_traits<char>::eof() || input.bad())
-    throw std::runtime_error("Invalid receiver approval setting");
+    throw std::runtime_error("Invalid receiver boolean setting");
   return value == '1';
 }
 
-void writeApprovalSetting(const std::string& path, bool enabled) {
+void writeBooleanSetting(const std::string& path, bool enabled) {
   writeSetting(path, enabled ? "1" : "0");
 }

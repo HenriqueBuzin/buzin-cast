@@ -25,10 +25,14 @@ def main():
     parser.add_argument("--media", choices=("mp4", "hls", "dash"), default="mp4")
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--approval", action="store_true", help="Exercise the TV approval flow")
-    parser.add_argument("--recover", action="store_true", help="Keep the HTTP source offline until Vega starts a new load")
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument("--recover", action="store_true", help="Keep the HTTP source offline until Vega starts a new load")
+    recovery.add_argument("--recovery-off", action="store_true", help="Disable recovery with the remote and verify the first MP4 error is final")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("Only emulator-N is allowed; never a physical TV")
+    if args.recovery_off and args.media != "mp4":
+        parser.error("--recovery-off uses the native MP4 player")
     root = Path(__file__).resolve().parent.parent
     sample = (root / "vega/assets/raw/media/playback-sample.mp4").read_bytes()
     media_files = {"/clip.mp4": (sample, "video/mp4")}
@@ -50,6 +54,7 @@ def main():
     history, requests, observations = [], [], []
     result = {"serial": args.serial, "physicalValidation": False, "media": args.media, "checks": {}}
     saved_approval = None
+    saved_recovery = None
     source_available = threading.Event()
 
     def run(arguments, timeout=30):
@@ -63,6 +68,13 @@ def main():
 
     def shell(*command):
         return run(["exec", "vda", "-s", args.serial, "shell", *command])
+
+    def press(*keys):
+        for key in keys:
+            shell("inputd-cli", "button_press", "KEY_" + key)
+
+    def recovery_setting():
+        return shell("-c", COMPONENT, "if test -f /data/network-recovery; then cat /data/network-recovery; fi")
 
     def connect_receiver(expect_approval=False):
         deadline = time.monotonic() + 25
@@ -106,10 +118,10 @@ def main():
                 self.send_error(404)
                 return
             content, content_type = media_files[self.path]
-            entry = {"fixture": self.path, "customHeader": self.headers.get("X-Buzin-Test"),
+            entry = {"fixture": self.path, "method": self.command, "customHeader": self.headers.get("X-Buzin-Test"),
                      "range": self.headers.get("Range")}
             requests.append(entry)
-            if args.recover and self.path == manifest and not source_available.is_set():
+            if (args.recover or args.recovery_off) and self.path == manifest and not source_available.is_set():
                 entry["unavailable"] = True
                 self.send_error(503)
                 return
@@ -159,6 +171,23 @@ def main():
                 raise RuntimeError("Unexpected approval preference")
             saved_approval = saved
             shell("-c", COMPONENT, "printf 1 > /data/dlna-approval")
+        if args.recover or args.recovery_off:
+            saved = recovery_setting()
+            if saved not in ("", "0", "1"):
+                raise RuntimeError("Unexpected recovery preference")
+            saved_recovery = saved
+        if args.recover:
+            shell("-c", COMPONENT, "printf 1 > /data/network-recovery")
+        elif args.recovery_off:
+            shell("-c", COMPONENT, "rm", "-f", "/data/network-recovery")
+            press("RIGHT", "RIGHT", "RIGHT", "RIGHT", "ENTER", "UP", "UP", "RIGHT", "ENTER")
+            if recovery_setting() != "0":
+                raise RuntimeError("The TV control did not save recovery off")
+            shell("vlcm", "terminate-app", "--pkg-id", "com.buzincast.tv")
+            run(["device", "launch-app", "--device", args.serial, "--appName", COMPONENT])
+            if recovery_setting() != "0":
+                raise RuntimeError("Recovery preference did not survive app restart")
+            result["checks"]["recoveryOffPersisted"] = True
         log_output = (args.output / "receiver-stream.log").open("w")
         log_stream = subprocess.Popen(
             [sdk, "exec", "vda", "-s", args.serial, "shell", "loggingctl", "log", "-f", "-v", "com.buzincast.tv"],
@@ -250,6 +279,18 @@ def main():
                 raise RuntimeError("The HTTP outage was not observed")
             source_available.set()
             result["checks"]["recoveryRequestedPosition"] = state["seconds"]
+            result["checks"]["recoveryHeadChecks"] = sum(entry["method"] == "HEAD" for entry in requests)
+        elif args.recovery_off:
+            until(9, lambda body: body.get("message") == "Playback failed")
+            # One automatic reload would have started by then. Keep the source
+            # unavailable and require a new Play command before it is fetched.
+            time.sleep(2)
+            outages = [entry for entry in requests if entry.get("unavailable")]
+            if len(outages) != 1:
+                raise RuntimeError(f"Expected one request with recovery off, got {len(outages)}")
+            source_available.set()
+            send(1, request)
+            result["checks"]["recoveryOffRequiresNewPlay"] = True
         result["checks"]["playing"] = until(6, lambda b: b["state"] == 1 and b["time"] >= 1)
         send(2)
         paused = until(6, lambda b: b["state"] == 2)
@@ -307,7 +348,6 @@ def main():
                 raise RuntimeError("FCast kept transmitting after Back")
         result["checks"]["remoteClosedReceiver"] = True
         result["passed"] = True
-        print(json.dumps(result, ensure_ascii=False, indent=2))
     except Exception as error:
         result.update(passed=False, error=str(error), observations=observations,
                       mediaRequests=requests)
@@ -322,9 +362,15 @@ def main():
             pass
         raise
     finally:
-        if saved_approval is not None:
-            restore = f"printf {saved_approval} > /data/dlna-approval" if saved_approval else "rm -f /data/dlna-approval"
-            shell("-c", COMPONENT, restore)
+        restore_errors = []
+        for setting, saved_value in (("dlna-approval", saved_approval), ("network-recovery", saved_recovery)):
+            if saved_value is None:
+                continue
+            restore = f"printf {saved_value} > /data/{setting}" if saved_value else f"rm -f /data/{setting}"
+            try:
+                shell("-c", COMPONENT, restore)
+            except (RuntimeError, subprocess.TimeoutExpired) as error:
+                restore_errors.append(f"{setting}: {error}")
         if log_stream:
             log_stream.terminate()
             try:
@@ -344,8 +390,14 @@ def main():
                 pass
         server.shutdown()
         server.server_close()
+        passed = result.get("passed", False)
+        if restore_errors:
+            result.update(passed=False, preferenceRestoreErrors=restore_errors)
         (args.output / "result.json").write_text(json.dumps(result, ensure_ascii=False, indent=2) + "\n")
         (args.output / "commands.json").write_text(json.dumps(history, ensure_ascii=False, indent=2) + "\n")
+        if passed and restore_errors:
+            raise RuntimeError("Could not restore the emulator preferences")
+    print(json.dumps(result, ensure_ascii=False, indent=2))
 
 
 if __name__ == "__main__":

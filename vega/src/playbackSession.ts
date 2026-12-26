@@ -29,6 +29,7 @@ let releaseBarrier: Promise<void> = Promise.resolve();
 const SAMPLE = 'file:///pkg/assets/raw/media/playback-sample.mp4';
 export const MAX_NETWORK_RETRIES = 3;
 const RETRY_INTERVAL_MS = 1500;
+const HTTP_CHECK_TIMEOUT_MS = 2000;
 
 function isNativeNetworkError(error: MediaError | null | undefined): boolean {
   if (!error) {return false;}
@@ -37,6 +38,10 @@ function isNativeNetworkError(error: MediaError | null | undefined): boolean {
   // Only accept transient statuses from its HTTP status parser.
   return error.message.includes('gst_soup_http_src_parse_status') &&
     /\n[^\r\n]* \((?:408|5\d\d)\), URL:/.test(error.message);
+}
+
+function networkRecoveryEnabled(): boolean {
+  try {return Network.getNetworkRecovery();} catch {return true;}
 }
 
 export function createPlaybackSession(
@@ -69,6 +74,7 @@ export function createPlaybackSession(
   let currentSource: PlaybackRequest | undefined;
   let retryAttempt = 0;
   let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let cancelHttpCheck: (() => void) | undefined;
   let recovering = false;
   function observe() {
     if (!timer) {
@@ -201,6 +207,8 @@ export function createPlaybackSession(
   }
 
   function cancelRetry() {
+    cancelHttpCheck?.();
+    cancelHttpCheck = undefined;
     if (retryTimer !== undefined) {
       clearTimeout(retryTimer);
       retryTimer = undefined;
@@ -208,11 +216,15 @@ export function createPlaybackSession(
     recovering = false;
   }
 
+  function canRetry(source: PlaybackRequest | undefined): source is PlaybackRequest {
+    return !!source && source.recoverNetwork !== false && /^https?:\/\//i.test(source.url) &&
+      retryAttempt < MAX_NETWORK_RETRIES && networkRecoveryEnabled();
+  }
+
   function handleError(retryable: boolean) {
     if (closed || failed || retryTimer !== undefined || snapshot.state === 'ended') {return;}
     const source = currentSource;
-    if (!retryable || !source || source.recoverNetwork === false ||
-        !/^https?:\/\//i.test(source.url) || retryAttempt >= MAX_NETWORK_RETRIES) {
+    if (!retryable || !canRetry(source)) {
       fail();
       return;
     }
@@ -228,11 +240,40 @@ export function createPlaybackSession(
     publish('loading');
   }
 
+  function handleNativeError() {
+    if (closed || failed || cancelHttpCheck || retryTimer !== undefined || snapshot.state === 'ended') {return;}
+    const error = player?.error;
+    if (isNativeNetworkError(error)) {handleError(true); return;}
+    const source = currentSource;
+    const diagnostic = error?.message ?? '';
+    const incompleteHttpSource = diagnostic.includes('gst_type_find_element_chain_do_typefinding') ||
+      (diagnostic.includes('gst_base_src_loop') && diagnostic.includes('GstSoupHTTPSrc:'));
+    if (adaptive || error?.code !== MediaError.MEDIA_ERR_DECODE || !incompleteHttpSource || !canRetry(source)) {
+      handleError(false);
+      return;
+    }
+    // The native type finder may see an empty stream when the HTTP error
+    // is lost. Check the same URL without downloading or decoding the media.
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), HTTP_CHECK_TIMEOUT_MS);
+    const cancel = () => {clearTimeout(timeout); controller.abort();};
+    cancelHttpCheck = cancel;
+    const finish = (retryable: boolean) => {
+      clearTimeout(timeout);
+      if (cancelHttpCheck !== cancel) {return;}
+      cancelHttpCheck = undefined;
+      handleError(retryable);
+    };
+    fetch(source.url, {method: 'HEAD', headers: source.headers, signal: controller.signal})
+      .then(response => finish(response.status === 408 || (response.status >= 500 && response.status < 600)),
+        () => finish(true));
+  }
+
   function play() {
     const generation = sourceGeneration;
     player?.play().catch(() => {
       if (generation === sourceGeneration) {
-        handleError(isNativeNetworkError(player?.error));
+        handleNativeError();
       }
     });
   }
@@ -262,7 +303,7 @@ export function createPlaybackSession(
         try {
           if (!sourceStarted) {return;}
           if (state === 'error') {
-            handleError(isNativeNetworkError(player?.error));
+            handleNativeError();
           } else {
             if (recovering && state === 'paused') {return;}
             recovering = false;

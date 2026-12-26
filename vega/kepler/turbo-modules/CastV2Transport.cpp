@@ -249,7 +249,7 @@ struct CastV2Transport::Impl {
 CastV2Transport::CastV2Transport() : impl(std::make_unique<Impl>()) {}
 CastV2Transport::~CastV2Transport() { stop(); }
 
-uint16_t CastV2Transport::start(const std::string& name, const std::string& keyPath, bool requireApproval) {
+uint16_t CastV2Transport::start(const std::string& name, const std::string& keyPath, bool requireApproval, bool recoverNetwork) {
   if (impl->worker.joinable()) throw std::runtime_error("Cast V2 is already running");
   validateReceiverName(name);
   std::string id;
@@ -275,7 +275,7 @@ uint16_t CastV2Transport::start(const std::string& name, const std::string& keyP
       txt.push_back(static_cast<uint8_t>(value.size()));
       txt.insert(txt.end(), value.begin(), value.end());
     }
-    impl->discovery.start("buzin-cast-" + id + ".local", {{"Buzin-" + id, "_googlecast._tcp.local", port, std::move(txt)}});
+    impl->discovery.start("buzin-cast-" + id + ".local", {{"Buzin-" + id, "_googlecast._tcp.local", port, std::move(txt)}}, recoverNetwork);
   } catch (...) { stop(); throw; }
   return port;
 }

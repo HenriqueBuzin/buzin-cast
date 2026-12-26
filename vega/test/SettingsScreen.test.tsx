@@ -7,6 +7,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
     getConnectionApproval: jest.fn(() => false), setConnectionApproval: jest.fn(),
+    getNetworkRecovery: jest.fn(() => true), setNetworkRecovery: jest.fn(),
     getExperienceProfile: jest.fn(() => 'default'), setExperienceProfile: jest.fn()},
 }));
 afterEach(() => jest.clearAllMocks());
@@ -55,4 +56,25 @@ test('preserva o perfil marcado entre foco, mudança, falha na escrita e reabert
   jest.mocked(Network.getExperienceProfile).mockReturnValueOnce('games');
   const reopened = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
   expect(reopened.getByRole('radio', {name: 'Jogos'}).props.accessibilityState.checked).toBe(true);
+});
+
+test('salva a recuperação de rede e restaura seu valor ao abrir Configurações', () => {
+  const settings = () => render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const name = 'Recuperar após queda de rede';
+  const screen = settings();
+  const recovery = () => screen.getByRole('switch', {name});
+  expect(recovery().props.accessibilityState.checked).toBe(true);
+  fireEvent.press(recovery());
+  expect(Network.setNetworkRecovery).toHaveBeenCalledWith(false);
+  expect(recovery().props.accessibilityState.checked).toBe(false);
+  jest.mocked(Network.setNetworkRecovery).mockImplementationOnce(() => {throw new Error('disk full');});
+  fireEvent.press(recovery());
+  expect(screen.getByText('Não foi possível salvar a preferência.')).toBeTruthy();
+  expect(recovery().props.accessibilityState.checked).toBe(false);
+  screen.unmount();
+  jest.mocked(Network.getNetworkRecovery).mockReturnValueOnce(false);
+  const reopened = settings();
+  expect(reopened.getByRole('switch', {name}).props.accessibilityState.checked).toBe(false);
+  fireEvent.press(reopened.getByRole('switch', {name}));
+  expect(Network.setNetworkRecovery).toHaveBeenLastCalledWith(true);
 });

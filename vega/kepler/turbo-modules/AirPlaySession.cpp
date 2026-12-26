@@ -105,7 +105,8 @@ AirPlaySession::AirPlaySession() : impl(std::make_unique<Impl>()) {}
 AirPlaySession::~AirPlaySession() {stop();}
 uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& name,
                              const std::string& identity, bool loopbackOnly, AirPlayAudioWorker* audio,
-                             AirPlayVideoWorker* video, bool requireApproval, AirPlayMirrorOptions options) {
+                             AirPlayVideoWorker* video, bool requireApproval, AirPlayMirrorOptions options,
+                             bool recoverNetwork) {
   if (impl->receiver) throw std::runtime_error("AirPlay session already running");
   validateReceiverName(name);
   unsigned int octets[6]; char trailing;
@@ -304,7 +305,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
       std::string host = "buzincast-";
       for (const char c : identity) if (c != ':') host += c;
       try {
-        impl->mdns.start(host + ".local", std::move(services));
+        impl->mdns.start(host + ".local", std::move(services), recoverNetwork);
       } catch (const std::runtime_error& error) {
         std::fprintf(stderr, "AirPlay discovery unavailable: %s\n", error.what());
       }

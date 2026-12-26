@@ -18,12 +18,13 @@ struct Socket {
   ~Socket() { if (fd >= 0) close(fd); }
 };
 
-bool observe(int socket, uint32_t address, uint32_t ttl) {
+bool observe(int socket, uint32_t address, uint32_t ttl,
+             std::chrono::milliseconds timeout = std::chrono::seconds(5)) {
   const std::vector<uint8_t> data(reinterpret_cast<const uint8_t*>(&address),
                                  reinterpret_cast<const uint8_t*>(&address) + sizeof(address));
   std::vector<uint8_t> expected;
   record(expected, testHost, 1, 0x8001, ttl, data);
-  const auto deadline = Clock::now() + std::chrono::seconds(5);
+  const auto deadline = Clock::now() + timeout;
   while (Clock::now() < deadline) {
     pollfd ready{socket, POLLIN, 0};
     if (poll(&ready, 1, 200) <= 0) continue;
@@ -66,8 +67,11 @@ int main() {
     check(watchLan.fd >= 0 && watchLoopback.fd >= 0, "Could not join test multicast groups");
 
     MdnsDiscovery discovery;
+    const std::vector<MdnsDiscovery::Service> services{
+      {"Buzin-recovery-probe", "_buzin-recovery._tcp.local", 41555, {3, 'v', '=', '1'}},
+    };
     visibleNetwork = Network::Unavailable;
-    discovery.start(testHost, {{"Buzin-recovery-probe", "_buzin-recovery._tcp.local", 41555, {3, 'v', '=', '1'}}});
+    discovery.start(testHost, services);
     check(!discovery.running(), "Published before the network became available");
 
     visibleNetwork = Network::Lan;
@@ -86,7 +90,21 @@ int main() {
     discovery.stop();
     check(observe(watchLan.fd, lan.address, 0) && !discovery.running(),
           "Stopping did not withdraw the recovered announcement");
-    std::cout << "mDNS published, changed addresses, recovered and withdrew its records\n";
+
+    discovery.start(testHost, services, false);
+    check(observe(watchLan.fd, lan.address, RecordTtl), "Recovery off suppressed initial discovery");
+    visibleNetwork = Network::Loopback;
+    check(observe(watchLan.fd, lan.address, 0), "Recovery off left stale records advertised");
+    check(!observe(watchLoopback.fd, loopback.address, RecordTtl, 2 * InterfaceInterval) && !discovery.running(),
+          "Discovery moved interfaces with recovery off");
+    visibleNetwork = Network::Lan;
+    check(!observe(watchLan.fd, lan.address, RecordTtl, 2 * InterfaceInterval),
+          "Discovery returned without reopening the receiver");
+    discovery.stop();
+    discovery.start(testHost, services, false);
+    check(observe(watchLan.fd, lan.address, RecordTtl), "Reopening did not restore initial discovery");
+    discovery.stop();
+    std::cout << "mDNS published and withdrew with recovery on and off\n";
   } catch (const std::exception& error) {
     std::cerr << error.what() << '\n';
     return 1;

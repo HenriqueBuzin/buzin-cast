@@ -20,13 +20,13 @@ public:
     std::vector<uint8_t> txt;
   };
 
-  void startFCast(uint16_t tcpPort, const std::string& receiverName);
-  void start(const std::string& host, std::vector<Service> definitions);
+  void startFCast(uint16_t tcpPort, const std::string& receiverName, bool recoverNetwork = true);
+  void start(const std::string& host, std::vector<Service> definitions, bool recoverNetwork = true);
   void stop() noexcept;
   bool running() const noexcept { return published.load(); }
 
 private:
-  void run() noexcept;
+  void run(bool recoverNetwork) noexcept;
   std::atomic<bool> active{false};
   std::atomic<bool> published{false};
   std::vector<Service> services;
