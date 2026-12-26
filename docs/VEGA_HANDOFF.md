@@ -1,5 +1,21 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Entrada dos receptores na tela inicial
+
+**Receber** abre o menu com Espelhamento AirPlay, Áudio AirPlay,
+AirPlay por URL, DLNA, FCast, Cast V2 e Retransmissão Buzin. Fechar
+um receptor encerra a sessão e restaura o foco à opção usada.
+**Diagnóstico** abre as verificações de rede e transporte.
+
+Passaram 92 testes Jest, lint, TypeScript e a validação ABI de ARM64,
+ARMv7 e x86_64. No VVD ARM64, o controle abriu os sete receptores, e
+o diagnóstico passou antes e depois de enviar o app ao segundo plano. Os
+ensaios também verificaram a reprodução da retransmissão e a biblioteca
+de gravações, incluindo reprodução e exportação. Com `inputd-cli touch`,
+um toque abriu o áudio AirPlay e outro voltou à lista com a opção em foco.
+Pressionar OK no controle reabriu o áudio. A validação com emissores em
+uma Fire TV Vega física segue pendente.
+
 ## Recuperação da descoberta após mudança de rede
 
 O anúncio DNS-SD de AirPlay, FCast e Cast V2 volta quando o Vega obtém
@@ -19,7 +35,7 @@ transmissão em curso ainda precisa de validação em uma TV física.
 
 ## Descoberta de áudio AirPlay no Vega
 
-**Estado do port → Testar áudio AirPlay** anuncia `_raop._tcp.local` na
+**Receber → Áudio AirPlay** anuncia `_raop._tcp.local` na
 rede local. O anúncio usa a porta da sessão e informa os codecs
 comprimidos ALAC, AAC-LC e AAC-ELD, além de título, capa e progresso.
 A tela indica a porta de conexão manual quando o anúncio estiver
@@ -37,7 +53,7 @@ segue pendente.
 
 ## Faixa em reprodução no áudio AirPlay
 
-**Estado do port → Testar áudio AirPlay** mostra título, artista, álbum,
+**Receber → Áudio AirPlay** mostra título, artista, álbum,
 capa PNG ou JPEG e o progresso informado pelo emissor. O receptor anuncia
 esses dados no RTSP e os mantém em memória durante a sessão. Ao encerrar
 o áudio, o UxPlay sinaliza a liberação da faixa e o app limpa a tela.
@@ -52,7 +68,7 @@ A recepção de uma faixa a partir de um emissor Apple físico segue pendente.
 
 ## Download de vídeos AirPlay no Vega
 
-**Estado do port → Testar AirPlay por URL → Baixar vídeo** salva um MP4
+**Receber → AirPlay por URL → Baixar vídeo** salva um MP4
 a partir de um vídeo sob demanda, enquanto o player estiver disponível.
 O worker remultiplexa o vídeo e o áudio compatíveis com MP4, usando
 HTTP(S) para MP4, HLS ou DASH. O botão informa progresso e permite
@@ -123,7 +139,7 @@ x86_64 passaram.
 
 ## Envio da retransmissão Buzin no Vega
 
-**Estado do port → Testar vídeo AirPlay → Retransmitir** conecta o Vega ao
+**Receber → Espelhamento AirPlay → Retransmitir** conecta o Vega ao
 receptor Buzin no IP e porta mostrados pela TV de destino. O código
 temporário autoriza a conexão BZCAST02. O envio usa o próximo IDR com
 SPS/PPS e converte áudio para PCM estéreo de 44,1 kHz em um worker
@@ -140,7 +156,7 @@ continua pendente.
 
 ## Recepção da retransmissão Buzin no Vega
 
-**Estado do port → Receber retransmissão Buzin** abre o receptor
+**Receber → Retransmissão Buzin** abre o receptor
 `BZCAST02` com código temporário. Ele autentica cada mensagem e
 entrega vídeo H.264 e PCM estéreo de 44,1 kHz ao pipeline nativo.
 O PCM passa por AAC-LC no mux MP4 local. A tela fecha o receptor
@@ -173,7 +189,7 @@ de uma TV física ainda aguarda validação.
 
 ## Gravação e biblioteca no Vega
 
-A tela **Estado do port → Testar vídeo AirPlay** permite armar e parar
+A tela **Receber → Espelhamento AirPlay** permite armar e parar
 uma gravação. O gravador começa no próximo quadro-chave H.264,
 mantém a linha do tempo do áudio e vídeo e finaliza em MP4 ao parar ou
 encerrar a sessão. Um worker separado escreve no sandbox, com fila
@@ -207,7 +223,7 @@ aguardam validação visual.
 
 ## Cast V2 experimental no Vega
 
-**Estado do port → Testar Cast V2** abre o receptor por TLS local e
+**Receber → Cast V2** abre o receptor por TLS local e
 registra a descoberta DNS-SD. A sessão suporta o fluxo experimental do
 Fire OS para mídia por URL, com aprovação configurável na TV. O
 certificado autossinado e a chave são gerados no sandbox. Dispositivos e
@@ -308,7 +324,7 @@ e validação ABI das três arquiteturas passaram.
 
 ## Receptor DLNA no Vega — 19 de novembro de 2026
 
-**Estado do port → Ativar DLNA** abre um MediaRenderer com descoberta SSDP
+**Receber → DLNA** abre um MediaRenderer com descoberta SSDP
 e os serviços UPnP AVTransport, RenderingControl e ConnectionManager.
 O nome acompanha Configurações e o UUID é salvo no sandbox. Uma URI de
 mídia HTTP(S) válida inicia o player compartilhado. O emissor pode

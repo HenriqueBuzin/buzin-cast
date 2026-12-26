@@ -12,6 +12,7 @@ import struct
 import subprocess
 import threading
 import time
+from vega_receiver_navigation import open_receiver
 
 COMPONENT = "com.buzincast.tv.main"
 
@@ -60,11 +61,6 @@ def main():
 
     def shell(*command):
         return run(["exec", "vda", "-s", args.serial, "shell", *command])
-
-    def open_receiver():
-        for _ in range(3):
-            shell("inputd-cli", "button_press", "KEY_RIGHT")
-        shell("inputd-cli", "button_press", "KEY_ENTER")
 
     def connect_receiver(expect_approval=False):
         deadline = time.monotonic() + 25
@@ -164,7 +160,7 @@ def main():
             run(["device", "start-port-forwarding", "--device", args.serial,
                  "--port", str(port), "--forward", direction])
             forwards.append((port, direction))
-        open_receiver()
+        open_receiver(shell, "fcast")
         if args.approval:
             with connect_receiver(expect_approval=True) as denied:
                 shell("inputd-cli", "button_press", "KEY_ENTER")

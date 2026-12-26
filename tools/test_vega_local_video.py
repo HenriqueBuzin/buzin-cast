@@ -9,6 +9,7 @@ import re
 import shutil
 import subprocess
 import time
+from vega_receiver_navigation import open_receiver
 
 from test_vega_msse_video import append_audio_fixture, make_fixture
 
@@ -98,8 +99,10 @@ def main():
         shell('-c', COMPONENT, 'chmod', '700', '/data/buzin-msse-video-probe')
         for cycle in range(2):
             shell('-c', COMPONENT, 'rm', '-f', '/data/airplay-port.json', '/data/local-video-url.json', '/data/local-video-state.json', '/data/video-quality.json', '/data/local-recording-name')
-            for key in ['KEY_ENTER', 'KEY_DOWN', 'KEY_ENTER']:
-                shell('inputd-cli', 'button_press', key)
+            if cycle == 0:
+                open_receiver(shell, 'url')
+            else:
+                shell('inputd-cli', 'button_press', 'KEY_ENTER')
             control = observe('/data/airplay-port.json', lambda value: isinstance(value.get('port'), int))['port']
             run('device', 'start-port-forwarding', '--device', args.serial, '--port', str(control), '--forward', 'true')
             forwards.append(control)
@@ -172,7 +175,7 @@ def main():
             client.close(); client = None
             cycles.append(entry)
         if args.recording:
-            for key in ('RIGHT', 'ENTER', 'DOWN', 'ENTER'):
+            for key in ('BACK', 'RIGHT', 'ENTER', 'DOWN', 'ENTER'):
                 shell('inputd-cli', 'button_press', 'KEY_' + key)
             shell('-c', COMPONENT, 'rm', '-f', '/data/playback-state.json')
             shell('inputd-cli', 'button_press', 'KEY_ENTER')

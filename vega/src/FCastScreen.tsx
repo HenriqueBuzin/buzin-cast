@@ -175,7 +175,7 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
             role="button"
             accessibilityHint={
               id === 'back'
-                ? 'Desativa o receptor e retorna ao início'
+                ? 'Desativa o receptor e retorna à lista de receptores'
                 : 'Pausa ou retoma a transmissão'
             }
             hasTVPreferredFocus={id === 'back' && !approval}

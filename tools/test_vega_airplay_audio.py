@@ -10,6 +10,7 @@ import shutil
 import socket
 import subprocess
 import time
+from vega_receiver_navigation import open_receiver
 
 COMPONENT = 'com.buzincast.tv.main'
 
@@ -125,7 +126,7 @@ def main():
     def choose_profile(index, profile):
         for _ in range(5):
             press_tv('LEFT')
-        for name in ('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'DOWN', 'ENTER', 'UP', 'LEFT', 'LEFT', 'LEFT'):
+        for name in ('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'ENTER', 'UP', 'LEFT', 'LEFT', 'LEFT'):
             press_tv(name)
         for _ in range(index):
             press_tv('RIGHT')
@@ -134,7 +135,6 @@ def main():
         if saved != profile:
             raise RuntimeError(f'TV control did not save the selected profile {profile}')
         press_tv('BACK')
-        press_tv('UP')
         for _ in range(4):
             press_tv('LEFT')
 
@@ -158,13 +158,20 @@ def main():
             saved_profile = saved
         first_identity = None
         last_cycle = 3 if args.profiles else 1
+        receiver_menu_open = False
         for cycle in range(-2 if args.approval else 0, last_cycle + 1):
             profile = list(profiles)[cycle] if args.profiles and cycle >= 0 else ''
             if profile:
+                if receiver_menu_open:
+                    press_tv('BACK')
+                    receiver_menu_open = False
                 choose_profile(cycle, profile)
             shell('-c', COMPONENT, 'rm', '-f', f'/data/airplay-{mode}-port.json', f'/data/airplay-{mode}-state.json')
-            for key in ['KEY_ENTER', *(['KEY_DOWN'] * (3 if args.video else 2)), 'KEY_ENTER']:
-                shell('inputd-cli', 'button_press', key)
+            if receiver_menu_open:
+                press_tv('ENTER')
+            else:
+                open_receiver(shell, 'mirror' if args.video else 'audio')
+                receiver_menu_open = True
             deadline = time.monotonic() + 10
             port = None
             while time.monotonic() < deadline:

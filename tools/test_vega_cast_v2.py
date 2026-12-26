@@ -11,6 +11,7 @@ import struct
 import subprocess
 import threading
 import time
+from vega_receiver_navigation import open_receiver
 
 COMPONENT = "com.buzincast.tv.main"
 RECEIVER = "receiver-0"
@@ -170,10 +171,7 @@ def main():
     forwards = []
     try:
         component(f"printf {int(args.approval)} > /data/dlna-approval")
-        key("ENTER")
-        for _ in range(5):
-            key("DOWN")
-        key("ENTER")
+        open_receiver(shell, "castv2")
         port = None
         deadline = time.monotonic() + 15
         while time.monotonic() < deadline:

@@ -15,6 +15,7 @@ import socket
 import subprocess
 import threading
 import time
+from vega_receiver_navigation import open_receiver
 
 ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = 'com.buzincast.tv.main'
@@ -193,9 +194,7 @@ def main():
         log_output = (args.output / 'receiver-stream.log').open('w')
         log_stream = subprocess.Popen([sdk, 'exec', 'vda', '-s', args.serial, 'shell', 'loggingctl', 'log', '-f', '-v', 'com.buzincast.tv'], stdout=log_output, stderr=subprocess.STDOUT)
         shell('-c', COMPONENT, 'rm', '-f', '/data/airplay-port.json')
-        shell('inputd-cli', 'button_press', 'KEY_ENTER')
-        shell('inputd-cli', 'button_press', 'KEY_DOWN')
-        shell('inputd-cli', 'button_press', 'KEY_ENTER')
+        open_receiver(shell, 'url')
         port = None
         for _ in range(30):
             try:

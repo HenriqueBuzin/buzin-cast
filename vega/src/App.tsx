@@ -16,18 +16,30 @@ import {
   View,
 } from 'react-native';
 
+const receiverRows = [
+  [['airplayVideo', 'Espelhamento AirPlay'], ['airplayAudio', 'Áudio AirPlay']],
+  [['airplay', 'AirPlay por URL'], ['dlna', 'DLNA']],
+  [['fcast', 'FCast'], ['castv2', 'Cast V2']],
+  [['relay', 'Retransmissão Buzin']],
+] as const;
+type Receiver = typeof receiverRows[number][number][0];
+const receivers = receiverRows.flat();
+const menuItems = ['receivers', 'media', 'about', 'status', 'settings'];
+
 export default function App() {
   const [page, setPage] = useState<
-    'home' | 'status' | 'about' | 'media' | 'playback' | 'fcast' | 'settings' | 'calibration' | 'airplay' | 'airplayAudio' | 'airplayVideo' | 'dlna' | 'castv2' | 'recordings' | 'recording' | 'downloads' | 'download' | 'relay'
+    'home' | 'receivers' | 'status' | 'about' | 'media' | 'playback' | 'settings' | 'calibration' | 'recordings' | 'recording' | 'downloads' | 'download' | Receiver
   >('home');
   const goHome = useCallback(() => setPage('home'), []);
   const goLibrary = useCallback(() => setPage('recordings'), []);
   const goDownloads = useCallback(() => setPage('downloads'), []);
   const goMedia = useCallback(() => setPage('media'), []);
   const goSettings = useCallback(() => setPage('settings'), []);
+  const goReceivers = useCallback(() => setPage('receivers'), []);
   const [savedVideo, setSavedVideo] = useState<{title: string; url: string}>();
-  const [selected, setSelected] = useState('status');
-  const [focused, setFocused] = useState('status');
+  const [selected, setSelected] = useState('receivers');
+  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>('airplayVideo');
+  const [focused, setFocused] = useState('receivers');
   const [report, setReport] = useState('');
   const [mediaReport, setMediaReport] = useState('');
 
@@ -40,6 +52,8 @@ export default function App() {
         }
         if (page === 'calibration') {
           goSettings();
+        } else if (receivers.some(([id]) => id === page)) {
+          goReceivers();
         } else if (page === 'download') {
           goDownloads();
         } else if (page === 'recording') {
@@ -53,34 +67,34 @@ export default function App() {
       },
     );
     return () => subscription.remove();
-  }, [goDownloads, goHome, goLibrary, goMedia, goSettings, page]);
+  }, [goDownloads, goHome, goLibrary, goMedia, goReceivers, goSettings, page]);
 
   if (page === 'calibration') {
     return <CalibrationScreen onBack={goSettings} />;
   }
 
   if (page === 'airplayAudio') {
-    return <AirPlayAudioScreen onBack={goHome} />;
+    return <AirPlayAudioScreen onBack={goReceivers} />;
   }
 
   if (page === 'airplay') {
-    return <FCastScreen onBack={goHome} protocol="airplay" />;
+    return <FCastScreen onBack={goReceivers} protocol="airplay" />;
   }
   if (page === 'airplayVideo') {
-    return <FCastScreen onBack={goHome} protocol="mirror" />;
+    return <FCastScreen onBack={goReceivers} protocol="mirror" />;
   }
 
   if (page === 'fcast') {
-    return <FCastScreen onBack={goHome} />;
+    return <FCastScreen onBack={goReceivers} />;
   }
   if (page === 'relay') {
-    return <FCastScreen onBack={goHome} protocol="relay" />;
+    return <FCastScreen onBack={goReceivers} protocol="relay" />;
   }
   if (page === 'castv2') {
-    return <FCastScreen onBack={goHome} protocol="castv2" />;
+    return <FCastScreen onBack={goReceivers} protocol="castv2" />;
   }
   if (page === 'dlna') {
-    return <FCastScreen onBack={goHome} protocol="dlna" />;
+    return <FCastScreen onBack={goReceivers} protocol="dlna" />;
   }
 
   if (page === 'recordings' || page === 'downloads') {
@@ -108,23 +122,46 @@ export default function App() {
       accessibilityHint={
         id === 'back' ? 'Retorna à tela inicial' : `Abre ${label}`
       }
-      accessibilityState={['status', 'media', 'about', 'fcast', 'settings'].includes(id) ? {selected: selected === id} : undefined}
+      accessibilityState={menuItems.includes(id) ? {selected: selected === id} :
+        page === 'receivers' && id !== 'back' ? {selected: selectedReceiver === id} : undefined}
       hasTVPreferredFocus={page === 'home' ? selected === id : preferred}
       onFocus={() => setFocused(id)}
       onBlur={() => setFocused((current) => current === id ? '' : current)}
       onPress={() => {
-        if (['status', 'media', 'about', 'fcast', 'settings'].includes(id)) {setSelected(id);}
+        if (menuItems.includes(id)) {setSelected(id);}
         onPress();
       }}
       style={[
         styles.button,
         page !== 'home' && styles.compactButton,
-        selected === id && styles.selected,
+        menuItems.includes(id) && styles.menuButton,
+        page === 'receivers' && styles.receiverButton,
+        (selected === id || (page === 'receivers' && selectedReceiver === id)) && styles.selected,
         focused === id && styles.focused,
       ]}>
-      <Text style={styles.buttonLabel}>{label}</Text>
+      <Text style={[styles.buttonLabel, menuItems.includes(id) && styles.menuLabel]}>{label}</Text>
     </TvButton>
   );
+
+  if (page === 'receivers') {
+    return (
+      <View style={[styles.screen, styles.compactScreen]}>
+        <Text style={styles.title}>Receber transmissão</Text>
+        <Text style={styles.details}>Conecte os dois dispositivos à mesma rede.</Text>
+        <View style={styles.receiverGrid}>
+          {receiverRows.map((row, index) => (
+            <View key={row[0][0]} style={styles.receiverRow}>
+              {row.map(([id, label]) => action(id, label, () => {
+                setSelectedReceiver(id);
+                setPage(id);
+              }, selectedReceiver === id))}
+              {index === receiverRows.length - 1 && action('back', 'Voltar', goHome, false)}
+            </View>
+          ))}
+        </View>
+      </View>
+    );
+  }
 
   return (
     <View style={[styles.screen, page !== 'home' && styles.compactScreen]}>
@@ -137,12 +174,11 @@ export default function App() {
       />
       {page === 'home' && (
         <>
-          <Text style={styles.title}>Prévia para Vega OS</Text>
-          <Text style={styles.description}>Receptor em desenvolvimento</Text>
+          <Text style={styles.description}>Receba mídia de outro dispositivo na mesma rede.</Text>
         </>
       )}
       <View key={page === 'home' ? 'home-menu' : 'page-menu'} style={styles.actions} aria-label="Menu principal">
-          {action('status', 'Estado do port', () => setPage('status'), true)}
+          {action('receivers', 'Receber', goReceivers, false)}
           {action(
             'media',
             'Mídia',
@@ -183,7 +219,7 @@ export default function App() {
             false,
           )}
           {action('about', 'Sobre', () => setPage('about'), false)}
-          {action('fcast', 'Ativar FCast', () => setPage('fcast'), false)}
+          {action('status', 'Diagnóstico', () => setPage('status'), false)}
           {action('settings', 'Configurações', goSettings, false)}
       </View>
       {page === 'settings' ? (
@@ -194,14 +230,14 @@ export default function App() {
         <View style={styles.panel}>
           <Text style={styles.panelTitle}>
             {page === 'status'
-              ? 'Estado do port'
+              ? 'Diagnóstico de rede'
               : page === 'media'
               ? 'Capacidades de mídia'
               : 'Sobre'}
           </Text>
           <Text style={styles.details}>
             {page === 'status'
-              ? 'FCast v2, DLNA e espelhamento AirPlay experimental têm descoberta na rede local. Cast V2 experimental também anuncia na rede. O teste AirPlay por URL usa conexão manual.'
+              ? 'Verifique os sockets locais, o multicast e o transporte AirPlay.'
               : page === 'media'
               ? 'Resultados da consulta ao Vega. Zero pode indicar ausência de suporte ou falha da consulta. Use a amostra para testar a reprodução.'
               : 'Buzin Cast 0.6.0 • Vega OS 2.0 • Henrique Buzin. Validação de recepção em aparelho físico pendente.'}
@@ -250,12 +286,6 @@ export default function App() {
               true,
             )}
           {page === 'status' && <Text style={styles.details}>{report}</Text>}
-          {page === 'status' && action('airplay', 'Testar AirPlay por URL', () => setPage('airplay'), false)}
-          {page === 'status' && action('airplayAudio', 'Testar áudio AirPlay', () => setPage('airplayAudio'), false)}
-          {page === 'status' && action('airplayVideo', 'Testar vídeo AirPlay', () => setPage('airplayVideo'), false)}
-          {page === 'status' && action('dlna', 'Ativar DLNA', () => setPage('dlna'), false)}
-          {page === 'status' && action('castv2', 'Testar Cast V2', () => setPage('castv2'), false)}
-          {page === 'status' && action('relay', 'Receber retransmissão Buzin', () => setPage('relay'), false)}
           {page === 'media' && (
             <Text style={styles.details}>{mediaReport}</Text>
           )}
@@ -287,7 +317,7 @@ const styles = StyleSheet.create({
   settings: {flex: 1, width: '100%'},
   compactLogo: {width: 160, height: 90, marginBottom: 12},
   compactButton: {paddingVertical: 10},
-  actions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginTop: 32, gap: 24},
+  actions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginTop: 24, gap: 12},
   button: {
     backgroundColor: '#18334F',
     borderColor: 'transparent',
@@ -299,6 +329,11 @@ const styles = StyleSheet.create({
   selected: {borderColor: '#69D8FF'},
   focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
   buttonLabel: {color: '#FFFFFF', fontSize: 24},
+  menuButton: {paddingHorizontal: 16},
+  menuLabel: {fontSize: 20},
+  receiverGrid: {width: '90%', maxWidth: 720, gap: 10, marginTop: 28},
+  receiverRow: {flexDirection: 'row', gap: 12},
+  receiverButton: {flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, minHeight: 52},
   panel: {marginTop: 16, maxWidth: 820, alignItems: 'center', gap: 12},
   panelTitle: {color: '#FFFFFF', fontSize: 28},
   details: {

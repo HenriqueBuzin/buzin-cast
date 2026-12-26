@@ -100,7 +100,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
         <ConnectionApprovalPrompt key={approval.id} request={approval} protocol="AirPlay"
           onAnswer={(id, allow) => Network.answerAirPlayApproval(id, allow)} />
       )}
-      <TvButton role="button" hasTVPreferredFocus={!approval} accessibilityHint="Desativa o receptor e retorna ao início"
+      <TvButton role="button" hasTVPreferredFocus={!approval} accessibilityHint="Desativa o receptor e retorna à lista de receptores"
         onPress={onBack} onFocus={() => setFocus(true)} onBlur={() => setFocus(false)}
         style={[styles.button, focus && styles.focused]}>
         <Text style={styles.label}>Desativar e voltar</Text>

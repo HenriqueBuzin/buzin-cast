@@ -13,6 +13,7 @@ import struct
 import subprocess
 import time
 from urllib.parse import urlsplit
+from vega_receiver_navigation import open_receiver
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
@@ -167,10 +168,7 @@ def main():
     producer = None
     try:
         baseline = port_list()
-        key('ENTER')
-        for _ in range(6):
-            key('DOWN')
-        key('ENTER')
+        open_receiver(shell, 'relay')
         offered = wait(lambda: port_list() - baseline)
         assert len(offered) == 1
         key('BACK')
@@ -182,13 +180,14 @@ def main():
             sandbox('rm', '-f', *probe_files)
             if use_player:
                 sandbox('rm', '-f', '/data/airplay-port.json', '/data/playback-state.json')
-                for name in ('ENTER', 'DOWN', 'ENTER'):
+                for name in ('UP', 'UP', 'ENTER'):
                     key(name)
                 control = wait(lambda: json.loads(sandbox('cat', '/data/airplay-port.json'))['port'])
                 forward(control)
             with (args.output / f'probe-{int(use_player)}.log').open('w') as log:
                 producer = subprocess.Popen(['vega', 'exec', 'vda', '-s', args.serial, 'shell', '-T', '-c',
-                                             COMPONENT, PREFIX], stdout=log, stderr=subprocess.STDOUT)
+                                             COMPONENT, PREFIX], stdin=subprocess.DEVNULL,
+                                            stdout=log, stderr=subprocess.STDOUT)
                 endpoint = wait(lambda: json.loads(sandbox('cat', PREFIX + '-endpoint.json')))
                 port = int(endpoint['address'].rsplit(':', 1)[1])
                 forward(port)

@@ -53,6 +53,8 @@ def main():
             shell("vlcm", "terminate-app", "--pkg-id", "com.buzincast.tv")
         run(["run-app", str(args.vpkg.resolve()), COMPONENT, "-d", args.serial], timeout=120)
         app_shell("rm", "-f", "/data/network-probe.json")
+        for _ in range(3):
+            shell("inputd-cli", "button_press", "KEY_RIGHT")
         shell("inputd-cli", "button_press", "KEY_ENTER")
         shell("inputd-cli", "button_press", "KEY_ENTER")
         for attempt in range(10):
@@ -90,7 +92,8 @@ def main():
         # Query system codecs through the public system media descriptor, then traverse About.
         shell("inputd-cli", "button_press", "KEY_BACK")
         app_shell("rm", "-f", "/data/media-capabilities.json")
-        shell("inputd-cli", "button_press", "KEY_RIGHT")
+        for _ in range(2):
+            shell("inputd-cli", "button_press", "KEY_LEFT")
         shell("inputd-cli", "button_press", "KEY_ENTER")
         for attempt in range(10):
             try:
@@ -199,12 +202,22 @@ def main():
         shell("inputd-cli", "button_press", "KEY_RIGHT")
         shell("inputd-cli", "button_press", "KEY_ENTER")
         shell("inputd-cli", "button_press", "KEY_BACK")
-        shell("inputd-cli", "button_press", "KEY_LEFT")
-        shell("inputd-cli", "button_press", "KEY_LEFT")
+        # Anchor the remote at the first tile after the app resumes.
+        for _ in range(4):
+            shell("inputd-cli", "button_press", "KEY_LEFT")
+        for _ in range(3):
+            shell("inputd-cli", "button_press", "KEY_RIGHT")
         app_shell("rm", "-f", "/data/network-probe.json")
         shell("inputd-cli", "button_press", "KEY_ENTER")
         shell("inputd-cli", "button_press", "KEY_ENTER")
-        repeated = json.loads(app_shell("cat", "/data/network-probe.json"))
+        for attempt in range(10):
+            try:
+                repeated = json.loads(app_shell("cat", "/data/network-probe.json"))
+                break
+            except (RuntimeError, json.JSONDecodeError):
+                if attempt == 9:
+                    raise
+                time.sleep(0.25)
         if repeated != native:
             raise RuntimeError("Retorno pelo controle não restaurou a navegação")
         report["checks"]["remoteReturnAndRepeat"] = True

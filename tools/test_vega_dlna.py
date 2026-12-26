@@ -12,6 +12,7 @@ import subprocess
 import threading
 import time
 import xml.etree.ElementTree as ET
+from vega_receiver_navigation import open_receiver
 
 COMPONENT = 'com.buzincast.tv.main'
 MEDIA_PORT = 40882
@@ -132,9 +133,8 @@ def main():
         except (RuntimeError, ValueError):
             return None
 
-    def open_receiver():
-        for key in ('KEY_ENTER', *(['KEY_DOWN'] * 4), 'KEY_ENTER'):
-            shell('inputd-cli', 'button_press', key)
+    def reopen_receiver():
+        shell('inputd-cli', 'button_press', 'KEY_ENTER')
         return wait(startup)
 
     def forward(port, direction):
@@ -223,7 +223,8 @@ def main():
             saved_approval = saved
             shell('-c', COMPONENT, 'printf 1 > /data/dlna-approval')
         shell('-c', COMPONENT, 'rm', '-f', '/data/dlna-port.json')
-        port = open_receiver()
+        open_receiver(shell, 'dlna')
+        port = wait(startup)
         probe = args.vpkg.parent / 'bin/buzin-dlna-discovery-probe'
         probe_path = '/data/buzin-dlna-discovery-probe'
         subprocess.run(['vega', 'exec', 'vda', '-s', args.serial, 'shell', '-c', COMPONENT,
@@ -244,7 +245,7 @@ def main():
             shell('inputd-cli', 'button_press', 'KEY_BACK')
             wait(lambda: diagnostic('/data/playback-state.json').get('state') == 'released')
             client.close()
-            approved_port = open_receiver()
+            approved_port = reopen_receiver()
             if approved_port != port:
                 forward(approved_port, 'true')
             port = approved_port
@@ -361,7 +362,7 @@ def main():
         wait(lambda: diagnostic('/data/playback-state.json').get('state') == 'released')
         assert startup() is None
         client.close()
-        new_port = open_receiver()
+        new_port = reopen_receiver()
         if new_port != port:
             forward(new_port, 'true')
         client = http.client.HTTPConnection('127.0.0.1', new_port, timeout=5)

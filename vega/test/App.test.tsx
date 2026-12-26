@@ -3,7 +3,14 @@ import {act, fireEvent, render} from '@testing-library/react-native';
 import App from '../src/App';
 
 jest.mock('../src/PlaybackScreen', () => () => null);
-jest.mock('../src/FCastScreen', () => () => null);
+jest.mock('../src/FCastScreen', () => ({protocol = 'fcast'}: {protocol?: string}) => {
+  const {Text} = jest.requireActual('react-native');
+  return <Text>{protocol}</Text>;
+});
+jest.mock('../src/AirPlayAudioScreen', () => () => {
+  const {Text} = jest.requireActual('react-native');
+  return <Text>audio</Text>;
+});
 
 jest.mock('../src/mediaCapabilities', () => ({
   getMediaReport: jest.fn(
@@ -27,17 +34,17 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
 import {BackHandler} from 'react-native';
 import Network from '../src/turbo-modules/BuzinNetwork';
 
-test('identifica a prévia e informa que o receptor está em desenvolvimento', () => {
+test('abre no menu principal com Receber como ação preferida', () => {
   const screen = render(<App />);
   expect(screen.getByLabelText('Buzin Cast')).toBeTruthy();
-  expect(screen.getByText('Prévia para Vega OS')).toBeTruthy();
-  expect(screen.getByText('Receptor em desenvolvimento')).toBeTruthy();
+  expect(screen.getByRole('button', {name: 'Receber'}).props.hasTVPreferredFocus).toBe(true);
 });
 
-test('abre o estado com descoberta FCast opcional e permite voltar pelo controle', () => {
+test('separa o diagnóstico de rede e permite voltar ao menu', () => {
   const screen = render(<App />);
-  fireEvent.press(screen.getByRole('button', {name: 'Estado do port'}));
-  expect(screen.getByText(/DLNA e espelhamento AirPlay experimental têm descoberta/)).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', {name: 'Diagnóstico'}));
+  expect(screen.getByText('Diagnóstico de rede')).toBeTruthy();
+  expect(screen.queryByRole('button', {name: 'Espelhamento AirPlay'})).toBeNull();
   fireEvent.press(screen.getByRole('button', {name: 'Voltar'}));
   fireEvent.press(screen.getByRole('button', {name: 'Sobre'}));
   expect(screen.getByText(/Buzin Cast 0.6.0/)).toBeTruthy();
@@ -58,10 +65,45 @@ test('Voltar fecha a página interna e permite sair a partir do início', () => 
   act(() => {
     expect(onBack?.()).toBe(true);
   });
-  expect(screen.getByRole('button', {name: 'Estado do port'})).toBeTruthy();
+  expect(screen.getByRole('button', {name: 'Receber'})).toBeTruthy();
   screen.unmount();
   expect(remove).toHaveBeenCalled();
   listener.mockRestore();
+});
+
+test('abre os receptores pelo menu principal e restaura a opção usada ao voltar', () => {
+  let onBack: (() => boolean | null | undefined) | undefined;
+  const listener = jest.spyOn(BackHandler, 'addEventListener')
+    .mockImplementation((_event, callback) => {
+      onBack = callback;
+      return {remove: jest.fn()};
+    });
+  try {
+    const screen = render(<App />);
+    const option = (name: string) => screen.getByRole('button', {name});
+    fireEvent.press(option('Receber'));
+    expect(option('Espelhamento AirPlay').props.hasTVPreferredFocus).toBe(true);
+    for (const [name, protocol] of [
+      ['Espelhamento AirPlay', 'mirror'],
+      ['Áudio AirPlay', 'audio'],
+      ['AirPlay por URL', 'airplay'],
+      ['DLNA', 'dlna'],
+      ['FCast', 'fcast'],
+      ['Cast V2', 'castv2'],
+      ['Retransmissão Buzin', 'relay'],
+    ]) {
+      fireEvent.press(option(name));
+      expect(screen.getByText(protocol)).toBeTruthy();
+      act(() => expect(onBack?.()).toBe(true));
+      expect(option(name).props.hasTVPreferredFocus).toBe(true);
+      expect(option(name).props.accessibilityState.selected).toBe(true);
+    }
+    act(() => expect(onBack?.()).toBe(true));
+    expect(option('Receber').props.hasTVPreferredFocus).toBe(true);
+    screen.unmount();
+  } finally {
+    listener.mockRestore();
+  }
 });
 
 test('calibra da tela de configurações e persiste somente ao salvar', () => {
@@ -97,7 +139,7 @@ test('calibra da tela de configurações e persiste somente ao salvar', () => {
 
 test('exibe o resultado do módulo e informa uma falha nativa ao usuário', () => {
   const screen = render(<App />);
-  fireEvent.press(screen.getByRole('button', {name: 'Estado do port'}));
+  fireEvent.press(screen.getByRole('button', {name: 'Diagnóstico'}));
   fireEvent.press(screen.getByRole('button', {name: 'Testar rede local'}));
   expect(screen.getByText(/TCP local: OK/)).toBeTruthy();
   jest.mocked(Network.getReport).mockImplementationOnce(() => {
@@ -130,7 +172,7 @@ test('mantém a seleção da página quando o foco sai do menu e ao voltar ao in
   const menu = (name: string) => screen.getByRole('button', {name});
   fireEvent.press(menu('Mídia'));
   expect(menu('Mídia').props.accessibilityState.selected).toBe(true);
-  expect(menu('Estado do port').props.accessibilityState.selected).toBe(false);
+  expect(menu('Receber').props.accessibilityState.selected).toBe(false);
   fireEvent(menu('Mídia'), 'blur');
   fireEvent(menu('Testar reprodução'), 'focus');
   expect(menu('Mídia').props.accessibilityState.selected).toBe(true);

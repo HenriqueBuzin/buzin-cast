@@ -3,10 +3,10 @@
 Port separado com SDK oficial 2.0.13986, React Native 0.83 e integrações C++23.
 Identidade `com.buzincast.tv`; logo e ícone aprovados preservados. As duas
 edições Fire OS mantêm sua interface nativa e o código já testado.
-O Vega recebe FCast v2 experimental por URLs. O menu **Estado do port**
-oferece testes de AirPlay por URL, áudio e espelhamento. O espelhamento
-anuncia o receptor por DNS-SD e pede o PIN exibido na TV. O receptor
-DLNA experimental anuncia por SSDP. O menu também oferece Cast V2 experimental.
+**Receber** abre a lista de receptores para espelhamento AirPlay, áudio
+AirPlay, AirPlay por URL, DLNA, FCast, Cast V2 e Retransmissão Buzin.
+Ao voltar de uma sessão, a opção usada recebe o foco novamente. O
+**Diagnóstico** reúne os testes de rede e transporte.
 
 ## Estado verificado em 19 de novembro de 2026
 
@@ -40,7 +40,7 @@ precisam de validação.
 
 AirPlay por URL passou no VVD ARM64 com MP4 HTTP, posição inicial, relógio
 avançando, pausa, busca, retomada, Stop e liberação ao Voltar. É ativado em
-**Estado do port → Testar AirPlay por URL**, por conexão manual em porta dinâmica,
+**Receber → AirPlay por URL**, por conexão manual em porta dinâmica,
 sem descoberta ou PIN. Isso ainda não comprova recepção com iPhone/Mac, HLS por
 AirPlay ou espelhamento. Identidade/chave ficam apenas no sandbox.
 
@@ -53,17 +53,17 @@ item no início. Os botões solicitam foco nativo na ativação concluída;
 a navegação pelo controle passou no VVD, e toques reais/revisão visual desta
 mudança ainda aguardam validação.
 
-O modo **Estado do port → Testar áudio AirPlay** encaminha callbacks UxPlay a um
+O modo **Receber → Áudio AirPlay** encaminha callbacks UxPlay a um
 worker nativo para ALAC de 16 bits (352), AAC-LC (960/1024) e AAC-ELD
 (480/512), estéreo/44,1 kHz, com fila limitada, flush e volume/mudo. ALAC usa
 FFmpeg/PCM e uma sessão própria de foco; AAC usa MSSE.
 No VVD passaram áudio injetado, controles/vida útil por RTSP e o ensaio de
 desenvolvimento RTP/UDP com AES-CBC, NTP, duplicatas e liberação das portas.
-Esse ensaio usa chaves públicas de teste; negociação completa e emissores Apple
-reais ainda precisam ser validados. Este modo é manual, sem descoberta, PIN
-ou vídeo.
+Esse ensaio usa chaves públicas de teste. A descoberta usa `_raop._tcp.local`,
+e a tela oferece conexão manual pela porta da sessão. Negociação completa e
+emissores Apple reais ainda precisam de validação.
 
-O modo **Estado do port → Testar vídeo AirPlay** gera um PIN de quatro
+O modo **Receber → Espelhamento AirPlay** gera um PIN de quatro
 dígitos ao abrir. O receptor anuncia `_airplay._tcp.local` e
 `_raop._tcp.local`, exige pareamento e verificação da chave e encerra o
 anúncio ao sair ou ir para segundo plano. A saída usa H.264 e AAC ou
@@ -72,7 +72,7 @@ encerramento, bloqueio de comandos sem PIN e transporte criptografado
 com amostras sintéticas. Ainda faltam testes de descoberta, pareamento e
 reprodução com um emissor Apple em aparelho físico.
 
-**Estado do port → Ativar DLNA** permite enviar mídia HTTP(S), consultar
+**Receber → DLNA** permite enviar mídia HTTP(S), consultar
 estado e posição, pausar, buscar, retomar, parar e ajustar volume ou mudo.
 A descoberta SSDP e os comandos passaram no VVD com um MP4. O receptor
 também abre JPEG e PNG de até 16 MiB e cerca de 25 megapixels. Emissores
@@ -82,7 +82,7 @@ confirmação na TV. Cada protocolo mantém sua aprovação por cinco
 minutos ou até fechar o receptor. O espelhamento AirPlay também
 continua exigindo PIN. A validação em aparelho físico está pendente.
 
-**Estado do port → Testar Cast V2** anuncia `_googlecast._tcp.local` e
+**Receber → Cast V2** anuncia `_googlecast._tcp.local` e
 aceita um controlador por TLS na rede local. O receptor experimental
 aceita mídia por URL HTTP(S), pausa, busca, retomada, Stop, volume e mudo.
 A chave e o certificado autossinado são gerados no sandbox. Quando a
@@ -98,7 +98,7 @@ do vídeo e pode ser desligada pelo controle. Cada importação aceita um
 arquivo e fecha ao cancelar, sair do vídeo ou após dois minutos. O arquivo
 fica em memória durante a sessão.
 
-Em **Estado do port → Testar vídeo AirPlay**, use **Gravar espelhamento**
+Em **Receber → Espelhamento AirPlay**, use **Gravar espelhamento**
 para começar no próximo quadro-chave. A gravação salva vídeo H.264 e áudio
 compatível em MP4 no sandbox. **Mídia → Biblioteca de gravações** lista os
 arquivos salvos, permite reproduzir e pede confirmação antes de excluir.
@@ -107,12 +107,12 @@ selecionada no navegador de outro aparelho na rede local. O endereço
 aceita o início do download por até dois minutos e fecha ao concluir,
 cancelar ou sair da tela.
 
-Em **Estado do port → Receber retransmissão Buzin**, o Vega mostra
+Em **Receber → Retransmissão Buzin**, o Vega mostra
 um endereço IPv4, uma porta e um código de pareamento. Informe esses
 dados na tela de retransmissão do Buzin Cast emissor na mesma rede.
 O receptor aceita uma sessão autenticada com vídeo H.264 e áudio PCM
 estéreo de 44,1 kHz. Voltar encerra a sessão.
-Em **Testar vídeo AirPlay → Retransmitir**, o Vega também envia o
+Em **Espelhamento AirPlay → Retransmitir**, o Vega também envia o
 espelhamento H.264 para outro Buzin Cast. Informe o IP, a porta e o código
 exibidos no receptor. O envio começa no próximo quadro-chave, com áudio
 convertido para PCM. **Parar retransmissão** encerra o envio e a reprodução
