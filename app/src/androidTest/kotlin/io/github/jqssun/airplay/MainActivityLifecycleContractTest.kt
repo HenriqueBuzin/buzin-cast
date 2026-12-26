@@ -96,7 +96,7 @@ class MainActivityLifecycleContractTest {
             if (ready) return
             Thread.sleep(25)
         }
-        fail(message)
+        fail("$message; ${instrumentation.uiAutomation.failureWindowEvidence()}")
     }
     private fun set(pref: Pref<Boolean>, value: Boolean) {
         assertTrue(preferences.edit().putBoolean(pref.key, value).commit())
@@ -2120,7 +2120,7 @@ class MainActivityLifecycleContractTest {
             automation.serviceInfo = automation.serviceInfo.apply { flags = originalFlags }
         }
         saveContractScreenshot("main-contract-failure.png")
-        fail("Control did not expose its expected state: $label. Windows: $windowPackages. Visible controls: $visibleControls")
+        fail("Control did not expose its expected state: $label. Windows: $windowPackages. Visible controls: $visibleControls; ${automation.failureWindowEvidence()}")
     }
 
     private fun saveContractScreenshot(name: String) {

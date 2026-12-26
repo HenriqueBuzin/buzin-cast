@@ -433,6 +433,7 @@ struct ScopedAudioStreamClosure {
 struct DiagnosticAudioConfig {
     oboe::AudioApi api;
     oboe::PerformanceMode performanceMode;
+    bool mmap;
 };
 
 // Exercise diagnostic values that a particular emulator may never report.
@@ -509,7 +510,7 @@ extern "C" bool realOboeIsMMapUsed(oboe::AudioStream *)
 extern "C" bool wrapOboeIsMMapUsed(oboe::AudioStream *)
     asm("__wrap__ZN4oboe14OboeExtensions10isMMapUsedEPNS_11AudioStreamE");
 extern "C" bool wrapOboeIsMMapUsed(oboe::AudioStream *stream) {
-    return diagnosticAudio ? diagnosticAudio->api == oboe::AudioApi::AAudio : realOboeIsMMapUsed(stream);
+    return diagnosticAudio ? diagnosticAudio->mmap : realOboeIsMMapUsed(stream);
 }
 
 // Deliberately invokes the real post-close callback; no physical disconnection
@@ -595,9 +596,11 @@ Java_io_github_jqssun_airplay_DebugCoverage_nativeOutputContracts(JNIEnv *env, j
         OUTPUT_CONTRACT(stream->getState() == oboe::StreamState::Closed);
     } else if (scenario == 5) {
         const DiagnosticAudioConfig configs[] = {
-            {oboe::AudioApi::Unspecified, oboe::PerformanceMode::None},
-            {oboe::AudioApi::AAudio, oboe::PerformanceMode::PowerSaving},
-            {oboe::AudioApi::AAudio, oboe::PerformanceMode::LowLatency},
+            {oboe::AudioApi::Unspecified, oboe::PerformanceMode::None, false},
+            {oboe::AudioApi::AAudio, oboe::PerformanceMode::PowerSaving, true},
+            {oboe::AudioApi::AAudio, oboe::PerformanceMode::PowerSaving, false},
+            {oboe::AudioApi::AAudio, oboe::PerformanceMode::LowLatency, true},
+            {oboe::AudioApi::AAudio, oboe::PerformanceMode::LowLatency, false},
         };
         for (const auto &config : configs) {
             {

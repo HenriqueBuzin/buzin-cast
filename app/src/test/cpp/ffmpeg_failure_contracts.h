@@ -149,6 +149,7 @@ struct ScopedPlatformCodecFault {
 struct PreferredCodecContract {
     size_t namedRequests = 0;
     size_t defaultRequests = 0;
+    size_t alacRequests = 0;
     bool deleted = false;
     AMediaCodec *codec = nullptr;
     bool failThread = false;
@@ -284,6 +285,12 @@ extern "C" AMediaCodec *__wrap_AMediaCodec_createCodecByName(const char *name) {
 
 extern "C" AMediaCodec *__wrap_AMediaCodec_createDecoderByType(const char *mime) {
     auto *fixture = activePreferredCodec;
+    if (fixture && strcmp(mime, "audio/alac") == 0) {
+        // An unexpected ALAC platform attempt on Lollipop is a contract failure,
+        // not a reason to dereference its potentially invalid codec wrapper.
+        ++fixture->alacRequests;
+        return nullptr;
+    }
     if (!fixture || strcmp(mime, "audio/mp4a-latm") != 0) return __real_AMediaCodec_createDecoderByType(mime);
     ++fixture->defaultRequests;
     fixture->codec = __real_AMediaCodec_createDecoderByType(mime);
@@ -543,6 +550,20 @@ Java_io_github_jqssun_airplay_DebugCoverage_nativePreferredDecoderContracts(JNIE
     }
     decoder.reset();
     PREFERRED_CONTRACT(fixture.codec.deleted && !fixture.codec.codec);
+#if __ANDROID_API__ < 23
+    if (android_get_device_api_level() < 23) {
+        // The real API level must select FFmpeg directly, even with automatic
+        // selection enabled. Detect any attempt to ask Lollipop for ALAC.
+        ScopedDecoderAllocationFault software(DecoderAllocation::None);
+        auto alac = makeDecoder(CT_ALAC, 352, 44100, 2, timeline, latency, log, false, false, false);
+        PREFERRED_CONTRACT(fixture.codec.alacRequests == 0);
+        PREFERRED_CONTRACT(fixture.codec.namedRequests == 0 && fixture.codec.defaultRequests == 1);
+        PREFERRED_CONTRACT(alac && software.fault.context && software.fault.packet && software.fault.frame);
+        PREFERRED_CONTRACT(software.fault.context->codec_id == AV_CODEC_ID_ALAC);
+        alac.reset();
+        PREFERRED_CONTRACT(!software.fault.context && !software.fault.packet && !software.fault.frame);
+    }
+#endif
 #undef PREFERRED_CONTRACT
     return env->NewStringUTF("preferred decoder contracts passed");
 }

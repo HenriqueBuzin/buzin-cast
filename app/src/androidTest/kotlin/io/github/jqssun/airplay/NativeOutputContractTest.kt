@@ -4,7 +4,6 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.github.jqssun.airplay.bridge.LogListener
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertTrue
 import org.junit.Assume.assumeTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -31,8 +30,14 @@ class NativeOutputContractTest {
         scenario(5, object : LogListener {
             override fun onLog(msg: String) { messages.add(msg) }
         })
-        assertTrue(messages.toString(), messages.any { it.startsWith("Oboe out: ?, mmap=no,") })
-        assertTrue(messages.toString(), messages.any { it.startsWith("Oboe out: AAudio, mmap=yes,") })
-        assertTrue(messages.toString(), messages.any { it.startsWith("Oboe out: AAudio (low-latency), mmap=yes,") })
+        val backends = messages.filter { it.startsWith("Oboe out:") }
+            .map { it.substringBefore(", buffer=") }
+        assertEquals(listOf(
+            "Oboe out: ?, mmap=no",
+            "Oboe out: AAudio, mmap=yes",
+            "Oboe out: AAudio, mmap=no",
+            "Oboe out: AAudio (low-latency), mmap=yes",
+            "Oboe out: AAudio (low-latency), mmap=no",
+        ), backends)
     }
 }

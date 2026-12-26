@@ -88,7 +88,7 @@ class BrandLaunchContractTest {
             if (condition()) return
             Thread.sleep(25)
         }
-        fail(message)
+        fail("$message; ${instrumentation.uiAutomation.failureWindowEvidence()}")
     }
     private fun activity(block: (ActivityScenario<DebugTvPreviewActivity>) -> Unit) {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")

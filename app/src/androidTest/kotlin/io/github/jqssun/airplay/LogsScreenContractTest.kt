@@ -88,7 +88,7 @@ class LogsScreenContractTest {
             if (condition()) return
             Thread.sleep(30)
         }
-        fail(message)
+        fail("$message; ${instrumentation.uiAutomation.failureWindowEvidence()}")
     }
     private data class Node(val text: String, val description: String, val visible: Boolean, val clickable: Boolean)
     @Suppress("DEPRECATION")

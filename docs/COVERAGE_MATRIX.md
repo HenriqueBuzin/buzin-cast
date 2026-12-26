@@ -4589,3 +4589,62 @@ the actual percentage without the Android reporting toolchain, so the
 hosted diagnostic must still produce the coverage maps. The 90 local
 coverage automation tests passed, including three new normalization
 regressions that preserve mandatory API and identity checks.
+
+### Verified compat-DE/AT single-API diagnostic and native gaps
+
+The [historical reconstruction 51964563346](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51964563346)
+successfully rebuilt the normal, DE/AT and compat-DE/AT reports after
+normalization of the flat single-runtime-artifact layout. The source
+remains run 51948342935, commit
+`c291bbfa1ee8f71f02eda0e5865d406580259592`. The compat-DE/AT report
+artifact 17918556583 was downloaded and independently verified against
+SHA-256 `be794c031b1ae7cda90949d706213f79af05ae6fce78c7ba05563648081cdb97`.
+The diagnostic validator matched both raw measurement maps and their
+exact counters; its strict gate returned failure. Only API25 is
+certified in this historical report (API22 and API37 are still missing).
+
+| JVM metric | Covered / total | Coverage |
+|---|---:|---:|
+| Instructions | 83428 / 87174 | 95.7028% |
+| Branches | 5227 / 5961 | 87.6866% |
+| Lines | 8413 / 8612 | 97.6893% |
+| Complexity | 4561 / 5189 | 87.8975% |
+| Methods | 2310 / 2402 | 96.1699% |
+| Classes | 313 / 317 | 98.7382% |
+
+| Native metric | Covered / total | Coverage |
+|---|---:|---:|
+| Branches | 908 / 912 | 99.5614% |
+| Functions | 203 / 203 | 100.0000% |
+| Instantiations | 205 / 205 | 100.0000% |
+| Lines | 1748 / 1751 | 99.8287% |
+| MC/DC | 170 / 171 | 99.4152% |
+| Regions | 1496 / 1500 | 99.7333% |
+
+Three uncovered native branch outcomes belong to the compat-only
+Lollipop policy in `audio_decoder.h`: the real API level below 23, and
+both ALAC/AAC outcomes of the inner policy. The preferred decoder
+contract now also requires automatic ALAC selection on the actual API22
+runtime to allocate and release real FFmpeg state without attempting
+a platform ALAC codec. The existing exact PCM contract remains intact.
+No simulated Android version is used.
+
+The remaining native branch and MC/DC outcome is AAudio with MMAP
+disabled in `audio_output.h`. The scoped Oboe diagnostic fixture now
+independently supplies both MMAP states, including power-saving and
+low-latency modes. Its existing contract checks the complete ordered
+backend log sequence and still verifies stream closure and cached
+underruns. The production audio logic is unchanged. New native
+execution and measurement are required before claiming coverage.
+
+The source compat-DE/AT API37 failure artifact 17917972696 was also
+verified against SHA-256
+`7b5ea9e27edc156f343dcbd3d8183cbb9b9ef5f78e99637703a3616e136036f4`.
+It records 23 failures among 515 instrumentation tests: seven brand
+launch, eleven gesture, three log-screen and two MainActivity lifecycle
+contracts. Missing accessibility roots and targeted input rejection
+suggest a foreground-window problem, but the final screenshot only
+shows the launcher and the retained logs do not prove the cause.
+UI timeouts in those contracts now record live window ownership, type,
+title and focus before activity teardown; diagnostic exceptions cannot
+replace the original assertion. No assertion or required API is relaxed.
