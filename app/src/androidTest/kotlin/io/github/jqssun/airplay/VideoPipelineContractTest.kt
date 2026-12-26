@@ -30,6 +30,7 @@ import org.junit.runner.RunWith
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 @RunWith(AndroidJUnit4::class)
 class VideoPipelineContractTest {
@@ -89,6 +90,166 @@ class VideoPipelineContractTest {
             assertFalse("The recovered surface survived release", input.isValid)
         } finally {
             recovering.release()
+        }
+    }
+
+    @Test fun pipelineLifecycleReleasesPartialGlStartupBeforeRetry() {
+        val attempts = AtomicInteger()
+        val retiredTexture = AtomicReference<SurfaceTexture>()
+        val recovering = VideoPipeline(::EglCore, { texture ->
+            if (attempts.incrementAndGet() == 1) {
+                retiredTexture.set(texture)
+                error("Input surface allocation failed after EGL initialization")
+            }
+            Surface(texture)
+        }, { it.updateTexImage() })
+        try {
+            recovering.setVideoSize(64, 64)
+            recovering.start()
+            assertNull(recovering.inputSurface)
+            assertNull(pipelineField(recovering, "egl"))
+            assertNull(pipelineField(recovering, "surfaceTexture"))
+            assertEquals(false, pipelineField(recovering, "running"))
+            if (Build.VERSION.SDK_INT >= 26) assertTrue(retiredTexture.get().isReleased)
+
+            // Retry directly, without requiring the caller to clean up first.
+            recovering.start()
+            assertEquals(2, attempts.get())
+            assertNotSame(retiredTexture.get(), pipelineField(recovering, "surfaceTexture"))
+            assertTrue(requireNotNull(recovering.inputSurface).isValid)
+        } finally {
+            recovering.release()
+        }
+    }
+
+    @Test fun pipelineLifecycleRecoversAfterFrameConsumptionFails() {
+        val consumed = AtomicInteger()
+        val recovering = VideoPipeline(::EglCore, { Surface(it) }, { texture ->
+            texture.updateTexImage()
+            if (consumed.incrementAndGet() == 1) error("Frame consumption failed")
+        })
+        val format = windowPixelFormat()
+        ImageReader.newInstance(64, 64, format, 3).use { reader ->
+            try {
+                recovering.setVideoSize(64, 64)
+                recovering.start()
+                recovering.setDisplaySurface(reader.surface)
+                val retired = requireNotNull(recovering.inputSurface)
+                val worker = pipelineField(recovering, "thread") as Thread
+                postColor(retired, Color.MAGENTA)
+                worker.join(10_000)
+                assertFalse("Failed GL worker did not exit", worker.isAlive)
+                assertEquals(1, consumed.get())
+                assertNull(recovering.inputSurface)
+                assertFalse(retired.isValid)
+                assertNull(pipelineField(recovering, "egl"))
+                assertNull(pipelineField(recovering, "surfaceTexture"))
+                reader.acquireLatestImage().use { assertNull("Failed frame was presented", it) }
+
+                recovering.start()
+                val fresh = requireNotNull(recovering.inputSurface)
+                assertNotSame(retired, fresh)
+                // The display remains attached even though its EGL window was recreated.
+                postColor(fresh, Color.CYAN)
+                awaitPixels(reader, Color.CYAN, Color.CYAN)
+            } finally {
+                recovering.release()
+            }
+        }
+    }
+
+    @Test fun pipelineLifecycleSerializesRestartWhileReleaseJoinsOldWorker() {
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val allocations = AtomicInteger()
+        val consumed = AtomicInteger()
+        val failure = AtomicReference<Throwable?>()
+        val recovering = VideoPipeline({ allocations.incrementAndGet(); EglCore() }, { Surface(it) }, { texture ->
+            texture.updateTexImage()
+            if (consumed.incrementAndGet() == 1) {
+                entered.countDown()
+                check(unblock.await(15, TimeUnit.SECONDS)) { "Timed out waiting to finish old GL frame" }
+            }
+        })
+        val release = Thread { runCatching { recovering.release() }.onFailure { failure.set(it) } }
+        val restart = Thread { runCatching { recovering.start() }.onFailure { failure.set(it) } }
+        try {
+            recovering.setVideoSize(64, 64)
+            recovering.start()
+            val retired = requireNotNull(recovering.inputSurface)
+            postColor(retired, Color.BLUE)
+            assertTrue("Old GL worker never entered frame update", entered.await(10, TimeUnit.SECONDS))
+            release.start()
+            val stoppingDeadline = SystemClock.elapsedRealtime() + 5_000
+            while (pipelineField(recovering, "running") == true && SystemClock.elapsedRealtime() < stoppingDeadline) {
+                SystemClock.sleep(10)
+            }
+            assertEquals(false, pipelineField(recovering, "running"))
+            restart.start()
+            val blockedDeadline = SystemClock.elapsedRealtime() + 5_000
+            while (restart.state != Thread.State.BLOCKED && restart.isAlive && SystemClock.elapsedRealtime() < blockedDeadline) {
+                SystemClock.sleep(10)
+            }
+            assertEquals("Restart must wait for the old GL owner", Thread.State.BLOCKED, restart.state)
+            assertEquals(1, allocations.get())
+
+            unblock.countDown()
+            release.join(10_000)
+            restart.join(10_000)
+            assertFalse(release.isAlive)
+            assertFalse(restart.isAlive)
+            assertNull(failure.get())
+            assertEquals(2, allocations.get())
+            assertFalse(retired.isValid)
+            val fresh = requireNotNull(recovering.inputSurface)
+            assertNotSame(retired, fresh)
+            assertTrue(fresh.isValid)
+        } finally {
+            unblock.countDown()
+            release.join(10_000)
+            restart.join(10_000)
+            recovering.release()
+        }
+    }
+
+    @Test fun pipelineLifecycleDecoderWaitsForKeyframeAfterLosingItsInputSurface() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = VideoRenderer(context)
+        val codec = VideoRenderer::class.java.getDeclaredField("codec").apply { isAccessible = true }
+        val inputPipeline = VideoRenderer::class.java.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(renderer) as VideoPipeline
+        val (keyframe, reference) = avcFrames()
+        try {
+            renderer.selectDecoders(32, 32, fps = 10, h265 = false)
+            renderer.setResolution(32, 32)
+            renderer.startSession()
+            renderer.feedFrame(keyframe, 100_000_000L, isH265 = false)
+            val oldCodec = requireNotNull(codec.get(renderer))
+            val oldSurface = requireNotNull(inputPipeline.inputSurface)
+            inputPipeline.release()
+            assertFalse(oldSurface.isValid)
+
+            renderer.feedFrame(reference, 200_000_000L, isH265 = false)
+            assertNull("Reference frame reused a decoder whose EGL input was destroyed", codec.get(renderer))
+            assertNull(inputPipeline.inputSurface)
+            renderer.feedFrame(keyframe, 300_000_000L, isH265 = false)
+            val newCodec = requireNotNull(codec.get(renderer))
+            assertNotSame(oldCodec, newCodec)
+            assertTrue(requireNotNull(inputPipeline.inputSurface).isValid)
+        } finally {
+            renderer.release()
+        }
+    }
+
+    private fun pipelineField(owner: VideoPipeline, name: String): Any? =
+        VideoPipeline::class.java.getDeclaredField(name).apply { isAccessible = true }.get(owner)
+
+    private fun postColor(surface: Surface, color: Int) {
+        val canvas = surface.lockCanvas(null)
+        try {
+            canvas.drawColor(color)
+        } finally {
+            surface.unlockCanvasAndPost(canvas)
         }
     }
 

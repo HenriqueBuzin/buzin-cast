@@ -21,6 +21,7 @@ CONTRACTS = (
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
     ("ReceiverIntegrationTest", "dlnaSsdp"),
+    ("VideoPipelineContractTest", "pipelineLifecycle"),
 )
 
 

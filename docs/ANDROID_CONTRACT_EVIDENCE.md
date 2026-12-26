@@ -66,3 +66,28 @@ recovery. They verify the retired output cannot consume the replacement
 queue or release the replacement output. Existing real Android
 `AudioTrack` and renderer contracts remain in the selected suite. These
 changes await Android execution; all 84 coverage-automation tests passed.
+
+## Verified 57-contract Android diagnostic
+
+- Source: `83c44bee28934230b457872deaa14e17ad4e6633` (normal, API 25).
+- [GitHub Actions run 51961659396](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51961659396):
+  job completed successfully, including compilation and emulator execution.
+- Artifact 17916279973, SHA-256 independently verified:
+  `045f08756388805676a9127a1022b4fa65772c6295e4b407b4fafdedbc3f0905`.
+- All six transcripts were independently checked against the exact selected
+  test method identities from the historical source: 21 + 3 + 16 + 8 + 5 + 4
+  = **57/57**, with no failures, skips, duplicates or unexpected methods.
+- This proves the listed Android contracts for that revision, not coverage
+  acceptance for later revisions or all editions.
+
+## Video pipeline lifecycle recovery (next diagnostic)
+
+Four additional focused contracts bring the source-selected plan to 71
+methods. They use real EGL and Android surfaces to cover partial input
+allocation failures, failed frame consumption, concurrent release/restart,
+and real decoder replacement after input-surface loss. The GL worker retires
+its resources even when initialization or drawing fails; a new worker waits
+for the prior worker to exit. An existing decoder on an abandoned surface
+is discarded and the next valid keyframe can initialize a fresh decoder.
+The fresh Android run is required; these contracts are not yet measured
+as passed or as coverage gained.

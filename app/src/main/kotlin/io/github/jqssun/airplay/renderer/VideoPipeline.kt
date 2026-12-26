@@ -14,11 +14,19 @@ import java.nio.FloatBuffer
 
 // decodes into an app-owned SurfaceTexture that outlives display surface
 // gl thread blits it to any surface attached, so fullscreen toggles re-point display without restarting codec
-class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
+class VideoPipeline internal constructor(
+    private val createEgl: () -> EglCore,
+    private val createInputSurface: (SurfaceTexture) -> Surface,
+    private val updateTexture: (SurfaceTexture) -> Unit,
+) {
 
+    internal constructor(createEgl: () -> EglCore) : this(createEgl, { Surface(it) }, { it.updateTexImage() })
     constructor() : this(::EglCore)
 
     private val lock = Object()
+    // A start must not install EGL state while release is joining the old GL
+    // thread. The worker never acquires this separate lifecycle monitor.
+    private val lifecycleLock = Any()
     private var thread: Thread? = null
     @Volatile private var running = false
 
@@ -36,7 +44,7 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
     private var hasFrame = false
 
     private var surfaceTexture: SurfaceTexture? = null
-    var inputSurface: Surface? = null; private set
+    @Volatile var inputSurface: Surface? = null; private set
 
     @Volatile private var frameAvailable = false
     private var pendingDisplay: Surface? = null
@@ -49,11 +57,20 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
         marginPercent = percent.coerceIn(0, 10); layoutDirty = true; lock.notifyAll()
     }
 
-    fun start() = synchronized(lock) {
-        if (running) return@synchronized
-        running = true
-        thread = Thread({ _loop() }, "VideoPipeline").also { it.start() }
-        while (inputSurface == null && running) lock.wait()
+    fun start() {
+        synchronized(lifecycleLock) {
+            val retired = synchronized(lock) {
+                while (running && inputSurface == null) lock.wait()
+                if (running) return
+                thread
+            }
+            retired?.join()
+            synchronized(lock) {
+                running = true
+                thread = Thread({ _loop() }, "VideoPipeline").also { it.start() }
+                while (inputSurface == null && running) lock.wait()
+            }
+        }
     }
 
     fun setDisplaySurface(surface: Surface?) = synchronized(lock) {
@@ -63,18 +80,20 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
     }
 
     fun setVideoSize(w: Int, h: Int) {
-        videoW = w
-        videoH = h
-        surfaceTexture?.setDefaultBufferSize(w, h)
+        synchronized(lock) {
+            videoW = w
+            videoH = h
+            if (w > 0 && h > 0) surfaceTexture?.setDefaultBufferSize(w, h)
+        }
     }
 
-    fun release() {
-        synchronized(lock) {
-            if (!running) return
+    fun release() = synchronized(lifecycleLock) {
+        val retired = synchronized(lock) {
             running = false
             lock.notifyAll()
+            thread
         }
-        thread?.join()
+        retired?.join()
         thread = null
     }
 
@@ -82,40 +101,43 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
         try {
             egl = createEgl()
             _initGl()
-        } catch (e: Exception) {
-            Log.e(TAG, "GL init failed", e)
-            synchronized(lock) { running = false; lock.notifyAll() }
-            return
-        }
-        Matrix.setIdentityM(texMatrix, 0)
-        synchronized(lock) {
-            inputSurface = Surface(surfaceTexture)
-            lock.notifyAll()
-        }
-        while (true) {
-            var newDisplay: Surface? = null
-            var displayChanged = false
-            var doFrame = false
-            var repaint = false
+            Matrix.setIdentityM(texMatrix, 0)
             synchronized(lock) {
-                while (running && !frameAvailable && !displayDirty && !layoutDirty) lock.wait()
-                if (layoutDirty) { layoutDirty = false; repaint = true }
-                if (running && displayDirty) {
-                    newDisplay = pendingDisplay
-                    displayChanged = true
-                    displayDirty = false
-                }
-                if (running && frameAvailable) {
-                    frameAvailable = false
-                    doFrame = true
-                }
+                inputSurface = createInputSurface(requireNotNull(surfaceTexture))
+                lock.notifyAll()
             }
-            if (!running) break
-            if (displayChanged) _bindDisplay(newDisplay)
-            if (doFrame) _consumeAndDraw()
-            else if (repaint && hasFrame && window != EGL14.EGL_NO_SURFACE) { egl?.makeCurrent(window); _render() }
+            while (true) {
+                var newDisplay: Surface? = null
+                var displayChanged = false
+                var doFrame = false
+                var repaint = false
+                synchronized(lock) {
+                    while (running && !frameAvailable && !displayDirty && !layoutDirty) lock.wait()
+                    if (layoutDirty) { layoutDirty = false; repaint = true }
+                    if (running && displayDirty) {
+                        newDisplay = pendingDisplay
+                        displayChanged = true
+                        displayDirty = false
+                    }
+                    if (running && frameAvailable) {
+                        frameAvailable = false
+                        doFrame = true
+                    }
+                }
+                if (!running) break
+                if (displayChanged) _bindDisplay(newDisplay)
+                if (doFrame) _consumeAndDraw()
+                else if (repaint && hasFrame && window != EGL14.EGL_NO_SURFACE) { egl?.makeCurrent(window); _render() }
+            }
+        } catch (e: Exception) {
+            Log.e(TAG, "GL pipeline failed", e)
+        } finally {
+            try {
+                _releaseGl()
+            } finally {
+                synchronized(lock) { running = false; lock.notifyAll() }
+            }
         }
-        _releaseGl()
     }
 
     private fun _bindDisplay(surface: Surface?) {
@@ -144,7 +166,7 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
         val displayAttached = window != EGL14.EGL_NO_SURFACE
         // Keep consuming offscreen so the decoder can continue while displays change.
         if (displayAttached) egl.makeCurrent(window) else egl.makeCurrent()
-        st.updateTexImage()
+        updateTexture(st)
         hasFrame = true
         if (displayAttached) _render()
     }
@@ -187,9 +209,12 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_LINEAR)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
         GLES20.glTexParameteri(GLES11Ext.GL_TEXTURE_EXTERNAL_OES, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-        surfaceTexture = SurfaceTexture(oesTex).also {
-            if (videoW > 0 && videoH > 0) it.setDefaultBufferSize(videoW, videoH)
-            it.setOnFrameAvailableListener { source ->
+        val texture = SurfaceTexture(oesTex)
+        synchronized(lock) {
+            // Own the texture before performing setup that can throw.
+            surfaceTexture = texture
+            if (videoW > 0 && videoH > 0) texture.setDefaultBufferSize(videoW, videoH)
+            texture.setOnFrameAvailableListener { source ->
                 synchronized(lock) {
                     if (surfaceTexture === source) {
                         frameAvailable = true
@@ -224,21 +249,25 @@ class VideoPipeline internal constructor(private val createEgl: () -> EglCore) {
 
     private fun _releaseGl() {
         // The renderer reuses this pipeline with a new texture for the next session.
-        val retiredTexture = synchronized(lock) {
+        val (retiredTexture, retiredInput) = synchronized(lock) {
             frameAvailable = false
-            surfaceTexture.also { surfaceTexture = null }
+            // A still-attached display may be rebound after a failed GL
+            // session, but the next texture must not present an old frame.
+            displayDirty = pendingDisplay != null
+            (surfaceTexture to inputSurface).also { surfaceTexture = null; inputSurface = null }
         }
         hasFrame = false
-        retiredTexture?.setOnFrameAvailableListener(null)
-        retiredTexture?.release()
-        inputSurface?.release()
-        inputSurface = null
-        egl?.let {
-            if (window != EGL14.EGL_NO_SURFACE) it.destroySurface(window)
-            it.close()
-        }
+        runCatching { retiredTexture?.setOnFrameAvailableListener(null) }
+        runCatching { retiredInput?.release() }
+        runCatching { retiredTexture?.release() }
+        val retiredEgl = egl
+        val retiredWindow = window
         egl = null
         window = EGL14.EGL_NO_SURFACE
+        retiredEgl?.let {
+            runCatching { if (retiredWindow != EGL14.EGL_NO_SURFACE) it.destroySurface(retiredWindow) }
+            runCatching { it.close() }
+        }
     }
 
     companion object {

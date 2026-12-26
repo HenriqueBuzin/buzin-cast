@@ -132,6 +132,10 @@ class VideoRenderer(ctx: Context) {
             _updateStats(data.size)
             if (videoWidth == 0 || videoHeight == 0) return
 
+            // A failed GL worker retires its input surface; never keep sending
+            // reference frames to a decoder bound to that abandoned surface.
+            if (codec != null && pipeline.inputSurface?.isValid != true) stopCodec()
+
             if (codec == null || isH265 != currentH265) {
                 // a stale reference frame decodes to corruption, so wait for a keyframe to (re)start
                 if (!_isKeyframe(data, isH265)) {
