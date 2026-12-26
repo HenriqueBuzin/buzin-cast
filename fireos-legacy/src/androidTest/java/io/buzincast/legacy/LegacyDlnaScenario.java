@@ -156,6 +156,7 @@ final class LegacyDlnaScenario {
                 soap(port,"Stop","");await(()->photo.isFinishing());
             }finally {runner.removeMonitor(monitor);ui(runner,()->PhotoActivity.Companion.closePhoto());}
             // Invalid images fail without retaining temporary files.
+            LegacyPhotoSafetyScenario.check(activity);
             int before=activity.getCacheDir().list().length;
             try {LegacyPhotoLoader.load(activity,base+"/invalid.png");throw new AssertionError("Invalid photo accepted");}catch(PhotoActivity.PhotoLoadException expected) { }
             if(activity.getCacheDir().list().length!=before)throw new AssertionError("Photo loader leaked cache files");

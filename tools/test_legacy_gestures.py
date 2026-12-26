@@ -222,6 +222,9 @@ def main():
             if 'INSTRUMENTATION_RESULT: dlna_position=paused_fractional_seek_relative_and_absolute_soap_position' not in result:
                 raise AssertionError('Missing DLNA sender position evidence')
             report['dlna_position_runtime']='pass'
+            if 'INSTRUMENTATION_RESULT: photo_safety=shared_heap_limits_redirect_validation_memory_only_cancelled_bitmap_recycled' not in result:
+                raise AssertionError('Missing DLNA photo heap and cancellation evidence')
+            report['photo_safety_runtime']='pass'
         if args.controls and not args.metadata and not args.system_media:
             if 'INSTRUMENTATION_RESULT: sender_volume=rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore' not in result:
                 raise AssertionError('Missing AirPlay sender volume scenario')

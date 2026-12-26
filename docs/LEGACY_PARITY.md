@@ -222,7 +222,44 @@ reais nas duas versões e nos dispositivos-alvo.
   físico no Fire Stick. A execução no CI e a prova física continuam
   pendentes; nenhum APK de loja foi produzido ou atualizado.
 
+### Visualizador de fotos: memória, rede e cancelamento
+
+- O visualizador mantém o layout, histórico, navegação, apresentação e
+  propriedade do bitmap da versão atual. A cópia de código compartilhado
+  agora substitui somente a função de carregamento HTTP, em vez de alterar
+  o ponto de chamada da coroutine. Assim a rotina compartilhada
+  `loadCancellablePhoto` continua responsável por reciclar um bitmap
+  decodificado, mas não entregue devido a cancelamento.
+- O carregador legado usa HTTP(S) com TLS compatível com API17 e valida
+  cada redirecionamento (até cinco requisições; sem credenciais na URL
+  nem esquemas de arquivos locais). O código Java chama os próprios
+  cálculos de memória da versão atual, expostos na cópia gerada: limite
+  de entrada de um quarto da heap disponível, até 16 MiB, e reavaliação
+  da heap após ler o conteúdo. As dimensões amostradas por potências
+  de dois devem caber em 3840×2160 e no orçamento ARGB_8888. Em Dalvik,
+  também se verifica o tamanho realmente alocado; falta de memória
+  vira erro de foto em vez de crash quando possível.
+- Não se escreve mais um arquivo temporário de mídia no cache, nem na
+  edição geral nem na DE/AT. A foto recebida existe apenas em memória
+  e é reciclada ao cancelar, substituir ou fechar o visualizador.
+- O cenário DLNA agora exige HTTP real, redirecionamentos, limite
+  declarado/streaming, conteúdo inválido, heap insuficiente antes e
+  depois do download, pixels e dimensões amostrados, cancelamento
+  depois de decodificação real e ausência de cache temporário. A
+  evidência é obrigatória nas duas APIs e edições. A validação local
+  dos gates não substitui a execução Android.
+
 ### Evidência CI de regressão
+
+No run 51964197983, os dois jobs falharam antes dos emuladores em
+`syncSharedTransport`, agora no guard da foto. A mudança paralela
+8edcdce moveu o carregamento para `loadCancellablePhoto`; o vínculo
+anterior procurava a expressão antiga `withContext { loadPhoto(...) }`.
+A substituição na fronteira do carregador, a revisão do hash da função
+HTTP e os checks da fonte gerada mantêm a segurança do gate sem perder
+a reciclagem do bitmap. O build e os novos cenários ainda precisam
+passar no CI.
+
 
 No run 51963436902, os dois jobs (Geral e DE/AT) falharam na compilação
 em `syncSharedTransport`, antes de qualquer emulador. A mudança paralela

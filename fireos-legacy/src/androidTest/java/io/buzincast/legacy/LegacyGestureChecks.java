@@ -115,6 +115,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 LegacyDlnaScenario.check(this,activity);
                 result.putString("dlna","shared_soap_playback_photos_and_lifecycle");
                 result.putString("dlna_position","paused_fractional_seek_relative_and_absolute_soap_position");
+                result.putString("photo_safety","shared_heap_limits_redirect_validation_memory_only_cancelled_bitmap_recycled");
             } else if(fcast) {
                 LegacyFcastScenario.check(this,activity);
                 result.putString("fcast","shared_transport_dns_txt_tcp_http_controls_and_lifecycle");

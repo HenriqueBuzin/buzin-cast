@@ -119,6 +119,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing USB discovery and launch policy evidence")
                 if scenario == "dlna" and item.get("dlna_position_runtime") != "pass":
                     raise ValueError("Missing DLNA relative/absolute position evidence")
+                if scenario == "dlna" and item.get("photo_safety_runtime") != "pass":
+                    raise ValueError("Missing DLNA photo heap, redirect and cancellation evidence")
                 if scenario == "recording":
                     if restricted:
                         if (evidence / name / "synthetic-recording.mkv").exists():

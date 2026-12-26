@@ -138,12 +138,26 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
             } }
         }
         filesMatching("**/PhotoActivity.kt") {
+            // Bind the platform-specific HTTP loader, not its call site in
+            // the shared coroutine/UI. Preserve request and bitmap ownership.
+            var replacingPhotoLoader = false
             filter { line: String -> when {
-                line == "import androidx.lifecycle.lifecycleScope" || line == "import androidx.activity.ComponentActivity" -> ""
+                replacingPhotoLoader && line == "        }" -> { replacingPhotoLoader = false; "" }
+                replacingPhotoLoader -> ""
+                line == "        internal fun loadPhoto(location: String, availableHeap: () -> Long): Bitmap {" -> {
+                    replacingPhotoLoader = true
+                    "        fun loadPhoto(location: String, availableHeap: () -> Long): Bitmap = LegacyPhotoLoader.load(location, LegacyPhotoLoader.HeapBudget { availableHeap() })"
+                }
+                line == "import androidx.lifecycle.lifecycleScope" || line == "import androidx.activity.ComponentActivity" ||
+                    line == "import java.io.ByteArrayOutputStream" || line == "import java.net.HttpURLConnection" ||
+                    line == "import java.net.URL" -> ""
                 line == "import io.github.jqssun.airplay.R" -> "import io.buzincast.legacy.R\nimport io.buzincast.legacy.LegacyPhotoActivityBase\nimport io.buzincast.legacy.LegacyPhotoLoader"
                 line == "class PhotoActivity : ComponentActivity() {" -> "class PhotoActivity : LegacyPhotoActivityBase() {"
-                line.contains("val loaded = withContext(Dispatchers.IO) { loadPhoto(") ->
-                    line.replace("loadPhoto(", "LegacyPhotoLoader.load(this@PhotoActivity, ")
+                line.startsWith("        internal fun photoByteLimit(") ||
+                    line.startsWith("        internal fun photoSampleSize(") ->
+                    line.replace("internal fun", "fun")
+                line.startsWith("        internal suspend fun loadCancellablePhoto(") ->
+                    line.replace("internal suspend fun", "suspend fun")
                 line.contains("private class PhotoLoadException") -> line.replace("private class PhotoLoadException", "class PhotoLoadException")
                 else -> line
             } }
@@ -169,10 +183,20 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         check(tlsHash == "0c336e18a5d5dedcd355e89fef5d0ca11d4ad2fc81a66ef7cac926d0e8de7257") {
             "Review the API17 Cast TLS binding: upstream identity policy changed"
         }
-        val source = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/media/PhotoActivity.kt").readText()
+        val source = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/media/PhotoActivity.kt").readText().replace("\r\n", "\n")
+        val photoLoaderStart = "        internal fun loadPhoto(location: String, availableHeap: () -> Long): Bitmap {"
         listOf("import androidx.lifecycle.lifecycleScope", "class PhotoActivity : ComponentActivity() {",
-            "val loaded = withContext(Dispatchers.IO) { loadPhoto(", "private class PhotoLoadException").forEach {
+            "        internal fun photoByteLimit(", "        internal fun photoSampleSize(",
+            "        internal suspend fun loadCancellablePhoto(", "private class PhotoLoadException", photoLoaderStart).forEach {
             check(source.split(it).size == 2) { "Review the API17 photo platform binding: upstream source changed" }
+        }
+        // The loader is replaced as a complete platform binding. A source
+        // change inside it requires explicit review, not silently dropping a feature.
+        val loader = source.substring(source.indexOf(photoLoaderStart), source.lastIndexOf("\n    }\n}"))
+        val loaderHash = MessageDigest.getInstance("SHA-256").digest(loader.toByteArray(Charsets.UTF_8))
+            .joinToString("") { "%02x".format(it) }
+        check(loaderHash == "944674811eb7b19eb6699105ffd1078a164dd9e8c3d23136e9df3263ca88a583") {
+            "Review the API17 photo platform binding: upstream HTTP/decode policy changed"
         }
     }
     doLast {
@@ -185,6 +209,16 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
             generated.contains("import io.buzincast.legacy.R") &&
             generated.contains("fun sessionActive(): Boolean = alive.get()")) {
             "Generated API17 relay must retain both per-session bounded queues and native crypto"
+        }
+        val photo = outputDir.get().asFile.resolve("io/github/jqssun/airplay/media/PhotoActivity.kt").readText()
+        check(photo.contains("class PhotoActivity : LegacyPhotoActivityBase() {") &&
+            photo.contains("fun loadPhoto(location: String): Bitmap = loadPhoto(location, ::availablePhotoHeap)") &&
+            photo.contains("LegacyPhotoLoader.load(location, LegacyPhotoLoader.HeapBudget { availableHeap() })") &&
+            photo.contains("val loaded = loadCancellablePhoto { loadPhoto(request.url) }") &&
+            photo.contains("pending.getAndSet(null)?.recycle()") &&
+            photo.contains("        fun photoByteLimit(") && photo.contains("        fun photoSampleSize(") &&
+            !photo.contains("url.openConnection()") && !photo.contains("BitmapFactory.decodeByteArray(")) {
+            "Generated API17 photo viewer must use shared cancellation/heap policy and the legacy HTTP binding"
         }
     }
     outputDir.set(layout.buildDirectory.dir("generated/shared-transport"))

@@ -91,6 +91,7 @@ class PreviewGateTest(unittest.TestCase):
                     data["usb_no_fallback_wire_listener_retirement_and_launch_policy"] = "pass"
                 if scenario == "dlna":
                     data["dlna_position_runtime"] = "pass"
+                    data["photo_safety_runtime"] = "pass"
                 if not regional and scenario == "recording":
                     data["recording_audio_handoff"] = "pass"
                     artifact = folder / "synthetic-recording.mkv"
@@ -166,6 +167,15 @@ class PreviewGateTest(unittest.TestCase):
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
         self.assertEqual(20, len(report["verified"]))
+
+    def test_requires_photo_safety_in_both_apis_and_editions(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            self.modify(17, "dlna", photo_safety_runtime="fail")
+            self.modify(22, "dlna", photo_safety_runtime=None)
+            report = self.gate(package)
+            self.assertEqual(2, len(report["errors"]))
+            self.assertEqual(20, len(report["verified"]))
 
     def test_requires_native_recording_audio_handoff(self):
         self.write_reports(PACKAGES[0])
