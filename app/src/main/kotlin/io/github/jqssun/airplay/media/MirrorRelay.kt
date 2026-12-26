@@ -19,12 +19,13 @@ class MirrorRelay @JvmOverloads constructor(
     private val ended: () -> Unit,
     private val canReceive: () -> Boolean,
     private val resolveHost: (String) -> InetAddress = InetAddress::getByName,
+    private val openListener: () -> ServerSocket = { ServerSocket(0) },
 ) {
     data class State(val sending: Boolean = false, val receiving: Boolean = false, val listening: Boolean = false,
                      val code: String = "", val port: Int = 0, val message: String = "")
     private val mutable = MutableStateFlow(State())
     val state = mutable.asStateFlow()
-    private val queue = ArrayBlockingQueue<MirrorPacket>(120)
+    private var queue = ArrayBlockingQueue<MirrorPacket>(120)
     private var server: ServerSocket? = null
     private var socket: Socket? = null
     private val alive = AtomicBoolean(false)
@@ -38,23 +39,47 @@ class MirrorRelay @JvmOverloads constructor(
         return true
     }
 
+    // Network I/O remains outside the monitor. Only publication and teardown
+    // of the currently owned session may mutate the shared state and callbacks.
+    @Synchronized private fun publishActive(session: Int, next: State): Boolean {
+        if (session != generation || !alive.get()) return false
+        mutable.value = next
+        changed()
+        return true
+    }
+
+    @Synchronized private fun finishCurrent(session: Int, message: String) {
+        if (session != generation) return
+        val receiving = mutable.value.receiving
+        alive.set(false)
+        socket = null; server = null; queue.clear()
+        mutable.value = State(message = message)
+        changed()
+        if (receiving) ended()
+    }
+
     @Synchronized fun listen() {
         stop()
         val current = ++generation
         alive.set(true)
         val pairing = code()
-        try {
-            server = ServerSocket(0).apply { soTimeout = 1000 }
-            mutable.value = State(listening = true, code = pairing, port = server!!.localPort,
-                message = context.getString(R.string.relay_waiting_peer))
+        val listener = try {
+            openListener().also {
+                server = it
+                it.soTimeout = 1000
+                mutable.value = State(listening = true, code = pairing, port = it.localPort,
+                    message = context.getString(R.string.relay_waiting_peer))
+            }
         } catch (e: Exception) {
+            runCatching { server?.close() }; server = null
             mutable.value = State(message = context.getString(R.string.relay_listener_failed, e.localizedMessage.orEmpty()))
             alive.set(false)
+            changed()
             return
         }
-        val listener = server!!
         Thread({
             var authenticated = false
+            var failure: String? = null
             val deadline = System.currentTimeMillis() + 300_000
             var attempts = 0
             try {
@@ -72,14 +97,14 @@ class MirrorRelay @JvmOverloads constructor(
                         require(channel.receive().contentEquals("hello".toByteArray()))
                         check(canReceive())
                         channel.send("ready".toByteArray()); authenticated = true
-                        mutable.value = State(receiving = true, message = context.getString(R.string.relay_receiving_peer, peer.inetAddress.hostAddress))
-                        changed()
+                        if (!publishActive(current, State(receiving = true,
+                                message = context.getString(R.string.relay_receiving_peer, peer.inetAddress.hostAddress)))) break
                         peer.soTimeout = 15000
                         while (alive.get() && current == generation) {
                             val bytes = channel.receive()
                             if (bytes.isEmpty()) continue // authenticated keepalive while waiting for AirPlay
                             val packet = MirrorPacketCodec.decode(bytes)
-                            if (packet == MirrorPacket.End) break
+                            if (packet == MirrorPacket.End || !alive.get() || current != generation) break
                             check(canReceive()) { context.getString(R.string.relay_mirroring_took_over) }
                             incoming(packet)
                         }
@@ -88,15 +113,12 @@ class MirrorRelay @JvmOverloads constructor(
                         if (authenticated) throw e
                     } finally { runCatching { peer.close() } }
                 }
-                if (current == generation) {
-                    mutable.value = State(message = context.getString(if (authenticated) R.string.relay_ended else R.string.relay_new_code))
-                }
             } catch (e: Exception) {
-                if (current == generation) mutable.value = State(message = context.getString(R.string.relay_receive_failed, e.localizedMessage.orEmpty()))
+                failure = context.getString(R.string.relay_receive_failed, e.localizedMessage.orEmpty())
             }
             finally {
                 runCatching { listener.close() }
-                if (current == generation) { alive.set(false); changed(); if (authenticated) ended() }
+                finishCurrent(current, failure ?: context.getString(if (authenticated) R.string.relay_ended else R.string.relay_new_code))
             }
         }, "buzin-relay-listen").apply { start() }
     }
@@ -105,10 +127,15 @@ class MirrorRelay @JvmOverloads constructor(
         stop()
         require(port in 1..65535 && host.isNotBlank())
         val current = ++generation
-        alive.set(true); queue.clear()
+        alive.set(true)
+        // An old worker may still be blocked in poll() after stop(). Give each
+        // sender its own queue so it cannot consume a new sender's packets.
+        val pending = ArrayBlockingQueue<MirrorPacket>(120)
+        queue = pending
         mutable.value = State(message = context.getString(R.string.relay_connecting))
         Thread({
             var peerToClose: Socket? = null
+            var failure: String? = null
             try {
                 val address = resolveHost(host)
                 require(address.isSiteLocalAddress && !address.isLoopbackAddress) { context.getString(R.string.relay_use_local_ip) }
@@ -123,39 +150,39 @@ class MirrorRelay @JvmOverloads constructor(
                 val channel = SecureMirrorChannel(input, output, SecureMirrorChannel.deriveKey(code, salt))
                 channel.send("hello".toByteArray())
                 require(channel.receive().contentEquals("ready".toByteArray())) { context.getString(R.string.relay_bad_code) }
-                if (!alive.get() || current != generation) return@Thread
-                mutable.value = State(sending = true, message = context.getString(R.string.relay_connected))
-                changed()
+                if (!publishActive(current, State(sending = true, message = context.getString(R.string.relay_connected)))) return@Thread
                 while (alive.get() && current == generation) {
-                    val packet = queue.poll(1000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    val packet = pending.poll(1000, java.util.concurrent.TimeUnit.MILLISECONDS)
+                    if (!alive.get() || current != generation) break
                     if (packet == null) { channel.send(ByteArray(0)); continue }
                     channel.send(MirrorPacketCodec.encode(packet))
                     if (packet == MirrorPacket.End) break
                 }
             } catch (e: Exception) {
-                if (current == generation) mutable.value = State(message = context.getString(R.string.relay_send_failed, e.localizedMessage.orEmpty()))
+                failure = context.getString(R.string.relay_send_failed, e.localizedMessage.orEmpty())
             }
             finally {
                 runCatching { peerToClose?.close() }
-                if (current == generation) {
-                    alive.set(false); runCatching { socket?.close() }
-                    mutable.value = State(message = mutable.value.message.takeIf { !mutable.value.sending } ?: context.getString(R.string.relay_ended))
-                    queue.clear(); changed()
-                }
+                pending.clear()
+                finishCurrent(current, failure ?: context.getString(R.string.relay_ended))
             }
         }, "buzin-relay-send").apply { start() }
     }
 
-    fun offer(packet: MirrorPacket) {
+    @Synchronized fun offer(packet: MirrorPacket) {
         if (mutable.value.sending && !queue.offer(packet)) {
-            stop(); mutable.value = State(message = context.getString(R.string.relay_slow_network))
+            stopCurrent(context.getString(R.string.relay_slow_network))
         }
     }
-    @Synchronized fun stop() {
+
+    @Synchronized fun stop() = stopCurrent("")
+
+    // Called only under this relay's monitor, including queue-overflow stop.
+    private fun stopCurrent(message: String) {
         generation++; alive.set(false)
         val receiving = mutable.value.receiving
         runCatching { socket?.close() }; runCatching { server?.close() }
-        socket = null; server = null; queue.clear(); mutable.value = State()
+        socket = null; server = null; queue.clear(); mutable.value = State(message = message)
         changed(); if (receiving) ended()
     }
 }

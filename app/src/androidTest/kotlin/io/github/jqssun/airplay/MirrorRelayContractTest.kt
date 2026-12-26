@@ -12,6 +12,7 @@ import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.DataInputStream
+import java.io.IOException
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -185,6 +186,107 @@ class MirrorRelayContractTest {
             assertEquals("Stopping again delivered a second end callback", 1, endings.get())
         }
         assertTrue(packets.isEmpty())
+    }
+
+    @Test fun listenerStartupFailuresDoNotRetainSocketsAndAllowRetry() {
+        val attempts = AtomicInteger()
+        // The first fault prevents allocation. The second models failure
+        // configuring a successfully bound, real socket.
+        val failedSocket = object : ServerSocket(0) {
+            override fun setSoTimeout(timeout: Int) {
+                throw SocketException("Cannot configure listener timeout")
+            }
+        }
+        failedSocket.use {
+            val receiver = MirrorRelay(context, {}, { packets.add(it) }, { endings.incrementAndGet() }, available::get,
+                openListener = {
+                    when (attempts.incrementAndGet()) {
+                        1 -> throw IOException("Cannot allocate listener")
+                        2 -> failedSocket
+                        else -> ServerSocket(0)
+                    }
+                }).also { relays += it }
+            val ownedListener = MirrorRelay::class.java.getDeclaredField("server").apply { isAccessible = true }
+            for (reason in listOf("Cannot allocate listener", "Cannot configure listener timeout")) {
+                receiver.listen()
+                val failed = receiver.state.value
+                assertEquals(context.getString(R.string.relay_listener_failed, reason), failed.message)
+                assertFalse(failed.listening)
+                assertEquals(0, failed.port)
+                assertTrue(failed.code.isEmpty())
+                assertNull("A failed listener remained owned", ownedListener.get(receiver))
+                assertEquals(0, endings.get())
+            }
+            assertTrue("The bound listener survived its setup failure", failedSocket.isClosed)
+            receiver.listen()
+            assertEquals(3, attempts.get())
+            assertTrue(receiver.state.value.listening)
+            peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
+            await("A successful retry did not end") { endings.get() == 1 }
+            assertEquals(context.getString(R.string.relay_ended), receiver.state.value.message)
+            assertNull("A completed listener remained owned", ownedListener.get(receiver))
+        }
+    }
+
+    @Test fun replacementAfterAuthenticatedReadyCannotPublishTheOldReceiver() {
+        val receiver = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        receiver.listen()
+        withRelayHandshake(receiver.state.value) { socket, channel ->
+            val worker = Thread.getAllStackTraces().keys.single {
+                it.name == "buzin-relay-listen" && it !in previousThreads
+            }
+            val replacement = synchronized(receiver) {
+                // The real peer receives the authenticated ready packet, but
+                // the worker cannot publish ownership while we hold the monitor.
+                channel.send("hello".toByteArray())
+                assertArrayEquals("ready".toByteArray(), channel.receive())
+                await("The authenticated worker did not wait to publish ownership", 5_000) {
+                    worker.state == Thread.State.BLOCKED
+                }
+                assertTrue(receiver.state.value.listening)
+                receiver.listen()
+                receiver.state.value
+            }
+            assertTrue(replacement.listening)
+            socket.soTimeout = 5_000
+            try { assertEquals(-1, socket.getInputStream().read()) } catch (_: SocketException) {}
+            worker.join(5_000)
+            assertFalse("The superseded authenticated worker survived", worker.isAlive)
+            assertEquals(replacement, receiver.state.value)
+            assertEquals(0, endings.get())
+            assertTrue(packets.isEmpty())
+        }
+        peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
+        await("The replacement peer could not complete") { endings.get() == 1 }
+    }
+
+    @Test fun replacementDuringReceiverCompletionDeliversExactlyOneEndCallback() {
+        val receiver = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        receiver.listen()
+        peer(receiver) { channel ->
+            val worker = Thread.getAllStackTraces().keys.single {
+                it.name == "buzin-relay-listen" && it !in previousThreads
+            }
+            val replacement = synchronized(receiver) {
+                channel.send(MirrorPacketCodec.encode(MirrorPacket.End))
+                await("The receiver did not wait to commit completion", 5_000) {
+                    worker.state == Thread.State.BLOCKED
+                }
+                assertTrue("Termination was published before the owner changed", receiver.state.value.receiving)
+                receiver.listen()
+                assertEquals("Replacement lost the old session's end callback", 1, endings.get())
+                receiver.state.value
+            }
+            worker.join(5_000)
+            assertFalse("The completed worker survived replacement", worker.isAlive)
+            assertEquals(replacement, receiver.state.value)
+            assertEquals(1, endings.get())
+        }
+        peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
+        await("The replacement peer did not finish") { endings.get() == 2 }
+        assertEquals(context.getString(R.string.relay_ended), receiver.state.value.message)
     }
 
     @Test fun replacingAListenerWhileAwaitingProofClosesTheOldPeerAndPreservesTheNewSession() {
@@ -392,6 +494,55 @@ class MirrorRelayContractTest {
             } finally {
                 resumeResolution.countDown()
             }
+        }
+    }
+
+    @Test fun replacementAfterReadyCannotPublishOldSenderOrReuseItsQueue() {
+        val address = localAddress()
+        val code = "ABCDEFGHIJKL"
+        val sender = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        val queue = MirrorRelay::class.java.getDeclaredField("queue").apply { isAccessible = true }
+        ServerSocket(0, 1, address).use { server ->
+            server.soTimeout = 10_000
+            sender.connect(requireNotNull(address.hostAddress), server.localPort, code)
+            val oldQueue = queue.get(sender)
+            server.accept().use { socket ->
+                socket.soTimeout = 15_000
+                val channel = senderChannel(socket, code)
+                val worker = Thread.getAllStackTraces().keys.single {
+                    it.name == "buzin-relay-send" && it !in previousThreads
+                }
+                val replacement = synchronized(sender) {
+                    channel.send("ready".toByteArray())
+                    await("The sender did not wait to publish ownership", 5_000) { worker.state == Thread.State.BLOCKED }
+                    assertFalse("Old sender published ownership before the commit", sender.state.value.sending)
+                    sender.connect(requireNotNull(address.hostAddress), server.localPort, code)
+                    assertNotSame("The replacement inherited the old worker's queue", oldQueue, queue.get(sender))
+                    sender.state.value
+                }
+                worker.join(5_000)
+                assertFalse("The superseded sender still owns its peer", worker.isAlive)
+                assertEquals(replacement, sender.state.value)
+                socket.soTimeout = 5_000
+                try { assertEquals(-1, socket.getInputStream().read()) } catch (_: SocketException) {}
+            }
+            server.accept().use { socket ->
+                socket.soTimeout = 15_000
+                val channel = senderChannel(socket, code)
+                channel.send("ready".toByteArray())
+                await("The replacement did not authenticate") { sender.state.value.sending }
+                val video = MirrorPacket.Video(byteArrayOf(0, 0, 0, 1, 5), 42, 640, 480, false)
+                sender.offer(video)
+                fun nextPacket() = generateSequence(channel::receive).take(5).first { it.isNotEmpty() }
+                assertArrayEquals(MirrorPacketCodec.encode(video), nextPacket())
+                sender.offer(MirrorPacket.End)
+                assertEquals(MirrorPacket.End, MirrorPacketCodec.decode(nextPacket()))
+                await("The replacement sender did not finish") {
+                    sender.state.value == MirrorRelay.State(message = context.getString(R.string.relay_ended))
+                }
+            }
+            assertEquals(0, endings.get())
         }
     }
 

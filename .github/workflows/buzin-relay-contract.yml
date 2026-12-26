@@ -1,0 +1,75 @@
+name: Buzin Cast - diagnóstico MirrorRelay
+
+# This narrow regression check is independent of the long, sealed four-edition
+# matrix. It supplies runtime feedback, not a coverage/release certificate.
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/buzin-relay-contract.yml
+      - tools/ci_relay_contract.sh
+      - tools/test_emulator.py
+      - app/src/main/kotlin/io/github/jqssun/airplay/media/MirrorRelay.kt
+      - app/src/androidTest/kotlin/io/github/jqssun/airplay/MirrorRelayContractTest.kt
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  relay-contract:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          submodules: recursive
+      - uses: actions/setup-java@v6.1.0
+        with:
+          distribution: temurin
+          java-version: '25.0.5+8'
+          cache: gradle
+      - uses: android-actions/setup-android@v4.0.4
+        with:
+          cmdline-tools-version: '14742923'
+          log-accepted-android-sdk-licenses: false
+      - name: Install verified stable CMake
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: python3 tools/install_cmake.py
+      - name: Install the build-matching SDK and NDK
+        run: |
+          ndk=$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)
+          test -n "$ndk"
+          sdkmanager "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
+      - name: Compile normal debug APK and instrumentation tests
+        run: |
+          mkdir -p build/relay-contract
+          set -o pipefail
+          bash ./gradlew -PbuzinAbis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest --console=plain 2>&1 | tee build/relay-contract/build.log
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Execute every MirrorRelay contract on API 25
+        uses: reactivecircus/android-emulator-runner@v2.38.0
+        with:
+          api-level: 25
+          arch: x86_64
+          target: google_apis
+          profile: tv_1080p
+          disable-animations: false
+          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          script: bash tools/ci_relay_contract.sh
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: mirror-relay-contract-api-25
+          path: build/relay-contract/
+          if-no-files-found: warn
+          retention-days: 7
