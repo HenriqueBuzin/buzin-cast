@@ -4266,3 +4266,48 @@ steps in this workflow share the Gradle dependency cache seeded by the APK
 job; no test, API or metric is omitted. The 70 Python automation checks
 passed locally, including the five new retry regressions. Android runtime
 results and coverage for these changes are still pending.
+
+### 2026-12-26 Android CI failure triage
+
+[Run #747](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51948342935)
+is evidence for `c291bbf`, not for the newer contracts. At this checkpoint
+the normal API25 and API29 replays succeeded, including their required
+network diagnostics. APK/lint and three of the four sealed jobs passed;
+the compat seal failure remains covered by the Gradle retry fix above.
+The first completed failing normal replays recorded:
+
+| API | Android tests | Failed | Failure evidence |
+|---|---:|---:|---|
+| 30 | 515 | 3 | emulator-normal-api-30 |
+| 31 | 515 | 8 | emulator-normal-api-31 |
+| 32 | 515 | 26 | emulator-normal-api-32 |
+| 36 | 515 | 1 | emulator-normal-api-36 |
+| 37 | 515 | 2 | emulator-normal-api-37 |
+
+The API30/31/32 logs showed clipped relay fields and failures to navigate
+settings. The touch relay tests now locate each editor by its label, retain
+exact field/focus/IME/validation checks, and scroll in both directions.
+Finishing a touch setting releases the editor focus; the rebinding test
+requires this before proceeding. API31/32 also threw `NoSuchMethodError`
+for the PiP aspect getter, which is public from API33. The test checks
+the actual builder input on Android 12 and still requires a real pinned
+activity and the original playback session. API31/32 emulator logs showed
+lost ColorBuffers and stale or black frames; the workflow switches those
+images to software ANGLE while retaining the real decoded-pixel checks.
+
+API36's Cast V2 close probe is addressed by the distinct reserved source
+port in `e87f8b0`. API37 exhibited a similar DLNA close probe problem
+(connection reset instead of refusal). The DLNA test now reserves a
+distinct source port before shutdown and requires a refused connection
+after an attempted restart, as well as no queued load or volume change.
+The TV Relay test now requires the prior dialog window to disappear
+and the main control's window to be active and focused before sending
+remote OK again; it verifies all three accepted values after canceling
+a draft, not just the address.
+
+The 70 Python coverage automation tests passed locally; the workflow
+YAML parses and the Git diff has no whitespace errors. The local worker
+does not have an Android SDK/emulator. All Kotlin changes and ANGLE
+configuration require a fresh complete CI run. No new coverage percentage
+has been certified, and the per-edition twelve-metric 100% acceptance
+threshold remains unchanged.

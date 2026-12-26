@@ -600,7 +600,7 @@ class ReceiverIntegrationTest {
             } finally { first.close() }
         }
     }
-    private inner class DlnaControl(private val port: Int, val receiver: DlnaReceiver) {
+    private inner class DlnaControl(val port: Int, val receiver: DlnaReceiver) {
         fun openConnection(): Socket = Socket(ip, port).apply { soTimeout = 5_000 }
 
         fun request(method: String, path: String, headers: String = "", body: String = ""): String =
@@ -1067,16 +1067,24 @@ class ReceiverIntegrationTest {
         val target = if (original == 0) 100 else 0
         try {
             withDlna { playback, control ->
-                whileMainIsGated {
-                    assertTrue(control.media("http://example.test/after-close.mp4").startsWith("HTTP/1.1 200"))
-                    assertTrue(control.rendering("SetVolume", "DesiredVolume" to target.toString()).startsWith("HTTP/1.1 200"))
-                    control.receiver.close()
-                    control.receiver.start()
+                Socket().use { probe ->
+                    // Reserve a distinct source port while the listener owns its
+                    // port. Otherwise a loopback probe may connect to itself.
+                    val address = ip
+                    probe.bind(InetSocketAddress(address, 0))
+                    assertNotEquals(control.port, probe.localPort)
+                    whileMainIsGated {
+                        assertTrue(control.media("http://example.test/after-close.mp4").startsWith("HTTP/1.1 200"))
+                        assertTrue(control.rendering("SetVolume", "DesiredVolume" to target.toString()).startsWith("HTTP/1.1 200"))
+                        control.receiver.close()
+                        control.receiver.start()
+                    }
+                    assertTrue(playback.requests.isEmpty())
+                    assertEquals(original, audio.getStreamVolume(stream))
+                    assertThrows(ConnectException::class.java) {
+                        probe.connect(InetSocketAddress(address, control.port), 5_000)
+                    }
                 }
-                assertTrue(playback.requests.isEmpty())
-                assertEquals(original, audio.getStreamVolume(stream))
-                val failed = runCatching { control.request("GET", "/desc.xml") }.exceptionOrNull()
-                assertTrue("Closed receiver unexpectedly accepted a request: $failed", failed is ConnectException)
             }
         } finally {
             audio.setStreamVolume(stream, original, 0)

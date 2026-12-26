@@ -280,13 +280,17 @@ class ToolsScreenStateContractTest {
         Build.VERSION.SDK_INT !in 29..33 || node.refresh()
 
     @Suppress("DEPRECATION")
-    private fun withRelayNodes(action: (AccessibilityNodeInfo) -> Boolean): Boolean {
+    private fun withRelayNodes(
+        requireActiveAndFocused: Boolean = false,
+        action: (AccessibilityNodeInfo) -> Boolean,
+    ): Boolean {
         val automation = instrumentation.uiAutomation
         automation.invalidateContractCache()
         val windows = automation.windows
         try {
             for (window in windows.sortedByDescending { it.isFocused }) {
                 if (!window.isActive && !window.isFocused) continue
+                if (requireActiveAndFocused && (!window.isActive || !window.isFocused)) continue
                 val root = window.root ?: continue
                 try {
                     if (root.refresh() && root.packageName?.toString() == context.packageName && root.childCount > 0)
@@ -376,23 +380,42 @@ class ToolsScreenStateContractTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun relayControlFocused(label: String): Boolean = withRelayNodes { root ->
-        fun hasLabel(node: AccessibilityNodeInfo): Boolean {
-            if (node.text?.toString() == label) return true
-            repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
-                try { if (!child.isFocusable && hasLabel(child)) return true } finally { child.recycle() }
-            } }
-            return false
+    private fun relayControlFocused(label: String, requireActiveAndFocused: Boolean = false): Boolean =
+        withRelayNodes(requireActiveAndFocused) { root ->
+            fun hasLabel(node: AccessibilityNodeInfo): Boolean {
+                if (node.text?.toString() == label) return true
+                repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
+                    try { if (!child.isFocusable && hasLabel(child)) return true } finally { child.recycle() }
+                } }
+                return false
+            }
+            fun visit(node: AccessibilityNodeInfo): Boolean {
+                if (!readRelayNode(node)) return false
+                if (node.isFocused && hasLabel(node)) return true
+                repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
+                    try { if (visit(child)) return true } finally { child.recycle() }
+                } }
+                return false
+            }
+            visit(root)
         }
-        fun visit(node: AccessibilityNodeInfo): Boolean {
-            if (!readRelayNode(node)) return false
-            if (node.isFocused && hasLabel(node)) return true
-            repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
-                try { if (visit(child)) return true } finally { child.recycle() }
-            } }
-            return false
+
+    @Suppress("DEPRECATION")
+    private fun relayDialogWindowId(): Int {
+        var id = -1
+        await("The relay dialog window is missing") {
+            withRelayFields { fields -> id = fields[0].windowId; id >= 0 }
         }
-        visit(root)
+        return id
+    }
+
+    @Suppress("DEPRECATION")
+    private fun relayDialogGoneAndControlFocused(dialogId: Int, label: String): Boolean {
+        val windows = instrumentation.uiAutomation.windows
+        val dialogGone = try {
+            windows.none { it.id == dialogId }
+        } finally { windows.forEach { it.recycle() } }
+        return dialogGone && !relayKeyboardShown() && relayControlFocused(label, requireActiveAndFocused = true)
     }
 
     @Test fun relayTvFormKeepsAcceptedValuesAndDiscardsEditsOnBack() = screen {
@@ -427,8 +450,11 @@ class ToolsScreenStateContractTest {
 
             relayKey(KeyEvent.KEYCODE_DPAD_DOWN)
             await("Remote Down did not focus Connect in the valid relay form") { relayControlFocused(connect) }
+            val acceptedDialog = relayDialogWindowId()
             relayKey(KeyEvent.KEYCODE_DPAD_CENTER)
-            await("Submitting the form did not restore focus") { relayControlFocused(open) }
+            await("Submitting the form did not restore focus") {
+                relayDialogGoneAndControlFocused(acceptedDialog, open)
+            }
             relayKey(KeyEvent.KEYCODE_DPAD_CENTER)
             await("Accepted relay values did not survive reopening") {
                 withRelayFields { fields -> fields.map { it.text?.toString() } == listOf("127.0.0.1", "7123", "ABCD-EFGH-IJKL") }
@@ -445,11 +471,15 @@ class ToolsScreenStateContractTest {
             await("The remote did not focus Connect with the keyboard hidden") {
                 relayControlFocused(connect) && !relayKeyboardShown()
             }
+            val canceledDialog = relayDialogWindowId()
             relayKey(KeyEvent.KEYCODE_BACK)
-            await("Back did not dismiss the relay form and restore focus") { relayControlFocused(open) }
+            await("Back did not dismiss the relay form and restore focus") {
+                relayDialogGoneAndControlFocused(canceledDialog, open)
+            }
             relayKey(KeyEvent.KEYCODE_DPAD_CENTER)
-            await("Back saved a draft instead of keeping the accepted relay address") {
-                withRelayFields { fields -> fields[0].text?.toString() == "127.0.0.1" }
+            await("Remote OK did not reopen the canceled relay form") { relayFieldFocused(0) }
+            await("Back saved a draft instead of keeping the accepted relay values") {
+                withRelayFields { fields -> fields.map { it.text?.toString() } == listOf("127.0.0.1", "7123", "ABCD-EFGH-IJKL") }
             }
         } finally {
             automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
