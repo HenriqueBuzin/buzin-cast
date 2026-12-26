@@ -33,6 +33,16 @@ public class ReceiverOptionsTest {
         assertThrows(IllegalArgumentException.class,()->new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,true,true,true,false,-2));
         assertThrows(IllegalArgumentException.class,()->new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,true,true,true,false,1001));
     }
+    @Test public void codecOffersStayIndependentOfAudioAdvertisement() {
+        ReceiverOptions defaults=new ReceiverOptions("TV",7000);
+        assertTrue(defaults.alacEnabled);assertTrue(defaults.aacEnabled);
+        ReceiverOptions aac=new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,
+            true,true,true,false,-1,false,true);
+        assertFalse(aac.alacEnabled);assertTrue(aac.aacEnabled);assertTrue(aac.advertiseAudio);
+        ReceiverOptions none=new ReceiverOptions("TV",7000,1280,720,30,false,40,95,false,true,false,
+            true,true,true,false,-1,false,false);
+        assertFalse(none.alacEnabled);assertFalse(none.aacEnabled);assertTrue(none.advertiseAudio);
+    }
     @Test public void rejectsBlankAndControlCharacters() {
         assertFalse(ReceiverOptions.validName("")); assertFalse(ReceiverOptions.validName("\u2003"));
         assertFalse(ReceiverOptions.validName("TV\nRoom")); assertFalse(ReceiverOptions.validName(null));

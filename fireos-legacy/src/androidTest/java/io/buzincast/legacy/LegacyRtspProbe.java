@@ -43,7 +43,7 @@ final class LegacyRtspProbe {
     static void latency(Activity activity,int port,String name) throws Exception {
         write(activity,name,request(port,"RECORD","*").header);
     }
-    private static void write(Activity activity,String name,byte[] bytes) throws Exception {
+    static void write(Activity activity,String name,byte[] bytes) throws Exception {
         try(FileOutputStream output=new FileOutputStream(new File(activity.getFilesDir(),name+".b64"))) {
             output.write(Base64.encode(bytes,Base64.NO_WRAP));
         }

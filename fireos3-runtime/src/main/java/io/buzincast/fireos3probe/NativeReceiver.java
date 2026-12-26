@@ -18,17 +18,19 @@ final class NativeReceiver {
     }
     static long startNetworkReceiver(String keyPath, VideoFrameQueue callback, String identity,
                                     String address, int prefix, String name, int port, int width,int height,int fps,boolean requirePin,boolean allowNewConnections) {
-        return startNetworkReceiver(keyPath,callback,identity,address,prefix,name,port,width,height,fps,requirePin,allowNewConnections,true,true,true,false,-1);
+        return startNetworkReceiver(keyPath,callback,identity,address,prefix,name,port,width,height,fps,requirePin,allowNewConnections,true,true,true,false,-1,true,true);
     }
     static long startNetworkReceiver(String keyPath,VideoFrameQueue callback,String identity,String address,int prefix,
                                     String name,int port,int width,int height,int fps,boolean requirePin,boolean allowNewConnections,
-                                    boolean advertiseVideo,boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs) {
+                                    boolean advertiseVideo,boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
+                                    boolean alacEnabled,boolean aacEnabled) {
         return createNetworkReceiver(keyPath,callback,identity,address,prefix,
-                name == null ? null : name.getBytes(Charset.forName("UTF-8")),port,width,height,fps,requirePin,allowNewConnections,advertiseVideo,advertiseMirroring,advertiseAudio,overscanned,audioLatencyMs);
+                name == null ? null : name.getBytes(Charset.forName("UTF-8")),port,width,height,fps,requirePin,allowNewConnections,advertiseVideo,advertiseMirroring,advertiseAudio,overscanned,audioLatencyMs,alacEnabled,aacEnabled);
     }
     private static native long createNetworkReceiver(String keyPath, VideoFrameQueue callback, String identity,
                                                      String address, int prefix, byte[] utf8Name, int port,int width,int height,int fps,boolean requirePin,boolean allowNewConnections,
-                                                     boolean advertiseVideo,boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs);
+                                                     boolean advertiseVideo,boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
+                                    boolean alacEnabled,boolean aacEnabled);
     static native boolean setDisplaySize(long handle,int width,int height,int fps);
     static native String[] receiverTxt(long handle, boolean airplay);
     static native int receiverPort(long handle);

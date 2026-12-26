@@ -181,6 +181,34 @@ reais nas duas versões e nos dispositivos-alvo.
   áudio no Dalvik; **a eliminação do crash de plataforma não está comprovada**
   até o novo CI e o hardware físico.
 
+### Oferta de codecs de áudio ALAC/AAC
+
+- As opções avançadas usam as mesmas chaves `alac_enabled` e `aac_enabled`,
+  com ALAC desligado e AAC ligado por padrão, como na edição atual. As
+  alterações reiniciam a sessão e preservam a preferência independente de
+  anúncio de áudio. O probe de decodificação isolado continua habilitando
+  ambos os codecs.
+- Na edição legada, o TXT RAOP `cn` oferece somente AAC (`2,3`), ambos
+  (`1,2,3`) ou somente ALAC (`1`). Os bits 19–21 acompanham os codecs,
+  o bit 18 de PCM não é anunciado e os metadados permanecem disponíveis.
+  Se ambos estiverem desligados, não há serviço RAOP anunciado; a interface
+  mostra a diferença entre o valor solicitado e o efetivo em vez de
+  alterar a preferência armazenada. Isso controla a oferta, não bloqueia
+  uma transmissão direta já suportada pelo decodificador.
+- **Diferença ainda aberta:** o receiver atual oferece PCM (`cn=0`),
+  inclusive quando ALAC/AAC estão desligados. O receiver legado ainda não
+  decodifica PCM de entrada; não deve anunciá-lo até existir uma
+  implementação comprovada. Assim, esta melhoria não equivale a paridade
+  integral de codecs.
+- Em API17/API22 e nas duas edições, o cenário de anúncio alterna AAC,
+  ambos, ALAC, nenhum e AAC restaurado. Exige descoberta real DNS-SD,
+  ausência de RAOP durante toda a janela de busca quando ambos estão
+  desativados, verificação de `/server-info` e captura binária de
+  `GET /info`. O gate interpreta os pacotes DNS e plists independentemente
+  do aplicativo; rejeita flags inconsistentes ou PCM indevido. A execução
+  no CI e a interoperabilidade física dos emissores ainda precisam ser
+  comprovadas.
+
 ### Evidência CI de regressão
 
 No run 51956406833, a edição geral passou os 14 cenários anteriores e

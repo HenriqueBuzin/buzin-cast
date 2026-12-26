@@ -397,7 +397,8 @@ static bool set_receiver_display(raop_t *receiver,int width,int height,int fps) 
 static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callback,
                              const char *device_id, const char *network_address, int prefix,
                              const char *service_name, int requested_port, int width,int height,int fps,bool require_pin,bool allow_new_connections,
-                             bool advertise_video,bool advertise_mirroring,bool advertise_audio,bool overscanned,int audio_latency_ms) {
+                             bool advertise_video,bool advertise_mirroring,bool advertise_audio,bool overscanned,int audio_latency_ms,
+                             bool alac_enabled,bool aac_enabled) {
     if (requested_port < 0 || requested_port > 65535 || width<16 || width>4096 || height<16 || height>4096 || fps<1 || fps>240 || audio_latency_ms< -1 || audio_latency_ms>1000) return 0;
     receiver_probe_t *probe = calloc(1, sizeof(*probe));
     if (!probe) return 0;
@@ -524,13 +525,15 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
     dnssd_set_airplay_features(probe->discovery,7,advertise_mirroring?1:0);
     if(probe->url_enabled) {dnssd_set_airplay_features(probe->discovery,0,1);dnssd_set_airplay_features(probe->discovery,4,1);}
     if (probe->audio_enabled) {
-        const int audio_bits[] = {9, 19, 20, 21};
-        for (unsigned i=0; i<sizeof(audio_bits)/sizeof(audio_bits[0]); i++)
-            dnssd_set_airplay_features(probe->discovery, audio_bits[i], 1);
-        android_dnssd_set_compressed_audio_only(probe->discovery);
+        // Only offer enabled compressed codecs. The old decoder does not support PCM,
+        // so no codec offer means no RAOP advertisement, not a fictional PCM fallback.
+        dnssd_set_airplay_features(probe->discovery,19,alac_enabled?1:0);
+        dnssd_set_airplay_features(probe->discovery,20,aac_enabled?1:0);
+        dnssd_set_airplay_features(probe->discovery,21,aac_enabled?1:0);
+        dnssd_set_airplay_features(probe->discovery,9,advertise_audio && (alac_enabled || aac_enabled)?1:0);
+        android_dnssd_set_compressed_codecs(probe->discovery,alac_enabled?1:0,aac_enabled?1:0);
         android_dnssd_enable_metadata(probe->discovery);
     }
-    if(!advertise_audio)dnssd_set_airplay_features(probe->discovery,9,0);
     // These are the exact UxPlay sender-facing settings used by the current app.
     raop_set_plist(receiver,"overscanned",overscanned?1:0);
     if(audio_latency_ms>=0)raop_set_plist(receiver,"audio_delay_micros",audio_latency_ms*1000);
@@ -550,14 +553,15 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
 
 JNIEXPORT jlong JNICALL
 Java_io_buzincast_fireos3probe_NativeReceiver_startReceiver(JNIEnv *env, jclass type, jstring key_path, jobject callback) {
-    return create_receiver(env, key_path, callback, "02:00:00:00:00:17", NULL, 0, NULL, 0, 1280,720,30,false,true,true,true,true,false,-1);
+    return create_receiver(env, key_path, callback, "02:00:00:00:00:17", NULL, 0, NULL, 0, 1280,720,30,false,true,true,true,true,false,-1,true,true);
 }
 
 JNIEXPORT jlong JNICALL
 Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env, jclass type,
         jstring key_path, jobject callback, jstring identity, jstring network_address, jint prefix,
         jbyteArray utf8_name, jint requested_port,jint width,jint height,jint fps,jboolean require_pin,jboolean allow_new_connections,
-        jboolean advertise_video,jboolean advertise_mirroring,jboolean advertise_audio,jboolean overscanned,jint audio_latency_ms) {
+        jboolean advertise_video,jboolean advertise_mirroring,jboolean advertise_audio,jboolean overscanned,jint audio_latency_ms,
+        jboolean alac_enabled,jboolean aac_enabled) {
     char name[64]={0};
     if (utf8_name) {
         jsize length=(*env)->GetArrayLength(env,utf8_name);
@@ -572,7 +576,7 @@ Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env,
     jlong result = create_receiver(env, key_path, callback, id, address, prefix,
                                    utf8_name ? name : NULL, requested_port,width,height,fps,require_pin==JNI_TRUE,allow_new_connections==JNI_TRUE,
                                    advertise_video==JNI_TRUE,advertise_mirroring==JNI_TRUE,advertise_audio==JNI_TRUE,
-                                   overscanned==JNI_TRUE,audio_latency_ms);
+                                   overscanned==JNI_TRUE,audio_latency_ms,alac_enabled==JNI_TRUE,aac_enabled==JNI_TRUE);
     (*env)->ReleaseStringUTFChars(env, network_address, address);
     (*env)->ReleaseStringUTFChars(env, identity, id);
     return result;

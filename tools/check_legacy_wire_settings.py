@@ -3,10 +3,19 @@ import hashlib
 import math
 import plistlib
 import re
+import struct
 
 ORIENTATION_NAMES = ("portrait", "landscape", "landscape-fixed", "auto-landscape", "auto-portrait", "auto-return")
 ADVERTISEMENT_NAMES = ("default", "overscan")
 LATENCY_NAMES = ("default", "zero", "500", "restored")
+CODEC_CASES = {"aac": ("2,3", (1 << 20) | (1 << 21)),
+               "both": ("1,2,3", (1 << 19) | (1 << 20) | (1 << 21)),
+               "alac": ("1", 1 << 19), "none": ("", 0),
+               "restored": ("2,3", (1 << 20) | (1 << 21))}
+MEDIA_FEATURES = (1 << 0) | (1 << 4) | (1 << 7)
+AUDIO_FEATURE = 1 << 9
+CODEC_FEATURES = (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21)
+OFFER_MASK = MEDIA_FEATURES | AUDIO_FEATURE | CODEC_FEATURES
 
 
 def filenames(scenario):
@@ -14,7 +23,8 @@ def filenames(scenario):
         return [f"orientation-{name}.plist" for name in ORIENTATION_NAMES]
     if scenario == "advertisement":
         return ([f"advertisement-{name}.plist" for name in ADVERTISEMENT_NAMES] +
-                [f"advertisement-{name}.rtsp" for name in LATENCY_NAMES])
+                [f"advertisement-{name}.rtsp" for name in LATENCY_NAMES] +
+                [f"advertisement-codecs-{name}.{suffix}" for name in CODEC_CASES for suffix in ("dns", "plist")])
     raise ValueError("Unknown settings evidence scenario")
 
 
@@ -48,6 +58,108 @@ def latency(payload):
     return int(samples[0])
 
 
+def dns_name(packet, start):
+    """Read a bounded DNS name, including RFC-style suffix compression."""
+    labels, visited, offset, end = [], set(), start, None
+    total = 1
+    while True:
+        if offset >= len(packet) or offset in visited or len(visited) >= 128:
+            raise ValueError("Invalid or cyclic DNS name")
+        visited.add(offset)
+        size = packet[offset]
+        if size & 0xc0 == 0xc0:
+            if offset + 1 >= len(packet):
+                raise ValueError("Truncated DNS pointer")
+            pointer = ((size & 0x3f) << 8) | packet[offset + 1]
+            if pointer >= offset:
+                raise ValueError("DNS compression pointer must refer backward")
+            if end is None:
+                end = offset + 2
+            offset = pointer
+        elif size == 0:
+            return tuple(labels), offset + 1 if end is None else end
+        else:
+            if size > 63 or offset + 1 + size > len(packet) or total + size + 1 > 255:
+                raise ValueError("Invalid DNS label")
+            labels.append(packet[offset + 1:offset + 1 + size].lower())
+            total += size + 1
+            offset += size + 1
+
+
+def dns_txt(payload):
+    result, pos = {}, 0
+    while pos < len(payload):
+        length = payload[pos]
+        pos += 1
+        if not length or pos + length > len(payload):
+            raise ValueError("Truncated DNS TXT entry")
+        entry = payload[pos:pos + length]
+        pos += length
+        key, separator, value = entry.partition(b"=")
+        if not key or not separator or key.lower() in result:
+            raise ValueError("Malformed or duplicate DNS TXT field")
+        result[key.lower()] = value
+    return result
+
+
+def feature_bits(value):
+    if not isinstance(value, bytes) or not re.fullmatch(rb"0x[0-9a-fA-F]{1,8},0x[0-9a-fA-F]{1,8}", value):
+        raise ValueError("Malformed DNS feature flags")
+    return int(value.split(b",")[0], 16) & OFFER_MASK
+
+
+def codec_dns(packet, cn, expected):
+    if not 12 <= len(packet) <= 9000:
+        raise ValueError("Invalid DNS evidence size")
+    identifier, flags, qd, an, ns, ar = struct.unpack_from("!HHHHHH", packet)
+    if identifier != 0xB018 or not flags & 0x8000 or flags & 0x0200 or qd + an + ns + ar > 128:
+        raise ValueError("Expected bounded complete discovery response")
+    offset = 12
+    for _ in range(qd):
+        _, offset = dns_name(packet, offset)
+        offset += 4
+        if offset > len(packet):
+            raise ValueError("Truncated DNS question")
+    airplay, raop = False, False
+    for _ in range(an + ns + ar):
+        name, offset = dns_name(packet, offset)
+        if offset + 10 > len(packet):
+            raise ValueError("Truncated DNS resource header")
+        kind, rrclass, _, size = struct.unpack_from("!HHIH", packet, offset)
+        offset += 10
+        end = offset + size
+        if end > len(packet):
+            raise ValueError("Truncated DNS resource")
+        if name[-3:] == (b"_raop", b"_tcp", b"local"):
+            if not cn and kind in (12, 16, 33):
+                raise ValueError("RAOP still present with no compressed codec")
+            if kind == 16:
+                record = dns_txt(packet[offset:end])
+                if (rrclass & 0x7fff != 1 or record.get(b"cn") != cn.encode("ascii") or
+                        record.get(b"md") != b"0,1,2" or feature_bits(record.get(b"ft")) != expected):
+                    raise ValueError("Wrong RAOP codec, metadata or feature flags on wire")
+                raop = True
+        elif name[-3:] == (b"_airplay", b"_tcp", b"local") and kind == 16:
+            record = dns_txt(packet[offset:end])
+            if rrclass & 0x7fff != 1 or feature_bits(record.get(b"features")) != expected:
+                raise ValueError("Wrong AirPlay codec feature flags on wire")
+            airplay = True
+        offset = end
+    if offset != len(packet) or (cn and not raop) or (not cn and not airplay):
+        raise ValueError("Missing complete codec TXT response")
+    return {"cn": cn, "raop_txt": raop, "airplay_txt": airplay}
+
+
+def codec_plist(payload, expected):
+    if not payload.startswith(b"bplist00") or len(payload) > 262144:
+        raise ValueError("Missing native binary codec plist")
+    value = plistlib.loads(payload)
+    features = value.get("features") if isinstance(value, dict) else None
+    if type(features) is not int or not 0 <= features < 1 << 64 or features & OFFER_MASK != expected:
+        raise ValueError("Native /info codec feature flags differ")
+    return features & OFFER_MASK
+
+
 def evidence(folder, scenario):
     data = {name: (folder / name).read_bytes() for name in filenames(scenario)}
     hashes = {name: hashlib.sha256(payload).hexdigest() for name, payload in data.items()}
@@ -68,5 +180,11 @@ def evidence(folder, scenario):
         # UxPlay's pinned default is 250 ms. RECORD reports 44.1 kHz samples.
         if samples != {"default": 11025, "zero": 0, "500": 22050, "restored": 11025}:
             raise ValueError("Native Audio-Latency differs from override/default")
-        result = {"default": default, "overscan": overscan, "latency_samples": samples}
+        codecs = {}
+        for name, (cn, bits) in CODEC_CASES.items():
+            expected = MEDIA_FEATURES | (AUDIO_FEATURE if cn else 0) | bits
+            stem = f"advertisement-codecs-{name}"
+            codecs[name] = codec_dns(data[stem + ".dns"], cn, expected)
+            codecs[name]["native_features"] = codec_plist(data[stem + ".plist"], expected)
+        result = {"default": default, "overscan": overscan, "latency_samples": samples, "codecs": codecs}
     return {"sha256": hashes, "measurements": result}

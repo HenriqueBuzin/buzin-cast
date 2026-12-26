@@ -9,6 +9,8 @@ public final class ReceiverOptions {
     public final int width,height,fps,cushionMs,percentile;
     public final boolean lowLatency,requirePin,allowNewConnections,usbOnly;
     public final boolean advertiseVideo,advertiseMirroring,advertiseAudio,overscanned;
+    /** Compressed codec offers, independent of actual decoder and direct RTSP admission. */
+    public final boolean alacEnabled,aacEnabled;
     /** -1 preserves the native default; nonnegative values are sender-reported milliseconds. */
     public final int audioLatencyMs;
     public ReceiverOptions(String name, int port) {
@@ -29,6 +31,14 @@ public final class ReceiverOptions {
     public ReceiverOptions(String name,int port,int width,int height,int fps,boolean lowLatency,int cushionMs,int percentile,
                            boolean requirePin,boolean allowNewConnections,boolean usbOnly,boolean advertiseVideo,
                            boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs) {
+        // Standalone probe and existing fixture constructors retain the full compressed offer.
+        this(name,port,width,height,fps,lowLatency,cushionMs,percentile,requirePin,allowNewConnections,usbOnly,
+            advertiseVideo,advertiseMirroring,advertiseAudio,overscanned,audioLatencyMs,true,true);
+    }
+    public ReceiverOptions(String name,int port,int width,int height,int fps,boolean lowLatency,int cushionMs,int percentile,
+                           boolean requirePin,boolean allowNewConnections,boolean usbOnly,boolean advertiseVideo,
+                           boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
+                           boolean alacEnabled,boolean aacEnabled) {
         if (!validName(name) || port < 1 || port > 65535) throw new IllegalArgumentException("Invalid receiver configuration");
         if(width<16 || width>4096 || height<16 || height>4096 || fps<1 || fps>240 ||
                 cushionMs<0 || cushionMs>1000 || percentile<1 || percentile>100 || audioLatencyMs< -1 || audioLatencyMs>1000)
@@ -40,6 +50,7 @@ public final class ReceiverOptions {
         this.allowNewConnections=allowNewConnections;this.usbOnly=usbOnly;
         this.advertiseVideo=advertiseVideo;this.advertiseMirroring=advertiseMirroring;this.advertiseAudio=advertiseAudio;
         this.overscanned=overscanned;this.audioLatencyMs=audioLatencyMs;
+        this.alacEnabled=alacEnabled;this.aacEnabled=aacEnabled;
     }
     public static boolean validName(String name) {
         if (name == null || name.getBytes(Charset.forName("UTF-8")).length > 63) return false;

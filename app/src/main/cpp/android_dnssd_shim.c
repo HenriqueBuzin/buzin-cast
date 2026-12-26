@@ -314,9 +314,13 @@ void android_dnssd_set_codecs(dnssd_t *dnssd, int alac, int aac) {
 }
 
 /* Compressed stereo audio can be enabled independently of metadata support. */
-void android_dnssd_set_compressed_audio_only(dnssd_t *dnssd) {
+void android_dnssd_set_compressed_codecs(dnssd_t *dnssd, int alac, int aac) {
     dnssd->compressed_only = 1;
-    strcpy(dnssd->codec_cn, "1,2,3");
+    // The legacy decoder does not accept raw PCM (cn=0).
+    strcpy(dnssd->codec_cn, alac ? (aac ? "1,2,3" : "1") : (aac ? "2,3" : ""));
+}
+void android_dnssd_set_compressed_audio_only(dnssd_t *dnssd) {
+    android_dnssd_set_compressed_codecs(dnssd, 1, 1);
 }
 void android_dnssd_enable_metadata(dnssd_t *dnssd) {
     dnssd->metadata_enabled=1;

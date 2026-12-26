@@ -20,6 +20,7 @@ import static io.buzincast.legacy.LegacyApprovalScenario.*;
 /** Compare sender-facing DNS-SD and native server-info after actual settings changes. */
 final class LegacyAdvertisementScenario {
     private static final long URL=1L|(1L<<4), MIRROR=1L<<7, AUDIO=1L<<9, MASK=URL|MIRROR|AUDIO;
+    private static final long PCM=1L<<18,ALAC=1L<<19,AAC=(1L<<20)|(1L<<21),CODECS=PCM|ALAC|AAC;
     private static void click(Instrumentation runner,Activity activity,String tag) {
         ui(runner,()->LegacyRecordingScenario.click(activity,tag));
     }
@@ -41,6 +42,15 @@ final class LegacyAdvertisementScenario {
         return (ReceiverOptions)read(runner,session,"options");
     }
     private static void discover(LegacyReceiverSession session,long expected,boolean audio) throws Exception {
+        discover(session,expected,audio,null,null,null,0);
+    }
+    private static long featureBits(String text) {
+        if(text==null || !text.matches("0x[0-9a-fA-F]{1,8},0x[0-9a-fA-F]{1,8}"))
+            throw new AssertionError("Malformed sender feature flags: "+text);
+        return Long.parseLong(text.split(",")[0].substring(2),16);
+    }
+    private static void discover(LegacyReceiverSession session,long expected,boolean audio,Activity activity,
+                                 String evidence,String cn,long codecs) throws Exception {
         InetAddress ip=InetAddress.getByName(session.localAddress());
         int port=session.listeningPort(),id=0xB018;
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
@@ -51,7 +61,8 @@ final class LegacyAdvertisementScenario {
             query.writeByte(0);query.writeShort(12);query.writeShort(1);
         }
         byte[] payload=bytes.toByteArray();
-        boolean airplaySrv=false,airplayTxt=false,airplayPtr=false,raopSrv=false,raopPtr=false;
+        boolean airplaySrv=false,airplayTxt=false,airplayPtr=false,raopSrv=false,raopPtr=false,raopTxt=false;
+        byte[] captured=null;
         try(MulticastSocket client=new MulticastSocket(new InetSocketAddress(ip,0))) {
             client.setNetworkInterface(NetworkInterface.getByInetAddress(ip));
             client.setTimeToLive(255);client.setLoopbackMode(false);client.setSoTimeout(1000);
@@ -75,20 +86,49 @@ final class LegacyAdvertisementScenario {
                     } else if(record instanceof DNSRecord.Text && record.getName().endsWith("._airplay._tcp.local.")) {
                         String features=record.getServiceInfo(false).getPropertyString("features");
                         if(features!=null) {
-                            long bits=Long.parseLong(features.split(",")[0].substring(2),16)&MASK;
-                            if(bits!=expected)throw new AssertionError("Wrong wire TXT features: "+Long.toHexString(bits)+" expected "+Long.toHexString(expected));
+                            long bits=featureBits(features);
+                            if((bits&MASK)!=expected || evidence!=null && (bits&CODECS)!=codecs)
+                                throw new AssertionError("Wrong AirPlay TXT features: "+Long.toHexString(bits));
                             airplayTxt=true;
+                            if(evidence!=null && !audio)captured=java.util.Arrays.copyOf(buffer,packet.getLength());
+                        }
+                    } else if(record instanceof DNSRecord.Text && record.getName().endsWith("._raop._tcp.local.")) {
+                        raopTxt=true;
+                        if(evidence!=null) {
+                            javax.jmdns.ServiceInfo info=record.getServiceInfo(false);
+                            if(!cn.equals(info.getPropertyString("cn")) || !"0,1,2".equals(info.getPropertyString("md")) ||
+                                (featureBits(info.getPropertyString("ft"))&(MASK|CODECS))!=(expected|codecs))
+                                throw new AssertionError("Wrong compressed codec/metadata TXT: "+info);
+                            captured=java.util.Arrays.copyOf(buffer,packet.getLength());
                         }
                     }
                 }
-                if(!audio && (raopSrv || raopPtr))throw new AssertionError("Hidden RAOP service still answers on the wire");
-                if(audio && airplaySrv && airplayTxt && airplayPtr && raopSrv && raopPtr)return;
+                if(!audio && (raopSrv || raopPtr || raopTxt))throw new AssertionError("Hidden RAOP service still answers on the wire");
+                if(audio && airplaySrv && airplayTxt && airplayPtr && raopSrv && raopPtr && raopTxt) {
+                    if(evidence!=null) {
+                        if(captured==null)throw new AssertionError("Missing codec wire capture");
+                        LegacyRtspProbe.write(activity,evidence,captured);
+                    }
+                    return;
+                }
                 // For absence, spend the entire bounded query window checking
                 // for stale or accidentally registered RAOP announcements.
             }
         }
-        if(!airplaySrv || !airplayTxt || !airplayPtr || audio && !(raopSrv && raopPtr))
-            throw new AssertionError("Incomplete DNS-SD response: AirPlay "+airplaySrv+"/"+airplayTxt+"/"+airplayPtr+" RAOP "+raopSrv+"/"+raopPtr);
+        if(!airplaySrv || !airplayTxt || !airplayPtr || audio && !(raopSrv && raopPtr && raopTxt))
+            throw new AssertionError("Incomplete DNS-SD response: AirPlay "+airplaySrv+"/"+airplayTxt+"/"+airplayPtr+" RAOP "+raopSrv+"/"+raopPtr+"/"+raopTxt);
+        if(evidence!=null) {
+            if(captured==null)throw new AssertionError("Missing codec wire capture");
+            LegacyRtspProbe.write(activity,evidence,captured);
+        }
+    }
+    private static void codecCase(Activity activity,LegacyReceiverSession session,String name,String cn,long codecs) throws Exception {
+        boolean audio=!cn.isEmpty();long features=URL|MIRROR|(audio?AUDIO:0);
+        String file="advertisement-codecs-"+name;
+        discover(session,features,audio,activity,file+".dns",cn,codecs);
+        long actual=LegacyNativeUrlScenario.serverInfoFeatures(session.listeningPort()).longValue()&(MASK|CODECS);
+        if(actual!=(features|codecs))throw new AssertionError("Native /server-info codec features differ: "+Long.toHexString(actual));
+        LegacyRtspProbe.info(activity,session.listeningPort(),file+".plist");
     }
     private static void serverInfo(LegacyReceiverSession session,long expected) throws Exception {
         long actual=LegacyNativeUrlScenario.serverInfoFeatures(session.listeningPort()).longValue()&MASK;
@@ -98,10 +138,23 @@ final class LegacyAdvertisementScenario {
         LegacyReceiverService service=(LegacyReceiverService)read(runner,activity,"service");
         LegacyPreferences prefs=new LegacyPreferences(activity);
         LegacyReceiverSession live=session(runner,service);
-        discover(live,MASK,true);serverInfo(live,MASK);
+        if(prefs.alacEnabled() || !prefs.aacEnabled())throw new AssertionError("Codec defaults differ from current app");
+        codecCase(activity,live,"aac","2,3",AAC);
         LegacyRtspProbe.info(activity,live.listeningPort(),"advertisement-default.plist");
         LegacyRtspProbe.latency(activity,live.listeningPort(),"advertisement-default.rtsp");
         click(runner,activity,"nav-settings");click(runner,activity,"developer_options");
+        live=change(runner,activity,service,"alac_enabled");
+        if(!prefs.alacEnabled() || !options(runner,live).alacEnabled)throw new AssertionError("ALAC preference not applied");
+        codecCase(activity,live,"both","1,2,3",ALAC|AAC);
+        live=change(runner,activity,service,"aac_enabled");
+        if(prefs.aacEnabled() || options(runner,live).aacEnabled)throw new AssertionError("AAC preference not applied");
+        codecCase(activity,live,"alac","1",ALAC);
+        live=change(runner,activity,service,"alac_enabled");
+        if(prefs.alacEnabled() || !prefs.advertiseAudio())throw new AssertionError("Disabling last codec overwrote audio preference");
+        codecCase(activity,live,"none","",0);
+        live=change(runner,activity,service,"aac_enabled");
+        if(!prefs.aacEnabled() || prefs.alacEnabled() || !options(runner,live).aacEnabled)throw new AssertionError("Codec settings not restored independently");
+        codecCase(activity,live,"restored","2,3",AAC);
         live=change(runner,activity,service,"advertise_audio");
         if(prefs.advertiseAudio() || options(runner,live).advertiseAudio)throw new AssertionError("Audio setting not persisted/applied");
         discover(live,URL|MIRROR,false);serverInfo(live,URL|MIRROR);

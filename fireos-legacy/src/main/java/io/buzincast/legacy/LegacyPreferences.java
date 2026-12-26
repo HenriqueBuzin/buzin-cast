@@ -68,6 +68,8 @@ final class LegacyPreferences {
         preferences.edit().putInt("audio_adaptive_step",value).apply();
     }
     boolean syncClientVolume() {return LegacyMediaSettings.bool(preferences.getAll(),"sync_client_volume",true);}
+    boolean alacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"alac_enabled",false);}
+    boolean aacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"aac_enabled",true);}
     boolean advertiseVideo() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_video",true);}
     boolean advertiseMirroring() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_mirroring",true);}
     boolean advertiseAudio() {return LegacyMediaSettings.bool(preferences.getAll(),"advertise_audio",true);}

@@ -89,6 +89,18 @@ public class LegacyMediaSettingsTest {
         settings.put("advertise_audio","bad");assertTrue(read(settings).advertiseAudio);
         assertFalse(read(settings).advertiseVideo);
     }
+    @Test public void codecOfferPreferencesUseModernDefaultsAndNeverRewriteStoredValues() {
+        Map<String,Object> settings=new HashMap<>();
+        assertFalse(read(settings).alacEnabled);assertTrue(read(settings).aacEnabled);
+        settings.put("alac_enabled",true);settings.put("aac_enabled",false);
+        assertTrue(read(settings).alacEnabled);assertFalse(read(settings).aacEnabled);
+        settings.put("alac_enabled",false);settings.put("advertise_audio",true);
+        assertFalse(read(settings).alacEnabled);assertFalse(read(settings).aacEnabled);assertTrue(read(settings).advertiseAudio);
+        Map<String,Object> original=new HashMap<>(settings);
+        read(settings);assertEquals(original,settings);
+        settings.put("alac_enabled","wrong");settings.put("aac_enabled",4);
+        assertFalse(read(settings).alacEnabled);assertTrue(read(settings).aacEnabled);
+    }
     @Test public void symbolicDisplayPolicyPreservesAllOtherReceiverOptions() {
         Map<String,Object> settings=new HashMap<>();
         settings.put("resolution","auto");settings.put("max_fps",24);settings.put("audio_latency_ms",500);

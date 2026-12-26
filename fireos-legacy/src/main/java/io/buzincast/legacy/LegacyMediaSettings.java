@@ -45,7 +45,8 @@ final class LegacyMediaSettings {
             bool(settings,"audio_auto_buffer",plan.getAutoBuffer())?0:cushion,
             LegacyProfiles.PERCENTILES[step],bool(settings,"require_pin",false),bool(settings,"allow_new_conn",true),bool(settings,"usb_only",false),
             bool(settings,"advertise_video",true),bool(settings,"advertise_mirroring",true),bool(settings,"advertise_audio",true),
-            bool(settings,"overscanned",false),bounded(settings,"audio_latency_ms",-1,-1,1000));
+            bool(settings,"overscanned",false),bounded(settings,"audio_latency_ms",-1,-1,1000),
+            bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true));
     }
     static QualityPlan plan(Map<String,?> settings,DeviceCapabilities capabilities) {
         try {return LegacyProfiles.choose(string(settings,"experience_profile",LegacyProfiles.KEYS[0]),capabilities);}
