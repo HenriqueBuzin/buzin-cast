@@ -525,13 +525,13 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
     dnssd_set_airplay_features(probe->discovery,7,advertise_mirroring?1:0);
     if(probe->url_enabled) {dnssd_set_airplay_features(probe->discovery,0,1);dnssd_set_airplay_features(probe->discovery,4,1);}
     if (probe->audio_enabled) {
-        // Only offer enabled compressed codecs. The old decoder does not support PCM,
-        // so no codec offer means no RAOP advertisement, not a fictional PCM fallback.
+        // PCM16 stereo is always available; ALAC and AAC are independent offers.
+        dnssd_set_airplay_features(probe->discovery,18,1);
         dnssd_set_airplay_features(probe->discovery,19,alac_enabled?1:0);
         dnssd_set_airplay_features(probe->discovery,20,aac_enabled?1:0);
         dnssd_set_airplay_features(probe->discovery,21,aac_enabled?1:0);
-        dnssd_set_airplay_features(probe->discovery,9,advertise_audio && (alac_enabled || aac_enabled)?1:0);
-        android_dnssd_set_compressed_codecs(probe->discovery,alac_enabled?1:0,aac_enabled?1:0);
+        dnssd_set_airplay_features(probe->discovery,9,advertise_audio?1:0);
+        android_dnssd_set_codecs(probe->discovery,alac_enabled?1:0,aac_enabled?1:0);
         android_dnssd_enable_metadata(probe->discovery);
     }
     // These are the exact UxPlay sender-facing settings used by the current app.

@@ -85,7 +85,7 @@ def main():
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
     if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; not physical rotation or portrait decoder certification'
-    if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart and wire overscan/Audio-Latency; no physical sender timing or overscan measurement'
+    if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
     if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and AVC preview/fullscreen on one surface; not physical decoder/orientation parity'
     if args.discovery:report['scope']=f'API{actual_sdk} real RTSP launch policy and USB-only no-fallback listener retirement/restoration on emulator; not actual USB tether or interface isolation validation'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'

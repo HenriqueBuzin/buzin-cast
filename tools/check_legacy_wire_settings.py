@@ -8,10 +8,15 @@ import struct
 ORIENTATION_NAMES = ("portrait", "landscape", "landscape-fixed", "auto-landscape", "auto-portrait", "auto-return")
 ADVERTISEMENT_NAMES = ("default", "overscan")
 LATENCY_NAMES = ("default", "zero", "500", "restored")
-CODEC_CASES = {"aac": ("2,3", (1 << 20) | (1 << 21)),
-               "both": ("1,2,3", (1 << 19) | (1 << 20) | (1 << 21)),
-               "alac": ("1", 1 << 19), "none": ("", 0),
-               "restored": ("2,3", (1 << 20) | (1 << 21))}
+PCM_FEATURE = 1 << 18
+ALAC_FEATURE = 1 << 19
+AAC_FEATURE = (1 << 20) | (1 << 21)
+CODEC_CASES = {"aac": ("0,2,3", PCM_FEATURE | AAC_FEATURE),
+               "both": ("0,1,2,3", PCM_FEATURE | ALAC_FEATURE | AAC_FEATURE),
+               "alac": ("0,1", PCM_FEATURE | ALAC_FEATURE),
+               "pcm": ("0", PCM_FEATURE), "restored": ("0,2,3", PCM_FEATURE | AAC_FEATURE),
+               "hidden": ("", PCM_FEATURE | AAC_FEATURE)}
+PCM_FRAMES = 12 * 352 + 128
 MEDIA_FEATURES = (1 << 0) | (1 << 4) | (1 << 7)
 AUDIO_FEATURE = 1 << 9
 CODEC_FEATURES = (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21)
@@ -24,7 +29,8 @@ def filenames(scenario):
     if scenario == "advertisement":
         return ([f"advertisement-{name}.plist" for name in ADVERTISEMENT_NAMES] +
                 [f"advertisement-{name}.rtsp" for name in LATENCY_NAMES] +
-                [f"advertisement-codecs-{name}.{suffix}" for name in CODEC_CASES for suffix in ("dns", "plist")])
+                [f"advertisement-codecs-{name}.{suffix}" for name in CODEC_CASES for suffix in ("dns", "plist")] +
+                ["advertisement-pcm.bin"])
     raise ValueError("Unknown settings evidence scenario")
 
 
@@ -132,11 +138,13 @@ def codec_dns(packet, cn, expected):
             raise ValueError("Truncated DNS resource")
         if name[-3:] == (b"_raop", b"_tcp", b"local"):
             if not cn and kind in (12, 16, 33):
-                raise ValueError("RAOP still present with no compressed codec")
+                raise ValueError("RAOP still present while audio advertisement disabled")
             if kind == 16:
                 record = dns_txt(packet[offset:end])
                 if (rrclass & 0x7fff != 1 or record.get(b"cn") != cn.encode("ascii") or
-                        record.get(b"md") != b"0,1,2" or feature_bits(record.get(b"ft")) != expected):
+                        record.get(b"md") != b"0,1,2" or record.get(b"sr") != b"44100" or
+                        record.get(b"ss") != b"16" or record.get(b"ch") != b"2" or
+                        feature_bits(record.get(b"ft")) != expected):
                     raise ValueError("Wrong RAOP codec, metadata or feature flags on wire")
                 raop = True
         elif name[-3:] == (b"_airplay", b"_tcp", b"local") and kind == 16:
@@ -158,6 +166,35 @@ def codec_plist(payload, expected):
     if type(features) is not int or not 0 <= features < 1 << 64 or features & OFFER_MASK != expected:
         raise ValueError("Native /info codec feature flags differ")
     return features & OFFER_MASK
+
+
+def pcm_capture(payload):
+    """Reconstruct stereo sample and PTS expectations independently of device code."""
+    if not 13 < len(payload) <= 65536 or payload[:5] != b"BPCM1":
+        raise ValueError("Missing bounded native PCM capture")
+    base, = struct.unpack_from(">q", payload, 5)
+    if not 0 < base < (1 << 63) - 1000000000:
+        raise ValueError("Invalid PCM timeline anchor")
+    pos, frame, blocks = 13, 0, 0
+    while pos < len(payload):
+        if pos + 12 > len(payload):
+            raise ValueError("Truncated PCM record header")
+        pts, count = struct.unpack_from(">qI", payload, pos)
+        pos += 12
+        if not 0 < count <= 441 or frame + count > PCM_FRAMES or pos + count * 4 > len(payload):
+            raise ValueError("Invalid PCM frame count")
+        if abs(pts - (base + frame * 1000000000 // 44100)) > 2:
+            raise ValueError("PCM timestamps differ from the sender clock")
+        for index, (left, right) in enumerate(struct.iter_unpack("<hh", payload[pos:pos + count * 4]), frame):
+            if (left, right) != (((index * 257 + 0x1234) & 0xffff) - 32768,
+                                 ((index * 911 + 0xabcd) & 0xffff) - 32768):
+                raise ValueError("PCM sample/channel mismatch at frame " + str(index))
+        frame += count
+        blocks += 1
+        pos += count * 4
+    if frame != PCM_FRAMES:
+        raise ValueError("Incomplete PCM callback capture")
+    return {"frames": frame, "sample_rate": 44100, "channels": 2, "blocks": blocks}
 
 
 def evidence(folder, scenario):
@@ -186,5 +223,6 @@ def evidence(folder, scenario):
             stem = f"advertisement-codecs-{name}"
             codecs[name] = codec_dns(data[stem + ".dns"], cn, expected)
             codecs[name]["native_features"] = codec_plist(data[stem + ".plist"], expected)
-        result = {"default": default, "overscan": overscan, "latency_samples": samples, "codecs": codecs}
+        result = {"default": default, "overscan": overscan, "latency_samples": samples, "codecs": codecs,
+                  "pcm_capture": pcm_capture(data["advertisement-pcm.bin"])}
     return {"sha256": hashes, "measurements": result}

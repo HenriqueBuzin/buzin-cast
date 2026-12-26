@@ -1,6 +1,27 @@
 #include "audio_decoder.h"
 #include "pcm_timeline_clock.h"
+#include "legacy_airplay_pcm.h"
 #include <new>
+
+// Raw AirPlay PCM uses the same production timeline and tap as compressed audio.
+// LegacyAudio remains its single, serialized owner.
+class LegacyRawPcmDecoder final : public Decoder {
+public:
+    LegacyRawPcmDecoder(TimelineBuffer &timeline, LatencyReporter &latency)
+        : timeline(timeline), latency(latency) {}
+    bool decode(const uint8_t *data, size_t len, int64_t pts) override {
+        const int64_t start = monoNs();
+        if (!legacy_airplay_pcm::unpack(data, len, pts, pcm)) return false;
+        timeline.write(pcm.data(), pcm.size(), pts);
+        latency.record(monoNs() - start);
+        latency.setHeld(0);
+        return true;
+    }
+private:
+    TimelineBuffer &timeline;
+    LatencyReporter &latency;
+    std::vector<int16_t> pcm;
+};
 
 // Owned by LegacyAudioDecoder. Java serializes every access, including close.
 // Reuse the production codecs and jitter buffer; no libmediandk or Oboe on API17.
@@ -28,12 +49,16 @@ struct LegacyAudio {
 extern "C" JNIEXPORT jlong JNICALL
 Java_io_buzincast_fireos3probe_LegacyAudioDecoder_create(JNIEnv *, jclass, jint ct, jint spf,jint cushionMs,jint percentile) {
     if(cushionMs<0 || cushionMs>1000 || percentile<1 || percentile>100)return 0;
-    if ((ct == CT_ALAC && spf != 352) ||
+    if ((ct == legacy_airplay_pcm::codec && !legacy_airplay_pcm::valid_format(spf)) ||
+        (ct == CT_ALAC && spf != 352) ||
         (ct == CT_AAC_LC && spf != 960 && spf != 1024) ||
         (ct == CT_AAC_ELD && spf != 480 && spf != 512)) return 0;
     auto audio = std::make_unique<LegacyAudio>(cushionMs,percentile);
-    audio->decoder = makeDecoder(ct, spf, 44100, 2, audio->timeline, audio->latency,
-                                 audio->log, true, false, false);
+    if (ct == legacy_airplay_pcm::codec)
+        audio->decoder = std::make_unique<LegacyRawPcmDecoder>(audio->timeline, audio->latency);
+    else
+        audio->decoder = makeDecoder(ct, spf, 44100, 2, audio->timeline, audio->latency,
+                                     audio->log, true, false, false);
     return audio->decoder ? reinterpret_cast<jlong>(audio.release()) : 0;
 }
 

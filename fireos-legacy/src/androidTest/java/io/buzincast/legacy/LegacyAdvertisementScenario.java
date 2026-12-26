@@ -97,8 +97,10 @@ final class LegacyAdvertisementScenario {
                         if(evidence!=null) {
                             javax.jmdns.ServiceInfo info=record.getServiceInfo(false);
                             if(!cn.equals(info.getPropertyString("cn")) || !"0,1,2".equals(info.getPropertyString("md")) ||
+                                !"44100".equals(info.getPropertyString("sr")) || !"16".equals(info.getPropertyString("ss")) ||
+                                !"2".equals(info.getPropertyString("ch")) ||
                                 (featureBits(info.getPropertyString("ft"))&(MASK|CODECS))!=(expected|codecs))
-                                throw new AssertionError("Wrong compressed codec/metadata TXT: "+info);
+                                throw new AssertionError("Wrong audio codec/metadata TXT: "+info);
                             captured=java.util.Arrays.copyOf(buffer,packet.getLength());
                         }
                     }
@@ -139,25 +141,26 @@ final class LegacyAdvertisementScenario {
         LegacyPreferences prefs=new LegacyPreferences(activity);
         LegacyReceiverSession live=session(runner,service);
         if(prefs.alacEnabled() || !prefs.aacEnabled())throw new AssertionError("Codec defaults differ from current app");
-        codecCase(activity,live,"aac","2,3",AAC);
+        codecCase(activity,live,"aac","0,2,3",PCM|AAC);
         LegacyRtspProbe.info(activity,live.listeningPort(),"advertisement-default.plist");
         LegacyRtspProbe.latency(activity,live.listeningPort(),"advertisement-default.rtsp");
         click(runner,activity,"nav-settings");click(runner,activity,"developer_options");
         live=change(runner,activity,service,"alac_enabled");
         if(!prefs.alacEnabled() || !options(runner,live).alacEnabled)throw new AssertionError("ALAC preference not applied");
-        codecCase(activity,live,"both","1,2,3",ALAC|AAC);
+        codecCase(activity,live,"both","0,1,2,3",PCM|ALAC|AAC);
         live=change(runner,activity,service,"aac_enabled");
         if(prefs.aacEnabled() || options(runner,live).aacEnabled)throw new AssertionError("AAC preference not applied");
-        codecCase(activity,live,"alac","1",ALAC);
+        codecCase(activity,live,"alac","0,1",PCM|ALAC);
         live=change(runner,activity,service,"alac_enabled");
         if(prefs.alacEnabled() || !prefs.advertiseAudio())throw new AssertionError("Disabling last codec overwrote audio preference");
-        codecCase(activity,live,"none","",0);
+        codecCase(activity,live,"pcm","0",PCM);
+        LegacyRawPcmScenario.check(runner,activity,live);
         live=change(runner,activity,service,"aac_enabled");
         if(!prefs.aacEnabled() || prefs.alacEnabled() || !options(runner,live).aacEnabled)throw new AssertionError("Codec settings not restored independently");
-        codecCase(activity,live,"restored","2,3",AAC);
+        codecCase(activity,live,"restored","0,2,3",PCM|AAC);
         live=change(runner,activity,service,"advertise_audio");
         if(prefs.advertiseAudio() || options(runner,live).advertiseAudio)throw new AssertionError("Audio setting not persisted/applied");
-        discover(live,URL|MIRROR,false);serverInfo(live,URL|MIRROR);
+        codecCase(activity,live,"hidden","",PCM|AAC);
         live=change(runner,activity,service,"advertise_mirroring");
         if(prefs.advertiseMirroring() || options(runner,live).advertiseMirroring)throw new AssertionError("Mirror setting not persisted/applied");
         discover(live,URL,false);serverInfo(live,URL);

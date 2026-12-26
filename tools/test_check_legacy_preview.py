@@ -3,7 +3,7 @@ import json
 import plistlib
 import struct
 from check_legacy_wire_settings import (evidence as wire_evidence, ORIENTATION_NAMES, LATENCY_NAMES,
-    CODEC_CASES, MEDIA_FEATURES, AUDIO_FEATURE, codec_dns, dns_name)
+    CODEC_CASES, PCM_FRAMES, PCM_FEATURE, MEDIA_FEATURES, AUDIO_FEATURE, codec_dns, dns_name, pcm_capture)
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,10 +17,21 @@ def codec_packet(cn, features, force_raop=False):
     service=b"_raop" if raop else b"_airplay"
     name=b"".join(bytes([len(label)])+label for label in (service,b"_tcp",b"local"))+b"\x00"
     flags=f"0x{features:X},0x0".encode("ascii")
-    entries=([b"cn="+cn.encode("ascii"),b"ft="+flags,b"md=0,1,2"] if raop else [b"features="+flags])
+    entries=([b"cn="+cn.encode("ascii"),b"ft="+flags,b"md=0,1,2",b"sr=44100",b"ss=16",b"ch=2"] if raop else [b"features="+flags])
     data=b"".join(bytes([len(entry)])+entry for entry in entries)
     return (struct.pack("!HHHHHH",0xB018,0x8400,1,1,0,0)+name+struct.pack("!HH",12,1)+
         b"\x04test\xc0\x0c"+struct.pack("!HHIH",16,0x8001,120,len(data))+data)
+
+
+def pcm_fixture():
+    base=123456789012
+    result=bytearray(b"BPCM1"+struct.pack(">q",base))
+    for start in range(0,PCM_FRAMES,441):
+        count=min(441,PCM_FRAMES-start)
+        result.extend(struct.pack(">qI",base+start*1000000000//44100,count))
+        for i in range(start,start+count):
+            result.extend(struct.pack("<hh",((i*257+0x1234)&0xffff)-32768,((i*911+0xabcd)&0xffff)-32768))
+    return bytes(result)
 
 
 class PreviewGateTest(unittest.TestCase):
@@ -70,6 +81,7 @@ class PreviewGateTest(unittest.TestCase):
                             flags=MEDIA_FEATURES|(AUDIO_FEATURE if cn else 0)|bits
                             (folder/f"advertisement-codecs-{name}.dns").write_bytes(codec_packet(cn,flags))
                             (folder/f"advertisement-codecs-{name}.plist").write_bytes(plistlib.dumps({"features":flags},fmt=plistlib.FMT_BINARY))
+                        (folder/"advertisement-pcm.bin").write_bytes(pcm_fixture())
                     data["wire_settings"]=wire_evidence(folder,scenario)
                 if scenario == "controls":
                     data["sender_volume_runtime"] = "pass"
@@ -201,26 +213,43 @@ class PreviewGateTest(unittest.TestCase):
         self.write_reports(PACKAGES[0])
         folder=self.path(17,"advertisement").parent
         cn,bits=CODEC_CASES["aac"]
-        (folder/"advertisement-codecs-aac.dns").write_bytes(codec_packet("0,"+cn,MEDIA_FEATURES|AUDIO_FEATURE|bits))
+        (folder/"advertisement-codecs-aac.dns").write_bytes(codec_packet("2,3",MEDIA_FEATURES|AUDIO_FEATURE|bits))
         folder=self.path(22,"advertisement").parent
-        (folder/"advertisement-codecs-none.plist").write_bytes(plistlib.dumps({"features":MEDIA_FEATURES|AUDIO_FEATURE},fmt=plistlib.FMT_BINARY))
+        (folder/"advertisement-codecs-pcm.plist").write_bytes(plistlib.dumps({"features":MEDIA_FEATURES|AUDIO_FEATURE},fmt=plistlib.FMT_BINARY))
         result=self.gate(PACKAGES[0])
         self.assertEqual(2,len(result["errors"]))
         self.assertEqual(20,len(result["verified"]))
 
-    def test_codec_parser_rejects_pcm_raop_and_invalid_compression(self):
+    def test_codec_parser_requires_pcm_and_rejects_hidden_raop_and_invalid_compression(self):
         flags=MEDIA_FEATURES|AUDIO_FEATURE|CODEC_CASES["aac"][1]
-        self.assertEqual("2,3",codec_dns(codec_packet("2,3",flags),"2,3",flags)["cn"])
+        cn="0,2,3"
+        self.assertEqual(cn,codec_dns(codec_packet(cn,flags),cn,flags)["cn"])
         with self.assertRaises(ValueError):
-            codec_dns(codec_packet("0,2,3",flags),"2,3",flags)
+            codec_dns(codec_packet("2,3",flags),cn,flags)
         with self.assertRaises(ValueError):
             codec_dns(codec_packet("",MEDIA_FEATURES,force_raop=True),"",MEDIA_FEATURES)
         with self.assertRaises(ValueError):
-            codec_dns(codec_packet("2,3",flags)[:-1],"2,3",flags)
+            codec_dns(codec_packet(cn,flags)[:-1],cn,flags)
         with self.assertRaises(ValueError):
             dns_name(b"\xc0\x00",0)
         with self.assertRaises(ValueError):
-            codec_dns(codec_packet("2,3",flags|(1<<18)),"2,3",flags)
+            codec_dns(codec_packet(cn,flags&~PCM_FEATURE),cn,flags)
+        with self.assertRaises(ValueError):
+            codec_dns(codec_packet(cn,flags).replace(b"sr=44100",b"sr=48000"),cn,flags)
+
+    def test_exact_pcm_samples_and_clock_are_required_on_both_apis(self):
+        good=pcm_fixture()
+        self.assertEqual(PCM_FRAMES,pcm_capture(good)["frames"])
+        self.write_reports(PACKAGES[1])
+        wrong_sample=bytearray(good);wrong_sample[25]^=1
+        wrong_time=bytearray(good);wrong_time[20]^=16
+        (self.path(17,"advertisement").parent/"advertisement-pcm.bin").write_bytes(wrong_sample)
+        (self.path(22,"advertisement").parent/"advertisement-pcm.bin").write_bytes(wrong_time)
+        result=self.gate(PACKAGES[1])
+        self.assertEqual(2,len(result["errors"]))
+        self.assertEqual(20,len(result["verified"]))
+        for malformed in (good[:-1],good[:13],bytes(wrong_sample),bytes(wrong_time),good+good[13:]):
+            with self.assertRaises(ValueError):pcm_capture(malformed)
 
     def test_wire_artifact_digest_is_required_even_if_measurements_are_unchanged(self):
         self.write_reports(PACKAGES[0])

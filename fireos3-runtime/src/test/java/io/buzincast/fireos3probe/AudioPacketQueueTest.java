@@ -20,6 +20,31 @@ public class AudioPacketQueueTest {
         queue.offer(new byte[]{1}, 4, 20);
         assertEquals(1024, queue.take(0).spf);
     }
+    @Test public void pcmDefaultsPreserveStereoFramesAndNegotiatedSpf() throws Exception {
+        AudioPacketQueue queue = new AudioPacketQueue();
+        byte[] payload={0, (byte)0x80, (byte)0xff, 0x7f};
+        queue.offer(payload,1,0);
+        AudioPacketQueue.Packet first=queue.take(0);
+        assertEquals(352,first.spf);assertArrayEquals(payload,first.data);assertEquals(0,first.timeNs);
+        queue.format(1,1024);queue.offer(payload,1,100);
+        assertEquals(1024,queue.take(0).spf);
+        queue.format(1,4097);assertThrows(IllegalStateException.class,()->queue.take(0));
+    }
+    @Test public void malformedPcmDoesNotPoisonTheNextPacket() throws Exception {
+        AudioPacketQueue queue=new AudioPacketQueue();
+        queue.format(2,352);queue.offer(new byte[]{9},2,10);
+        int generation=queue.generation();
+        queue.offer(new byte[3],1,100);
+        assertEquals(generation,queue.generation());assertArrayEquals(new byte[]{9},queue.take(0).data);
+        queue.format(1,352);
+        queue.offer(new byte[3],1,100);queue.offer(new byte[0],1,100);
+        queue.offer(null,1,100);queue.offer(new byte[4],1,-1);queue.offer(new byte[4],1,Long.MAX_VALUE);
+        queue.offer(new byte[AudioPacketQueue.MAX_PCM_BYTES+4],1,100);
+        assertNull(queue.take(0));
+        byte[] valid=new byte[AudioPacketQueue.MAX_PCM_BYTES];
+        queue.offer(valid,1,200);assertArrayEquals(valid,queue.take(0).data);
+        queue.flush();queue.offer(new byte[4],1,300);assertEquals(300,queue.take(0).timeNs);
+    }
     @Test public void formatAndFlushDiscardStalePackets() throws Exception {
         AudioPacketQueue queue = new AudioPacketQueue();
         queue.format(4, 960); queue.offer(new byte[]{1}, 4, 10);

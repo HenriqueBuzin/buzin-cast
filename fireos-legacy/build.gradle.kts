@@ -112,8 +112,11 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         filesMatching("**/MirrorRelay.kt") {
             filter { line: String -> when {
                 line == "import io.github.jqssun.airplay.R" -> "import io.buzincast.legacy.R"
-                line == "    private val queue = ArrayBlockingQueue<MirrorPacket>(120)" ->
-                    "    private val queue = io.buzincast.legacy.LegacyRelayQueue(120)"
+                line == "import java.util.concurrent.ArrayBlockingQueue" -> ""
+                line == "    private var queue = ArrayBlockingQueue<MirrorPacket>(120)" ->
+                    "    private var queue = io.buzincast.legacy.LegacyRelayQueue(120)"
+                line == "        val pending = ArrayBlockingQueue<MirrorPacket>(120)" ->
+                    "        val pending = io.buzincast.legacy.LegacyRelayQueue(120)"
                 line == "    private val alive = AtomicBoolean(false)" ->
                     line + "\n    fun sessionActive(): Boolean = alive.get()"
                 line.trimStart().startsWith("val channel = SecureMirrorChannel(") ->
@@ -150,7 +153,10 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         val relay = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/media/MirrorRelay.kt").readText()
         check(relay.lineSequence().count { it.trimStart().startsWith("val channel = SecureMirrorChannel(") &&
             it.contains("SecureMirrorChannel.deriveKey(") && it.endsWith("))") } == 2 &&
-            relay.contains("    private val queue = ArrayBlockingQueue<MirrorPacket>(120)") &&
+            relay.lineSequence().count { it.contains("ArrayBlockingQueue<MirrorPacket>(") } == 2 &&
+            relay.lineSequence().count { it == "    private var queue = ArrayBlockingQueue<MirrorPacket>(120)" } == 1 &&
+            relay.lineSequence().count { it == "        val pending = ArrayBlockingQueue<MirrorPacket>(120)" } == 1 &&
+            relay.contains("        queue = pending") &&
             relay.split("    private val alive = AtomicBoolean(false)").size == 2 &&
             relay.contains("import io.github.jqssun.airplay.R")) { "Review API17 relay crypto/resource/queue bindings: shared source changed" }
         val cast = rootProject.file("app/src/main/kotlin/io/github/jqssun/airplay/discovery/CastV2Receiver.kt").readText().replace("\r\n", "\n")
@@ -167,6 +173,18 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         listOf("import androidx.lifecycle.lifecycleScope", "class PhotoActivity : ComponentActivity() {",
             "val loaded = withContext(Dispatchers.IO) { loadPhoto(", "private class PhotoLoadException").forEach {
             check(source.split(it).size == 2) { "Review the API17 photo platform binding: upstream source changed" }
+        }
+    }
+    doLast {
+        val generated = outputDir.get().asFile.resolve("io/github/jqssun/airplay/media/MirrorRelay.kt").readText()
+        check(generated.lineSequence().count { it.contains("io.buzincast.legacy.LegacyRelayQueue(120)") } == 2 &&
+            !generated.contains("ArrayBlockingQueue") &&
+            generated.contains("        queue = pending") &&
+            generated.lineSequence().count { it.contains("io.buzincast.legacy.LegacyMirrorCipher.deriveKey(") &&
+                it.contains("io.buzincast.legacy.LegacyMirrorCipher.INSTANCE") } == 2 &&
+            generated.contains("import io.buzincast.legacy.R") &&
+            generated.contains("fun sessionActive(): Boolean = alive.get()")) {
+            "Generated API17 relay must retain both per-session bounded queues and native crypto"
         }
     }
     outputDir.set(layout.buildDirectory.dir("generated/shared-transport"))

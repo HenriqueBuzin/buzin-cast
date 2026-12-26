@@ -217,7 +217,7 @@ final class StreamingSelfTest {
                         audioService |= ((DNSRecord.Service)record).getPort() == expectedPort;
                     } else if (record instanceof DNSRecord.Text && record.getName().endsWith("._raop._tcp.local.")) {
                         ServiceInfo info = record.getServiceInfo(false);
-                        audioProperties |= "1,2,3".equals(info.getPropertyString("cn")) &&
+                        audioProperties |= "0,1,2,3".equals(info.getPropertyString("cn")) &&
                                 "44100".equals(info.getPropertyString("sr")) && "0,1,2".equals(info.getPropertyString("md"));
                     } else if (record instanceof DNSRecord.Text && record.getName().endsWith("._airplay._tcp.local.")) {
                         ServiceInfo info = record.getServiceInfo(false);
@@ -228,7 +228,7 @@ final class StreamingSelfTest {
                             long urlPlayback = 1L | (1L << 4);
                             long expectedUrlBits = expectUrlPlayback ? urlPlayback : 0;
                             properties |= (bits & (1L<<7)) != 0 && (bits & (1L<<9)) != 0
-                                    && (bits & metadata) == metadata && (bits & (1L << 18)) == 0
+                                    && (bits & metadata) == metadata && (bits & (1L << 18)) != 0
                                     && (bits & urlPlayback) == expectedUrlBits;
                         }
                     } else if (record instanceof DNSRecord.Pointer) {

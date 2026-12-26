@@ -607,8 +607,7 @@ public final class LegacyActivity extends Activity {
         if(prefs.advanced()) {
             restartToggle(body,R.string.setting_advertise_video,R.string.setting_advertise_video_desc,"advertise_video",prefs.advertiseVideo());
             restartToggle(body,R.string.setting_advertise_mirroring,R.string.setting_advertise_mirroring_desc,"advertise_mirroring",prefs.advertiseMirroring());
-            restartToggle(body,R.string.setting_advertise_audio,R.string.setting_advertise_audio_desc,"advertise_audio",prefs.advertiseAudio(),
-                prefs.advertiseAudio() && (prefs.alacEnabled() || prefs.aacEnabled()));
+            restartToggle(body,R.string.setting_advertise_audio,R.string.setting_advertise_audio_desc,"advertise_audio",prefs.advertiseAudio());
             restartToggle(body,R.string.setting_alac,R.string.setting_alac_desc,"alac_enabled",prefs.alacEnabled());
             restartToggle(body,R.string.setting_aac,R.string.setting_aac_desc,"aac_enabled",prefs.aacEnabled());
             boolean delayEnabled=prefs.audioLatencyMs()>=0;
@@ -736,12 +735,7 @@ public final class LegacyActivity extends Activity {
         showMediaEditor(dialog,first==null?width:first);
     }
     private void restartToggle(LinearLayout body,int title,int detail,String key,boolean value) {
-        restartToggle(body,title,detail,key,value,value);
-    }
-    private void restartToggle(LinearLayout body,int title,int detail,String key,boolean value,boolean effective) {
-        String requested=getString(value?R.string.chip_on:R.string.chip_off);
-        String actual=getString(effective?R.string.chip_on:R.string.chip_off);
-        LinearLayout row=row(this,getString(title)+" · "+effectiveLabel(requested,actual),getString(detail),()-> {
+        LinearLayout row=row(this,getString(title)+" · "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {
             prefs.bool(key,!value);restart();
         });row.setTag(key);addSpaced(body,row,-2);
     }

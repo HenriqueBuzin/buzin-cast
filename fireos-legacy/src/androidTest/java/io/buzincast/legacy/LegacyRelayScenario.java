@@ -60,6 +60,9 @@ final class LegacyRelayScenario {
         crypto();
         ArrayBlockingQueue<MirrorPacket> packets=new ArrayBlockingQueue<>(16);AtomicInteger ended=new AtomicInteger();AtomicBoolean available=new AtomicBoolean(true);
         MirrorRelay relay=new MirrorRelay(activity,()->Unit.INSTANCE,packet->{if(!packets.offer(packet))throw new AssertionError("Unexpected relay packets");return Unit.INSTANCE;},()->{ended.incrementAndGet();return Unit.INSTANCE;},available::get);
+        java.lang.reflect.Field queueField=MirrorRelay.class.getDeclaredField("queue");queueField.setAccessible(true);
+        Object initialQueue=queueField.get(relay);
+        if(!(initialQueue instanceof LegacyRelayQueue))throw new AssertionError("Initial relay queue lacks API17 byte limit");
         try {
             relay.listen();host(activity,"wrong_code",relay);
             if(!relay.getState().getValue().getListening() || !packets.isEmpty() || ended.get()!=0)throw new AssertionError("Wrong code affected receiver admission");
@@ -81,6 +84,10 @@ final class LegacyRelayScenario {
             int port=0;for(String name:activity.getFilesDir().list())if(name.matches("relay-host-port-[0-9]{1,5}"))port=Integer.parseInt(name.substring("relay-host-port-".length()));
             if(port<1 || port>65535)throw new AssertionError("Missing host listener port");
             relay.connect("10.0.2.2",port,"ABCDEFGHJKLM");await(()->relay.getState().getValue().getSending());
+            Object senderQueue=queueField.get(relay);
+            if(!(senderQueue instanceof LegacyRelayQueue) || senderQueue==initialQueue ||
+                ((LegacyRelayQueue)initialQueue).poll(0,TimeUnit.MILLISECONDS)!=null)
+                throw new AssertionError("Sender did not own a fresh byte-bounded queue");
             relay.offer(video());relay.offer(audio());relay.offer(MirrorPacket.End.INSTANCE);
             await(()->new File(activity.getFilesDir(),"relay-host-sent").isDirectory());noThreads();
             if(relay.getState().getValue().getSending())throw new AssertionError("Sender stayed active after End");
