@@ -60,6 +60,7 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
         if(surface!=null && !activated) {activated=true;if(priming!=null) {queue.onVideoData(priming,primingPts,false);priming=null;}}
     }
     public void detach(Runnable retired) {video.detachSurface(retired);}
+    public LegacyVideoStats.Snapshot videoStats() {return queue.stats.snapshot(System.nanoTime());}
     private static void timestamp(long pts) {
         if(pts<0 || pts>Long.MAX_VALUE-1_000_000_000L)throw new IllegalArgumentException("Invalid relay timestamp");
     }

@@ -92,7 +92,7 @@ final class LegacyAvcPlayer {
                     relayEpoch=currentRelayEpoch;
                 }
                 if (frame != null) {
-                    if (frame.relayEpoch!=relayEpoch) continue;
+                    if (frame.relayEpoch!=relayEpoch) {queue.stats.discarded(frame.generation,1);continue;}
                     if (frame.generation != generation) {
                         releaseCodec();config=null;generation = frame.generation;
                     }
@@ -102,11 +102,11 @@ final class LegacyAvcPlayer {
                         releaseCodec();config=received;
                     }
                     if(config!=null)listener.encodedFrame(frame.data,frame.timeNs,config);
-                    if(target==null) {skippedWithoutTarget++;continue;}
+                    if(target==null) {skippedWithoutTarget++;queue.stats.discarded(frame.generation,1);continue;}
                     // A fresh API17 codec cannot resume from dependent P/B frames.
                     // Keep the parameter sets across display changes, not stream resets.
                     if(codec==null) {
-                        if(config==null || !AvcConfig.containsIdr(frame.data)) {skippedUntilIdr++;continue;}
+                        if(config==null || !AvcConfig.containsIdr(frame.data)) {skippedUntilIdr++;queue.stats.discarded(frame.generation,1);continue;}
                         configure(config);
                     }
                     if (codec != null) enqueue(frame, stop);
@@ -179,6 +179,7 @@ final class LegacyAvcPlayer {
                     }
                 }
                 finally { codec.releaseOutputBuffer(index, render); }
+                if(frame)queue.stats.output(generation,render,System.nanoTime());
                 if (frame && !render) droppedFrames++;
                 if (render) {
                     relayStallsWithoutFrame=0;

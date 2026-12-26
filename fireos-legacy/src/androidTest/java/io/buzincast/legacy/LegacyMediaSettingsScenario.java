@@ -87,6 +87,27 @@ final class LegacyMediaSettingsScenario {
         });
         return result.get();
     }
+    private static boolean diagnosticsShown(Instrumentation runner,Activity activity,String tag,String... expected) {
+        AtomicBoolean result=new AtomicBoolean();
+        ui(runner,()-> {
+            TextView overlay=(TextView)activity.findViewById(android.R.id.content).findViewWithTag(tag);
+            if(overlay==null || !overlay.isShown())return;
+            String value=overlay.getText().toString();
+            for(String item:expected)if(!value.contains(item))return;
+            result.set(true);
+        });
+        return result.get();
+    }
+    private static int benchmarks(Instrumentation runner,LegacyReceiverService service,String match) {
+        java.util.concurrent.atomic.AtomicInteger count=new java.util.concurrent.atomic.AtomicInteger();
+        ui(runner,()-> {
+            try {
+                for(Object event:(Iterable<?>)LegacyRecordingScenario.field(service,"events"))
+                    if(event.toString().startsWith("BENCHMARK ") && event.toString().contains(match))count.incrementAndGet();
+            } catch(Exception failure) {throw new AssertionError(failure);}
+        });
+        return count.get();
+    }
     private static void idleSetting(Instrumentation runner,Activity activity) {
         click(runner,activity,"nav-settings");click(runner,activity,"idle_preview");click(runner,activity,"nav-overview");
     }
@@ -153,6 +174,9 @@ final class LegacyMediaSettingsScenario {
         if(applied.width!=1280 || applied.height!=720 || applied.fps!=24 || prefs.maxFps()!=24)
             throw new AssertionError("Effective supported resolution/FPS did not reach the receiver");
         click(runner,activity,"developer_options");
+        if(prefs.debugEnabled() || prefs.benchmarkLog())throw new AssertionError("Diagnostics must default to off");
+        click(runner,activity,"debug_enabled");click(runner,activity,"benchmark_log");
+        if(!prefs.debugEnabled() || !prefs.benchmarkLog())throw new AssertionError("Diagnostics preferences did not persist");
         Object idleSurface=read(runner,activity,"textureTarget");
         if(idleSurface==null || prefs.idlePreview())throw new AssertionError("Idle preview default/initial surface mismatch");
         // OPTIONS opens a real native RTSP peer without audio/video packets.
@@ -198,6 +222,8 @@ final class LegacyMediaSettingsScenario {
                 await(()->current.audioActive() && Math.abs((Integer)read(runner,player,"tunedCushionMs")-40)<=1);
                 click(runner,activity,"nav-overview");
                 await(()->idlePreview(runner,activity,idleSurface,false) && shown(runner,activity,"now-playing"));
+                await(()->diagnosticsShown(runner,activity,"debug-page","ALAC","40 ms") &&
+                    benchmarks(runner,service,"audio=ALAC")>0);
                 click(runner,activity,"nav-settings");
                 click(runner,activity,"audio_cushion_ms");
                 if(!current.audioActive())throw new AssertionError("Audio stopped before buffer adjustment");
@@ -226,6 +252,19 @@ final class LegacyMediaSettingsScenario {
         byte[] frame=LegacyRecordingScenario.frame(runner);
         frames(video,current,frame,36);
         await(()->preview(runner,activity,surface));
+        await(()->diagnosticsShown(runner,activity,"debug-video","H.264") &&
+            benchmarks(runner,service,"codec=H.264")>0 &&
+            current.videoStats().frames>0 && current.videoStats().rendered>0);
+        click(runner,activity,"nav-settings");click(runner,activity,"benchmark_log");
+        if(prefs.benchmarkLog() || !prefs.debugEnabled())throw new AssertionError("Logging toggle changed overlay preference");
+        int stoppedLogs=benchmarks(runner,service,"");
+        click(runner,activity,"nav-overview");
+        frames(video,current,frame,23);
+        if(benchmarks(runner,service,"")!=stoppedLogs)throw new AssertionError("Disabled benchmark continued logging");
+        await(()->diagnosticsShown(runner,activity,"debug-video","H.264"));
+        click(runner,activity,"nav-settings");click(runner,activity,"debug_enabled");click(runner,activity,"nav-overview");
+        await(()->!shown(runner,activity,"debug-video") && preview(runner,activity,surface));
+        if(prefs.debugEnabled() || session(runner,service)!=current)throw new AssertionError("Diagnostic toggle restarted decoder");
         if((Boolean)read(runner,activity,"video"))throw new AssertionError("Disabled automatic fullscreen hid navigation");
         await(()->fitted(runner,activity,0));
         click(runner,activity,"nav-settings");click(runner,activity,"tv-margin-8");

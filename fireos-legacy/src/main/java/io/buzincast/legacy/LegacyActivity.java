@@ -83,7 +83,7 @@ public final class LegacyActivity extends Activity {
     private FrameLayout root,pane,videoLayer,previewFrame;
     private LinearLayout previewPanel;
     private Button previewFullscreen;
-    private TextView idleCover;
+    private TextView idleCover,debugVideo,debugPage;
     private final LegacyPresentation presentation=new LegacyPresentation();
     private LinearLayout shell,sidebar;
     private TextureView texture;
@@ -135,6 +135,10 @@ public final class LegacyActivity extends Activity {
         idleCover.setTag("idle-preview-cover");idleCover.setBackgroundColor(0xff000000);
         idleCover.setGravity(Gravity.CENTER);idleCover.setVisibility(View.GONE);
         videoLayer.addView(idleCover,new FrameLayout.LayoutParams(-1,-1));
+        debugVideo=diagnosticOverlay("debug-video");debugVideo.setTextSize(10);
+        FrameLayout.LayoutParams debugPosition=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
+        debugPosition.setMargins(dp(this,8),dp(this,8),dp(this,8),dp(this,8));
+        videoLayer.addView(debugVideo,debugPosition);
         root.addView(videoLayer,new FrameLayout.LayoutParams(-1,-1));
         root.getViewTreeObserver().addOnGlobalLayoutListener(this::layoutVideo);
         root.getViewTreeObserver().addOnScrollChangedListener(this::layoutVideo);
@@ -397,6 +401,30 @@ public final class LegacyActivity extends Activity {
             receiverState.connections,audioPresentation(),receiverState.alternatePlayback,
             receiverState.pin!=null || receiverState.approval!=null);
     }
+    private TextView diagnosticOverlay(String tag) {
+        TextView overlay=text(this,"",12,WHITE,false);overlay.setTag(tag);
+        overlay.setPadding(dp(this,8),dp(this,6),dp(this,8),dp(this,6));
+        overlay.setBackground(shape(this,0xb0000000,0,0,8));
+        overlay.setVisibility(View.GONE);return overlay;
+    }
+    private void refreshDiagnosticsUi(boolean inVideo) {
+        LegacyDiagnostics sample=receiverState==null?null:receiverState.diagnostics;
+        boolean enabled=prefs.debugEnabled() && sample!=null && sample.visible();
+        if(debugVideo!=null) {
+            debugVideo.setVisibility(enabled && inVideo?View.VISIBLE:View.GONE);
+            if(enabled && inVideo) {
+                String message=sample.text(this);
+                if(!message.contentEquals(debugVideo.getText()))debugVideo.setText(message);
+            }
+        }
+        if(debugPage!=null) {
+            debugPage.setVisibility(enabled && !inVideo?View.VISIBLE:View.GONE);
+            if(enabled && !inVideo) {
+                String message=sample.text(this);
+                if(!message.contentEquals(debugPage.getText()))debugPage.setText(message);
+            }
+        }
+    }
     private void refreshMediaUi() {
         if(root!=null)root.removeCallbacks(mediaTick);
         if(mediaPanel==null)return;
@@ -434,7 +462,7 @@ public final class LegacyActivity extends Activity {
             if(previewFrame==null || !(presentation.mirroring() || idle) || !previewFrame.isShown() ||
                     !previewFrame.getGlobalVisibleRect(visible) || visible.width()!=previewFrame.getWidth() ||
                     visible.height()!=previewFrame.getHeight() || visible.isEmpty()) {
-                idleCover.setVisibility(View.GONE);videoAboveShell(false);return;
+                idleCover.setVisibility(View.GONE);refreshDiagnosticsUi(false);videoAboveShell(false);return;
             }
             int[] slot=new int[2],window=new int[2];
             previewFrame.getLocationInWindow(slot);root.getLocationInWindow(window);
@@ -446,7 +474,7 @@ public final class LegacyActivity extends Activity {
             FrameLayout.LayoutParams next=new FrameLayout.LayoutParams(width,height,Gravity.TOP|Gravity.LEFT);
             next.leftMargin=left;next.topMargin=top;videoLayer.setLayoutParams(next);
         }
-        idleCover.setVisibility(idle?View.VISIBLE:View.GONE);
+        idleCover.setVisibility(idle?View.VISIBLE:View.GONE);refreshDiagnosticsUi(true);
         videoAboveShell(true);fitVideo();
     }
     private void videoAboveShell(boolean above) {
@@ -490,7 +518,7 @@ public final class LegacyActivity extends Activity {
         downloadStatus=null;downloadLibrary=null;downloadCancel=null;downloadFilesKey=null;
         receiverStatus=receiverLabel=diagnosticView=null;receiverToggle=null;
         senderControls=null;
-        root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFullscreen=null;previewFrame=null;shownArtwork=null;
+        root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFullscreen=null;previewFrame=null;debugPage=null;shownArtwork=null;
         View previous=getCurrentFocus();if(previous!=null && previous.getTag() instanceof String)lastFocus=(String)previous.getTag();
         sidebar.removeAllViews();
         nav("overview",R.string.tab_overview);nav("tools",R.string.tab_tools);nav("settings",R.string.tab_settings);
@@ -560,6 +588,10 @@ public final class LegacyActivity extends Activity {
         previewFullscreen=button(this,R.string.cd_fullscreen,false,this::enterFullscreen);previewFullscreen.setTag("video-fullscreen");
         addSpaced(previewPanel,previewFullscreen,48);
         right.addView(previewPanel,new FrameLayout.LayoutParams(-1,-2));refreshMediaUi();
+        debugPage=diagnosticOverlay("debug-page");
+        FrameLayout.LayoutParams diagnosticPosition=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
+        diagnosticPosition.setMargins(dp(this,8),dp(this,8),dp(this,8),dp(this,8));
+        right.addView(debugPage,diagnosticPosition);
         page.addView(columns);
         senderControls=column(this);senderControls.setVisibility(controlState.ready?View.VISIBLE:View.GONE);
         LinearLayout transport=new LinearLayout(this);
@@ -632,6 +664,8 @@ public final class LegacyActivity extends Activity {
             LinearLayout idle=row(this,getString(R.string.setting_idle_preview)+" · "+getString(prefs.idlePreview()?R.string.chip_on:R.string.chip_off),
                 getString(R.string.setting_idle_preview_desc),()-> {prefs.bool("idle_preview",!prefs.idlePreview());render();});
             idle.setTag("idle_preview");addSpaced(body,idle,-2);
+            diagnosticToggle(body,R.string.setting_debug_overlay,R.string.setting_debug_overlay_desc,"debug_enabled",prefs.debugEnabled());
+            diagnosticToggle(body,R.string.setting_benchmark_log,R.string.setting_benchmark_log_desc,"benchmark_log",prefs.benchmarkLog());
             restartToggle(body,R.string.setting_advertise_video,R.string.setting_advertise_video_desc,"advertise_video",prefs.advertiseVideo());
             restartToggle(body,R.string.setting_advertise_mirroring,R.string.setting_advertise_mirroring_desc,"advertise_mirroring",prefs.advertiseMirroring());
             restartToggle(body,R.string.setting_advertise_audio,R.string.setting_advertise_audio_desc,"advertise_audio",prefs.advertiseAudio());
@@ -791,6 +825,12 @@ public final class LegacyActivity extends Activity {
         LinearLayout row=row(this,getString(title)+" · "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {
             prefs.bool(key,!value);restart();
         });row.setTag(key);addSpaced(body,row,-2);
+    }
+    private void diagnosticToggle(LinearLayout body,int title,int detail,String key,boolean value) {
+        LinearLayout control=row(this,getString(title)+" · "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {
+            prefs.bool(key,!value);render();if(service!=null)service.refreshDiagnostics();
+        });
+        control.setTag(key);addSpaced(body,control,-2);
     }
     private void toggle(LinearLayout body,int title,int detail,String key,boolean value) {
         LinearLayout row=row(this,getString(title)+" \u00b7 "+getString(value?R.string.chip_on:R.string.chip_off),getString(detail),()-> {

@@ -286,7 +286,9 @@ public final class LegacyReceiverSession {
     public LegacyDacp.State controls() {LegacyDacp current=controls;return current==null?LegacyDacp.inactive():current.state();}
     public LegacyMedia.State media() {return media.state();}
     public boolean mirroring() {return mirrorActive.get();}
+    public LegacyVideoStats.Snapshot videoStats() {return queue.stats.snapshot(System.nanoTime());}
     public boolean audioActive() {return audioPlayer.streamActive;}
+    public LegacyAudioStats audioStats() {return audioPlayer.snapshot();}
     private void audioOutputChanged() {if(audioPlayer.streamActive)streamEpoch.incrementAndGet();listener.streamChanged();}
     public long streamEpoch() {return streamEpoch.get();}
     public void urlPlayback(long token,long positionMs,long durationMs,float rate,boolean ready,boolean buffering) {

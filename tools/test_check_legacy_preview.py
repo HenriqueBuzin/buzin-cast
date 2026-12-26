@@ -210,6 +210,15 @@ class PreviewGateTest(unittest.TestCase):
         self.assertEqual(2, len(report["errors"]))
         self.assertEqual(20, len(report["verified"]))
 
+    def test_rejects_media_settings_reports_without_real_stream_diagnostics(self):
+        self.write_reports(PACKAGES[0])
+        old = "media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview"
+        for api in (17, 22):
+            self.modify(api, "media_settings", instrumentation_result=old)
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(20, len(report["verified"]))
+
     def test_requires_wire_advertisements_in_both_apis(self):
         self.write_reports(PACKAGES[0])
         self.path(17, "advertisement").unlink()

@@ -72,7 +72,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 result.putString("advertisement","wire_dnssd_and_native_info_advertisement_restart_and_sender_settings");
             } else if(mediaSettings) {
                 LegacyMediaSettingsScenario.check(this,activity);
-                result.putString("media_settings","manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview");
+                result.putString("media_settings","manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics");
             } else if(discovery) {
                 LegacyDiscoveryScenario.check(this,activity);
                 result.putString("discovery","usb_no_fallback_wire_listener_retirement_and_launch_policy");

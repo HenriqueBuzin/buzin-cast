@@ -102,9 +102,14 @@ extern "C" JNIEXPORT jlongArray JNICALL
 Java_io_buzincast_fireos3probe_LegacyAudioDecoder_statistics(JNIEnv *env, jclass, jlong handle) {
     auto *audio = reinterpret_cast<LegacyAudio *>(handle);
     if (!audio) return nullptr;
-    const jlong values[] = {audio->decodedSamples, audio->peak,audio->timeline.debugInfo().tunedCushionMs};
-    jlongArray result = env->NewLongArray(3);
-    if (result) env->SetLongArrayRegion(result, 0, 3, values);
+    const auto buffer = audio->timeline.debugInfo();
+    const auto decode = audio->latency.debugInfo();
+    const jlong values[] = {audio->decodedSamples, audio->peak,buffer.tunedCushionMs,
+        buffer.backlogMs,buffer.metrics.trims,buffer.metrics.drops,buffer.metrics.silences,
+        buffer.metrics.underruns,decode.meanUs,decode.maxUs,decode.held};
+    constexpr jsize count = sizeof(values) / sizeof(values[0]);
+    jlongArray result = env->NewLongArray(count);
+    if (result) env->SetLongArrayRegion(result, 0, count, values);
     return result;
 }
 

@@ -56,6 +56,7 @@ public final class LegacyReceiverService extends Service {
         final LegacyUrlPlayer.State url;
         final boolean urlError;
         final ConnectionApproval.Request approval;
+        final LegacyDiagnostics diagnostics;
         State(LegacyReceiverService service) {
             approval=service.approval.getRequest().getValue();
             pin=service.pinCode;
@@ -75,6 +76,7 @@ public final class LegacyReceiverService extends Service {
             port=service.session==null?0:service.session.listeningPort();
             controls=service.controlState();
             media=service.mediaState();
+            diagnostics=service.prefs.debugEnabled()?service.diagnostics():null;
             events=new ArrayList<>(service.events);
         }
     }
@@ -206,6 +208,48 @@ public final class LegacyReceiverService extends Service {
     private int outputEpoch;
     private float systemGain,airplayGain=1;
     private LegacyVolumePolicy volume;
+    private boolean diagnosticsScheduled;
+    private final Runnable diagnosticsTick=new Runnable() {
+        @Override public void run() {
+            diagnosticsScheduled=false;
+            if(destroyed)return;
+            if(prefs.benchmarkLog()) {
+                LegacyDiagnostics sample=diagnostics();
+                if(sample.hasMedia()) {
+                    String message=sample.benchmark();
+                    android.util.Log.i("BENCHMARK",message);record(message);
+                }
+            }
+            publish();
+        }
+    };
+    LegacyDiagnostics diagnostics() {
+        io.buzincast.fireos3probe.LegacyRelayPlayback playback=relay==null?null:relay.playback();
+        LegacyReceiverSession receiver=stopping?null:session;
+        boolean relayActive=playback!=null && !playback.closed;
+        io.buzincast.fireos3probe.LegacyVideoStats.Snapshot videoStats=relayActive?playback.videoStats():
+            receiver!=null && receiver.mirroring() && !urlRequested?receiver.videoStats():null;
+        io.buzincast.fireos3probe.LegacyAudioStats audioStats=!relayActive && receiver!=null && !urlRequested?receiver.audioStats():null;
+        int clients=relayActive?1:receiver==null?0:receiver.connectionCount();
+        int receiverVolume=0,senderVolume=0;
+        if(audioStats!=null) {
+            AudioManager audio=(AudioManager)getSystemService(AUDIO_SERVICE);
+            int max=Math.max(1,audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
+            receiverVolume=Math.round(100f*audio.getStreamVolume(AudioManager.STREAM_MUSIC)/max);
+            senderVolume=Math.round(100*LegacyVolumePolicy.fraction((float)volume.query()));
+        }
+        return new LegacyDiagnostics(videoStats,audioStats,relayActive?playback.width:width,
+            relayActive?playback.height:height,clients,receiverVolume,senderVolume);
+    }
+    void refreshDiagnostics() {if(!destroyed)publish();}
+    private void scheduleDiagnostics() {
+        boolean active=relay.receiving() || !stopping && session!=null &&
+            (session.connectionCount()>0 || session.mirroring() || session.audioActive());
+        boolean needed=!destroyed && active && (prefs.benchmarkLog() || observer!=null && prefs.debugEnabled());
+        if(needed && !diagnosticsScheduled) {diagnosticsScheduled=true;main.postDelayed(diagnosticsTick,1000);}
+        else if(!needed && diagnosticsScheduled) {diagnosticsScheduled=false;main.removeCallbacks(diagnosticsTick);}
+    }
+
     private final Runnable volumePoll=new Runnable() {
         @Override public void run() {
             if(destroyed || stopping || session==null || session.connectionCount()==0)return;
@@ -848,6 +892,7 @@ public final class LegacyReceiverService extends Service {
         if(promoted && !notificationBody().equals(notificationText))
             ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION,notification());
         if(observer!=null)observer.changed(new State(this));
+        scheduleDiagnostics();
     }
     private void releaseWakeLock() {
         if(!destroyed && downloads!=null && downloads.active())return;
@@ -892,7 +937,7 @@ public final class LegacyReceiverService extends Service {
     }
     private void demote() {if(promoted) {stopForeground(true);promoted=false;}}
     @Override public void onDestroy() {
-        destroyed=true;endVolume();++outputEpoch;client=null;observer=null;target=null;closeWatcher();
+        destroyed=true;main.removeCallbacks(diagnosticsTick);diagnosticsScheduled=false;endVolume();++outputEpoch;client=null;observer=null;target=null;closeWatcher();
         pinCode=null;
         approval.close();
         if(capture!=null)capture.close();

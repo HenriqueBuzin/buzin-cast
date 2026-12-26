@@ -20,6 +20,8 @@ final class LegacyAudioPlayer {
     volatile long decodedSamples, writtenFrames, playedFrames;
     volatile int playEvents;
     volatile int tunedCushionMs;
+    private volatile long[] diagnostics;
+    private volatile int diagnosticCodec;
     volatile boolean running, outputActive, streamActive;
     private final AudioOutputHandoff handoff=new AudioOutputHandoff();
     volatile float focusGain=1,clientGain=-1;
@@ -102,11 +104,11 @@ final class LegacyAudioPlayer {
                     if (decoder == null) {
                         decoder = new LegacyAudioDecoder(packet.codec, packet.spf,requested.cushionMs,requested.percentile);
                         applied=requested;
-                        stream(true);
+                        diagnosticCodec=packet.codec;stream(true);
                     }
                     decoder.decode(packet.data, packet.timeNs);
                     lastPacketNs = System.nanoTime();
-                    long[] stats=decoder.stats();decodedSamples=stats[0];tunedCushionMs=(int)stats[2];
+                    long[] stats=decoder.stats();decodedSamples=stats[0];tunedCushionMs=(int)stats[2];diagnostics=stats;
                     // Do not remove a ninth packet without processing it.
                     packet = budget == 7 ? null : queue.take(0);
                 }
@@ -163,7 +165,14 @@ final class LegacyAudioPlayer {
             }
         }
     }
-    private void stream(boolean active) {if(streamActive==active)return;streamActive=active;outputChanged.run();}
+    LegacyAudioStats snapshot() {
+        long[] values=diagnostics;
+        return streamActive && values!=null && values.length>=11?new LegacyAudioStats(diagnosticCodec,values):null;
+    }
+    private void stream(boolean active) {
+        if(!active)diagnostics=null;
+        if(streamActive==active)return;streamActive=active;outputChanged.run();
+    }
 
     private static AudioTrack createTrack() throws IOException {
         int minimum = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);

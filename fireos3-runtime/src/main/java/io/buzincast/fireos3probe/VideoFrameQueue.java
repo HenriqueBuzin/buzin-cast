@@ -9,6 +9,7 @@ final class VideoFrameQueue {
     // memory remains independently capped at 4 MiB, including large IDRs.
     static final int MAX_FRAMES = 16;
     private final ArrayDeque<Frame> frames = new ArrayDeque<>();
+    final LegacyVideoStats stats=new LegacyVideoStats();
     private final boolean recoverRelayOverflow;
     private int bytes;
     private volatile int relayEpoch;
@@ -156,9 +157,11 @@ final class VideoFrameQueue {
         } else if (data.length > MAX_BYTES) {
             failure = "Receiver video queue exceeded its budget";
         } else {
+            stats.input(generation,data.length,System.nanoTime());
             if (frames.size() >= MAX_FRAMES || data.length > MAX_BYTES - bytes) {
                 if (!recoverRelayOverflow) {
                     failure = "Receiver video queue exceeded its budget";
+                    stats.discarded(generation,1);
                 } else {
                     discardRelayBacklog();
                 }
@@ -167,7 +170,7 @@ final class VideoFrameQueue {
                 if (waitingForRelayIdr && !AvcConfig.containsIdr(data)) {
                     AvcConfig config=AvcConfig.fromAnnexB(data);
                     if (config!=null) relayRecoveryConfig=config;
-                    return;
+                    stats.discarded(generation,1);return;
                 }
                 mirrorMode(true);
                 frames.addLast(new Frame(data,timeNs,generation,relayEpoch,relayRecoveryConfig));
@@ -176,7 +179,7 @@ final class VideoFrameQueue {
                 relayRecoveryConfig=null;
             }
         }
-        if (failure != null) { frames.clear(); bytes = 0; }
+        if (failure != null) {stats.discarded(generation,frames.size());frames.clear();bytes=0;}
         notifyAll();
     }
 
@@ -189,7 +192,7 @@ final class VideoFrameQueue {
             if (config==null) config=frame.recoveryConfig;
             if (config!=null) {relayRecoveryConfig=config;break;}
         }
-        frames.clear();
+        stats.discarded(generation,frames.size());frames.clear();
         bytes=0;
         waitingForRelayIdr=true;
         relayEpoch++;
@@ -214,7 +217,7 @@ final class VideoFrameQueue {
         failure = null;
         waitingForRelayIdr=false;
         relayRecoveryConfig=null;
-        generation++;
+        generation++;stats.reset(generation);
         mirrorMode(false);
         if (reset != null) reset.run();
         notifyAll();
@@ -237,7 +240,7 @@ final class VideoFrameQueue {
     }
 
     synchronized void close() {
-        closed = true;
+        closed = true;stats.reset(generation+1);
         trustedKeys.clear();pin=null;
         url.close();
         activeConnections=0;connectionsChanged=null;connectionCountChanged=null;volume=null;

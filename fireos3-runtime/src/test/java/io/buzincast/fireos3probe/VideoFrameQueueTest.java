@@ -42,6 +42,19 @@ public class VideoFrameQueueTest {
         queue.close();assertEquals(0,queue.connectionCount());
         queue.onConnectionChanged(true);queue.onConnectionChanged(false);assertEquals(0,queue.connectionCount());assertEquals(3,changes.get());
     }
+    @Test public void telemetryCountsActualBoundedQueueOverflowAndResets() {
+        VideoFrameQueue queue=new VideoFrameQueue();
+        for(int i=0;i<=VideoFrameQueue.MAX_FRAMES;i++)queue.onVideoData(new byte[]{1},i,false);
+        LegacyVideoStats.Snapshot full=queue.stats.snapshot(System.nanoTime());
+        assertEquals(VideoFrameQueue.MAX_FRAMES+1,full.frames);
+        assertEquals(VideoFrameQueue.MAX_FRAMES+1,full.drops);
+        assertEquals(0,full.rendered);
+        queue.onVideoReset();
+        queue.stats.output(0,true,System.nanoTime());
+        LegacyVideoStats.Snapshot cleared=queue.stats.snapshot(System.nanoTime());
+        assertEquals(0,cleared.frames);assertEquals(0,cleared.drops);assertEquals(0,cleared.rendered);
+        queue.close();
+    }
     @Test public void encodedVideoChangesModeWithoutWaitingForADisplay() {
         java.util.List<Boolean> modes=new java.util.ArrayList<>();
         VideoFrameQueue queue=new VideoFrameQueue(null,null,modes::add);
