@@ -4783,3 +4783,71 @@ before the next shard when the original deadline permits. Diagnostic
 profiles are never merged into the sealed acceptance matrix. All
 105 local coverage-automation tests passed; real Android execution
 and all required metric counters remain outstanding.
+
+### GPU/readback isolation and storage/listener failure contracts
+
+The remaining API32 artifact from workflow 51980304390, 17925920419
+(SHA-256 `32b296e7039b4a1dfc33eafe9b10f327bec1fcf493170e46957bfc506d85eb76`),
+was independently verified. Its transcript has 20/42 successful methods:
+nine video-pixel failures, two log-screen failures, four main-activity
+failures and seven tools-screen failures. The logcat also records
+OpenGLRenderer frames taking 39–48 seconds. API37 artifact 17925158290
+(SHA-256 `55d65f865b102f61cb0674a1a964090911bf38f7f030d16395c0a27fb32e516b`)
+has all 19 exact selected identities successfully executed.
+
+The next workflow 51982147136 on `9de0d281022ddacce56d8705a9973623ca00a9b5`
+produced three more checksum-verified artifacts:
+
+| API | Successful / selected | Artifact and SHA-256 |
+|---|---:|---|
+| 22 compat | 51/52 | 17925577847 / `c3b06cd739cf901af37e1a9f9f69d1ba5fe2a9b5d1dc71f5381dd9485f674228` |
+| 25 normal | 156/157 | 17926520547 / `fad56cb8481339a2cb52b216bc3d930a5f62603aded452c89d86837fab5584fa` |
+| 31 normal | 34/43 | 17925279256 / `e1460228c9e1f66d2c63139b8dff061e668a3814ea3564b658fb92909327367c` |
+
+All six API22 classes now have individually captured nonempty raw JVM
+and native profiles (each native profile is 47,776 bytes), including
+the failed settings class. These are not sealed replay evidence. The API25
+direct EGL window test passed; API31's same test reached ImageReader
+comparison after a successful direct GPU readback for green, but received
+magenta from an earlier frame. This failure reproduced without decoder
+or external texture, establishing that the test's EGL-to-ImageReader
+path itself is unreliable on that emulated graphics backend. It does
+not prove that every production pipeline fault has been fixed. All 23
+selected API31 non-video methods passed, including the remote seek
+contract. The focused and complete matrices now try the current direct
+SwiftShader backend with Vulkan disabled only on API31/32; the Android
+Developer documentation lists both options as supported. No required
+platform, method, graphics-pixel check or metric is removed.
+
+On API25, Instrumentation.setInTouchMode did not propagate the requested
+mode to the fixture. On API22 the mode assertion passed but the editor
+remained focused. The phone-style settings contract now requires the
+actual fixture window to own focus and a point inside its decor before
+delivering a real shell-dispatched touchscreen tap through InputDispatcher.
+It subsequently requires Android touch mode, editor focus, successful
+IME Done, focus release, correct persistence and model rebinding. The
+fixture still attempts to restore its original mode on teardown.
+
+Historical JaCoCo artifact 17918229646 (SHA-256
+`bd850b6d598638679f242cde3417f5913610eeca69a3793237eebe88a1e83570`)
+was independently verified again before reviewing the remaining missed
+paths. MirrorCapture now catches unavailable recording directories or
+initial free-space probes, stays disarmed and permits retry; the worker
+uses the same successfully prepared directory for the whole capture.
+The new contract occupies the recording path with a real regular file,
+verifies its contents are not destroyed, restores the directory and
+parses the resulting MKV to confirm a real recorded AVC frame. It also
+exercises a failed initial disk-space probe followed by a successful
+recording.
+
+ControlServer now retires the listener, workers and accepted sockets if
+accept unexpectedly fails while running rather than retaining a dead
+bound port. Two contracts verify the real loopback socket accepted just
+before shutdown is closed without reaching the request handler and that
+a controlled accept failure on a real bound listener releases the port,
+terminates the worker pool and cannot reopen the stopped server. The
+API25 diagnostic now also includes the entire real recording-worker class.
+There are 166 selected API25 methods, 52 API22, 43 each API31/32 and 19
+API37. The 105 local automation tests pass, and both edited workflows
+parse as YAML. Actual Android build/runtime and all 48 exact coverage
+metrics still require new hosted evidence.

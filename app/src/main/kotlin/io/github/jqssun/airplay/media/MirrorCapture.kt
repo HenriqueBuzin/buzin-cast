@@ -30,16 +30,28 @@ class MirrorCapture internal constructor(
 
     @Synchronized fun start() {
         if (running.get() || worker?.isAlive == true) return
-        directory.mkdirs()
-        if (availableBytes(directory) < 128L * 1024 * 1024) {
-            mutable.value = State(message = context.getString(R.string.capture_need_space))
+        val recordingDirectory = try {
+            val target = directory
+            target.mkdirs()
+            // External storage can be detached or occupied by a regular file.
+            // StatFs throws for unavailable paths, including before the worker
+            // starts. Keep the caller/UI alive and permit a later retry.
+            check(target.isDirectory) { "Recording directory unavailable" }
+            if (availableBytes(target) < 128L * 1024 * 1024) {
+                mutable.value = State(message = context.getString(R.string.capture_need_space))
+                return
+            }
+            target
+        } catch (e: Exception) {
+            android.util.Log.w("MirrorCapture", "Cannot prepare recording storage", e)
+            mutable.value = State(message = context.getString(R.string.capture_failed))
             return
         }
         queue.clear(); terminalFailure = null; running.set(true)
         mutable.value = State(armed = true, message = context.getString(R.string.capture_waiting_keyframe))
         changed()
         worker = Thread({
-            val file = File(directory, "Buzin-${System.currentTimeMillis()}.mkv")
+            val file = File(recordingDirectory, "Buzin-${System.currentTimeMillis()}.mkv")
             val recorder = MatroskaRecorder(file)
             val recordingMessage = context.getString(R.string.capture_recording_file, file.name)
             var failure: String? = null
@@ -55,7 +67,7 @@ class MirrorCapture internal constructor(
                     }
                     if (System.currentTimeMillis() - lastSpaceCheck > 3000) {
                         lastSpaceCheck = System.currentTimeMillis()
-                        check(availableBytes(directory) > 32L * 1024 * 1024) {
+                        check(availableBytes(recordingDirectory) > 32L * 1024 * 1024) {
                             context.getString(R.string.capture_space_exhausted)
                         }
                     }

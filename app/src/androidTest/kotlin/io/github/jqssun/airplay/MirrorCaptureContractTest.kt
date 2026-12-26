@@ -156,6 +156,43 @@ class MirrorCaptureContractTest {
         assertTrue(capture.directory.listFiles().orEmpty().single().length() > 100)
     }
 
+    @Test fun invalidRecordingDirectoryAndUnavailableSpaceProbeDoNotArmCaptureAndCanRetry() {
+        val recorder = capture()
+        val target = recorder.directory
+        assertTrue(requireNotNull(target.parentFile).mkdirs())
+        target.writeText("existing data")
+        recorder.start()
+        assertFalse(recorder.active())
+        assertFalse(recorder.state.value.armed)
+        assertEquals(context.getString(R.string.capture_failed), recorder.state.value.message)
+        assertEquals("existing data", target.readText())
+        assertTrue(target.delete())
+        recorder.start()
+        recorder.offer(video())
+        await("Capture did not recover after the directory was restored") { recorder.state.value.recording }
+        recorder.close()
+        val file = recorder.directory.listFiles().orEmpty().single()
+        assertEquals(1, readTracks(file).single { it.format.sampleMimeType == "video/avc" }.samples.size)
+        assertEquals(context.getString(R.string.capture_saved_file, file.name), recorder.state.value.message)
+
+        val attempts = AtomicInteger()
+        val retrying = MirrorCapture(isolatedContext(externalStorageAvailable = false), {
+            if (attempts.incrementAndGet() == 1) throw IOException("Storage unavailable")
+            128L * 1024 * 1024
+        }) {}.also { captures += it }
+        retrying.start()
+        assertFalse(retrying.active())
+        assertFalse(retrying.state.value.armed)
+        assertEquals(context.getString(R.string.capture_failed), retrying.state.value.message)
+        retrying.start()
+        assertTrue(retrying.active())
+        retrying.offer(video())
+        await("Capture did not recover from a failed preflight probe") { retrying.state.value.recording }
+        retrying.close()
+        assertEquals(1, readTracks(retrying.directory.listFiles().orEmpty().single())
+            .single { it.format.sampleMimeType == "video/avc" }.samples.size)
+    }
+
     @Test fun lowSpaceBlocksArmingAndExhaustionPreservesTheRecordedFrame() {
         val mib = 1024L * 1024
         val space = AtomicLong(128 * mib - 1)

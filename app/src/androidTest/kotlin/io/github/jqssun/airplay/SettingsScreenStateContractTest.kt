@@ -317,6 +317,38 @@ class SettingsScreenStateContractTest {
         }
     }
 
+    private fun tapEditorThroughInputDispatcher(bounds: Rect) {
+        // Direct dispatch and Instrumentation.setInTouchMode() do not reliably
+        // propagate framework touch mode on old TV images. Use a real shell
+        // pointer event, only after confirming the target app owns the focused
+        // window and that the point lies inside this fixture's decor.
+        val automation = instrumentation.uiAutomation
+        await("Settings editor window is not ready for its touch") {
+            var inside = false
+            instrumentation.runOnMainSync {
+                val decor = requireNotNull(activity).window.decorView
+                val origin = IntArray(2).also(decor::getLocationOnScreen)
+                val x = bounds.centerX() - origin[0]
+                val y = bounds.centerY() - origin[1]
+                inside = decor.hasWindowFocus() && x in 0 until decor.width && y in 0 until decor.height
+            }
+            inside && tree { root ->
+                val windows = automation.windows
+                try {
+                    windows.any { it.id == root.windowId && it.isActive && it.isFocused }
+                } finally { windows.forEach { it.recycle() } }
+            } == true
+        }
+        val output = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(
+            "input tap ${bounds.centerX()} ${bounds.centerY()}")).bufferedReader().use { it.readText() }
+        assertTrue("Shell touch failed: $output", output.isBlank())
+        await("The physical touch did not enter Android touch mode") {
+            var touch = false
+            instrumentation.runOnMainSync { touch = requireNotNull(activity).window.decorView.isInTouchMode }
+            touch
+        }
+    }
+
     @Suppress("DEPRECATION")
     private fun withEditor(value: String, action: (AccessibilityNodeInfo) -> Boolean): Boolean =
         tree { root ->
@@ -347,7 +379,7 @@ class SettingsScreenStateContractTest {
                     !requireNotNull(bounds).isEmpty
                 }
             }
-            tapOnSettingsWindow(requireNotNull(bounds))
+            tapEditorThroughInputDispatcher(requireNotNull(bounds))
             await("Touch did not focus the actual receiver editor: $value") {
                 withEditor(value) { it.isFocused }
             }
@@ -534,7 +566,7 @@ class SettingsScreenStateContractTest {
         wrapContext: (Context) -> Context = { it },
         viewModel: () -> MainViewModel = { model },
         currentScroll: State<ScrollState>? = null,
-        touchMode: Boolean? = null,
+        restoreTouchMode: Boolean = false,
         block: () -> Unit,
     ) {
         val baseContext = if (tv) isolated.createConfigurationContext(Configuration(isolated.resources.configuration).apply {
@@ -566,21 +598,9 @@ class SettingsScreenStateContractTest {
             }
             var originalTouchMode: Boolean? = null
             try {
-                if (touchMode != null) {
+                if (restoreTouchMode) {
                     instrumentation.runOnMainSync {
                         originalTouchMode = requireNotNull(activity).window.decorView.isInTouchMode
-                    }
-                    // Direct dispatch to our owned decor bypasses InputDispatcher,
-                    // which normally changes the framework's touch mode on a tap.
-                    // A TV in non-touch mode may immediately refocus an editor
-                    // after Compose clears focus. Reproduce a real touch session.
-                    if (originalTouchMode != touchMode) instrumentation.setInTouchMode(touchMode)
-                    await("The settings fixture did not enter the requested touch mode") {
-                        var matching = false
-                        instrumentation.runOnMainSync {
-                            matching = requireNotNull(activity).window.decorView.isInTouchMode == touchMode
-                        }
-                        matching
                     }
                 }
                 await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
@@ -588,7 +608,7 @@ class SettingsScreenStateContractTest {
             } finally {
                 try {
                     originalTouchMode?.let {
-                        if (it != touchMode) instrumentation.setInTouchMode(it)
+                        instrumentation.setInTouchMode(it)
                     }
                 } finally {
                     scenario.onActivity { it.window.callback = it }
@@ -658,7 +678,7 @@ class SettingsScreenStateContractTest {
                 .apply { isAccessible = true }.get(replacement) as AsyncLogStore
         }
         try {
-            screen(viewModel = { current.value }, touchMode = true) {
+            screen(viewModel = { current.value }, restoreTouchMode = true) {
                 reveal("First receiver")
                 instrumentation.runOnMainSync { current.value = replacement }
                 reveal("Second receiver")

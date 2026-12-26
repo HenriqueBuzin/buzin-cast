@@ -15,6 +15,7 @@ RUNNER = "com.buzincast.tv.test/androidx.test.runner.AndroidJUnitRunner"
 # the larger receiver class. The four-edition sealed matrix still runs every test.
 CONTRACTS = (
     ("MirrorRelayContractTest", None),
+    ("MirrorCaptureContractTest", None),
     ("RelayPlaybackContractTest", None),
     ("UsbMdnsContractTest", None),
     ("UsbMdnsResponderContractTest", None),

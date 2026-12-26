@@ -119,7 +119,13 @@ class ControlServer internal constructor(
             val client = try {
                 server.accept()
             } catch (e: Exception) {
-                if (running) Log.w(TAG, "accept failed: ${e.javaClass.simpleName}")
+                if (running) {
+                    Log.w(TAG, "accept failed: ${e.javaClass.simpleName}")
+                    // An unexpected failure retires this single-use listener
+                    // and its workers instead of advertising a bound port that
+                    // can no longer serve requests.
+                    stop()
+                }
                 break
             }
             clients[client] = true

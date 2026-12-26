@@ -240,6 +240,99 @@ class DlnaControlBoundaryContractTest {
         }
     }
 
+    @Test fun stopRacingAnAcceptedSocketClosesItBeforeAnyRequestCanRun() {
+        val accepted = CountDownLatch(1)
+        val releaseAccept = CountDownLatch(1)
+        val finished = CountDownLatch(1)
+        val descriptions = AtomicInteger()
+        val listener = object : ServerSocket() {
+            override fun accept(): Socket {
+                val peer = super.accept()
+                try {
+                    accepted.countDown()
+                    check(releaseAccept.await(10, TimeUnit.SECONDS))
+                    return peer
+                } catch (failure: Throwable) {
+                    peer.close()
+                    throw failure
+                } finally {
+                    finished.countDown()
+                }
+            }
+        }
+        val events = SubscriptionRegistry()
+        val server = ControlServer(0, { descriptions.incrementAndGet(); description() },
+            SoapRouter(CastSession(TestPlayer())), events, { "" }, "BuzinCast-Test", { true }, { listener })
+        try {
+            server.start()
+            Socket("127.0.0.1", server.boundPort).use { peer ->
+                peer.soTimeout = 5_000
+                assertTrue("The listener did not accept the real TCP peer", accepted.await(5, TimeUnit.SECONDS))
+                server.stop()
+                assertTrue(listener.isClosed)
+                assertEquals(0, server.boundPort)
+                releaseAccept.countDown()
+                assertTrue(finished.await(5, TimeUnit.SECONDS))
+                try {
+                    assertEquals("The accepted but unpublished peer survived stop", -1, peer.getInputStream().read())
+                } catch (_: SocketException) {
+                    // An OS reset also proves the retired socket cannot receive HTTP.
+                }
+                assertEquals(0, descriptions.get())
+                server.start()
+                assertEquals(0, server.boundPort)
+            }
+        } finally {
+            releaseAccept.countDown()
+            server.stop()
+            listener.close()
+            events.shutdown()
+        }
+    }
+
+    @Test fun unexpectedAcceptFailureRetiresTheBoundPortAndWorkerPool() {
+        val accepting = CountDownLatch(1)
+        val failAccept = CountDownLatch(1)
+        val listener = object : ServerSocket() {
+            override fun accept(): Socket {
+                accepting.countDown()
+                check(failAccept.await(10, TimeUnit.SECONDS))
+                throw SocketException("Listener failed while running")
+            }
+        }
+        val events = SubscriptionRegistry()
+        val server = ControlServer(0, ::description, SoapRouter(CastSession(TestPlayer())),
+            events, { "" }, "BuzinCast-Test", { true }, { listener })
+        try {
+            server.start()
+            val port = server.boundPort
+            assertTrue(port > 0)
+            assertTrue(accepting.await(5, TimeUnit.SECONDS))
+            failAccept.countDown()
+            val deadline = SystemClock.elapsedRealtime() + 5_000
+            while (server.boundPort != 0) {
+                assertTrue("The failed accept loop left a dead listening port", SystemClock.elapsedRealtime() < deadline)
+                SystemClock.sleep(10)
+            }
+            assertTrue(listener.isClosed)
+            val workers = ControlServer::class.java.getDeclaredField("workers").apply { isAccessible = true }
+                .get(server) as ThreadPoolExecutor
+            assertTrue(workers.awaitTermination(5, TimeUnit.SECONDS))
+            ServerSocket().use { replacement ->
+                replacement.reuseAddress = true
+                replacement.bind(InetSocketAddress(port))
+                assertEquals(port, replacement.localPort)
+            }
+            server.start()
+            assertEquals(0, server.boundPort)
+        } finally {
+            failAccept.countDown()
+            server.stop()
+            listener.close()
+            events.shutdown()
+        }
+    }
+
     @Test fun closesOversizedHeadersAndHandlesPrematureEndOfSoapBody() = withServer { server, session ->
         val prefix = "GET /desc.xml HTTP/1.1\r\nX-Padding: "
         // Exactly one byte beyond the limit, without a header terminator. The

@@ -191,11 +191,11 @@ jobs:
           target: ${{ matrix.api == 37 && 'default' || 'google_apis' }}
           profile: tv_1080p
           disable-animations: false
-          # The API31/32 gfxstream SwiftShader indirect backend reports lost
-          # ColorBuffers and black/stale decoded frames. Exercise the software
-          # ANGLE backend on these images without relaxing pixel assertions.
+          # API31/32: indirect SwiftShader and swangle returned stale ColorBuffers,
+          # even after a correct direct GPU readback. Try the supported direct
+          # SwiftShader GLES path without Vulkan; exact pixel checks remain.
           # API37 goldfish hardware decoding fails H.264 input: use its software decoder.
-          emulator-options: -no-window -gpu ${{ (matrix.api == 31 || matrix.api == 32) && 'swangle' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none ${{ matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
+          emulator-options: -no-window -gpu ${{ (matrix.api == 31 || matrix.api == 32) && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
           script: bash tools/ci_replay_android.sh
       - name: Export verified runtime evidence (without duplicate compiled inputs)
         run: python3 tools/ci_coverage.py export --replay build/ci-replay --variant "$VARIANT" --api "$API" --output build/ci-runtime
