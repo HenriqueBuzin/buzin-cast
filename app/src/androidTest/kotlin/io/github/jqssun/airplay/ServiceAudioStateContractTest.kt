@@ -729,6 +729,73 @@ class ServiceAudioStateContractTest {
         }
     }
 
+    @Test fun queuedAirPlayFirstPlayCanBeStoppedOrDisconnectedBeforeDispatch() = withoutAutoLaunch {
+        val prefs = context.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
+        val portKey = Prefs.SERVER_PORT.key
+        val usbKey = Prefs.USB_ONLY.key
+        val originalPort = prefs.takeIf { it.contains(portKey) }?.let(Prefs.SERVER_PORT::read)
+        val originalUsbMode = prefs.takeIf { it.contains(usbKey) }?.let(Prefs.USB_ONLY::read)
+        val port = ServerSocket(0).use { it.localPort }
+        assertTrue(prefs.edit().putInt(portKey, port).putBoolean(usbKey, true).commit())
+        try {
+            withLocalVideoFixture("playback/remote-seek.mp4") { location ->
+                main {
+                    service.startServer()
+                    assertEquals(AirPlayService.ServerState.RUNNING, service.serverState.value)
+                    service.onConnectionInit()
+                    assertNull(service.sessionSnapshot())
+                }
+                val initialSeq = service.videoPlaySeq.value
+                main {
+                    service.onVideoPlay(location, 0f)
+                    service.onVideoStop()
+                    assertEquals(initialSeq, service.videoPlaySeq.value)
+                }
+                main {
+                    assertEquals("The first queued load must actually execute", initialSeq + 1, service.videoPlaySeq.value)
+                    assertFalse("Stop before token publication was lost", service.videoPlaybackActive.value)
+                    assertNull(service.sessionSnapshot())
+                    service.onVideoSessionPoll()
+                    assertFalse(service.videoSessionPending())
+                }
+
+                main {
+                    service.onVideoPlay(location, 0f)
+                    service.onConnectionDestroy()
+                    assertEquals(0, service.connectionCount.value)
+                }
+                main {
+                    assertEquals(initialSeq + 2, service.videoPlaySeq.value)
+                    assertFalse("Disconnect before token publication was lost", service.videoPlaybackActive.value)
+                    assertNull(service.sessionSnapshot())
+                }
+
+                main {
+                    service.onConnectionInit()
+                    service.onVideoPlay(location, 0f)
+                }
+                await("A fresh sender could not start after queued teardown") {
+                    service.networkPlaybackOwner == Protocol.AIRPLAY && service.videoPlaybackActive.value
+                }
+                main {
+                    assertEquals(initialSeq + 3, service.videoPlaySeq.value)
+                    assertEquals(1, service.connectionCount.value)
+                    service.onVideoStop()
+                }
+                await("The new session could not stop normally") {
+                    !service.videoPlaybackActive.value && service.sessionSnapshot() == null
+                }
+                main { service.onConnectionDestroy() }
+            }
+        } finally {
+            main { service.stopServer() }
+            val restore = prefs.edit()
+            if (originalPort == null) restore.remove(portKey) else restore.putInt(portKey, originalPort)
+            if (originalUsbMode == null) restore.remove(usbKey) else restore.putBoolean(usbKey, originalUsbMode)
+            assertTrue(restore.commit())
+        }
+    }
+
     private fun withLocalVideoFixture(asset: String = "download/sample.mp4", block: (String) -> Unit) {
         val file = File.createTempFile("service-video-", ".mp4", context.cacheDir)
         try {

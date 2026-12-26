@@ -91,3 +91,20 @@ for the prior worker to exit. An existing decoder on an abandoned surface
 is discarded and the next valid keyframe can initialize a fresh decoder.
 The fresh Android run is required; these contracts are not yet measured
 as passed or as coverage gained.
+
+## Queued AirPlay command ownership (next diagnostic)
+
+The service now gates posted native video commands with both the receiver
+adapter identity and handle, so even a reused native pointer cannot make
+a queued command from a retired receiver valid. A Stop or last disconnect
+received immediately after the first queued Play can end that playback
+even before its session token was published. When an existing session
+token was available, teardown still targets that specific token and
+cannot stop a replacement.
+
+The new real bound-service contract requires the first two queued loads
+to execute and then terminate, first through Stop and then through the
+last disconnect, and a fresh sender to open and terminate its own
+session. The existing queued replacement/shutdown contract is also
+selected. The focused plan now selects 73 contracts; Android execution
+and fresh coverage measurement remain necessary.

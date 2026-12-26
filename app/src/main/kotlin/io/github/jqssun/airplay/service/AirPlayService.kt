@@ -81,7 +81,7 @@ typealias VideoPlaybackInfo = PlaybackInfo
 class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
 
     @Volatile private var nativeHandle = 0L
-    private var airPlayReceiver: AirPlayReceiverAdapter? = null
+    @Volatile private var airPlayReceiver: AirPlayReceiverAdapter? = null
     private var networkRecovery: NetworkRecovery? = null
     private val _networkMessage = MutableStateFlow("")
     val networkMessage = _networkMessage.asStateFlow()
@@ -794,11 +794,20 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
         _lastVideoPollAt = SystemClock.elapsedRealtime()
     }
 
-    override fun onVideoPlay(location: String, startPositionSeconds: Float) {
+    // Native pointer values can be reused after a restart. Keep the actual
+    // receiver identity as well as its handle with every queued video command.
+    private fun postAirPlayCommand(command: () -> Unit) {
+        val receiver = airPlayReceiver ?: return
         val handle = nativeHandle
         _mainHandler.post {
-            if (handle != 0L && nativeHandle == handle && _serverState.value == ServerState.RUNNING)
-                beginMedia(MediaRequest(location, Protocol.AIRPLAY, startPositionSeconds), launch = false)
+            if (handle != 0L && nativeHandle == handle && airPlayReceiver === receiver &&
+                _serverState.value == ServerState.RUNNING) command()
+        }
+    }
+
+    override fun onVideoPlay(location: String, startPositionSeconds: Float) {
+        postAirPlayCommand {
+            beginMedia(MediaRequest(location, Protocol.AIRPLAY, startPositionSeconds), launch = false)
         }
     }
     fun playLocalVideo(location: String) { beginMedia(MediaRequest(location, Protocol.LOCAL)) }
@@ -843,15 +852,22 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
 
     private fun withAirPlayVideo(command: (SessionToken) -> Unit) {
         // Resolve ownership in the same queue that processes onVideoPlay.
-        _mainHandler.post {
-            val token = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY && sessions.owns(it) } ?: return@post
-            command(token)
+        postAirPlayCommand {
+            val token = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY && sessions.owns(it) }
+            if (token != null) command(token)
         }
     }
 
     override fun onVideoStop() {
-        val token = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY } ?: return
-        _mainHandler.post { if (mediaToken == token) _endVideoPlayback("AirPlay Video stopped") }
+        val target = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY }
+        // A first Play may already be queued but have no published token.
+        // Resolve that case on main, preserving the exact token when a
+        // current AirPlay session already existed at callback time.
+        postAirPlayCommand {
+            val current = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY }
+            if (current != null && (target == null || current == target))
+                _endVideoPlayback("AirPlay Video stopped")
+        }
     }
 
     override fun onAudioFormat(ct: Int, spf: Int, usingScreen: Boolean) {
@@ -989,7 +1005,13 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             finishCapturedMirror()
             // clients may drop without POST /stop; must run before the poll-state reset
             val disconnected = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY }
-            _mainHandler.post { if (disconnected != null && mediaToken == disconnected) _endVideoPlayback("AirPlay Video stopped (disconnect)") }
+            postAirPlayCommand {
+                val current = mediaToken?.takeIf { it.protocol == Protocol.AIRPLAY }
+                if (current != null && (current == disconnected ||
+                        (disconnected == null && _connectionCount.value == 0))) {
+                    _endVideoPlayback("AirPlay Video stopped (disconnect)")
+                }
+            }
             airplayToken?.let(sessions::finish); airplayToken = null
             // last client gone: release audio output devices to save power
             audioRenderer.stop()

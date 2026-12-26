@@ -22,6 +22,7 @@ CONTRACTS = (
     ("PhotoViewerContractTest", None),
     ("ReceiverIntegrationTest", "dlnaSsdp"),
     ("VideoPipelineContractTest", "pipelineLifecycle"),
+    ("ServiceAudioStateContractTest", "queuedAirPlay"),
 )
 
 
