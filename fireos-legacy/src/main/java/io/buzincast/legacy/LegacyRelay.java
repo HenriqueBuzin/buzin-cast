@@ -70,7 +70,7 @@ final class LegacyRelay implements LegacyReceiverSession.Capture {
     void stop() {if(requested.getAndSet(false))transport.stop();closePlayback();}
     void close() {closed=true;stop();}
     @Override public boolean active() {return !closed && state().getSending();}
-    @Override public void video(byte[] bytes,long pts,int width,int height) {if(active())transport.offer(new MirrorPacket.Video(bytes,pts,width,height,false));}
+    @Override public void video(byte[] bytes,long pts,int width,int height,boolean hevc) {if(active())transport.offer(new MirrorPacket.Video(bytes,pts,width,height,hevc));}
     @Override public void audio(short[] pcm,int offset,int count,long pts) {
         if(!active())return;
         if(count<0 || count>65536 || offset<0 || offset>pcm.length-count)throw new IllegalArgumentException("Invalid relay capture PCM");

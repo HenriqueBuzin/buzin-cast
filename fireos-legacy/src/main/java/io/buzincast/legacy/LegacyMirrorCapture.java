@@ -98,9 +98,9 @@ final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
     private synchronized void offer(MirrorPacket packet,int size) {
         if(!room(size))return;queue.addLast(new Entry(packet,size));bytes+=size;notifyAll();
     }
-    @Override public void video(byte[] annexB,long pts,int width,int height) {
+    @Override public void video(byte[] annexB,long pts,int width,int height,boolean hevc) {
         // The runtime owns a fresh prefixed buffer per invocation; no mutation follows.
-        offer(new MirrorPacket.Video(annexB,pts,width,height,false),annexB.length);
+        offer(new MirrorPacket.Video(annexB,pts,width,height,hevc),annexB.length);
     }
     @Override public synchronized void audio(short[] pcm,int offset,int count,long pts) {
         if(!room(count*2))return;

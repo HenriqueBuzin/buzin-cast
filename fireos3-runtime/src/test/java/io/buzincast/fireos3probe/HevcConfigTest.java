@@ -29,6 +29,14 @@ public class HevcConfigTest {
         assertArrayEquals(annex(VPS,SPS,PPS),cfg.codecSpecificData());
         assertTrue(cfg.matches(new HevcConfig.Collector().accept(cfg.codecSpecificData())));
     }
+    @Test public void captureAddsAllParameterSetsWithinTheSharedPacketBudget() {
+        HevcConfig config=new HevcConfig.Collector().accept(annex(VPS,SPS,PPS));
+        assertArrayEquals(annex(VPS,SPS,PPS,IDR),config.capturePacket(annex(IDR)));
+        assertArrayEquals(annex(VPS,SPS,PPS,INTER),config.capturePacket(annex(INTER)));
+        int room=VideoFrameQueue.MAX_BYTES-config.codecSpecificData().length;
+        assertEquals(VideoFrameQueue.MAX_BYTES,config.capturePacket(new byte[room]).length);
+        assertNull(config.capturePacket(new byte[room+1]));
+    }
     @Test public void splitConfigurationRequiresAllThreeSetsAndResetsBetweenStreams() {
         HevcConfig.Collector c=new HevcConfig.Collector();
         assertNull(c.accept(annex(VPS)));assertNull(c.accept(annex(SPS)));

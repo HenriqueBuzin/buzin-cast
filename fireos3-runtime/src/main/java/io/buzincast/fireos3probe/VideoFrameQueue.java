@@ -162,7 +162,7 @@ final class VideoFrameQueue {
         } else if (data.length > MAX_BYTES) {
             failure = "Receiver video queue exceeded its budget";
         } else {
-            stats.input(generation,data.length,System.nanoTime());
+            stats.input(generation,data.length,System.nanoTime(),h265);
             if (frames.size() >= MAX_FRAMES || data.length > MAX_BYTES - bytes) {
                 if (!recoverRelayOverflow) {
                     failure = "Receiver video queue exceeded its budget";

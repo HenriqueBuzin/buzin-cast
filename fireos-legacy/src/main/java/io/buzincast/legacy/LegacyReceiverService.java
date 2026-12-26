@@ -876,7 +876,7 @@ public final class LegacyReceiverService extends Service {
         },prefs.options(),selectedNetwork);
         session.capture(new LegacyReceiverSession.Capture() {
             public boolean active() {return capture.active() || relay.active();}
-            public void video(byte[] bytes,long pts,int width,int height) {capture.video(bytes,pts,width,height);relay.video(bytes,pts,width,height);}
+            public void video(byte[] bytes,long pts,int width,int height,boolean hevc) {capture.video(bytes,pts,width,height,hevc);relay.video(bytes,pts,width,height,hevc);}
             public void audio(short[] pcm,int offset,int count,long pts) {capture.audio(pcm,offset,count,pts);relay.audio(pcm,offset,count,pts);}
             public void ended() {capture.ended();relay.ended();}
         });session.audioFocusGain(0);bindSurface();session.start();

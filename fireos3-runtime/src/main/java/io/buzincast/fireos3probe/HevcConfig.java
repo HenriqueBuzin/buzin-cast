@@ -128,6 +128,15 @@ final class HevcConfig {
         }
         return out.toByteArray();
     }
+    /** A self-contained Annex-B picture for recording/relay, not larger than
+     * the receiver/relay frame budget. A null result must terminate capture. */
+    byte[] capturePacket(byte[] picture) {
+        byte[] sets=codecSpecificData();
+        if(picture.length>VideoFrameQueue.MAX_BYTES-sets.length)return null;
+        byte[] packet=Arrays.copyOf(sets,sets.length+picture.length);
+        System.arraycopy(picture,0,packet,sets.length,picture.length);
+        return packet;
+    }
     boolean matches(HevcConfig other) {
         return other!=null && Arrays.equals(vps,other.vps) && Arrays.equals(sps,other.sps) && Arrays.equals(pps,other.pps);
     }

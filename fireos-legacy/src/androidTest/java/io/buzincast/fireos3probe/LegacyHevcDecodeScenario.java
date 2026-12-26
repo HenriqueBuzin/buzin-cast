@@ -46,13 +46,21 @@ public final class LegacyHevcDecodeScenario {
         });
         Surface surface=new Surface(texture.get());
         VideoFrameQueue queue=new VideoFrameQueue(false,true);
-        AtomicBoolean stop=new AtomicBoolean(),size=new AtomicBoolean();
+        AtomicBoolean stop=new AtomicBoolean(),size=new AtomicBoolean(),capturedKey=new AtomicBoolean();
         AtomicReference<Throwable> failure=new AtomicReference<>();
         LegacyAvcPlayer player=new LegacyAvcPlayer(surface,queue,new LegacyAvcPlayer.Listener() {
             @Override public void decodedFrame() {}
             @Override public void resized(int width,int height) {size.set(width==322 && height==242);}
             @Override public void encodedFrame(byte[] data,long pts,AvcConfig config) {
                 throw new AssertionError("HEVC incorrectly reached the AVC-only capture channel");
+            }
+            @Override public void encodedHevcFrame(byte[] data,long pts,HevcConfig config) {
+                if(!HevcConfig.containsPicture(data))throw new AssertionError("Capture received HEVC parameter sets without a picture");
+                byte[] packet=config.capturePacket(data);
+                if(packet==null || !config.matches(new HevcConfig.Collector().accept(packet)) ||
+                    config.width!=322 || config.height!=242 || pts<0)
+                    throw new AssertionError("HEVC capture lost codec configuration, dimensions or time");
+                if(HevcConfig.containsRandomAccess(data))capturedKey.set(true);
             }
         },new AudioPlaybackClock());
         Thread worker=new Thread(()-> {
@@ -70,7 +78,7 @@ public final class LegacyHevcDecodeScenario {
             long until=SystemClock.elapsedRealtime()+10000;
             while(player.renderedFrames==0 && failure.get()==null && SystemClock.elapsedRealtime()<until)SystemClock.sleep(20);
             if(failure.get()!=null)throw new AssertionError("HEVC local codec failed",failure.get());
-            if(!size.get() || player.renderedFrames==0 || player.skippedUntilIdr==0)
+            if(!size.get() || !capturedKey.get() || !queue.stats.snapshot(System.nanoTime()).hevc || player.renderedFrames==0 || player.skippedUntilIdr==0)
                 throw new AssertionError("HEVC did not decode cropped video after a random-access picture");
         } finally {
             stop.set(true);queue.close();worker.join(5000);

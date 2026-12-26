@@ -17,6 +17,7 @@ final class LegacyAvcPlayer {
         void decodedFrame();
         default void resized(int width,int height) {}
         default void encodedFrame(byte[] data,long ptsNs,AvcConfig config) {}
+        default void encodedHevcFrame(byte[] data,long ptsNs,HevcConfig config) {}
     }
     private final OwnedTargetSlot<Surface> targets=new OwnedTargetSlot<>();
     private OwnedTargetSlot.Target<Surface> target;
@@ -154,6 +155,7 @@ final class LegacyAvcPlayer {
             releaseCodec();hevcConfig=received;
         }
         if(!HevcConfig.containsPicture(frame.data))return;
+        if(hevcConfig!=null)listener.encodedHevcFrame(frame.data,frame.timeNs,hevcConfig);
         if(target==null) {skippedWithoutTarget++;queue.stats.discarded(frame.generation,1);return;}
         if(codec==null) {
             if(hevcConfig==null || !HevcConfig.containsRandomAccess(frame.data)) {
@@ -161,7 +163,6 @@ final class LegacyAvcPlayer {
             }
             configureFormat("video/hevc",hevcConfig.width,hevcConfig.height,hevcConfig.codecSpecificData(),null);
         }
-        // No HEVC packets reach the AVC-only capture/relay callback.
         enqueue(frame,stop);
     }
 

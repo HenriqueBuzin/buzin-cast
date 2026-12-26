@@ -14,7 +14,7 @@ public final class LegacyReceiverSession {
     /** Callbacks borrow decoder buffers; a sink must copy before returning and never block. */
     public interface Capture {
         boolean active();
-        void video(byte[] annexB,long ptsNs,int width,int height);
+        void video(byte[] annexB,long ptsNs,int width,int height,boolean hevc);
         void audio(short[] pcm,int offset,int count,long ptsNs);
         void ended();
     }
@@ -129,7 +129,13 @@ public final class LegacyReceiverSession {
                 byte[] packet=new byte[sps.length+pps.length+data.length];
                 System.arraycopy(sps,0,packet,0,sps.length);System.arraycopy(pps,0,packet,sps.length,pps.length);
                 System.arraycopy(data,0,packet,sps.length+pps.length,data.length);
-                sink.video(packet,pts,config.width,config.height);
+                sink.video(packet,pts,config.width,config.height,false);
+            }
+            @Override public void encodedHevcFrame(byte[] data,long pts,HevcConfig config) {
+                Capture sink=capture;if(sink==null || !sink.active())return;
+                byte[] packet=config.capturePacket(data);
+                if(packet==null) {sink.ended();return;}
+                sink.video(packet,pts,config.width,config.height,true);
             }
         }, playbackClock,options!=null && options.lowLatency,options!=null && options.scheduledOutputBufferRelease,
             options==null?LegacyVideoDecoderPolicy.DEFAULT:options.videoDecoderPolicy);

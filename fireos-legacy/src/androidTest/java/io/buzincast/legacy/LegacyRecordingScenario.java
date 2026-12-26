@@ -103,7 +103,7 @@ final class LegacyRecordingScenario {
         try {capture.delete(name);throw new AssertionError("Deleted a recording while capturing");}catch(IOException expected) { }
         ui(runner,()->click(activity,"capture-toggle"));await(()->!capture.busy());
         if(capture.files().length!=1)throw new AssertionError("Empty capture left a file");
-        capture.start();capture.video(new byte[LegacyMirrorCapture.MAX_BYTES+1],base,160,90);
+        capture.start();capture.video(new byte[LegacyMirrorCapture.MAX_BYTES+1],base,160,90,false);
         await(()->!capture.busy());
         if(capture.active() || capture.files().length!=1 || !capture.state().message.equals(activity.getString(R.string.capture_slow_storage)))
             throw new AssertionError("Recording budget failure did not close cleanly");

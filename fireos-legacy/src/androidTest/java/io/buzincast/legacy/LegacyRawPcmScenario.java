@@ -64,7 +64,7 @@ final class LegacyRawPcmScenario {
         volatile boolean active=true;
         Tap(long base) throws IOException {records.writeBytes("BPCM1");records.writeLong(base);}
         @Override public boolean active() {return active;}
-        @Override public void video(byte[] bytes,long pts,int width,int height) {}
+        @Override public void video(byte[] bytes,long pts,int width,int height,boolean hevc) {}
         @Override public synchronized void audio(short[] pcm,int offset,int count,long pts) {
             if(!active)return;
             if(count<=0 || count%2!=0 || frames+count/2>FRAMES) {

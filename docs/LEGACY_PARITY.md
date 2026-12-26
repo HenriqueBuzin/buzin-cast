@@ -120,10 +120,17 @@ reais nas duas versões e nos dispositivos-alvo.
   `MediaCodec` `video/hevc` a partir de API21. Uma fila de validação local
   explícita permite alimentar o decodificador com vídeo sintético 322×242
   (codificado 336×256); o cenário registra se houve saída real, ausência de
-  decoder ou API incompatível. O caminho nativo RAOP e relay continua
-  AVC-only, assim como o callback de gravação. Não anunciar H.265 até
-  integrar negociação, capacidade efetiva, diagnósticos, gravação/relay e
-  validar os dispositivos alvo.
+  decoder ou API incompatível. O CI 51984531588 (geral e DE/AT) registrou
+  `unsupported_api` em API17 e `decoded_cropped_main` em API22; a
+  coleta de evidência rejeitou as linhas CRLF do ADB, agora tratadas
+  com validação estrita de unicidade e estado por SDK.
+  O callback de captura carrega o codec real e os três parameter sets
+  dentro do limite de 4 MiB, preservando a marca HEVC para o muxer MKV
+  e o relay de saída. O diagnóstico usa o codec de entrada, não H.264
+  fixo. A prévia local exige callback com configuração e dimensões
+  válidas, além da saída real. RAOP e recepção relay continuam AVC-only;
+  gravação e relay HEVC ponta a ponta, negociação, capacidade efetiva e
+  validação nos aparelhos alvo continuam pendentes. Não anunciar H.265.
 - Calibração: o controle remoto é interceptado pela Activity enquanto a
   prévia está aberta, inclusive sem foco no botão e em touch mode. A
   margem só persiste na liberação de OK; Voltar cancela. O cenário exige
