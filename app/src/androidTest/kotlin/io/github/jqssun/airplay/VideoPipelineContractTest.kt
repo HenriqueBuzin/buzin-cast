@@ -10,6 +10,7 @@ import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.opengl.EGL14
 import android.opengl.EGLConfig
+import android.opengl.GLES20
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -209,6 +210,49 @@ class VideoPipelineContractTest {
             release.join(10_000)
             restart.join(10_000)
             recovering.release()
+        }
+    }
+
+    @Test fun pipelineLifecycleRetainsAndUpdatesFramesFromAnEglProducer() {
+        val size = 64
+        val format = windowPixelFormat()
+        pipeline.setVideoSize(size, size)
+        pipeline.start()
+        val texture = inputTexture()
+        val input = requireNotNull(pipeline.inputSurface)
+        ImageReader.newInstance(size, size, format, 3).use { reader ->
+            try {
+                EglCore().use { producer ->
+                    val sourceWindow = producer.windowSurface(input)
+                    assertNotEquals(EGL14.EGL_NO_SURFACE, sourceWindow)
+                    assertTrue(producer.makeCurrent(sourceWindow))
+                    try {
+                        fun draw(red: Float, green: Float, blue: Float) {
+                            GLES20.glViewport(0, 0, size, size)
+                            GLES20.glClearColor(red, green, blue, 1f)
+                            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                            assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+                            assertTrue("EGL producer could not publish its frame", producer.swap(sourceWindow))
+                        }
+                        draw(0f, 1f, 0f)
+                        awaitFirstConsumedFrame()
+                        pipeline.setDisplaySurface(reader.surface)
+                        awaitPixels(reader, Color.GREEN, Color.GREEN)
+                        val timestamp = texture.timestamp
+                        draw(1f, 0f, 0f)
+                        awaitConsumedFrame(texture, timestamp)
+                        awaitPixels(reader, Color.RED, Color.RED)
+                    } finally {
+                        producer.makeCurrent()
+                        producer.destroySurface(sourceWindow)
+                        // Retire the consumer while this EGL display owner
+                        // still exists, then close the producer context.
+                        pipeline.release()
+                    }
+                }
+            } finally {
+                pipeline.release()
+            }
         }
     }
 

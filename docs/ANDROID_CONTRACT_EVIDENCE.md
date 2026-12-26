@@ -374,3 +374,65 @@ are not yet resolved or attributed solely to the emulator.
 The selected diagnostic includes these four additional UI/pixel methods
 (**154** total), and the sealed matrix retains every test. Fresh Android
 execution is required.
+
+## Verified partial 154-contract diagnostic
+
+Source `e1b5620ade8cb64e6c6412df8d83903bcfa2a62d`, normal API 25,
+[run 51978151750](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51978151750).
+Artifact 17924227129 independently downloaded and matched SHA-256
+`f2b09a505ebdfb82ef5afd9ed96a483cfb5ca065e00672fd4ee90a0c53dae421`.
+The source-selected methods and raw transcripts independently confirm
+**153/154** successful methods; this workflow is failed, not green.
+In particular the actual playlist contract and both strengthened late-size
+pixel contracts passed. The only failure was the settings rebinding test,
+before editing, because global pointer injection encountered a system input
+consumer (UID 1000) and Android denied INJECT_EVENTS. The fixture now
+delivers real DOWN/UP events to the owned settings decor, converts screen
+coordinates to window coordinates, requires a visible in-bounds target and
+verifies actual focus, IME Done, and all original preference assertions.
+
+## Cast listener shutdown and platform-specific diagnostics
+
+The normal API 37 matrix archive 17921660786 from run 51963845927 matched
+SHA-256 `b67160ce15e8f890aae5bf10db4fd2b058ea8e87dd11d402f66d5ec6fdabda2d`.
+Its actual pending-approval Cast V2 shutdown test found that a new TCP
+connection could still succeed after close. The listener now uses a bounded
+idle accept timeout, treats an idle timeout as a poll rather than a fatal
+error, and awaits retirement of the accept thread after closing its socket.
+Client ownership is independently synchronized so the accept loop can
+retire without acquiring the lifecycle lock; a client awaiting UI approval
+is not joined by close. The pending-approval test now also requires the
+accept thread to be retired, and the new idle contract requires it to survive
+multiple poll deadlines and then refuse a new connection after close.
+The actual API 37 result must still validate this correction.
+
+A differential renderer contract uses a real EGL window as the producer
+instead of a locked software Canvas: it submits a green frame before
+display attachment and a red frame after attachment, requiring both exact
+painted colors and actual SurfaceTexture consumption. It supplements, not
+replaces, the existing Canvas and real MediaCodec pixel contracts.
+
+The Android diagnostic workflow now selects independent platform cohorts:
+
+| API | APK | Source-selected methods |
+|---:|---|---:|
+| 22 | compat coverage-enabled | 52 |
+| 25 | normal | 156 |
+| 31 | normal | 42 |
+| 32 | normal | 42 |
+| 37 | normal | 19 |
+
+The API22 cohort uses the same isolated-emulator root preflight as the full
+sealed replay and includes the actual native ALAC, audio and Oboe contracts.
+It builds with coverage instrumentation (these JNI methods are absent from
+ordinary debug APKs), records the real root identity, and retains its own
+raw profiles after success. APIs31/32 run the complete video pipeline class,
+the affected accessibility/UI cohorts, and the playlist/IME contracts.
+API37 runs every Cast V2 integration and the affected playlist/IME tests.
+Every cohort records the actual API, selected APK/test-APK SHA-256 and raw
+method transcripts; the runner fails on missing, skipped, duplicated or
+failed methods. These remain diagnostics: their profiles cannot be merged
+into the separately built sealed four-edition matrix. The acceptance gate
+remains all 28 sealed API replays and all 48 exact coverage counters.
+All 97 local automation tests pass, but the new Android executions are
+required before claiming corrections or coverage.

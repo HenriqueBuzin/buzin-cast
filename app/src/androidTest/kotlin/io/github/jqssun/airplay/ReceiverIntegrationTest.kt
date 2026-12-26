@@ -1799,6 +1799,9 @@ class ReceiverIntegrationTest {
                     val worker = Thread.getAllStackTraces().keys.single {
                         it.name == "buzin-castv2-client" && it !in previousThreads
                     }
+                    val acceptWorker = Thread.getAllStackTraces().keys.single {
+                        it.name == "buzin-castv2-listener" && it !in previousThreads
+                    }
                     Socket().use { probe ->
                         // Reserve a different local port while the listener still owns its port.
                         // An unbound probe can otherwise connect to itself on looped-back traffic.
@@ -1806,6 +1809,7 @@ class ReceiverIntegrationTest {
                         assertNotEquals(listeningPort, probe.localPort)
                         receiver.close()
                         assertEquals(0, receiver.listeningPort)
+                        assertFalse("The Cast accept loop retained the listener descriptor", acceptWorker.isAlive)
                         assertEquals(-1, socket.getInputStream().read())
                         assertThrows(ConnectException::class.java) {
                             probe.connect(InetSocketAddress(address, listeningPort), 5_000)
@@ -1819,6 +1823,34 @@ class ReceiverIntegrationTest {
             } finally {
                 release.countDown()
             }
+        }
+    }
+
+    @Test fun castV2IdleListenerSurvivesAcceptTimeoutAndReleasesItsPortOnClose() {
+        val previousThreads = Thread.getAllStackTraces().keys
+        CastV2Receiver(context, Playback(), "Buzin Cast idle shutdown test", {}).use { receiver ->
+            val address = ip
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(port > 0)
+            val acceptWorker = Thread.getAllStackTraces().keys.single {
+                it.name == "buzin-castv2-listener" && it !in previousThreads
+            }
+            // More than two 500ms idle accept deadlines must not stop it.
+            SystemClock.sleep(1_150)
+            assertTrue("An idle accept deadline shut down discovery", acceptWorker.isAlive)
+            Socket().use { probe ->
+                probe.bind(InetSocketAddress(address, 0))
+                assertNotEquals(port, probe.localPort)
+                receiver.close()
+                assertEquals(0, receiver.listeningPort)
+                assertFalse("Idle Cast listener survived close", acceptWorker.isAlive)
+                assertThrows(ConnectException::class.java) {
+                    probe.connect(InetSocketAddress(address, port), 5_000)
+                }
+            }
+            receiver.close()
+            assertEquals(0, receiver.listeningPort)
         }
     }
 

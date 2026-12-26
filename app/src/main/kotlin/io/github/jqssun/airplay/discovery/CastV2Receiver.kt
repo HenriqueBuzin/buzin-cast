@@ -37,6 +37,10 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
     private val main = Handler(Looper.getMainLooper())
     @Volatile private var closed = false
     @Volatile private var listener: SSLServerSocket? = null
+    private var listenerThread: Thread? = null
+    // Closing the listening socket waits for accept() to unwind. The
+    // listener's client registration must not need the lifecycle monitor.
+    private val clientLock = Any()
     internal val listeningPort: Int get() = listener?.localPort ?: 0
     @Volatile private var client: SSLSocket? = null
     @Volatile private var writingSince = 0L
@@ -106,6 +110,9 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
             server.enabledProtocols = server.supportedProtocols.filter { it == "TLSv1.2" }.toTypedArray()
             // Fire TV's system receiver can hold 8009. DNS-SD advertises our actual port.
             server.bind(InetSocketAddress(ip, 0), 1)
+            // Some Android socket implementations hold the native listener
+            // descriptor until accept() returns; make idle shutdown bounded.
+            server.soTimeout = 500
             val prefs = context.getSharedPreferences("buzin_castv2", 0)
             val id = prefs.getString("id", null) ?: UUID.randomUUID().toString().replace("-", "").also { prefs.edit().putString("id", it).apply() }
             discovery = NsdServiceManager(context).also {
@@ -117,7 +124,9 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
             Thread({
                 var acceptedAt = 0L
                 while (!closed) {
-                    val socket = try { server.accept() as SSLSocket } catch (_: Exception) { break }
+                    val socket = try { server.accept() as SSLSocket }
+                    catch (_: SocketTimeoutException) { continue }
+                    catch (_: Exception) { break }
                     val now = SystemClock.elapsedRealtime()
                     if (!socket.inetAddress.isSiteLocalAddress || now - acceptedAt < 500 || !registerClient(socket)) {
                         socket.close()
@@ -126,15 +135,19 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
                     acceptedAt = now
                     Thread({ serve(socket) }, "buzin-castv2-client").apply { isDaemon = true; start() }
                 }
-            }, "buzin-castv2-listener").apply { isDaemon = true; start() }
+            }, "buzin-castv2-listener").also {
+                it.isDaemon = true
+                listenerThread = it
+                it.start()
+            }
             log("Cast V2 experimental listening on $ip:${server.localPort}; Google device authentication unavailable")
         } catch (e: Exception) { log("Cast V2 start failed: ${e.message}"); close() }
     }
 
-    @Synchronized private fun registerClient(socket: SSLSocket): Boolean {
+    private fun registerClient(socket: SSLSocket): Boolean = synchronized(clientLock) {
         if (closed || client != null) return false
         client = socket
-        return true
+        true
     }
 
     private fun send(socket: SSLSocket, frame: CastEnvelope) {
@@ -195,7 +208,10 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
                 responses.forEach { send(socket, it) }
             }
         } catch (e: Exception) { if (!closed) log("Cast V2 connection ended: ${e.javaClass.simpleName}") }
-        finally { runCatching { socket.close() }; if (client === socket) client = null }
+        finally {
+            runCatching { socket.close() }
+            synchronized(clientLock) { if (client === socket) client = null }
+        }
     }
 
     private fun request(body: JSONObject): Int? {
@@ -322,7 +338,20 @@ class CastV2Receiver(private val context: Context, private val playback: Receive
     @Synchronized override fun close() {
         closed = true
         runCatching { listener?.close() }; listener = null
-        runCatching { client?.close() }; client = null
+        val retiredClient = synchronized(clientLock) { client.also { client = null } }
+        runCatching { retiredClient?.close() }
+        // The pending authorization may be awaiting the UI, so never join
+        // its client worker here. Only await the accept loop that owns the
+        // native listening descriptor.
+        listenerThread?.let { thread ->
+            if (thread !== Thread.currentThread()) {
+                try {
+                    thread.join(1500)
+                    if (thread.isAlive) log("Cast V2 listener shutdown timed out")
+                } catch (_: InterruptedException) { Thread.currentThread().interrupt() }
+            }
+        }
+        listenerThread = null
         main.removeCallbacks(watchdog)
         discovery?.release(); discovery = null
     }

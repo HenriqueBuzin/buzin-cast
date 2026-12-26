@@ -88,6 +88,17 @@ esac
                 self.assertEqual(10, trace.count("adb -s emulator-5554 shell id\n"))
                 self.assertNotIn("tools/replay_android_coverage.py", trace)
 
+    def test_shared_preflight_rejects_non_emulator_and_unrequested_apis(self):
+        for serial, api in (("physical-device", "22"), ("emulator-5554", "37")):
+            with self.subTest(serial=serial, api=api):
+                result = subprocess.run(
+                    ["bash", "-c", 'source tools/ci_emulator_root.sh; require_emulator_root "$1" "$2"',
+                     "test", serial, api],
+                    cwd=ROOT, capture_output=True, text=True, timeout=5,
+                )
+                self.assertNotEqual(0, result.returncode)
+                self.assertIn("Root is permitted only for disposable API22/API25 emulators", result.stderr)
+
     def test_other_apis_never_attempt_root(self):
         result, trace = self.run_replay(37, "denied")
         self.assertEqual(0, result.returncode, result.stderr)

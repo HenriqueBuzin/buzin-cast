@@ -1,6 +1,6 @@
 import unittest
 
-from ci_android_contracts import BASE, CONTRACTS, SOURCES, contract_selection, verify_contracts
+from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, verify_contracts
 
 
 def transcript(*cases):
@@ -24,6 +24,21 @@ class FocusedContractTests(unittest.TestCase):
             else:
                 self.assertTrue(all(test.startswith(prefix) for _, test in expected))
                 self.assertEqual(set(selector.split(",")), {f"{cls}#{test}" for cls, test in expected})
+
+    def test_platform_profiles_run_real_source_methods_without_duplicate_suites(self):
+        for profile, suites in PROFILES.items():
+            with self.subTest(profile=profile):
+                self.assertTrue(suites)
+                all_methods = set()
+                for class_name, prefix in suites:
+                    _, expected = contract_selection(class_name, (SOURCES / f"{class_name}.kt").read_text(), prefix)
+                    self.assertFalse(all_methods & expected)
+                    all_methods.update(expected)
+                self.assertTrue(all_methods)
+        self.assertEqual(CONTRACTS, PROFILES["standard"])
+        self.assertIn(("VideoPipelineContractTest", None), PROFILES["graphics"])
+        self.assertIn(("NativeAlacContractTest", None), PROFILES["compat"])
+        self.assertIn(("ReceiverIntegrationTest", "castV2"), PROFILES["latest"])
 
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),

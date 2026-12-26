@@ -34,6 +34,36 @@ CONTRACTS = (
 )
 
 
+# Independent diagnostic cohorts for platform-specific failures. These do
+# not replace any method in the complete sealed Android matrix.
+PROFILES = {
+    "standard": CONTRACTS,
+    "compat": (
+        ("NativeAlacContractTest", None),
+        ("NativeAudioContractTest", None),
+        ("NativeOutputContractTest", None),
+        ("DecoderSelectorContractTest", None),
+        ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
+        ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+    ),
+    "graphics": (
+        ("VideoPipelineContractTest", None),
+        ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
+        ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+        ("LogsScreenContractTest", None),
+        ("MainActivityLifecycleContractTest", ("tappingVideo", "verticalVideoGestures",
+            "approvalDialogAnswers", "remoteSeekAccumulates", "pendingVideoKeeps")),
+        ("ToolsScreenStateContractTest", None),
+        ("TvSidebarContractTest", None),
+    ),
+    "latest": (
+        ("ReceiverIntegrationTest", "castV2"),
+        ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
+        ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+    ),
+}
+
+
 def contract_selection(class_name, source, prefix=None):
     tests = re.findall(r"@Test\s+fun\s+(\w+)\(", source)
     assert len(tests) == len(set(tests)), f"Duplicate test names in {class_name}"
@@ -62,11 +92,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--profile", choices=PROFILES, default="standard")
     args = parser.parse_args()
     assert re.fullmatch(r"emulator-\d+", args.serial), "Only an isolated emulator is allowed"
     args.output.mkdir(parents=True, exist_ok=True)
     results = []
-    for class_name, prefix in CONTRACTS:
+    for class_name, prefix in PROFILES[args.profile]:
         selector, expected = contract_selection(class_name, (SOURCES / f"{class_name}.kt").read_text(), prefix)
         transcript = args.output / f"{class_name}.txt"
         command = ["adb", "-s", args.serial, "shell", "am", "instrument", "-w", "-r",

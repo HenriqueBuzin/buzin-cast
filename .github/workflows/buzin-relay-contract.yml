@@ -9,6 +9,9 @@ on:
     paths:
       - .github/workflows/buzin-relay-contract.yml
       - tools/ci_relay_contract.sh
+      - tools/ci_emulator_root.sh
+      - tools/ci_replay_android.sh
+      - tools/test_coverage_replay_root.py
       - tools/ci_android_contracts.py
       - tools/test_coverage_contracts.py
       - tools/test_emulator.py
@@ -23,6 +26,11 @@ on:
       - app/src/main/kotlin/io/github/jqssun/airplay/ui/SettingsScreen.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/GestureIndicatorContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/SettingsScreenStateContractTest.kt
+      - 'app/src/androidTest/kotlin/io/github/jqssun/airplay/Native*ContractTest.kt'
+      - app/src/androidTest/kotlin/io/github/jqssun/airplay/LogsScreenContractTest.kt
+      - app/src/androidTest/kotlin/io/github/jqssun/airplay/MainActivityLifecycleContractTest.kt
+      - app/src/androidTest/kotlin/io/github/jqssun/airplay/ToolsScreenStateContractTest.kt
+      - app/src/androidTest/kotlin/io/github/jqssun/airplay/TvSidebarContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/DecoderSelectorContractTest.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/service/AirPlayService.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/ServiceAudioStateContractTest.kt
@@ -54,6 +62,35 @@ jobs:
   android-contracts:
     runs-on: ubuntu-latest
     timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      max-parallel: 3
+      matrix:
+        include:
+          - api: 25
+            profile: standard
+            legacy: false
+            gpu: swiftshader_indirect
+          - api: 22
+            profile: compat
+            legacy: true
+            gpu: swiftshader_indirect
+          - api: 31
+            profile: graphics
+            legacy: false
+            gpu: swangle
+          - api: 32
+            profile: graphics
+            legacy: false
+            gpu: swangle
+          - api: 37
+            profile: latest
+            legacy: false
+            gpu: swiftshader_indirect
+    env:
+      CONTRACT_API: ${{ matrix.api }}
+      CONTRACT_PROFILE: ${{ matrix.profile }}
+      CONTRACT_LEGACY: ${{ matrix.legacy }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
@@ -76,30 +113,35 @@ jobs:
           ndk=$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)
           test -n "$ndk"
           sdkmanager "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
-      - name: Compile normal debug APK and instrumentation tests
+      - name: Compile the selected debug APK and instrumentation tests
         run: |
           mkdir -p build/android-contracts
           set -o pipefail
-          bash ./gradlew -PbuzinAbis=x86_64 :app:assembleDebug :app:assembleDebugAndroidTest --console=plain 2>&1 | tee build/android-contracts/build.log
+          flags=(-PbuzinAbis=x86_64 "-PbuzinLegacy=$CONTRACT_LEGACY")
+          # Native JNI contracts must run the actual coverage-enabled
+          # compatibility build, not be skipped on an ordinary debug APK.
+          if [[ "$CONTRACT_PROFILE" == compat ]]; then flags+=(-PbuzinCoverage=true); fi
+          bash ./gradlew "${flags[@]}" :app:assembleDebug :app:assembleDebugAndroidTest --console=plain 2>&1 | tee build/android-contracts/build.log
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Execute focused Android runtime contracts on API 25
+      - name: Execute focused Android runtime contracts on API ${{ matrix.api }}
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
-          api-level: 25
+          api-level: ${{ matrix.api == 37 && '37.0' || matrix.api }}
+          system-image-api-level: ${{ matrix.api == 37 && '37.0' || matrix.api }}
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.api == 37 && 'default' || 'google_apis' }}
           profile: tv_1080p
           disable-animations: false
-          emulator-options: -no-window -gpu swiftshader_indirect -noaudio -no-boot-anim -camera-back none
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none ${{ matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
           script: bash tools/ci_relay_contract.sh
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: android-contracts-api-25
+          name: android-contracts-api-${{ matrix.api }}
           path: build/android-contracts/
           if-no-files-found: warn
           retention-days: 7

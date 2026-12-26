@@ -286,15 +286,26 @@ class SettingsScreenStateContractTest {
         val slider = requireNotNull(withSlider(maximum, displayedValue) { node ->
             Rect().apply { node.getBoundsInScreen(this) }
         })
-        assertFalse("The slider has no visible touch bounds", slider.isEmpty)
+        tapOnSettingsWindow(slider)
+    }
+
+    // The hosted activity can be under a system input consumer while its
+    // accessibility tree is already available. Deliver real pointer events
+    // only to this fixture's window, never globally to another application.
+    private fun tapOnSettingsWindow(bounds: Rect) {
+        assertFalse("The settings control has no visible touch bounds", bounds.isEmpty)
         instrumentation.runOnMainSync {
             val decor = requireNotNull(activity).window.decorView
             val origin = IntArray(2).also(decor::getLocationOnScreen)
+            val x = bounds.exactCenterX() - origin[0]
+            val y = bounds.exactCenterY() - origin[1]
+            assertTrue("The selected control is outside its own settings window",
+                x >= 0f && x < decor.width && y >= 0f && y < decor.height)
             val down = SystemClock.uptimeMillis()
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
                 val event = MotionEvent.obtain(
                     down, SystemClock.uptimeMillis(), action,
-                    slider.exactCenterX() - origin[0], slider.exactCenterY() - origin[1], 0,
+                    x, y, 0,
                 )
                 try {
                     event.source = InputDevice.SOURCE_TOUCHSCREEN
@@ -327,8 +338,8 @@ class SettingsScreenStateContractTest {
     private fun edit(value: String, input: String, expectedText: String = input, touch: Boolean = false) {
         reveal(value)
         if (touch) {
-            // Exercise the phone-style IME path in touch mode even though
-            // the hosted device starts in TV/remote input mode.
+            // Exercise the phone-style editor via its actual pointer handler
+            // even though the hosted device is a TV emulator.
             var bounds: Rect? = null
             await("Touch editor has no visible bounds: $value") {
                 withEditor(value) { editor ->
@@ -336,16 +347,7 @@ class SettingsScreenStateContractTest {
                     !requireNotNull(bounds).isEmpty
                 }
             }
-            val target = requireNotNull(bounds)
-            val down = SystemClock.uptimeMillis()
-            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
-                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
-                    target.exactCenterX(), target.exactCenterY(), 0)
-                try {
-                    event.source = InputDevice.SOURCE_TOUCHSCREEN
-                    instrumentation.sendPointerSync(event)
-                } finally { event.recycle() }
-            }
+            tapOnSettingsWindow(requireNotNull(bounds))
             await("Touch did not focus the actual receiver editor: $value") {
                 withEditor(value) { it.isFocused }
             }
