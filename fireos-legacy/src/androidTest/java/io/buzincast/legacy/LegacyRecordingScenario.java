@@ -108,6 +108,10 @@ final class LegacyRecordingScenario {
         if(capture.active() || capture.files().length!=1 || !capture.state().message.equals(activity.getString(R.string.capture_slow_storage)))
             throw new AssertionError("Recording budget failure did not close cleanly");
         ui(runner,()->click(activity,"capture-refresh"));
+        // Make the ownership transition deterministic: native AudioTrack is live
+        // immediately before handing the output to Media3 (not already idle).
+        feedAudio(session,audio,packet);
+        await(session::audioOutputActive);
         ui(runner,()->click(activity,"capture-play:"+name));
         AtomicReference<LegacyUrlPlayer.State> playing=new AtomicReference<>();
         AtomicReference<LegacyUrlPlayer.State> lastNonIdle=new AtomicReference<>();
@@ -128,6 +132,8 @@ final class LegacyRecordingScenario {
             throw new AssertionError("Saved recording did not play. Last player state: " + lastState
                     + ", now idle: " + (playing.get() == null) + ", player error: " + playerFailure);
         }
+        if(!session.audioOutputParked() || session.audioOutputActive() || field(service,"session")!=session)
+            throw new AssertionError("Local recording did not retire native AudioTrack without restarting the receiver");
         await(()-> {
             AtomicReference<io.buzincast.fireos3probe.LegacyUrlPlayer> current=new AtomicReference<>();
             ui(runner,()-> {try {current.set((io.buzincast.fireos3probe.LegacyUrlPlayer)field(service,"urlPlayer"));}catch(Exception e) {throw new AssertionError(e);}});
@@ -145,13 +151,25 @@ final class LegacyRecordingScenario {
             return format.get()!=null && "audio/raw".equals(field(format.get(),"sampleMimeType")) &&
                 ((Number)field(format.get(),"sampleRate")).intValue()==44100 && ((Number)field(format.get(),"channelCount")).intValue()==2;
         });
-        ui(runner,service::stopUrl);await(()-> {ui(runner,()->playing.set(service.urlState()));return playing.get()==null;});
+        ui(runner,service::stopUrl);await(()-> {ui(runner,()->playing.set(service.urlState()));return playing.get()==null && !session.audioOutputParked();});
+        if(field(service,"session")!=session)throw new AssertionError("Receiver replaced after recording playback");
+        Object nativeAudio=field(session,"audioPlayer");
+        int beforePlay=(Integer)field(nativeAudio,"playEvents");
+        feedAudio(session,audio,packet);
+        await(()->session.audioOutputActive() && (Integer)field(nativeAudio,"playEvents")>beforePlay);
         ui(runner,()-> {activity.onBackPressed();click(activity,"nav-tools");click(activity,"capture-delete:"+name);click(activity,"capture-delete-confirm");});
         if(capture.files().length!=0)throw new AssertionError("Confirmed delete did not remove the recording");
         capture.start();
         ui(runner,()->activity.startService(new android.content.Intent(activity,LegacyReceiverService.class).setAction(LegacyReceiverService.STOP)));
         await(()->!capture.busy() && session.isClosed());
         if(capture.active() || capture.files().length!=0)throw new AssertionError("Receiver shutdown retained an armed capture");
+    }
+    private static void feedAudio(LegacyReceiverSession session,Method audio,byte[] packet) throws Exception {
+        long time=System.currentTimeMillis()*1_000_000L,step=352L*1_000_000_000L/44100;
+        for(int i=0;i<24;i++) {
+            audio.invoke(session,packet,2,i==0?352:0,time+i*step,-12f,i==0,false);
+            SystemClock.sleep(8);
+        }
     }
     static void copy(InputStream input,OutputStream output) throws IOException {byte[] bytes=new byte[4096];int count;while((count=input.read(bytes))!=-1)output.write(bytes,0,count);}
     static byte[] frame(Instrumentation runner) throws Exception {

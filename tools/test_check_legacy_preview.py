@@ -59,7 +59,10 @@ class PreviewGateTest(unittest.TestCase):
                     data["media_settings_runtime"] = "pass"
                 if scenario == "discovery":
                     data["usb_no_fallback_wire_listener_retirement_and_launch_policy"] = "pass"
+                if scenario == "dlna":
+                    data["dlna_position_runtime"] = "pass"
                 if not regional and scenario == "recording":
+                    data["recording_audio_handoff"] = "pass"
                     artifact = folder / "synthetic-recording.mkv"
                     artifact.write_bytes(b"mock recording for gate tests")
                     data["independent_recording_check"] = {"video_packets": 50, "pcm_packets": 1}
@@ -122,6 +125,22 @@ class PreviewGateTest(unittest.TestCase):
         self.write_reports(PACKAGES[0])
         self.path(17, "discovery").unlink()
         self.modify(22, "discovery", instrumentation_result="generic_smoke")
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(20, len(report["verified"]))
+
+    def test_requires_dlna_position_in_both_apis(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17, "dlna", dlna_position_runtime="fail")
+        self.modify(22, "dlna", dlna_position_runtime=None)
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(20, len(report["verified"]))
+
+    def test_requires_native_recording_audio_handoff(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17, "recording", recording_audio_handoff="fail")
+        self.modify(22, "recording", recording_audio_handoff=None)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
         self.assertEqual(20, len(report["verified"]))

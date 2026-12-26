@@ -145,6 +145,17 @@ public final class LegacyReceiverSession {
         if(detached==null)throw new IllegalArgumentException("Missing output handoff callback");
         videoPlayer.detachSurface(detached);
     }
+    /** Transfer physical output only after both the codec Surface and AudioTrack retire.
+     * Encoded input and the capture tap remain active during the handoff. */
+    public void detachMediaOutput(Runnable detached) {
+        if(detached==null)throw new IllegalArgumentException("Missing output handoff callback");
+        java.util.concurrent.atomic.AtomicInteger remaining=new java.util.concurrent.atomic.AtomicInteger(2);
+        Runnable retired=()-> {if(remaining.decrementAndGet()==0)detached.run();};
+        audioPlayer.park(retired);videoPlayer.detachSurface(retired);
+    }
+    public void resumeMediaOutput() {audioPlayer.resume();}
+    public boolean audioOutputActive() {return audioPlayer.outputActive;}
+    public boolean audioOutputParked() {return audioPlayer.parked();}
     public void stop() {
         if (!stopping.compareAndSet(false, true)) return;
         queue.close(); audioQueue.close(); worker.interrupt();
@@ -274,8 +285,8 @@ public final class LegacyReceiverSession {
     public LegacyDacp.State controls() {LegacyDacp current=controls;return current==null?LegacyDacp.inactive():current.state();}
     public LegacyMedia.State media() {return media.state();}
     public boolean mirroring() {return mirrorActive.get();}
-    public boolean audioActive() {return audioPlayer.outputActive;}
-    private void audioOutputChanged() {if(audioPlayer.outputActive)streamEpoch.incrementAndGet();listener.streamChanged();}
+    public boolean audioActive() {return audioPlayer.streamActive;}
+    private void audioOutputChanged() {if(audioPlayer.streamActive)streamEpoch.incrementAndGet();listener.streamChanged();}
     public long streamEpoch() {return streamEpoch.get();}
     public void urlPlayback(long token,long positionMs,long durationMs,float rate,boolean ready,boolean buffering) {
         queue.url.update(token,positionMs/1000.0,durationMs/1000.0,rate,ready,buffering);

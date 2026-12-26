@@ -55,6 +55,20 @@ public class AudioPacketQueueTest {
         queue.volume(100); assertEquals(1, queue.gain(), 0);
         queue.volume(-1000); assertEquals(0, queue.gain(), 0);
     }
+    @Test public void outputHandoffWakesIdleReaderWithoutFlushing() throws Exception {
+        AudioPacketQueue queue=new AudioPacketQueue();queue.format(2,352);
+        int generation=queue.generation();
+        FutureTask<AudioPacketQueue.Packet> read=new FutureTask<>(()->queue.take(10000));
+        Thread worker=new Thread(read);worker.start();
+        try {
+            long until=System.nanoTime()+TimeUnit.SECONDS.toNanos(1);
+            while(worker.getState()!=Thread.State.TIMED_WAITING && System.nanoTime()<until)Thread.sleep(1);
+            assertEquals(Thread.State.TIMED_WAITING,worker.getState());
+            queue.wakeReader();assertNull(read.get(1,TimeUnit.SECONDS));
+            queue.offer(new byte[]{7},2,123);
+            assertEquals(generation,queue.generation());assertArrayEquals(new byte[]{7},queue.take(0).data);
+        } finally {queue.close();worker.join(1000);}
+    }
     @Test public void closeWakesReaderAndIgnoresLateCallbacks() throws Exception {
         AudioPacketQueue queue = new AudioPacketQueue();
         FutureTask<AudioPacketQueue.Packet> read = new FutureTask<>(() -> queue.take(10000));

@@ -214,6 +214,14 @@ def main():
         if args.relay_app:expected='relay_app=tools_service_avc_pcm_surface_focus_native_capture_and_takeover'
         if 'INSTRUMENTATION_RESULT: '+expected not in result:raise AssertionError('Test APK did not run the requested scenario')
         report['instrumentation_result']=expected
+        if args.recording and not args.package.endswith('deat.legacy.preview'):
+            if 'INSTRUMENTATION_RESULT: audio_handoff=live_native_track_retired_local_play_native_pcm_restored' not in result:
+                raise AssertionError('Missing native AudioTrack handoff evidence')
+            report['recording_audio_handoff']='pass'
+        if args.dlna:
+            if 'INSTRUMENTATION_RESULT: dlna_position=paused_fractional_seek_relative_and_absolute_soap_position' not in result:
+                raise AssertionError('Missing DLNA sender position evidence')
+            report['dlna_position_runtime']='pass'
         if args.controls and not args.metadata and not args.system_media:
             if 'INSTRUMENTATION_RESULT: sender_volume=rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore' not in result:
                 raise AssertionError('Missing AirPlay sender volume scenario')

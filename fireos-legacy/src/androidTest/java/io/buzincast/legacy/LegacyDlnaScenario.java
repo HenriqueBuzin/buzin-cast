@@ -94,9 +94,24 @@ final class LegacyDlnaScenario {
             await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.playing && value.phase==LegacyUrlPlayer.Phase.READY;});
             await(()->soap(port,"GetTransportInfo","").contains("<CurrentTransportState>PLAYING</CurrentTransportState>"));
             soap(port,"Pause","");await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && !value.playing;});
-            soap(port,"Seek","<Unit>REL_TIME</Unit><Target>0:00:01</Target>");
-            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && Math.abs(value.positionMs-1000)<100;});
-            if(!soap(port,"GetPositionInfo","").contains("0:00:01"))throw new AssertionError("Position was not exposed to sender");
+            // UPnP renders whole seconds (truncation). Seek inside the second,
+            // not at its boundary; a legitimate 999 ms position renders 0:00:00.
+            soap(port,"Seek","<Unit>REL_TIME</Unit><Target>0:00:01.250</Target>");
+            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && !value.playing && Math.abs(value.positionMs-1250)<100;});
+            // The player snapshot and the HTTP-visible service snapshot are
+            // published on different workers. Require convergence on the wire.
+            AtomicReference<String> positionResponse=new AtomicReference<>();
+            try {
+                await(()-> {
+                    String response=soap(port,"GetPositionInfo","");positionResponse.set(response);
+                    return response.contains("<RelTime>0:00:01</RelTime>") &&
+                        response.contains("<AbsTime>0:00:01</AbsTime>");
+                });
+            } catch(AssertionError failure) {
+                LegacyUrlPlayer.State value=state(runner,service);
+                throw new AssertionError("Position was not exposed to sender; local="+
+                    (value==null?"idle":value.positionMs+" ms")+", SOAP="+positionResponse.get(),failure);
+            }
             soap(port,"Play","<Speed>1</Speed>");await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.playing;});
             // Keep the reloaded source buffering until transport state has been checked.
             CountDownLatch releaseVideo=new CountDownLatch(1);

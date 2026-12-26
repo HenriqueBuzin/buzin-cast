@@ -117,11 +117,15 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing native media settings evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":
                     raise ValueError("Missing USB discovery and launch policy evidence")
+                if scenario == "dlna" and item.get("dlna_position_runtime") != "pass":
+                    raise ValueError("Missing DLNA relative/absolute position evidence")
                 if scenario == "recording":
                     if restricted:
                         if (evidence / name / "synthetic-recording.mkv").exists():
                             raise ValueError("Restricted edition produced a recording")
                     else:
+                        if item.get("recording_audio_handoff") != "pass":
+                            raise ValueError("Missing native audio handoff and restoration evidence")
                         result = item.get("independent_recording_check", {})
                         if not (in_range(result.get("video_packets"), 50, 1000000) and in_range(result.get("pcm_packets"), 1, 1000000)):
                             raise ValueError("Independent recording packet check missing")

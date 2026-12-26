@@ -118,6 +118,11 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
                     publish(null);
                 }
                 @Override public void onIsPlayingChanged(boolean playing) {if(current(next))publish(null);}
+                // A seek may be adjusted by the demuxer after seekTo() returns.
+                // Publish the committed discontinuity rather than waiting for the next tick.
+                @Override public void onPositionDiscontinuity(Player.PositionInfo previous,Player.PositionInfo position,int reason) {
+                    if(current(next))publish(null);
+                }
                 @Override public void onVideoSizeChanged(VideoSize size) {if(current(next)) {width=size.width;height=size.height;publish(null);}}
                 @Override public void onPlayerError(PlaybackException error) {if(current(next))fail(error);}
                 @Override public void onCues(CueGroup cues) {

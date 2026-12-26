@@ -106,6 +106,7 @@ public final class LegacyGestureChecks extends Instrumentation {
             } else if(recording) {
                 LegacyRecordingScenario.check(this,activity);
                 result.putString("recording",BuildConfig.RECORDING_ENABLED?"native_h264_pcm_mkv_local_play_export_delete":"restricted_disabled");
+                if(BuildConfig.RECORDING_ENABLED)result.putString("audio_handoff","live_native_track_retired_local_play_native_pcm_restored");
             } else if(nativeUrl) {
                 LegacyNativeUrlScenario.check(this,activity);
                 result.putString("native_url","native_http_play_info_rate_seek_stop_and_lifecycle");
@@ -113,6 +114,7 @@ public final class LegacyGestureChecks extends Instrumentation {
             } else if(dlna) {
                 LegacyDlnaScenario.check(this,activity);
                 result.putString("dlna","shared_soap_playback_photos_and_lifecycle");
+                result.putString("dlna_position","paused_fractional_seek_relative_and_absolute_soap_position");
             } else if(fcast) {
                 LegacyFcastScenario.check(this,activity);
                 result.putString("fcast","shared_transport_dns_txt_tcp_http_controls_and_lifecycle");

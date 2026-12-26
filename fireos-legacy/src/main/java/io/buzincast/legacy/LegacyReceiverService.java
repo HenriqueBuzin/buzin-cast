@@ -168,7 +168,7 @@ public final class LegacyReceiverService extends Service {
             if(detachingNative==session)return;
             LegacyReceiverSession previous=session;detachingNative=previous;int epoch=++outputEpoch;
             previous.audioFocusGain(0);
-            previous.detachVideoOutput(()->main.post(()-> {
+            previous.detachMediaOutput(()->main.post(()-> {
                 if(destroyed || epoch!=outputEpoch)return;
                 detachingNative=null;if(session==previous)parkedNative=previous;
                 if(relay.state().getReceiving())bindSurface();
@@ -456,7 +456,7 @@ public final class LegacyReceiverService extends Service {
             if(detachingNative==nativeOwner)return;
             detachingNative=nativeOwner;int owner=++outputEpoch;
             nativeOwner.audioFocusGain(0);
-            nativeOwner.detachVideoOutput(()->main.post(()-> {
+            nativeOwner.detachMediaOutput(()->main.post(()-> {
                 if(destroyed || owner!=outputEpoch)return;
                 detachingNative=null;
                 if(session==nativeOwner)parkedNative=nativeOwner;
@@ -468,7 +468,7 @@ public final class LegacyReceiverService extends Service {
     }
     private void restoreNativeOutput() {
         ++outputEpoch;parkedNative=detachingNative=null;
-        if(session!=null)session.audioFocusGain(systemGain);
+        if(session!=null) {session.audioFocusGain(systemGain);session.resumeMediaOutput();}
         bindSurface();
     }
     private boolean wanted() {return (desired || urlRequested || relay!=null && relay.engaged() || downloads!=null && downloads.active()) && (visible || prefs.background() || bootSession || subtitlePicker!=0);}

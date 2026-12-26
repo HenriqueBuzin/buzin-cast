@@ -14,7 +14,7 @@ final class AudioPacketQueue {
         }
     }
     private final ArrayDeque<Packet> packets = new ArrayDeque<>();
-    private int bytes, codec, spf, generation;
+    private int bytes, codec, spf, generation, wakeRevision;
     private boolean closed;
     private String failure;
     private float volumeDb;
@@ -49,7 +49,8 @@ final class AudioPacketQueue {
     }
     synchronized Packet take(long timeoutMs) throws InterruptedException {
         long deadline = System.nanoTime() + timeoutMs * 1000000L;
-        while (packets.isEmpty() && !closed && failure == null && timeoutMs > 0) {
+        int wake=wakeRevision;
+        while (packets.isEmpty() && !closed && failure == null && timeoutMs > 0 && wake==wakeRevision) {
             wait(timeoutMs);
             timeoutMs = Math.max(0, (deadline-System.nanoTime())/1000000L);
         }
@@ -58,6 +59,8 @@ final class AudioPacketQueue {
         if (packet != null) bytes -= packet.data.length;
         return packet;
     }
+    /** Interrupt an idle wait for an output ownership change without flushing encoded data. */
+    synchronized void wakeReader() {wakeRevision++;notifyAll();}
     synchronized void flush() {
         if (closed) return;
         clear(); generation++; failure = null; notifyAll();

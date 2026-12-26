@@ -20,7 +20,8 @@ final class LegacyAudioPlayer {
     volatile long decodedSamples, writtenFrames, playedFrames;
     volatile int playEvents;
     volatile int tunedCushionMs;
-    volatile boolean running, outputActive;
+    volatile boolean running, outputActive, streamActive;
+    private final AudioOutputHandoff handoff=new AudioOutputHandoff();
     volatile float focusGain=1,clientGain=-1;
     private final Runnable outputChanged;
     interface PcmTap {void decoded(short[] pcm,int offset,int count,long ptsNs);}
@@ -45,6 +46,9 @@ final class LegacyAudioPlayer {
         if(current.cushionMs!=cushionMs || current.percentile!=percentile)
             bufferConfig=new BufferConfig(cushionMs,percentile);
     }
+    void park(Runnable released) {handoff.park(released);queue.wakeReader();}
+    void resume() {handoff.resume();queue.wakeReader();}
+    boolean parked() {return handoff.parked();}
     void run(StopSignal stop) throws Exception {
         Process.setThreadPriority(Process.THREAD_PRIORITY_AUDIO);
         LegacyAudioDecoder decoder = null;
@@ -58,13 +62,21 @@ final class LegacyAudioPlayer {
         long lastPacketNs = 0;
         AudioPacketQueue.Packet pending = null;
         try {
-            running = true;
+            handoff.start();running = true;
             while (!stop.stopped()) {
+                if(handoff.parked()) {
+                    if(track!=null) {
+                        release(track);track=null;outputActive=false;
+                        writtenFrames=playedFrames=0;firstSignalFrame=-1;signalled=false;clock.reset();
+                    }
+                    handoff.released();
+                }
                 // A sender can disappear without a flush/teardown callback.
                 // Release output after silence on the encoded input, then rebuild on demand.
                 if (generation != queue.generation() || (decoder != null && System.nanoTime()-lastPacketNs > 2000000000L)) {
                     if (decoder != null) { decoder.close(); decoder = null; }
-                    if (track != null) { release(track); track = null; output(false); }
+                    if (track != null) { release(track); track = null; outputActive=false; }
+                    stream(false);
                     generation = queue.generation(); writtenFrames = playedFrames = decodedSamples = 0;
                     firstSignalFrame = -1; signalled = false;
                     clock.reset();
@@ -82,18 +94,15 @@ final class LegacyAudioPlayer {
                         // the encoded-packet owner thread. No RTSP restart or
                         // cross-thread native decoder mutation.
                         decoder.close();decoder=null;
-                        if(track!=null) {release(track);track=null;output(false);}
+                        if(track!=null) {release(track);track=null;outputActive=false;}
+                        stream(false);
                         writtenFrames=playedFrames=decodedSamples=0;
                         firstSignalFrame=-1;signalled=false;clock.reset();
                     }
                     if (decoder == null) {
                         decoder = new LegacyAudioDecoder(packet.codec, packet.spf,requested.cushionMs,requested.percentile);
                         applied=requested;
-                        track = createTrack();
-                        track.setStereoVolume(0, 0); // apply sender volume before the first PCM write
-                        lastGain = 0;
-                        track.play();
-                        output(true);
+                        stream(true);
                     }
                     decoder.decode(packet.data, packet.timeNs);
                     lastPacketNs = System.nanoTime();
@@ -102,6 +111,12 @@ final class LegacyAudioPlayer {
                     packet = budget == 7 ? null : queue.take(0);
                 }
                 if (decoder == null || generation != queue.generation()) continue;
+                if(track==null && !handoff.parked()) {
+                    track=createTrack();
+                    track.setStereoVolume(0,0); // apply sender volume before the first PCM write
+                    lastGain=0;
+                    track.play();outputActive=true;
+                }
                 decoder.read(pcm, 441);
                 long[] timing = decoder.timing();
                 PcmTap sink=tap;
@@ -109,6 +124,9 @@ final class LegacyAudioPlayer {
                     int start=(int)timing[i]*2,count=(int)timing[i+1]*2;
                     if(start>=0 && count>0 && start<=pcm.length-count && timing[i+2]>=0)sink.decoded(pcm,start,count,timing[i+2]);
                 }
+                // Keep decoding and tapping timestamped PCM even while URL output owns
+                // the hardware. A new native stream still signals its takeover via stream().
+                if(track==null || handoff.parked()) {Thread.sleep(10);continue;}
                 if (firstSignalFrame < 0) {
                     for (int i=0; i<pcm.length; i++) if (pcm[i] != 0) {
                         firstSignalFrame = writtenFrames + i/2; break;
@@ -118,7 +136,7 @@ final class LegacyAudioPlayer {
                 float gain = muted ? 0 : (override<0?queue.gain():override)*focusGain;
                 if (gain != lastGain) { track.setStereoVolume(gain, gain); lastGain = gain; }
                 int offset = 0;
-                while (offset < pcm.length && !stop.stopped() && generation == queue.generation()) {
+                while (offset < pcm.length && !stop.stopped() && generation == queue.generation() && !handoff.parked()) {
                     int wrote = track.write(pcm, offset, pcm.length-offset);
                     if (wrote <= 0) throw new IOException("Receiver AudioTrack write failed: " + wrote);
                     offset += wrote;
@@ -134,11 +152,18 @@ final class LegacyAudioPlayer {
                 }
             }
         } finally {
-            try { if (track != null) release(track); }
-            finally { if (decoder != null) decoder.close(); clock.reset(); output(false); running = false; }
+            boolean retired=false;
+            try {if(track!=null)release(track);retired=true;}
+            finally {
+                try {if(decoder!=null)decoder.close();}
+                finally {
+                    clock.reset();outputActive=!retired && track!=null;running=false;
+                    try {stream(false);}finally {handoff.stopped(retired);}
+                }
+            }
         }
     }
-    private void output(boolean active) {if(outputActive==active)return;outputActive=active;outputChanged.run();}
+    private void stream(boolean active) {if(streamActive==active)return;streamActive=active;outputChanged.run();}
 
     private static AudioTrack createTrack() throws IOException {
         int minimum = AudioTrack.getMinBufferSize(44100, AudioFormat.CHANNEL_OUT_STEREO, AudioFormat.ENCODING_PCM_16BIT);

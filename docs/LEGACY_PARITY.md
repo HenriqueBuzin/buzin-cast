@@ -149,6 +149,38 @@ reais nas duas versões e nos dispositivos-alvo.
   A consulta usa um snapshot atualizado no thread principal; mudanças
   externas de volume são observadas a cada 200 ms durante a conexão.
 
+### Transição de áudio nativo para URL/gravação e posição DLNA
+
+- Antes de iniciar a mídia URL (inclusive reprodução local de gravações) o
+  serviço exige o retorno de **ambos** os donos de saída: Surface/codec de
+  vídeo e AudioTrack nativo. Silenciar a saída nativa não equivale a liberar
+  o dispositivo de áudio, especialmente no Android 4.2.
+- A solicitação de estacionamento acorda o worker de áudio sem limpar a fila.
+  A liberação física é executada no próprio worker. O decodificador e o tap
+  de PCM timestampado seguem ativos, sem recriar a saída enquanto estacionada;
+  uma nova sessão de áudio continua podendo retomar a arbitragem. A saída
+  nativa só é reativada depois de encerrar o player de URL. Uma troca cancelada
+  não produz confirmação para o dono anterior, e uma liberação incerta não é
+  tratada como concluída.
+- O cenário de gravação da edição geral alimenta ALAC antes de abrir a
+  gravação, exige AudioTrack nativo ativo antes da troca, saída nativa
+  estacionada/sem AudioTrack durante o playback real de MKV e reprodução
+  PCM nativa após o encerramento, sem substituir a sessão. Continua exigindo
+  verificação independente de H.264/PCM, exportação e remoção do arquivo.
+  A edição DE/AT permanece restrita: nenhuma gravação deve ser criada.
+- O player de URL publica também mudanças de posição confirmadas pelo
+  demuxer. No DLNA, uma consulta direta do estado do player não prova que o
+  remetente recebeu a informação. O cenário faz Seek pausado de 1,250 s,
+  verifica o valor local com tolerância de 100 ms e espera a convergência
+  de `RelTime` e `AbsTime` para `0:00:01` em SOAP real. O formato UPnP
+  da edição atual trunca os milissegundos, portanto um teste de uma posição
+  de 999 ms não pode exigir a string de 1 segundo.
+- Essas evidências são obrigatórias no gate API17/API22 apropriado. Os
+  testes JVM isolados verificam confirmação, cancelamento, falha de liberação
+  e despertar da fila. A ausência de sobreposição reduz um risco do
+  áudio no Dalvik; **a eliminação do crash de plataforma não está comprovada**
+  até o novo CI e o hardware físico.
+
 ### Evidência CI de regressão
 
 No run 51956406833, a edição geral passou os 14 cenários anteriores e
@@ -172,5 +204,15 @@ a Activity realmente retomada e exige que ela esteja ligada ao mesmo
 serviço. A abertura automática continua sendo testada por RTSP real com
 o app em segundo plano, não por chamada direta da Activity. A correção
 precisa ser confirmada no CI.
+
+No mesmo run 51959666239, a edição geral falhou em descoberta API17 pelo
+mesmo retorno de Activity; também falhou em gravação API17
+(`AudioTrack`, abort do Dalvik após duplo estouro de pilha ao inicializar
+uma thread nativa) e em DLNA API22 (`Position was not exposed to sender`).
+Esses logs motivaram a transição física de saída e o teste de posição
+descrito acima. Não demonstram que a sobreposição foi a única causa do
+abort nem distinguem atraso de publicação de arredondamento na falha SOAP.
+A nova validação deve provar os comportamentos sem aceitar crash ou
+posição incorreta.
 
 A aprovação de lançamento também exige o [gate independente](LEGACY_RELEASE_GATE.md).
