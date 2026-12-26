@@ -15,6 +15,7 @@ import socket
 import subprocess
 import threading
 import time
+from urllib.parse import urlsplit
 from vega_receiver_navigation import open_receiver
 from legacy_download_timing import check_audio_presentation
 
@@ -85,6 +86,7 @@ def main():
     parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--media-file', type=Path, help='Use a custom source for playback or a codec conversion test')
+    parser.add_argument('--https-fixture', help='Play a public HTTPS MP4 test fixture')
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
     parser.add_argument('--volume', action='store_true', help='Verify RTSP gain and mute reach the active Vega player')
     parser.add_argument('--approval', action='store_true', help='Approve the actual HTTP play request with TV controls')
@@ -96,6 +98,16 @@ def main():
     component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
+    if args.https_fixture is not None:
+        if args.media_file is not None or args.download:
+            parser.error('--https-fixture cannot be combined with --media-file or --download')
+        try:
+            fixture = urlsplit(args.https_fixture)
+        except ValueError:
+            parser.error('--https-fixture requires a public HTTPS URL without credentials')
+        if (fixture.scheme != 'https' or not fixture.hostname or fixture.username is not None
+                or re.search(r'[\s\x00-\x1f\x7f]', args.https_fixture)):
+            parser.error('--https-fixture requires a public HTTPS URL without credentials')
     if args.edition == 'deat' and args.download:
         parser.error('The DE/AT edition has no download tests')
     if args.download == 'opus' and (args.media_file is None or args.media_file.suffix.lower() != '.mkv'):
@@ -103,7 +115,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history = []
-    result = {'physicalValidation': False, 'edition': args.edition, 'liveStartupOnly': args.live, 'checks': {}}
+    result = {'physicalValidation': False, 'edition': args.edition, 'liveStartupOnly': args.live,
+              'httpsFixture': args.https_fixture is not None, 'checks': {}}
     forwards = []
     saved_approval = None
     client = None
@@ -130,7 +143,9 @@ def main():
         ], text=True, timeout=10).strip()
         if codec != 'opus':
             parser.error('--download opus requires an Opus audio track')
-    content = (DEFAULT_MEDIA_FILE if converted_fixture else args.media_file or DEFAULT_MEDIA_FILE).read_bytes()
+    content = b''
+    if args.https_fixture is None:
+        content = (DEFAULT_MEDIA_FILE if converted_fixture else args.media_file or DEFAULT_MEDIA_FILE).read_bytes()
     location = converted_fixture.name if converted_fixture else {'hls': 'movie.m3u8', 'dash': 'movie.mpd'}.get(args.download, 'playback-sample.mp4')
     adaptive_types = {'.m3u8': 'application/vnd.apple.mpegurl', '.mpd': 'application/dash+xml',
                       '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment'}
@@ -190,8 +205,10 @@ def main():
                 except (BrokenPipeError, ConnectionResetError):
                     pass
 
-    server = ThreadingHTTPServer(('127.0.0.1', 40881), Media)
-    threading.Thread(target=server.serve_forever, daemon=True).start()
+    server = None
+    if args.https_fixture is None:
+        server = ThreadingHTTPServer(('127.0.0.1', 40881), Media)
+        threading.Thread(target=server.serve_forever, daemon=True).start()
 
     def run(*command, timeout=30):
         completed = subprocess.run([sdk, *command], capture_output=True, text=True, env=os.environ.copy(), timeout=timeout)
@@ -294,7 +311,10 @@ def main():
                 time.sleep(0.5)
         if not isinstance(port, int) or not 1 <= port <= 65535:
             raise RuntimeError('AirPlay URL listener did not start')
-        for number, direction in [(port, 'true'), (40881, 'false')]:
+        requested_forwards = [(port, 'true')]
+        if server is not None:
+            requested_forwards.append((40881, 'false'))
+        for number, direction in requested_forwards:
             run('device', 'start-port-forwarding', '--device', args.serial, '--port', str(number), '--forward', direction)
             forwards.append((number, direction))
         class AirPlayResponse(http.client.HTTPResponse):
@@ -309,7 +329,8 @@ def main():
         client = http.client.HTTPConnection('127.0.0.1', port, timeout=5)
         client.response_class = AirPlayResponse
         start = 0 if args.live else 1
-        play = f'Content-Location: http://127.0.0.1:40881/{location}\r\nStart-Position: {start}\r\n'.encode()
+        fixture_url = args.https_fixture or f'http://127.0.0.1:40881/{location}'
+        play = f'Content-Location: {fixture_url}\r\nStart-Position: {start}\r\n'.encode()
         if args.approval:
             with ThreadPoolExecutor(max_workers=1) as pool:
                 waiting = pool.submit(request, 'POST', '/play', play)
@@ -412,7 +433,7 @@ def main():
             result['checks']['resumed'] = wait(lambda value: value.get('rate', 0) > 0 and value.get('position', 0) > resume_at)
             request('POST', '/stop')
             result['checks']['stopped'] = wait(lambda value: value.get('rate') == 0 and value.get('duration') == 0)
-        if not any(value['body'] for value in media_requests):
+        if server is not None and not any(value['body'] for value in media_requests):
             raise RuntimeError('The system player did not request the media')
         shell('inputd-cli', 'button_press', 'KEY_BACK')
         result['checks']['released'] = wait_native_playback(lambda state: state['state'] == 'released', 'release')
@@ -469,8 +490,9 @@ def main():
                 run('device', 'stop-port-forwarding', '--device', args.serial, '--port', str(number), '--forward', direction)
             except Exception:
                 pass
-        server.shutdown()
-        server.server_close()
+        if server is not None:
+            server.shutdown()
+            server.server_close()
         if result.get('passed') is False:
             try:
                 shell('vlcm', 'terminate-app', '--pkg-id', package_id)

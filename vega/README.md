@@ -202,7 +202,8 @@ python3 tools/build_vega_deat.py --edition deat --os-min 1.2 --target aarch64
 ```
 
 Os pacotes ficam em `build/vega-1.2-general/` e `build/vega-1.2-deat/`.
-O player de vídeo apresentou uma falha no VVD 1.2.
+O VVD 1.2 reproduziu vídeos por AirPlay com uma URL HTTPS nas duas edições.
+Nessa imagem, o player recusa URLs HTTP e reporta erro na amostra local.
 [Resultados por versão](../docs/VEGA_OS_VERSIONS.md).
 
 ## Idioma da interface
@@ -240,6 +241,10 @@ python3 tools/test_vega_airplay_url.py --serial emulator-5554 \
   --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
   --output build/vega-airplay-url
 ```
+
+No VVD 1.2, use `--https-fixture` com a URL HTTPS pública de um MP4 de teste
+com pelo menos cinco segundos. Passe `--edition deat` para usar a edição
+regional.
 
 O script recusa TVs físicas. Exercita o controle real, os oito resultados
 nativos, consulta de mídia, Sobre/Voltar e repetição. Resultados e comandos ficam

@@ -15,7 +15,7 @@ para testar os dois pacotes. Veja as
 | Vega OS | SDK disponível | React Native | Linha | Situação |
 |---|---|---|---|---|
 | 2.0 | 2.0.13986 | 0.83 | `vega/` | Ambas as edições executadas no VVD ARM64 |
-| 1.2 | 2.0.13986 para compilar, 0.24.x para executar no VVD | 0.83 | `vega/` | Candidato instalado, falha no player |
+| 1.2 | 2.0.13986 para compilar, 0.24.12112 para executar no VVD | 0.83 | `vega/` | AirPlay por URL HTTPS nas duas edições, com limitações em HTTP e mídia local |
 | 1.1 | 0.21.x a 0.23.x (mais novo: 0.23.9221) | 0.72 | Nova, separada | Template compilado, port pendente |
 | 1.0 | Nenhum listado | Desconhecido | — | Bloqueado |
 
@@ -35,7 +35,10 @@ descreve OS 1.0. Não anunciar suporte a 1.0 sem SDK que compile e meio de testa
 ## Candidatos `vega/` para OS 1.2
 
 O build de compatibilidade altera o mínimo no manifesto da pasta temporária
-com `vega project update-manifest`. Use o SDK 2.0.13986 para compilar.
+com `vega project update-manifest` e fixa `@amazon-devices/react-native-kepler`
+em `4.0.0+rn0.83.0`. O módulo `PlayerSessionTypes` dessa versão fornece o enum
+de erros que o player do OS 1.2 importa ao iniciar. Use o SDK 2.0.13986 para
+compilar.
 
 ```sh
 python3 tools/build_vega_deat.py --edition general --os-min 1.2 --target aarch64
@@ -48,21 +51,26 @@ e as revisões de correção da série 2.3. O build grava `IVega_1_2` em
 `needs.module` e `IVega_2_0` em `wants.module`. Examine o manifesto dentro do
 VPKG para conferir essas entradas.
 
-Os VPKGs das duas edições com mínimo 1.2 passaram na validação do SDK em
-ARM64, ARMv7 e x86_64. No VVD 2.0 ARM64, a edição geral passou em `tools/test_vega.py`.
+Antes do ajuste de dependência, os VPKGs das duas edições com mínimo 1.2
+passaram na validação do SDK em ARM64, ARMv7 e x86_64. No VVD 2.0 ARM64,
+a edição geral passou em `tools/test_vega.py`.
 A DE/AT passou no diagnóstico, na reprodução local e em AirPlay por URL com
 aprovação. Ao enviar a DE/AT ao segundo plano, o sandbox ficou inacessível e
 o teste ficou sem o relatório de liberação do player.
 
 No VVD do SDK 0.24.9914, o OS 1.2 instalou e abriu as duas edições. O
-diagnóstico e a consulta ao Media Descriptor passaram na edição geral. O
-ensaio RTSP do áudio AirPlay passou na DE/AT. O player W3C sofreu `SIGABRT`
-ao criar `VideoPlayer`, tanto na amostra local quanto no AirPlay por URL.
-A versão 2.3.2 do pacote JS e a declaração explícita do módulo de controles
-de mídia também foram testadas. No VVD do SDK 0.24.12112, as primeiras
-tentativas de instalação atingiram o tempo limite. O ensaio posterior
-instalou a edição geral e passou no diagnóstico. O aplicativo encerrou ao
-abrir a amostra local.
+diagnóstico e a consulta ao Media Descriptor passaram na geral, e o ensaio
+RTSP do áudio AirPlay passou na DE/AT. O player W3C encerrava o aplicativo ao
+ler `ERROR_APP_NONE` de um módulo vazio no pacote React Native 4.0.2.
+
+Com a dependência corrigida, no VVD ARM64 do SDK 0.24.12112 as duas edições
+reproduziram um MP4 de teste via AirPlay por HTTPS. O ensaio verificou avanço,
+pausa, busca, retomada, parada e liberação do player. Na edição geral, a
+amostra local chega ao player, que sinaliza `Resource not found`. O player
+nativo dessa imagem do Vega OS 1.2 recusa URLs HTTP. A Amazon confirma que a
+opção para esse tipo de URL chegou no OS 2.0.
+[Resposta da equipe Vega](https://community.amazondeveloper.com/t/recommended-media-player-for-http-hls-raw-mpeg-ts-live-streams-and-mkv-on-amazon-vega/29851/10).
+A validação em Fire TV física segue pendente.
 
 ## Linha separada — OS 1.1 (ainda não criada)
 

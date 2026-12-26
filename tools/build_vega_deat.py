@@ -16,6 +16,7 @@ ROOT = Path(__file__).resolve().parents[1]
 GENERAL_ID = 'com.buzincast.tv'
 REGIONAL_ID = 'com.buzincast.tv.deat'
 ARCHITECTURES = ('armv7', 'aarch64', 'x86_64')
+RN_1_2 = '@amazon-devices/react-native-kepler@4.0.0+rn0.83.0'
 
 
 def check_identity(manifest, app, package_id):
@@ -65,6 +66,11 @@ def stage_edition(workspace, package_id, os_min):
             raise RuntimeError('The SDK did not write the requested OS version range')
 
     shutil.copytree(ROOT / 'vega/node_modules', project / 'node_modules', symlinks=True)
+    if os_min == '1.2':
+        # The 1.2 W3C system bundle reads the PlayerSession error enum. The
+        # 4.0.2 npm package ships an empty module at that import path.
+        subprocess.run(['npm', 'install', '--save-exact', '--ignore-scripts',
+                        '--no-audit', '--no-fund', RN_1_2], cwd=project, check=True)
     generated = project / 'generated'
     generated.mkdir()
     prepare_airplay(generated / 'UxPlay')
