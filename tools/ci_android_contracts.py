@@ -23,6 +23,7 @@ CONTRACTS = (
     ("ReceiverIntegrationTest", "dlnaSsdp"),
     ("VideoPipelineContractTest", "pipelineLifecycle"),
     ("NetworkRecoveryContractTest", None),
+    ("NsdServiceManagerContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
                                       "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers")),
 )

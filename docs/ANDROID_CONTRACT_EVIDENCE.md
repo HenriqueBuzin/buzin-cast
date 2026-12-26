@@ -174,3 +174,39 @@ coverage validation are still required.
 - This includes the real EGL pipeline failure recovery/decoder
   replacement and queued AirPlay service ownership contracts.
   It does not certify later revisions or four-edition coverage.
+
+## Verified 80-contract Android diagnostic
+
+- Source: `84dbb7fefb9645da2fcb2821f8655fba0a867723` (normal, API 25).
+- [GitHub Actions run 51963468548](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51963468548):
+  compilation and emulator execution passed.
+- Artifact 17918567402, SHA-256 independently verified:
+  `56ee8ada3049d90421255084750663c6576c9c9fba643b08693cd60427730507`.
+- The nine raw transcripts matched the historical source-selected plan:
+  23 + 10 + 3 + 16 + 8 + 5 + 4 + 4 + 7 = **80/80**, without failures,
+  skipped, duplicate or unexpected methods. This includes the new
+  relay session-replacement and in-flight delivery regressions plus
+  the existing real bound-service relay contracts.
+- This is successful runtime evidence for that revision, not an
+  acceptance result for a later revision or all four editions.
+
+## Android DNS-SD discovery lifecycle (next diagnostic)
+
+Multicast lease acquisition is idempotent, and partial acquisition
+errors retire their owned resources. DNS-SD registration and TXT errors
+are isolated per service so the receiver can remain available and
+another service can still register. Registration listeners are owned
+before calling the platform; immediate or asynchronous failure and
+unregistration callbacks retire only their own listener. Release
+clears ownership before invoking platform cleanup, attempts every
+service independently and finally retires the multicast lease.
+
+Four new contracts exercise real Android NsdServiceInfo descriptions
+and platform registration callbacks at the injected backend boundary:
+partial lease acquisition/cleanup failures and reuse, malformed TXT
+plus synchronous registration failure and valid TXT preservation,
+immediate/late registration callbacks and replacement identity, and
+independent unregister/lease cleanup followed by new registration.
+The shared focused plan now selects 88 methods; the 90 local coverage
+automation tests pass. Android execution and exact coverage
+measurement are still required.
