@@ -15,6 +15,7 @@ import io.buzincast.fireos3probe.LegacyReceiverSession;
 import io.buzincast.fireos3probe.ReceiverOptions;
 import io.buzincast.fireos3probe.LegacyAudioDecoderPolicy;
 import io.buzincast.fireos3probe.LegacyAudioStats;
+import io.buzincast.fireos3probe.LegacyVideoDecoderPolicy;
 import java.io.ByteArrayOutputStream;
 import java.io.InputStream;
 import java.lang.reflect.Method;
@@ -450,5 +451,47 @@ final class LegacyMediaSettingsScenario {
         LegacyReceiverSession unpaced=replacement(runner,service,paced);
         if(prefs.scheduledOutputBufferRelease() || ((ReceiverOptions)read(runner,unpaced,"options")).scheduledOutputBufferRelease)
             throw new AssertionError("Frame pacing did not switch off");
+        // Modern keys must survive migration even on OS versions that cannot
+        // consume them. Exercise the actual UI, restarted session and AVC output.
+        if(!prefs.videoDecoderPolicy().enforceSdr || !prefs.videoDecoderPolicy().allowFrameDrop ||
+                !"auto".equals(prefs.videoDecoderPolicy().operatingRate) || !prefs.audioDecoderPolicy().realtimePriority)
+            throw new AssertionError("Advanced decoder defaults differ from the current receiver");
+        if(android.os.Build.VERSION.SDK_INT<23)ui(runner,()-> {
+            for(String tag:new String[]{"enforce_sdr","allow-frame-drop","priority","operating_rate"}) {
+                android.widget.LinearLayout row=(android.widget.LinearLayout)activity.findViewById(android.R.id.content).findViewWithTag(tag);
+                if(row==null || !((TextView)row.getChildAt(1)).getText().toString().contains(activity.getString(R.string.legacy_decoder_hint_unavailable)))
+                    throw new AssertionError("Unsupported decoder hint is not disclosed: "+tag);
+            }
+        });
+        click(runner,activity,"enforce_sdr");
+        LegacyReceiverSession sdr=replacement(runner,service,unpaced);
+        click(runner,activity,"allow-frame-drop");
+        LegacyReceiverSession drop=replacement(runner,service,sdr);
+        click(runner,activity,"priority");
+        LegacyReceiverSession priority=replacement(runner,service,drop);
+        click(runner,activity,"operating_rate");click(runner,activity,"operating-rate-on");
+        LegacyReceiverSession tuned=replacement(runner,service,priority);
+        ReceiverOptions options=(ReceiverOptions)read(runner,tuned,"options");
+        if(prefs.videoDecoderPolicy().enforceSdr || prefs.videoDecoderPolicy().allowFrameDrop ||
+                prefs.audioDecoderPolicy().realtimePriority || !"on".equals(prefs.videoDecoderPolicy().operatingRate) ||
+                options.videoDecoderPolicy.enforceSdr || options.videoDecoderPolicy.allowFrameDrop ||
+                options.audioDecoderPolicy.realtimePriority || !"on".equals(options.videoDecoderPolicy.operatingRate) ||
+                options.audioDecoderPolicy.supportsSystemDecoderPriority())
+            throw new AssertionError("Decoder setting did not reach the restarted receiver");
+        LegacyAudioDecoderPolicy liveAudio=(LegacyAudioDecoderPolicy)read(runner,read(runner,tuned,"audioPlayer"),"decoderPolicy");
+        if(liveAudio.realtimePriority || liveAudio.supportsSystemDecoderPriority())
+            throw new AssertionError("Priority preference did not reach the software audio policy");
+        Object tunedPlayer=read(runner,tuned,"videoPlayer");
+        click(runner,activity,"nav-overview");frames(video,tuned,frame,12);
+        await(()->(Integer)read(runner,tunedPlayer,"renderedFrames")>0);
+        LegacyVideoDecoderPolicy live=(LegacyVideoDecoderPolicy)read(runner,tunedPlayer,"decoderPolicy");
+        java.util.Map<?,?> appliedHints=(java.util.Map<?,?>)read(runner,tunedPlayer,"configuredHints");
+        if(live.enforceSdr || live.allowFrameDrop || !"on".equals(live.operatingRate))
+            throw new AssertionError("Decoder did not receive requested policy");
+        if(android.os.Build.VERSION.SDK_INT<23 && (!appliedHints.isEmpty() || (Integer)read(runner,tunedPlayer,"hintFallbacks")!=0))
+            throw new AssertionError("Unsupported keys reached old MediaCodec instead of being omitted");
+        if((Boolean)read(runner,activity,"video"))ui(runner,activity::onBackPressed);
+        LegacyMirrorScenario.teardownMirror(tuned.listeningPort());
+        await(()->!tuned.mirroring());
     }
 }

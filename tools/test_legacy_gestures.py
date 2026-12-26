@@ -86,7 +86,7 @@ def main():
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
     if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; not physical rotation or portrait decoder certification'
     if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
-    if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and live AudioTrack buffer allocation, live picture fit/calibration, connected idle preview, real stream diagnostics and AVC preview/fullscreen on one surface; not physical decoder/orientation parity'
+    if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and live AudioTrack buffer allocation, live picture fit/calibration, connected idle preview, real stream diagnostics, requested decoder hints gated by SDK, and AVC preview/fullscreen; not physical decoder/orientation parity'
     if args.discovery:report['scope']=f'API{actual_sdk} real RTSP launch policy and USB-only no-fallback listener retirement/restoration on emulator; not actual USB tether or interface isolation validation'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
     if args.dlna:report['scope']=f'Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API{actual_sdk}; not physical sender interoperability'
@@ -196,7 +196,7 @@ def main():
         elif args.castv2:
             from legacy_cast_client import run_instrument
             result=run_instrument(args,adb)
-        else:result=system_instrument(options) if args.system_media else adb('shell','am','instrument','-w',*options,args.package+'.test/io.buzincast.legacy.LegacyGestureChecks',timeout=420 if args.advertisement else 300 if args.https or args.orientation else 180)
+        else:result=system_instrument(options) if args.system_media else adb('shell','am','instrument','-w',*options,args.package+'.test/io.buzincast.legacy.LegacyGestureChecks',timeout=420 if args.advertisement else 300 if args.https or args.orientation or args.media_settings else 180)
         (args.output/'instrumentation.txt').write_text(result,encoding='utf-8')
         if 'INSTRUMENTATION_RESULT: status=pass' not in result or 'INSTRUMENTATION_CODE: -1' not in result:
             print(result[-12000:],flush=True)
@@ -204,7 +204,7 @@ def main():
         expected=('download=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'download=mp4_hls_dash_multiperiod_bframes_cancel_local_library') if args.download else ('recording=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'recording=native_h264_pcm_mkv_local_play_export_delete') if args.recording else 'native_url=native_http_play_info_rate_seek_stop_and_lifecycle' if args.native_url else 'dlna=shared_soap_playback_photos_and_lifecycle' if args.dlna else 'fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle' if args.fcast else 'url_service=native_handoff_http_controls_error_recovery_and_cleanup' if args.url_service else 'controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement' if args.controls else 'gestures=touch_and_dpad_across_receiver_restart'
         if args.orientation:expected='orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface'
         if args.advertisement:expected='advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings'
-        if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio'
+        if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints'
         if args.discovery:expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
         if args.approval:expected='approval=native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants'
         if args.pin:expected='pin=native_srp_proofs_ui_txt_background_disabled_and_stop'

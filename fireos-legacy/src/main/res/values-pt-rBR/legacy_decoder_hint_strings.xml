@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_decoder_hint_unavailable">Indisponível neste ambiente; a preferência salva é preservada.</string>
+    <string name="legacy_decoder_hint_request">API compatível: o decodificador pode ignorar ou rejeitar esta solicitação.</string>
+    <string name="legacy_decoder_auto_default">Usa o padrão seguro do sistema; nenhuma taxa máxima é solicitada.</string>
+</resources>

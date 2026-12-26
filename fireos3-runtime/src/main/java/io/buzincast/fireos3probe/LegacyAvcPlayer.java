@@ -7,6 +7,8 @@ import android.view.Surface;
 import java.io.IOException;
 import java.nio.ByteBuffer;
 import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Collections;
 
 /** API 17 streaming decoder. All MediaCodec operations belong to one worker. */
 final class LegacyAvcPlayer {
@@ -24,6 +26,9 @@ final class LegacyAvcPlayer {
     private final Listener listener;
     private final AudioPlaybackClock clock;
     private final boolean lowLatency,alignedRelease;
+    private final LegacyVideoDecoderPolicy decoderPolicy;
+    volatile Map<String,Integer> configuredHints=Collections.emptyMap();
+    volatile int hintFallbacks;
     private final LegacyFramePacing pacing=new LegacyFramePacing();
     private long releaseNs;
     volatile int nativeScheduledFrames,softwarePacedFrames;
@@ -57,8 +62,12 @@ final class LegacyAvcPlayer {
         this(surface,queue,listener,clock,lowLatency,false);
     }
     LegacyAvcPlayer(Surface surface,VideoFrameQueue queue,Listener listener,AudioPlaybackClock clock,boolean lowLatency,boolean alignedRelease) {
+        this(surface,queue,listener,clock,lowLatency,alignedRelease,LegacyVideoDecoderPolicy.DEFAULT);
+    }
+    LegacyAvcPlayer(Surface surface,VideoFrameQueue queue,Listener listener,AudioPlaybackClock clock,boolean lowLatency,
+                    boolean alignedRelease,LegacyVideoDecoderPolicy decoderPolicy) {
         setSurface(surface,null);this.queue = queue; this.listener = listener; this.clock = clock;
-        this.lowLatency=lowLatency;this.alignedRelease=alignedRelease;
+        this.lowLatency=lowLatency;this.alignedRelease=alignedRelease;this.decoderPolicy=decoderPolicy;
     }
 
     void setSurface(Surface surface,Runnable whenReleased) {
@@ -124,17 +133,38 @@ final class LegacyAvcPlayer {
 
     private void configure(AvcConfig next) throws IOException {
         releaseCodec();
-        MediaFormat format = MediaFormat.createVideoFormat("video/avc", next.width, next.height);
+        Map<String,Integer> hints=decoderPolicy.hints(android.os.Build.VERSION.SDK_INT,lowLatency);
+        try {startCodec(next,hints);}
+        catch(IOException | RuntimeException rejected) {
+            if(hints.isEmpty())throw rejected;
+            // Optional codec hints may be rejected even on a supported SDK.
+            // Release that instance and retry the same AVC configuration once.
+            hintFallbacks++;
+            android.util.Log.w("LegacyAvcPlayer","Optional MediaFormat hints rejected; retrying without hints",rejected);
+            startCodec(next,Collections.<String,Integer>emptyMap());
+        }
+        config=next;
+        listener.resized(next.width,next.height);
+    }
+
+    private void startCodec(AvcConfig next,Map<String,Integer> hints) throws IOException {
+        MediaFormat format = MediaFormat.createVideoFormat("video/avc",next.width,next.height);
         format.setByteBuffer("csd-0", ByteBuffer.wrap(next.spsWithStartCode()));
         format.setByteBuffer("csd-1", ByteBuffer.wrap(next.ppsWithStartCode()));
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, VideoFrameQueue.MAX_BYTES);
-        if(lowLatency && android.os.Build.VERSION.SDK_INT>=30)format.setInteger("low-latency",1);
-        codec = MediaCodec.createDecoderByType("video/avc");
-        codec.configure(format, target.value, null, 0);
-        codec.start();
-        inputs = codec.getInputBuffers();
-        config = next;
-        listener.resized(next.width,next.height);
+        for(Map.Entry<String,Integer> hint:hints.entrySet())format.setInteger(hint.getKey(),hint.getValue());
+        MediaCodec candidate=MediaCodec.createDecoderByType("video/avc");
+        boolean started=false;
+        try {
+            candidate.configure(format,target.value,null,0);
+            candidate.start();
+            ByteBuffer[] buffers=candidate.getInputBuffers();
+            codec=candidate;inputs=buffers;configuredHints=hints;started=true;
+        } finally {
+            if(!started)try {candidate.release();} catch(RuntimeException cleanup) {
+                android.util.Log.w("LegacyAvcPlayer","Could not release rejected decoder",cleanup);
+            }
+        }
     }
 
     private void enqueue(VideoFrameQueue.Frame frame, StopSignal stop) throws InterruptedException {
@@ -251,7 +281,7 @@ final class LegacyAvcPlayer {
     private void releaseCodec() {
         pacing.reset();
         MediaCodec previous = codec;
-        codec = null; inputs = null; timestamps.clear(); nextTokenUs=1000;
+        codec = null; inputs = null; configuredHints=Collections.emptyMap(); timestamps.clear(); nextTokenUs=1000;
         if (previous != null) previous.release();
     }
 }

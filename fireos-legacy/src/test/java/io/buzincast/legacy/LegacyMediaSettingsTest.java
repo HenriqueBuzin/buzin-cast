@@ -77,6 +77,34 @@ public class LegacyMediaSettingsTest {
         settings.put("oboe_buffer_frames","4096");assertEquals(0,read(settings).outputBufferFrames);
         assertEquals("4096",settings.get("oboe_buffer_frames"));
     }
+    @Test public void advancedDecoderPrefsPreserveModernKeysAndUnavailableEffectiveMode() {
+        Map<String,Object> settings=new HashMap<>();
+        ReceiverOptions defaults=read(settings);
+        assertTrue(defaults.videoDecoderPolicy.enforceSdr);
+        assertTrue(defaults.videoDecoderPolicy.allowFrameDrop);
+        assertEquals("auto",defaults.videoDecoderPolicy.operatingRate);
+        assertTrue(defaults.audioDecoderPolicy.realtimePriority);
+        for(boolean value:new boolean[]{false,true})for(String rate:new String[]{"auto","on","off"}) {
+            settings.put("enforce_sdr",value);settings.put("allow-frame-drop",!value);
+            settings.put("priority",value);settings.put("operating_rate",rate);
+            Map<String,Object> before=new HashMap<>(settings);
+            ReceiverOptions applied=read(settings);
+            assertEquals(value,applied.videoDecoderPolicy.enforceSdr);
+            assertEquals(!value,applied.videoDecoderPolicy.allowFrameDrop);
+            assertEquals(value,applied.audioDecoderPolicy.realtimePriority);
+            assertEquals(rate,applied.videoDecoderPolicy.operatingRate);
+            assertTrue(applied.videoDecoderPolicy.hints(17,true).isEmpty());
+            assertTrue(applied.videoDecoderPolicy.hints(22,true).isEmpty());
+            assertFalse(applied.audioDecoderPolicy.supportsSystemDecoderPriority());
+            assertEquals(before,settings);
+        }
+        settings.put("enforce_sdr",0);settings.put("allow-frame-drop","false");
+        settings.put("priority","false");settings.put("operating_rate","unknown");
+        ReceiverOptions corrupt=read(settings);
+        assertTrue(corrupt.videoDecoderPolicy.enforceSdr);assertTrue(corrupt.videoDecoderPolicy.allowFrameDrop);
+        assertTrue(corrupt.audioDecoderPolicy.realtimePriority);assertEquals("auto",corrupt.videoDecoderPolicy.operatingRate);
+        assertEquals("unknown",settings.get("operating_rate"));
+    }
     @Test public void softwareDecoderPreferencesMatchModernDefaultsWithoutChangingEffectiveBackend() {
         Map<String,Object> settings=new HashMap<>();
         assertTrue(read(settings).audioDecoderPolicy.forceSwAlac);

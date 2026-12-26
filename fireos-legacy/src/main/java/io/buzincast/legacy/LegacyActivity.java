@@ -668,6 +668,21 @@ public final class LegacyActivity extends Activity {
             idle.setTag("idle_preview");addSpaced(body,idle,-2);
             diagnosticToggle(body,R.string.setting_debug_overlay,R.string.setting_debug_overlay_desc,"debug_enabled",prefs.debugEnabled());
             diagnosticToggle(body,R.string.setting_benchmark_log,R.string.setting_benchmark_log_desc,"benchmark_log",prefs.benchmarkLog());
+            io.buzincast.fireos3probe.LegacyVideoDecoderPolicy decoder=prefs.videoDecoderPolicy();
+            int sdk=android.os.Build.VERSION.SDK_INT;
+            decoderSwitch(body,R.string.setting_enforce_sdr,R.string.setting_enforce_sdr_desc,"enforce_sdr",
+                decoder.enforceSdr,io.buzincast.fireos3probe.LegacyVideoDecoderPolicy.supportsSdrTag(sdk));
+            decoderSwitch(body,R.string.setting_key_allow_frame_drop,R.string.setting_key_allow_frame_drop_desc,"allow-frame-drop",
+                decoder.allowFrameDrop,io.buzincast.fireos3probe.LegacyVideoDecoderPolicy.supportsFrameDrop(sdk));
+            io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoder=prefs.audioDecoderPolicy();
+            decoderSwitch(body,R.string.setting_realtime_decoder_priority,R.string.setting_realtime_decoder_priority_desc,"priority",
+                audioDecoder.realtimePriority,audioDecoder.supportsSystemDecoderPriority());
+            boolean rateSupported=io.buzincast.fireos3probe.LegacyVideoDecoderPolicy.supportsOperatingRate(sdk);
+            LinearLayout rate=row(this,getString(R.string.setting_operating_rate)+" · "+decoderRateLabel(decoder.operatingRate),
+                getString(R.string.setting_operating_rate_desc)+" · "+getString(!rateSupported?R.string.legacy_decoder_hint_unavailable:
+                    !"on".equals(decoder.operatingRate)?R.string.legacy_decoder_auto_default:R.string.legacy_decoder_hint_request),
+                this::decoderRateDialog);
+            rate.setTag("operating_rate");addSpaced(body,rate,-2);
             restartToggle(body,R.string.setting_scheduled_output_buffer_release,
                 android.os.Build.VERSION.SDK_INT>=21?R.string.setting_scheduled_output_buffer_release_desc:R.string.legacy_software_frame_pacing_desc,
                 "scheduled_output_buffer_release",prefs.scheduledOutputBufferRelease());
@@ -699,6 +714,31 @@ public final class LegacyActivity extends Activity {
             }
             audioOutputSettings(body);
         }
+    }
+    private void decoderSwitch(LinearLayout body,int title,int detail,String key,boolean requested,boolean supported) {
+        LinearLayout control=row(this,getString(title)+" · "+getString(requested?R.string.chip_on:R.string.chip_off),
+            getString(detail)+" · "+getString(supported?R.string.legacy_decoder_hint_request:R.string.legacy_decoder_hint_unavailable),
+            ()-> {prefs.bool(key,!requested);restart();});
+        control.setTag(key);addSpaced(body,control,-2);
+    }
+    private String decoderRateLabel(String value) {
+        return getString("on".equals(value)?R.string.chip_on:"off".equals(value)?R.string.chip_off:R.string.chip_auto);
+    }
+    private void decoderRateDialog() {
+        Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,-2);
+        addSpaced(outer,text(this,getString(R.string.setting_operating_rate),18,WHITE,true),-2);
+        Button selected=null;
+        for(String value:new String[]{"auto","on","off"}) {
+            final String choice=value;
+            Button option=button(this,R.string.setting_operating_rate,false,()-> {
+                prefs.operatingRate(choice);dialog.dismiss();restart();
+            });
+            option.setText(decoderRateLabel(value));option.setTag("operating-rate-"+value);
+            option.setSelected(value.equals(prefs.videoDecoderPolicy().operatingRate));
+            addSpaced(outer,option,48);if(option.isSelected())selected=option;
+        }
+        outer.addView(button(this,R.string.tv_edit_cancel,false,dialog::dismiss));show(dialog);
+        if(selected!=null)selected.requestFocus();
     }
     private void audioDecoderSetting(LinearLayout body,int title,String key,int codec) {
         io.buzincast.fireos3probe.LegacyAudioDecoderPolicy policy=prefs.audioDecoderPolicy();

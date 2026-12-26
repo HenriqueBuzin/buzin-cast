@@ -95,6 +95,25 @@ reais nas duas versões e nos dispositivos-alvo.
   de ALAC, AAC-LC e AAC-ELD (480/512 amostras), mudança independente de
   preferências, áudio contínuo e a mesma sessão/saída. Não promete
   decodificação por hardware nos aparelhos antigos nem mede latência física.
+- Quatro opções avançadas preservam as chaves/defaults atuais, inclusive
+  a prioridade do decoder de áudio (`priority=true`), marcação SDR
+  (`enforce_sdr=true`), descarte interno (`allow-frame-drop=true`) e
+  taxa de operação (`operating_rate=auto`). As chaves MediaFormat são
+  aplicadas somente nas APIs compatíveis: respectivamente, tags SDR
+  BT.709/faixa limitada/transferência a partir de API24, controle de
+  descarte API29 e taxa máxima 32767 explicitamente ligada a partir de
+  API23. O modo Auto mantém o padrão seguro do sistema no legado, sem
+  reproduzir a heurística GPU/codec da versão atual. SDR é marcação de
+  formato, não conversão HDR; o descarte interno não substitui os limites
+  defensivos da fila/sincronização. A prioridade do codec de áudio não
+  se aplica ao FFmpeg; a prioridade da thread de áudio permanece separada.
+  Nas API17/API22 a interface sinaliza a indisponibilidade e preserva
+  a preferência; nenhum desses parâmetros é enviado ao codec. Uma
+  configuração opcional rejeitada em API posterior libera o codec e testa
+  uma única vez a configuração AVC sem hints. O cenário de mídia exige
+  controles, reinício, valores aplicados e frames AVC reais sem hints
+  indisponíveis; não comprova que um decoder físico moderno honra esses
+  parâmetros. HEVC continua sem suporte no caminho de espelhamento legado.
 - O alinhamento de quadros usa `scheduled_output_buffer_release`, desligado
   por padrão e aplicado após reinício. Com áudio, usa o relógio PCM existente;
   sem áudio ancora timestamps de vídeo no relógio monotônico, com

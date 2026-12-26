@@ -81,6 +81,11 @@ final class LegacyPreferences {
         return LegacyMediaSettings.bool(settings,"low_latency",LegacyMediaSettings.plan(settings,capabilities).getLowLatency());
     }
     io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoderPolicy() {return LegacyMediaSettings.audioDecoderPolicy(preferences.getAll());}
+    io.buzincast.fireos3probe.LegacyVideoDecoderPolicy videoDecoderPolicy() {return LegacyMediaSettings.videoDecoderPolicy(preferences.getAll());}
+    void operatingRate(String rate) {
+        if(!io.buzincast.fireos3probe.LegacyVideoDecoderPolicy.validRate(rate))throw new IllegalArgumentException("Invalid decoder rate");
+        preferences.edit().putString("operating_rate",rate).apply();
+    }
     boolean syncClientVolume() {return LegacyMediaSettings.bool(preferences.getAll(),"sync_client_volume",true);}
     boolean alacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"alac_enabled",false);}
     boolean aacEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"aac_enabled",true);}

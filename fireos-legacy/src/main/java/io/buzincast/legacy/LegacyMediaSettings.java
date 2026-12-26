@@ -48,11 +48,16 @@ final class LegacyMediaSettings {
             bool(settings,"overscanned",false),bounded(settings,"audio_latency_ms",-1,-1,1000),
             bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true),
             bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES),
-            bool(settings,"scheduled_output_buffer_release",false),audioDecoderPolicy(settings));
+            bool(settings,"scheduled_output_buffer_release",false),audioDecoderPolicy(settings),videoDecoderPolicy(settings));
     }
     static io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoderPolicy(Map<String,?> settings) {
         return new io.buzincast.fireos3probe.LegacyAudioDecoderPolicy(
-            bool(settings,"force_sw_alac",true),bool(settings,"force_sw_aac",false));
+            bool(settings,"force_sw_alac",true),bool(settings,"force_sw_aac",false),bool(settings,"priority",true));
+    }
+    static io.buzincast.fireos3probe.LegacyVideoDecoderPolicy videoDecoderPolicy(Map<String,?> settings) {
+        String rate=string(settings,"operating_rate","auto");
+        return new io.buzincast.fireos3probe.LegacyVideoDecoderPolicy(bool(settings,"enforce_sdr",true),
+            bool(settings,"allow-frame-drop",true),io.buzincast.fireos3probe.LegacyVideoDecoderPolicy.validRate(rate)?rate:"auto");
     }
     static QualityPlan plan(Map<String,?> settings,DeviceCapabilities capabilities) {
         try {return LegacyProfiles.choose(string(settings,"experience_profile",LegacyProfiles.KEYS[0]),capabilities);}

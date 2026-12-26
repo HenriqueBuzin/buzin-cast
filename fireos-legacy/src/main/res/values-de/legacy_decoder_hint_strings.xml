@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_decoder_hint_unavailable">In dieser Laufzeit nicht verfügbar; die gespeicherte Einstellung bleibt erhalten.</string>
+    <string name="legacy_decoder_hint_request">Unterstützte API: Der Decoder kann die Anforderung ignorieren oder ablehnen.</string>
+    <string name="legacy_decoder_auto_default">Verwendet den sicheren Systemstandard; keine maximale Rate wird angefordert.</string>
+</resources>

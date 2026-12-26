@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="legacy_decoder_hint_unavailable">Unavailable in this runtime; the saved preference is preserved.</string>
+    <string name="legacy_decoder_hint_request">Supported API: the decoder may ignore or reject this request.</string>
+    <string name="legacy_decoder_auto_default">Uses the safe platform default; no maximum rate is requested.</string>
+</resources>
