@@ -20,10 +20,13 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
 test('controle pausa a amostra e segundo plano sai da tela liberando a sessão', () => {
   const session = {
     load: jest.fn(),
+    clearSource: jest.fn(),
     setVolume: jest.fn(),
     attachSurface: jest.fn(),
     detachSurface: jest.fn(),
     setPlaying: jest.fn(),
+    seek: jest.fn(),
+    setSpeed: jest.fn(),
     togglePause: jest.fn(),
     stop: jest.fn(() => Promise.resolve()),
   };
@@ -59,8 +62,8 @@ test('importa legenda, acompanha a posição do player e fecha o envio ao sair',
     update = changed;
     changed({state: 'playing', seconds: 1.5});
     return {
-      load: jest.fn(), setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
-      setPlaying: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve()),
+      load: jest.fn(), clearSource: jest.fn(), setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
+      setPlaying: jest.fn(), seek: jest.fn(), setSpeed: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve()),
     };
   });
   const fixtureUrl = 'http://fixture.invalid/oneshot';

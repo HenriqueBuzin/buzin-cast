@@ -61,7 +61,10 @@ export function createDlnaReceiver(
       session?.detachSurface(surface);
       surface = undefined;
     }
-    if (wasPlaying) {player?.pause();}
+    if (wasPlaying) {
+      session?.clearSource();
+      player?.pause();
+    }
     if (!keepPhotoViewer) {
       photoHistory.length = 0;
       photoIndex = 0;
@@ -247,11 +250,11 @@ export function createDlnaReceiver(
         if (args.Speed !== '1') {throw new DlnaFault(717, 'Play speed not supported');}
         if (!uri) {throw new DlnaFault(702, 'No Contents');}
         if (state === 'STOPPED') {startMedia(uri);}
-        else if (state === 'PAUSED_PLAYBACK') {player?.play().catch(() => {endMedia(); publishEvents();});}
+        else if (state === 'PAUSED_PLAYBACK' || state === 'TRANSITIONING') {session?.setPlaying(true);}
         break;
       case 'Pause':
-        if (uri?.kind !== 'player' || (state !== 'PLAYING' && state !== 'PAUSED_PLAYBACK')) {throw new DlnaFault(701, 'Transition not available');}
-        player?.pause();
+        if (uri?.kind !== 'player' || !['PLAYING', 'PAUSED_PLAYBACK', 'TRANSITIONING'].includes(state)) {throw new DlnaFault(701, 'Transition not available');}
+        session?.setPlaying(false);
         break;
       case 'Stop':
         endMedia();
@@ -261,7 +264,7 @@ export function createDlnaReceiver(
           throw new DlnaFault(701, 'Transition not available');
         }
         if (!['REL_TIME', 'ABS_TIME'].includes(args.Unit)) {throw new DlnaFault(710, 'Seek mode not supported');}
-        player.currentTime = Math.min(player.duration, parseDlnaTime(args.Target));
+        session?.seek(Math.min(player.duration, parseDlnaTime(args.Target)));
         break;
       case 'GetPositionInfo':
         return {Track: uri ? '1' : '0', TrackDuration: time, TrackMetaData: uri?.metadata || '',

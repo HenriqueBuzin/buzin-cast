@@ -14,6 +14,7 @@ import type {ConnectionApprovalRequest} from './connectionApproval';
 import {SubtitleButton, SubtitleCaption, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSubtitles';
 import type {PlaybackSnapshot} from './playbackSession';
 import VideoViewport from './VideoViewport';
+import {MAX_NETWORK_RETRIES} from './playbackSession';
 import DlnaPhotoViewer from './DlnaPhotoViewer';
 import DownloadButton from './DownloadButton';
 
@@ -140,8 +141,12 @@ export default function FCastScreen({onBack, protocol = 'fcast'}: {onBack: () =>
       {!photo && <Text style={styles.details}>
         {snapshot
           ? `${
-              snapshot.state === 'error'
+              snapshot.retryAttempt
+                ? `Reconectando (${snapshot.retryAttempt}/${MAX_NETWORK_RETRIES})…`
+                : snapshot.state === 'error'
                 ? 'Falha de reprodução'
+                : snapshot.state === 'loading'
+                ? 'Preparando reprodução…'
                 : snapshot.state === 'paused'
                 ? 'Pausado'
                 : snapshot.state === 'ended'

@@ -38,6 +38,11 @@ HLS e DASH locais também passaram no VVD ARM64 pelo MSE. Descoberta e
 recepção com emissores físicos, streams ao vivo e troca de qualidade ainda
 precisam de validação.
 
+Ao reproduzir mídia por URL, o Vega faz até três novas tentativas em
+falhas transitórias de rede. A tela mostra **Reconectando**, e a reprodução
+retoma da posição anterior quando a origem volta a responder. Voltar ou
+parar a mídia cancela as tentativas.
+
 AirPlay por URL passou no VVD ARM64 com MP4 HTTP, posição inicial, relógio
 avançando, pausa, busca, retomada, Stop e liberação ao Voltar. É ativado em
 **Receber → AirPlay por URL**, por conexão manual em porta dinâmica,

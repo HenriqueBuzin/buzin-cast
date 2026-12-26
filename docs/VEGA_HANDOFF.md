@@ -1,5 +1,23 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Recuperação da reprodução por URL
+
+O Vega tenta reabrir a mídia HTTP(S) até três vezes após uma falha de
+conexão, com intervalos de 1,5, 3 e 4,5 segundos. A tela indica a tentativa
+em andamento. O player mantém os cabeçalhos, a posição, a velocidade, o
+volume e a intenção de pausar ou reproduzir. Parar, trocar a mídia e sair
+do receptor cancelam as tentativas da sessão em curso. O espelhamento e a
+retransmissão usam fluxos ao vivo que dependem da sessão do emissor.
+
+No VVD ARM64, `tools/test_vega_fcast.py --recover` manteve a origem HTTP
+respondendo 503 até o app programar uma nova tentativa. MP4, HLS e DASH
+voltaram a reproduzir a partir da posição pedida e aceitaram pausa, busca,
+volume, velocidade e parada após a recuperação. Os 95 testes Jest
+cobriram também o limite de tentativas, os comandos durante a espera e
+o cancelamento. Lint, TypeScript e a validação ABI de ARM64, ARMv7 e x86_64
+passaram. A configuração de recuperação do Fire OS e os testes em rede
+com uma TV Vega física seguem pendentes.
+
 ## Entrada dos receptores na tela inicial
 
 **Receber** abre o menu com Espelhamento AirPlay, Áudio AirPlay,

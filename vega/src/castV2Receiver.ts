@@ -204,7 +204,7 @@ export function createCastV2Receiver(
           break;
         case 'SEEK': {
           const seconds = number(body, 'currentTime', 0, 31536000);
-          if (player) {player.currentTime = seconds;}
+          if (player) {playback?.seek(seconds);}
           else {pendingSeek = seconds;}
           if (snapshot) {snapshot = {...snapshot, seconds};}
           if (body.resumeState === 'PLAYBACK_START') {setPlaying(true);}

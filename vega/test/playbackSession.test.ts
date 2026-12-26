@@ -7,6 +7,7 @@ jest.mock('../src/adaptivePlayback', () => ({createAdaptivePlayback: jest.fn()})
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({
   VideoPlayer: jest.fn(),
+  MediaError: {MEDIA_ERR_NETWORK: 2},
 }));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
@@ -29,6 +30,7 @@ function fakePlayer() {
     pause: jest.fn(),
     load: jest.fn(),
     currentTime: 1.5,
+    error: {code: 0, message: ''},
     paused: false,
     volume: 1,
     src: '',
@@ -360,4 +362,108 @@ test('registra frames e superfície sem interromper reprodução quando a métri
   expect(changed).toHaveBeenLastCalledWith({state: 'playing', seconds: 1.5});
   await session.stop();
   expect(Network.recordVideoPlaybackQuality).toHaveBeenLastCalledWith(-1, -1, false);
+});
+
+test('recupera a URL na mesma posição e preserva os comandos durante a espera', async () => {
+  jest.useFakeTimers();
+  const player = {...fakePlayer(), setSrcWithCustomHeaders: jest.fn()};
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let opened!: () => void;
+  const ready = new Promise<void>(resolve => {opened = resolve;});
+  const changed = jest.fn();
+  const session = createPlaybackSession(opened, changed, null);
+  await ready;
+  session.attachSurface('display');
+  const request = {url: 'https://example.com/clip.mp4', headers: {'X-Media': 'fixture'}, position: 0, speed: 1};
+  await session.load(request);
+  player.currentTime = 5;
+  player.listeners.get('playing')?.();
+  player.error = {code: 3, message: 'gst_soup_http_src_parse_status:\nService Unavailable (503), URL: https://example.com/clip.mp4'};
+  player.listeners.get('error')?.();
+  player.listeners.get('error')?.();
+  player.currentTime = 0;
+  expect(changed).toHaveBeenLastCalledWith({state: 'loading', seconds: 5, retryAttempt: 1});
+  await jest.advanceTimersByTimeAsync(1499);
+  expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({state: 'loading', seconds: 5, retryAttempt: 1});
+  session.setPlaying(false);
+  session.seek(6);
+  session.setSpeed(1.25);
+  session.setVolume(0.3);
+  await jest.advanceTimersByTimeAsync(1);
+  expect(player.setSrcWithCustomHeaders.mock.calls).toEqual(Array(2).fill([request.url, request.headers]));
+  player.listeners.get('loadedmetadata')?.();
+  expect(player.currentTime).toBe(6);
+  expect(player).toMatchObject({playbackRate: 1.25, volume: 0.3});
+  expect(player.play).toHaveBeenCalledTimes(1);
+  expect(changed).toHaveBeenLastCalledWith({state: 'paused', seconds: 6});
+  session.setPlaying(true);
+  expect(player.play).toHaveBeenCalledTimes(2);
+  await session.stop();
+});
+
+test('limita tentativas por mídia e cancela a próxima ao receber Stop ou Voltar', async () => {
+  jest.useFakeTimers();
+  const player = {...fakePlayer(), setSrcWithCustomHeaders: jest.fn()};
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let opened!: () => void;
+  const ready = new Promise<void>(resolve => {opened = resolve;});
+  const changed = jest.fn();
+  const session = createPlaybackSession(opened, changed, null);
+  await ready;
+  const first = {url: 'https://example.com/clip.mp4', headers: {'X-Media': 'fixture'}, position: 0, speed: 1};
+  await session.load(first);
+  player.error.code = 2;
+  for (const delay of [1500, 3000, 4500]) {
+    player.listeners.get('error')?.();
+    await jest.advanceTimersByTimeAsync(delay);
+    player.listeners.get('playing')?.();
+  }
+  player.listeners.get('error')?.();
+  expect(changed).toHaveBeenLastCalledWith({state: 'error', seconds: 1.5});
+  expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(4);
+  await session.load({...first, url: 'https://example.com/other.mp4'});
+  player.listeners.get('error')?.();
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({state: 'loading', retryAttempt: 1}));
+  session.clearSource();
+  await jest.advanceTimersByTimeAsync(9000);
+  expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(5);
+  await session.load(first);
+  player.listeners.get('error')?.();
+  await session.stop();
+  await jest.advanceTimersByTimeAsync(9000);
+  expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(6);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test('reabre o manifesto com os mesmos cabeçalhos após um erro de rede do Shaka', async () => {
+  jest.useFakeTimers();
+  const player = fakePlayer();
+  const stop = jest.fn(() => Promise.resolve());
+  const load = jest.fn(() => Promise.resolve());
+  let onError!: (retryable: boolean) => void;
+  jest.mocked(createAdaptivePlayback).mockImplementation((_player, callback) => {onError = callback; return {load, stop};});
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let opened!: () => void;
+  const ready = new Promise<void>(resolve => {opened = resolve;});
+  const changed = jest.fn();
+  const session = createPlaybackSession(opened, changed, null);
+  await ready;
+  session.attachSurface('display');
+  const request = {url: 'https://example.com/live.mpd', headers: {'X-Media': 'fixture'}, position: 0, speed: 1, mimeType: 'application/dash+xml'};
+  await session.load(request);
+  player.currentTime = 5;
+  player.listeners.get('playing')?.();
+  const staleError = onError;
+  staleError(true);
+  expect(changed).toHaveBeenLastCalledWith({state: 'loading', seconds: 5, retryAttempt: 1});
+  await jest.advanceTimersByTimeAsync(1500);
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(load).toHaveBeenLastCalledWith(request.url, 5, request.mimeType, request.headers);
+  player.listeners.get('playing')?.();
+  staleError(false);
+  expect(changed).toHaveBeenLastCalledWith({state: 'playing', seconds: 5});
+  onError(false);
+  expect(changed).toHaveBeenLastCalledWith({state: 'error', seconds: 5});
+  await session.stop();
 });

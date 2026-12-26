@@ -11,12 +11,17 @@ interface AdaptivePlayer {
   load(url: string, position: number, mime: string): Promise<void>;
   destroy(): Promise<void>;
   configure(settings: Record<string, unknown>): void;
-  addEventListener(event: string, callback: () => void): void;
+  addEventListener(event: string, callback: (event: {detail?: unknown}) => void): void;
   getNetworkingEngine(): {registerRequestFilter(filter: (type: number, request: {headers: Record<string, string>}) => void): void};
 }
 type Shaka = {
   Player: new () => AdaptivePlayer;
   polyfill: {installAll(): void};
+  util: {Error: {
+    Category: {NETWORK: number};
+    Severity: {CRITICAL: number};
+    Code: {HTTP_ERROR: number; TIMEOUT: number; BAD_HTTP_STATUS: number};
+  }};
   net: {NetworkingEngine: {registerScheme(scheme: string, plugin: unknown, priority: number, progress: boolean): void}; HttpFetchPlugin: {parse: unknown}};
 };
 let library: Shaka | undefined;
@@ -66,12 +71,26 @@ function loadLibrary(player: Media.VideoPlayer): Shaka {
   return library;
 }
 
-export function createAdaptivePlayback(player: Media.VideoPlayer, onError: () => void) {
+export function createAdaptivePlayback(player: Media.VideoPlayer, onError: (retryable: boolean) => void) {
   const shaka = loadLibrary(player);
   const engine = new shaka.Player();
-  engine.addEventListener('error', onError);
   let closed = false;
   let closing: Promise<void> | undefined;
+  function report(error: unknown, event: boolean) {
+    if (closed) {return;}
+    const {Category, Severity, Code} = shaka.util.Error;
+    const problem = error as {severity?: number; category?: number; code?: number; data?: unknown[]} | undefined;
+    if (event && problem?.severity !== Severity.CRITICAL) {return;}
+    // Let Shaka handle its own recoverable events. Reload only after a
+    // terminal fetch failure, never for an invalid manifest or DRM error.
+    const status = problem?.data?.[1];
+    onError(problem?.category === Category.NETWORK && (
+      problem.code === Code.HTTP_ERROR || problem.code === Code.TIMEOUT ||
+      (problem.code === Code.BAD_HTTP_STATUS && typeof status === 'number' &&
+        (status === 408 || (status >= 500 && status < 600)))
+    ));
+  }
+  engine.addEventListener('error', event => report(event.detail, true));
   return {
     async load(url: string, position: number, mime: string, headers: Record<string, string>) {
       await engine.attach(player);
@@ -80,7 +99,8 @@ export function createAdaptivePlayback(player: Media.VideoPlayer, onError: () =>
       engine.getNetworkingEngine().registerRequestFilter((_type, request) => {
         Object.assign(request.headers, headers);
       });
-      await engine.load(url, position, mime);
+      try {await engine.load(url, position, mime);}
+      catch (error) {report(error, false); throw error;}
     },
     stop() {
       closed = true;

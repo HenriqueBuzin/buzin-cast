@@ -21,7 +21,10 @@ afterEach(() => {jest.useRealTimers(); jest.clearAllMocks(); globalThis.URL = or
 function setup(mode: 'url' | 'mirror' | 'relay' = 'url') {
   const packets: string[] = [];
   const player = {duration: 8, playbackRate: 1, currentTime: 0, pause: jest.fn(), play: jest.fn(() => Promise.resolve())};
-  const media = {load: jest.fn(() => Promise.resolve()), setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(), setPlaying: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
+  const media = {load: jest.fn(() => Promise.resolve()), clearSource: jest.fn(),
+    setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
+    setPlaying: jest.fn(), seek: jest.fn(), setSpeed: jest.fn(),
+    togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
   let ready!: Parameters<typeof createPlaybackSession>[0];
   let change!: Parameters<typeof createPlaybackSession>[1];
   jest.mocked(createPlaybackSession).mockImplementation((onReady, onChange) => {ready = onReady; change = onChange; return media;});
@@ -40,17 +43,18 @@ function setup(mode: 'url' | 'mirror' | 'relay' = 'url') {
 }
 
 test('encaminha URL e controles ao player e devolve observação real', () => {
-  const {receiver, send, change, player, media} = setup();
+  const {receiver, send, change, media} = setup();
   send('play', 1.5, 'https://example.com/clip.mp4');
   expect(media.load).toHaveBeenCalledWith({url: 'https://example.com/clip.mp4', headers: {}, position: 1.5, speed: 1});
   receiver.attachSurface(1, 'current'); receiver.attachSurface(0, 'old');
   expect(media.attachSurface).toHaveBeenCalledTimes(1);
   change({state: 'playing', seconds: 2});
   expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(2, 8, 1, true);
-  send('rate', 0); expect(player.pause).toHaveBeenCalledTimes(1);
-  send('seek', 3); expect(player.currentTime).toBe(3);
-  send('rate', 1); expect(player.play).toHaveBeenCalledTimes(1);
+  send('rate', 0); expect(media.setPlaying).toHaveBeenLastCalledWith(false);
+  send('seek', 3); expect(media.seek).toHaveBeenCalledWith(3);
+  send('rate', 1); expect(media.setPlaying).toHaveBeenLastCalledWith(true);
   send('stop');
+  expect(media.clearSource).toHaveBeenCalledTimes(1);
   expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
   receiver.stop(); receiver.stop();
   expect(Network.stopAirPlayUrl).toHaveBeenCalledTimes(1);
@@ -78,6 +82,7 @@ test('vídeo nativo troca URLs locais sem bloquear mudanças rápidas de formato
   send('volume', 0.125);
   expect(media.setVolume).toHaveBeenLastCalledWith(0.125);
   send('mirror', 0, url);
+  expect(media.load).toHaveBeenCalledWith(expect.objectContaining({recoverNetwork: false}));
   receiver.attachSurface(1, 'first');
   send('mirror', 0, url.replace('a'.repeat(64), 'b'.repeat(64)));
   receiver.attachSurface(1, 'stale'); receiver.attachSurface(2, 'next');

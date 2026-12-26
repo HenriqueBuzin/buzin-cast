@@ -22,7 +22,7 @@ export default function PlaybackScreen({onBack, recording}: {
   const subtitles = usePlaybackSubtitles(activeMedia ? 1 : null);
   useEffect(() => {
     const request = recording
-      ? {url: recording.url, headers: {}, position: 0, speed: 1}
+      ? {url: recording.url, headers: {}, position: 0, speed: 1, recoverNetwork: false}
       : undefined;
     const active = createPlaybackSession(() => setReady(true), setSnapshot, request);
     session.current = active;

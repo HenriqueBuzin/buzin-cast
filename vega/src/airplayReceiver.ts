@@ -37,6 +37,7 @@ export function createAirPlayReceiver(
     ownsMedia = false;
     downloadUrl = '';
     snapshot = null;
+    if (hadMedia) {session?.clearSource();}
     try {if (hadMedia) {player?.pause();}} catch { /* native release still follows on stop */ }
     if (!closed) {onReady(null); onChange(null);}
   }
@@ -137,7 +138,7 @@ export function createAirPlayReceiver(
           if (!session || !player) {throw new Error('Player is not ready');}
           lastPlay = Date.now();
           endMedia(); ownsMedia = true;
-          session.load(request);
+          session.load(mode === 'url' ? request : {...request, recoverNetwork: false});
           if (mode === 'url') {downloadUrl = request.url;}
           onReady(token);
         } else if (event.kind === 'stop') {
@@ -149,13 +150,11 @@ export function createAirPlayReceiver(
           if (!Number.isInteger(pin)) {throw new Error('Invalid native PIN');}
           onPin?.(String(pin).padStart(4, '0'));
         } else if (ownsMedia && player) {
-          if (event.kind === 'seek') {player.currentTime = number(event, 'value', 0, 31536000);}
+          if (event.kind === 'seek') {session?.seek(number(event, 'value', 0, 31536000));}
           else if (event.kind === 'rate') {
             const rate = number(event, 'value', 0, 4);
-            if (rate === 0) {player.pause();} else {
-              player.playbackRate = rate;
-              player.play().catch(fail);
-            }
+            if (rate > 0) {session?.setSpeed(rate);}
+            session?.setPlaying(rate > 0);
           }
         }
       }

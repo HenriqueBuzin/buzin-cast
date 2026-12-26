@@ -25,6 +25,7 @@ def main():
     parser.add_argument("--media", choices=("mp4", "hls", "dash"), default="mp4")
     parser.add_argument("--fixtures", type=Path)
     parser.add_argument("--approval", action="store_true", help="Exercise the TV approval flow")
+    parser.add_argument("--recover", action="store_true", help="Keep the HTTP source offline until Vega starts a new load")
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
         parser.error("Only emulator-N is allowed; never a physical TV")
@@ -49,6 +50,7 @@ def main():
     history, requests, observations = [], [], []
     result = {"serial": args.serial, "physicalValidation": False, "media": args.media, "checks": {}}
     saved_approval = None
+    source_available = threading.Event()
 
     def run(arguments, timeout=30):
         completed = subprocess.run([sdk, *arguments], capture_output=True, text=True,
@@ -104,8 +106,13 @@ def main():
                 self.send_error(404)
                 return
             content, content_type = media_files[self.path]
-            requests.append({"fixture": self.path, "customHeader": self.headers.get("X-Buzin-Test"),
-                             "range": self.headers.get("Range")})
+            entry = {"fixture": self.path, "customHeader": self.headers.get("X-Buzin-Test"),
+                     "range": self.headers.get("Range")}
+            requests.append(entry)
+            if args.recover and self.path == manifest and not source_available.is_set():
+                entry["unavailable"] = True
+                self.send_error(503)
+                return
             start, end = 0, len(content) - 1
             byte_range = self.headers.get("Range")
             if byte_range:
@@ -225,6 +232,24 @@ def main():
         request = {"container": media_files[manifest][1], "url": "http://127.0.0.1:40880" + manifest,
                    "headers": {"X-Buzin-Test": "vega-fcast"}, "time": 1, "speed": 1}
         send(1, request, fragmented=True)
+        if args.recover:
+            # A retry keeps the requested start point in the loading snapshot.
+            # Wait for that signal before returning any successful response.
+            deadline = time.monotonic() + 25
+            while time.monotonic() < deadline:
+                raw = shell("-c", COMPONENT, "if test -f /data/playback-state.json; then cat /data/playback-state.json; fi")
+                state = json.loads(raw) if raw else {}
+                if state.get("state") == "error":
+                    raise RuntimeError("The system player stopped without scheduling a retry")
+                if state.get("state") == "loading" and state.get("seconds") == request["time"]:
+                    break
+                time.sleep(0.2)
+            else:
+                raise RuntimeError("Vega did not reach the recovery state while the source was unavailable")
+            if not any(entry.get("unavailable") for entry in requests):
+                raise RuntimeError("The HTTP outage was not observed")
+            source_available.set()
+            result["checks"]["recoveryRequestedPosition"] = state["seconds"]
         result["checks"]["playing"] = until(6, lambda b: b["state"] == 1 and b["time"] >= 1)
         send(2)
         paused = until(6, lambda b: b["state"] == 2)

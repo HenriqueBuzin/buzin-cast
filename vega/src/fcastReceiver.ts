@@ -27,6 +27,7 @@ export function createFCastReceiver(
   function endMedia() {
     ++token;
     if (ownsMedia && !closed) {
+      session?.clearSource();
       try {
         player?.pause();
       } catch {
@@ -134,24 +135,22 @@ export function createFCastReceiver(
     }
     switch (opcode) {
       case 2:
-        player.pause();
+        session.setPlaying(false);
         break;
       case 3:
-        player
-          .play()
-          .catch(() => Network.fcastError(client, 'Playback failed'));
+        session.setPlaying(true);
         break;
       case 4:
         endMedia();
         break;
       case 5:
-        player.currentTime = number(body, 'time', 0, 31536000);
+        session.seek(number(body, 'time', 0, 31536000));
         break;
       case 8:
-        player.volume = number(body, 'volume', 0, 1);
+        session.setVolume(number(body, 'volume', 0, 1));
         break;
       case 10:
-        player.playbackRate = number(body, 'speed', 0.25, 4);
+        session.setSpeed(number(body, 'speed', 0.25, 4));
         break;
     }
     publish();

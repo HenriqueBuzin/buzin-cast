@@ -42,10 +42,13 @@ test('comandos válidos controlam o player; Play inválido e eventos antigos nã
   };
   const media = {
     load: jest.fn(),
+    clearSource: jest.fn(),
     setVolume: jest.fn(),
     attachSurface: jest.fn(),
     detachSurface: jest.fn(),
     setPlaying: jest.fn(),
+    seek: jest.fn(),
+    setSpeed: jest.fn(),
     togglePause: jest.fn(),
     stop: jest.fn(() => Promise.resolve()),
   };
@@ -77,15 +80,15 @@ test('comandos válidos controlam o player; Play inválido e eventos antigos nã
   receiver.attachSurface(0, 'stale');
   expect(media.attachSurface).toHaveBeenCalledTimes(1);
   send(2);
-  expect(player.pause).toHaveBeenCalledTimes(1);
+  expect(media.setPlaying).toHaveBeenLastCalledWith(false);
   send(3);
-  expect(player.play).toHaveBeenCalledTimes(1);
+  expect(media.setPlaying).toHaveBeenLastCalledWith(true);
   send(5, {time: 3});
-  expect(player.currentTime).toBe(3);
+  expect(media.seek).toHaveBeenCalledWith(3);
   send(8, {volume: 0.35});
-  expect(player.volume).toBe(0.35);
+  expect(media.setVolume).toHaveBeenCalledWith(0.35);
   send(10, {speed: 1.25});
-  expect(player.playbackRate).toBe(1.25);
+  expect(media.setSpeed).toHaveBeenCalledWith(1.25);
   jest.advanceTimersByTime(600);
   send(1, {url: 'file:///data/private.mp4', container: 'video/mp4'});
   expect(Network.fcastError).toHaveBeenCalledWith(
@@ -94,8 +97,9 @@ test('comandos válidos controlam o player; Play inválido e eventos antigos nã
   );
   expect(media.stop).not.toHaveBeenCalled();
   send(4, {}, 2);
-  expect(media.stop).not.toHaveBeenCalled();
+  expect(media.clearSource).not.toHaveBeenCalled();
   send(4);
+  expect(media.clearSource).toHaveBeenCalledTimes(1);
   expect(media.stop).not.toHaveBeenCalled();
   receiver.stop();
   receiver.stop();
@@ -119,7 +123,9 @@ test('negociação de versão inválida encerra somente o controlador atual', ()
 
 test('a porta só abre depois que o player nativo conclui initialize', () => {
   let ready: Parameters<typeof createPlaybackSession>[0] | undefined;
-  const media = {load: jest.fn(), setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(), setPlaying: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
+  const media = {load: jest.fn(), clearSource: jest.fn(), setVolume: jest.fn(),
+    attachSurface: jest.fn(), detachSurface: jest.fn(), setPlaying: jest.fn(),
+    seek: jest.fn(), setSpeed: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
   jest.mocked(createPlaybackSession).mockImplementation((callback) => {ready = callback; return media;});
   const receiver = createFCastReceiver(jest.fn(), jest.fn(), jest.fn());
   expect(Network.startFCast).not.toHaveBeenCalled();

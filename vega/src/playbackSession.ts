@@ -1,5 +1,5 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system player selected by the SDK resolver; validated with doctor and VVD. */
-import {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
+import {MediaError, VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import Network from './turbo-modules/BuzinNetwork';
 import {createAdaptivePlayback} from './adaptivePlayback';
 
@@ -12,6 +12,7 @@ export type PlaybackState =
 export type PlaybackSnapshot = {
   state: PlaybackState;
   seconds: number;
+  retryAttempt?: number;
 };
 export type PlaybackRequest = {
   url: string;
@@ -20,11 +21,23 @@ export type PlaybackRequest = {
   speed: number;
   mimeType?: string;
   autoplay?: boolean;
+  recoverNetwork?: boolean;
 };
 
 // A quick Back/reopen must wait for the previous native decoder to be released.
 let releaseBarrier: Promise<void> = Promise.resolve();
 const SAMPLE = 'file:///pkg/assets/raw/media/playback-sample.mp4';
+export const MAX_NETWORK_RETRIES = 3;
+const RETRY_INTERVAL_MS = 1500;
+
+function isNativeNetworkError(error: MediaError | null | undefined): boolean {
+  if (!error) {return false;}
+  if (error.code === MediaError.MEDIA_ERR_NETWORK) {return true;}
+  // The Vega HTTP source can report a server response as MEDIA_ERR_DECODE.
+  // Only accept transient statuses from its HTTP status parser.
+  return error.message.includes('gst_soup_http_src_parse_status') &&
+    /\n[^\r\n]* \((?:408|5\d\d)\), URL:/.test(error.message);
+}
 
 export function createPlaybackSession(
   onReady: (player: VideoPlayer) => void,
@@ -36,6 +49,7 @@ export function createPlaybackSession(
   let initialized = false;
   let surface: string | undefined;
   let sourceGeneration = 0;
+  let sourceStarted = false;
   let sourceReady = false;
   let adaptive: ReturnType<typeof createAdaptivePlayback> | undefined;
   let sourceBarrier: Promise<void> = Promise.resolve();
@@ -45,12 +59,17 @@ export function createPlaybackSession(
   let timer: ReturnType<typeof setInterval> | undefined;
   let snapshot: PlaybackSnapshot = {state: 'loading', seconds: 0};
   const listeners: Array<[string, () => void]> = [];
-  let position = request?.position || 0;
+  let position: number | undefined;
+  let speed = 1;
   let volume = 1;
   let volumeOverride = false;
   let volumeOnPlaying = false;
   let hasSource = request !== null;
-  let autoplay = request?.autoplay !== false;
+  let autoplay = true;
+  let currentSource: PlaybackRequest | undefined;
+  let retryAttempt = 0;
+  let retryTimer: ReturnType<typeof setTimeout> | undefined;
+  let recovering = false;
   function observe() {
     if (!timer) {
       timer = setInterval(() => {
@@ -62,15 +81,24 @@ export function createPlaybackSession(
       }, 250);
     }
   }
-  function configure(source: PlaybackRequest) {
+  function load(source: PlaybackRequest) {
     if (!player || !initialized || closed) {
       throw new Error('Player is not ready');
     }
+    cancelRetry();
+    retryAttempt = 0;
+    currentSource = source;
+    position = source.position || undefined;
+    speed = source.speed;
+    autoplay = source.autoplay !== false;
+    return configure(source);
+  }
+
+  function configure(source: PlaybackRequest) {
     ++sourceGeneration;
     failed = false;
     hasSource = true;
-    position = source.position;
-    autoplay = source.autoplay !== false;
+    sourceStarted = false;
     sourceReady = false;
     volumeOnPlaying = true;
     const generation = sourceGeneration;
@@ -84,26 +112,35 @@ export function createPlaybackSession(
       if (closed || generation !== sourceGeneration || !player) {return;}
       const volumeAtLoad = volume;
       player.volume = volumeAtLoad;
-      player.playbackRate = source.speed;
+      sourceStarted = true;
       if (source.mimeType) {
-        adaptive = createAdaptivePlayback(player, () => {
-          if (generation === sourceGeneration) {fail();}
+        const initialPosition = position ?? 0;
+        adaptive = createAdaptivePlayback(player, (retryable) => {
+          if (generation === sourceGeneration) {handleError(retryable);}
         });
-        await adaptive.load(source.url, source.position, source.mimeType, source.headers);
+        await adaptive.load(source.url, initialPosition, source.mimeType, source.headers);
+        if (closed || generation !== sourceGeneration) {return;}
+        if (position !== undefined && position !== initialPosition) {
+          player.currentTime = position;
+        }
+        position = undefined;
+        if (!autoplay) {recovering = false;}
       } else if (Object.keys(source.headers).length) {
         player.setSrcWithCustomHeaders(source.url, source.headers);
       } else {
         // The native custom-header setter rejects an empty header list.
         player.src = source.url;
       }
-      if (closed || generation !== sourceGeneration) {return;}
+      if (closed || generation !== sourceGeneration || retryTimer !== undefined || failed) {return;}
       if (volume !== volumeAtLoad) {player.volume = volume;}
+      // Both URL loads and MSE attachment reset the native playback rate.
+      player.playbackRate = speed;
       sourceReady = true;
-      if (!autoplay) {publish('paused');}
-      else if (surface) {player.play().catch(fail);}
+      if (!autoplay && !recovering) {publish('paused');}
+      else if (autoplay && surface) {play();}
     });
     sourceBarrier.catch(() => {
-      if (generation === sourceGeneration) {fail();}
+      if (generation === sourceGeneration && retryTimer === undefined) {fail();}
     });
     observe();
     return sourceBarrier;
@@ -129,14 +166,16 @@ export function createPlaybackSession(
     if (closed || (failed && state !== 'error')) {
       return;
     }
-    if (initialized && player && !failed) {
+    if (recovering && state === 'loading') {
+      snapshot = {state, seconds: position ?? snapshot.seconds, retryAttempt};
+    } else if (initialized && player && !failed) {
       const seconds = player.currentTime;
       snapshot = {
         state,
         seconds: Number.isFinite(seconds) && seconds >= 0 ? seconds : 0,
       };
     } else {
-      snapshot = {...snapshot, state};
+      snapshot = {state, seconds: snapshot.seconds};
     }
     try {
       Network.recordPlaybackState(state, snapshot.seconds);
@@ -152,12 +191,63 @@ export function createPlaybackSession(
       return;
     }
     failed = true;
+    cancelRetry();
     if (timer) {
       clearInterval(timer);
       timer = undefined;
     }
     // Preserve the last observation if a native getter is no longer available.
     publish('error');
+  }
+
+  function cancelRetry() {
+    if (retryTimer !== undefined) {
+      clearTimeout(retryTimer);
+      retryTimer = undefined;
+    }
+    recovering = false;
+  }
+
+  function handleError(retryable: boolean) {
+    if (closed || failed || retryTimer !== undefined || snapshot.state === 'ended') {return;}
+    const source = currentSource;
+    if (!retryable || !source || source.recoverNetwork === false ||
+        !/^https?:\/\//i.test(source.url) || retryAttempt >= MAX_NETWORK_RETRIES) {
+      fail();
+      return;
+    }
+    position ??= snapshot.seconds;
+    recovering = true;
+    sourceStarted = false;
+    sourceReady = false;
+    const generation = ++sourceGeneration;
+    retryTimer = setTimeout(() => {
+      retryTimer = undefined;
+      if (!closed && generation === sourceGeneration) {configure(source);}
+    }, ++retryAttempt * RETRY_INTERVAL_MS);
+    publish('loading');
+  }
+
+  function play() {
+    const generation = sourceGeneration;
+    player?.play().catch(() => {
+      if (generation === sourceGeneration) {
+        handleError(isNativeNetworkError(player?.error));
+      }
+    });
+  }
+
+  function setPlaying(value: boolean) {
+    autoplay = value;
+    if (!closed && sourceReady && surface && player) {
+      try {
+        if (value) {play();}
+        else {
+          player.pause();
+          if (!recovering) {publish('paused');}
+        }
+      } catch {fail();}
+    }
   }
 
   const starting = previousRelease.then(async () => {
@@ -170,9 +260,12 @@ export function createPlaybackSession(
       const event = state === 'paused' ? 'pause' : state;
       const handler = () => {
         try {
+          if (!sourceStarted) {return;}
           if (state === 'error') {
-            fail();
+            handleError(isNativeNetworkError(player?.error));
           } else {
+            if (recovering && state === 'paused') {return;}
+            recovering = false;
             if (state === 'playing' && volumeOnPlaying && volumeOverride && !closed && player) {
               // Vega may acknowledge volume before the native pipeline can
               // apply it. Reapply the sender's level when playback starts.
@@ -194,11 +287,15 @@ export function createPlaybackSession(
       return;
     }
     const seek = () => {
-      if (!closed && !failed && player && position > 0) {
+      if (!closed && !failed && sourceStarted && !adaptive && player) {
         try {
           const target = position;
-          position = 0;
-          player.currentTime = target;
+          position = undefined;
+          if (target !== undefined) {player.currentTime = target;}
+          if (recovering && !autoplay) {
+            recovering = false;
+            publish('paused');
+          }
         } catch {
           fail();
         }
@@ -207,9 +304,10 @@ export function createPlaybackSession(
     listeners.push(['loadedmetadata', seek]);
     player.addEventListener('loadedmetadata', seek);
     if (request) {
-      configure(request);
+      load(request);
     } else if (request === undefined) {
       player.volume = 0.15;
+      sourceStarted = true;
       player.src = SAMPLE;
       sourceReady = true;
     }
@@ -220,8 +318,17 @@ export function createPlaybackSession(
   starting.catch(fail);
 
   return {
-    load(source: PlaybackRequest) {
-      return configure(source);
+    load,
+    clearSource() {
+      if (closed || !hasSource) {return;}
+      cancelRetry();
+      ++sourceGeneration;
+      hasSource = false;
+      sourceStarted = false;
+      sourceReady = false;
+      currentSource = undefined;
+      position = undefined;
+      adaptive?.stop().catch(() => {});
     },
     setVolume(value: number) {
       if (!Number.isFinite(value) || value < 0 || value > 1) {
@@ -237,14 +344,7 @@ export function createPlaybackSession(
         try {
           player.setSurfaceHandle(handle);
           surface = handle;
-          if (hasSource && sourceReady && autoplay) {
-            const generation = sourceGeneration;
-            player.play().catch(() => {
-              if (generation === sourceGeneration) {
-                fail();
-              }
-            });
-          }
+          if (hasSource && sourceReady && autoplay) {play();}
         } catch {
           fail();
         }
@@ -256,31 +356,20 @@ export function createPlaybackSession(
         surface = undefined;
       }
     },
-    setPlaying(value: boolean) {
-      autoplay = value;
-      if (!closed && sourceReady && surface && player) {
-        try {
-          if (value) {player.play().catch(fail);}
-          else {
-            player.pause();
-            publish('paused');
-          }
-        } catch {
-          fail();
-        }
+    setPlaying,
+    seek(seconds: number) {
+      if (!closed && hasSource && player) {
+        if (sourceReady && (!recovering || player.readyState > 0)) {player.currentTime = seconds;}
+        else {position = seconds;}
       }
+    },
+    setSpeed(value: number) {
+      speed = value;
+      if (!closed && sourceReady && player) {player.playbackRate = value;}
     },
     togglePause() {
       if (!closed && initialized && player) {
-        try {
-          if (player.paused) {
-            player.play().catch(fail);
-          } else {
-            player.pause();
-          }
-        } catch {
-          fail();
-        }
+        setPlaying(recovering || !sourceReady ? !autoplay : player.paused);
       }
     },
     stop(): Promise<void> {
@@ -288,6 +377,7 @@ export function createPlaybackSession(
         return closing;
       }
       closed = true;
+      cancelRetry();
       if (timer) {
         clearInterval(timer);
       }
