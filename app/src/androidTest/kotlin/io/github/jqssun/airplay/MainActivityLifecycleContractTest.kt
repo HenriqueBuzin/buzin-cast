@@ -1476,13 +1476,14 @@ class MainActivityLifecycleContractTest {
 
             // Keep consecutive presses in the same main-loop turn. Waiting for
             // the first accessibility label can consume the feedback window.
-            main {
-                repeat(2) {
-                    assertTrue("Right press did not reach the player",
-                        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, KeyEvent.KEYCODE_DPAD_RIGHT)))
-                    activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, KeyEvent.KEYCODE_DPAD_RIGHT))
+            fun pressPlayerKey(code: Int, count: Int = 1) = main {
+                repeat(count) {
+                    assertTrue("Remote key $code did not reach the player",
+                        activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_DOWN, code)))
+                    activity.dispatchKeyEvent(KeyEvent(KeyEvent.ACTION_UP, code))
                 }
             }
+            pressPlayerKey(KeyEvent.KEYCODE_DPAD_RIGHT, 2)
             awaitVisiblePlayerLabel(cumulative)
             await("Two remote presses did not seek 20 seconds") {
                 player()?.currentPosition?.let { it in 20_000L..20_999L } == true
@@ -1493,7 +1494,9 @@ class MainActivityLifecycleContractTest {
             }
             assertNull("Remote seek feedback did not expire", nodeBounds(cumulative))
 
-            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            // Use the same owned player window for both directions. A global
+            // key event can instead land on the emulator's system input consumer.
+            pressPlayerKey(KeyEvent.KEYCODE_DPAD_LEFT)
             awaitVisiblePlayerLabel(backwards)
             await("The remote left press did not seek back ten seconds") {
                 player()?.currentPosition?.let { it in 10_000L..10_999L } == true
@@ -1510,12 +1513,12 @@ class MainActivityLifecycleContractTest {
             if (nodeBounds(label) != null) return
             Thread.sleep(20)
         }
-        fail("The player did not show $label")
+        fail("The player did not show $label; ${instrumentation.uiAutomation.failureWindowEvidence()}")
     }
 
     private fun nodeBounds(label: String): Rect? {
         val automation = instrumentation.uiAutomation
-        if (Build.VERSION.SDK_INT >= 34) automation.clearCache()
+        automation.invalidateContractCache()
         val root = automation.rootInActiveWindow ?: return null
         fun visit(node: AccessibilityNodeInfo): Rect? {
             if (node.isVisibleToUser && (node.text?.toString() == label ||

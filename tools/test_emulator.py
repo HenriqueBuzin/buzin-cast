@@ -968,6 +968,15 @@ class Suite:
                 print(f"PASS instrumentation shard {selector}: {len(expected)} methods", flush=True)
             except Exception as failure:
                 entry.update(state="failed", error=f"{type(failure).__name__}: {str(failure)[:1200]}")
+                # Preserve the live driver/system evidence before the next
+                # shard resets the app process and fills the logcat ring.
+                if deadline-time.monotonic() > 45:
+                    try:
+                        logcat = path.with_name(path.stem+"-logcat.txt")
+                        logcat.write_text(self.adb("logcat", "-d", "-t", "12000"), encoding="utf-8")
+                        entry["logcat"] = logcat.name
+                    except Exception as log_failure:
+                        entry["logcat_error"] = str(log_failure)[:1200]
                 failed.append(entry.copy())
                 print(f"FAIL instrumentation shard {selector}: {entry['error']}", flush=True)
             finally:

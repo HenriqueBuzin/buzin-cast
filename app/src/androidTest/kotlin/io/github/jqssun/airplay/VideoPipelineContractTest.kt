@@ -28,6 +28,7 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
@@ -210,6 +211,49 @@ class VideoPipelineContractTest {
             release.join(10_000)
             restart.join(10_000)
             recovering.release()
+        }
+    }
+
+    @Test fun pipelineLifecycleEglWindowPublishesSuccessiveColorsWithoutExternalTexture() {
+        // Isolate the actual EGL window and ImageReader from SurfaceTexture,
+        // external-OES sampling and MediaCodec. If the GPU's own readback and
+        // the consumer disagree, retain both pieces of evidence rather than
+        // treating a stale/black pixel as a passing video frame.
+        val size = 64
+        val format = windowPixelFormat()
+        ImageReader.newInstance(size, size, format, 3).use { reader ->
+            EglCore().use { egl ->
+                val window = egl.windowSurface(reader.surface)
+                assertNotEquals(EGL14.EGL_NO_SURFACE, window)
+                assertTrue(egl.makeCurrent(window))
+                val graphics = "vendor=${GLES20.glGetString(GLES20.GL_VENDOR)}, " +
+                    "renderer=${GLES20.glGetString(GLES20.GL_RENDERER)}, " +
+                    "version=${GLES20.glGetString(GLES20.GL_VERSION)}, visual=$format"
+                android.util.Log.i("VideoPipelineContract", graphics)
+                try {
+                    for ((expected, components) in listOf(
+                        Color.GREEN to floatArrayOf(0f, 1f, 0f),
+                        Color.RED to floatArrayOf(1f, 0f, 0f),
+                        Color.BLUE to floatArrayOf(0f, 0f, 1f),
+                    )) {
+                        GLES20.glViewport(0, 0, size, size)
+                        GLES20.glClearColor(components[0], components[1], components[2], 1f)
+                        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                        val pixel = ByteBuffer.allocateDirect(4)
+                        GLES20.glReadPixels(size / 2, size / 2, 1, 1, GLES20.GL_RGBA,
+                            GLES20.GL_UNSIGNED_BYTE, pixel)
+                        assertEquals("GPU readback failed ($graphics)", GLES20.GL_NO_ERROR, GLES20.glGetError())
+                        val readback = Color.rgb(pixel.get(0).toInt() and 0xff,
+                            pixel.get(1).toInt() and 0xff, pixel.get(2).toInt() and 0xff)
+                        assertEquals("GPU framebuffer differs from clear color ($graphics)", expected, readback)
+                        assertTrue("EGL window could not present the verified GPU frame ($graphics)", egl.swap(window))
+                        awaitPixels(reader, expected, expected)
+                    }
+                } finally {
+                    egl.makeCurrent()
+                    egl.destroySurface(window)
+                }
+            }
         }
     }
 

@@ -498,6 +498,8 @@ class CoverageAutomationTest(unittest.TestCase):
                 with self.assertRaisesRegex(AssertionError, "1 of 2 instrumentation shards"):
                     suite.instrumentation(28)
             self.assertEqual(partial, (suite.out/"instrumentation-shard-01.txt").read_text())
+            self.assertEqual("Success", (suite.out/"instrumentation-shard-01-logcat.txt").read_text())
+            suite.adb.assert_any_call("logcat", "-d", "-t", "12000")
             result, = suite.results
             self.assertFalse(result["passed"])
             self.assertEqual(1, len(result["failed_shards"]))

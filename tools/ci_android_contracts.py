@@ -88,6 +88,61 @@ def verify_contracts(expected, transcript):
     return len(executed)
 
 
+def collect_file(command, destination, timeout=45):
+    """Capture bounded diagnostic evidence, treating missing output as a failure."""
+    destination.parent.mkdir(parents=True, exist_ok=True)
+    with destination.open("wb") as log:
+        subprocess.run(command, stdout=log, stderr=subprocess.DEVNULL, check=True, timeout=timeout)
+    if not destination.stat().st_size:
+        raise ValueError(f"Empty evidence: {destination.name}")
+
+
+def run_contract_group(serial, output, class_name, prefix, coverage=False):
+    selector, expected = contract_selection(class_name, (SOURCES / f"{class_name}.kt").read_text(), prefix)
+    transcript = output / f"{class_name}.txt"
+    adb = ["adb", "-s", serial]
+    run_as = ["run-as", "com.buzincast.tv"]
+    profiles = ("android.ec", "native.profraw")
+    command = adb + ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selector), RUNNER]
+    entry = {"class": BASE + class_name, "expected": len(expected), "passed": False}
+    fresh = False
+    try:
+        if coverage:
+            # Each instrumentation invocation creates an independent process.
+            # Do not attribute a previous process's profile to this class.
+            subprocess.run(adb + ["shell"] + run_as + ["rm", "-f"] +
+                           [f"files/coverage/{name}" for name in profiles], check=True, timeout=45)
+            fresh = True
+        with transcript.open("wb") as log:
+            subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=900, check=True)
+        entry["executed"] = verify_contracts(expected, transcript.read_text(errors="replace"))
+        entry["passed"] = True
+    except Exception as failure:
+        entry["error"] = str(failure)
+    finally:
+        # Retain per-class logcat before subsequent UI suites overwrite the
+        # ring buffer. Diagnostics are not a substitute for a passing transcript.
+        try:
+            collect_file(adb + ["logcat", "-d", "-t", "12000"], output / f"{class_name}-logcat.txt")
+        except Exception as failure:
+            entry["logcat_error"] = str(failure)
+        if coverage and fresh:
+            entry["profiles"] = {}
+            for name in profiles:
+                destination = output / "coverage" / f"{class_name}-{name}"
+                try:
+                    collect_file(adb + ["exec-out"] + run_as + ["cat", f"files/coverage/{name}"], destination)
+                    entry["profiles"][name] = destination.stat().st_size
+                except Exception as failure:
+                    entry.setdefault("profile_errors", {})[name] = str(failure)
+                    entry["passed"] = False
+    if entry["passed"]:
+        print(f"PASS {class_name}: {entry['executed']} contracts without skips or failures", flush=True)
+    else:
+        print(f"FAIL {class_name}: {entry.get('error', entry.get('profile_errors'))}", flush=True)
+    return entry
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--serial", required=True)
@@ -98,21 +153,8 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     results = []
     for class_name, prefix in PROFILES[args.profile]:
-        selector, expected = contract_selection(class_name, (SOURCES / f"{class_name}.kt").read_text(), prefix)
-        transcript = args.output / f"{class_name}.txt"
-        command = ["adb", "-s", args.serial, "shell", "am", "instrument", "-w", "-r",
-                   "-e", "class", shlex.quote(selector), RUNNER]
-        entry = {"class": BASE + class_name, "expected": len(expected), "passed": False}
-        try:
-            with transcript.open("wb") as log:
-                subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=900, check=True)
-            entry["executed"] = verify_contracts(expected, transcript.read_text(errors="replace"))
-            entry["passed"] = True
-            print(f"PASS {class_name}: {entry['executed']} contracts without skips or failures", flush=True)
-        except Exception as failure:
-            entry["error"] = str(failure)
-            print(f"FAIL {class_name}: {failure}", flush=True)
-        results.append(entry)
+        results.append(run_contract_group(args.serial, args.output, class_name, prefix,
+                                          coverage=args.profile == "compat"))
         (args.output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
     if not all(entry["passed"] for entry in results):
         raise SystemExit(1)

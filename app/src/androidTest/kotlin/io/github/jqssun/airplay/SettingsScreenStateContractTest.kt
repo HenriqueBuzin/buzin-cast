@@ -534,6 +534,7 @@ class SettingsScreenStateContractTest {
         wrapContext: (Context) -> Context = { it },
         viewModel: () -> MainViewModel = { model },
         currentScroll: State<ScrollState>? = null,
+        touchMode: Boolean? = null,
         block: () -> Unit,
     ) {
         val baseContext = if (tv) isolated.createConfigurationContext(Configuration(isolated.resources.configuration).apply {
@@ -563,10 +564,36 @@ class SettingsScreenStateContractTest {
                     }
                 } }
             }
-            await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
-            try { block() } finally {
-                scenario.onActivity { it.window.callback = it }
-                activity = null
+            var originalTouchMode: Boolean? = null
+            try {
+                if (touchMode != null) {
+                    instrumentation.runOnMainSync {
+                        originalTouchMode = requireNotNull(activity).window.decorView.isInTouchMode
+                    }
+                    // Direct dispatch to our owned decor bypasses InputDispatcher,
+                    // which normally changes the framework's touch mode on a tap.
+                    // A TV in non-touch mode may immediately refocus an editor
+                    // after Compose clears focus. Reproduce a real touch session.
+                    if (originalTouchMode != touchMode) instrumentation.setInTouchMode(touchMode)
+                    await("The settings fixture did not enter the requested touch mode") {
+                        var matching = false
+                        instrumentation.runOnMainSync {
+                            matching = requireNotNull(activity).window.decorView.isInTouchMode == touchMode
+                        }
+                        matching
+                    }
+                }
+                await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
+                block()
+            } finally {
+                try {
+                    originalTouchMode?.let {
+                        if (it != touchMode) instrumentation.setInTouchMode(it)
+                    }
+                } finally {
+                    scenario.onActivity { it.window.callback = it }
+                    activity = null
+                }
             }
         }
     }
@@ -631,7 +658,7 @@ class SettingsScreenStateContractTest {
                 .apply { isAccessible = true }.get(replacement) as AsyncLogStore
         }
         try {
-            screen(viewModel = { current.value }) {
+            screen(viewModel = { current.value }, touchMode = true) {
                 reveal("First receiver")
                 instrumentation.runOnMainSync { current.value = replacement }
                 reveal("Second receiver")

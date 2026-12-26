@@ -4727,3 +4727,59 @@ method identities, preserved historical layouts, failed shard retention,
 and rejection of missing/empty raw profiles. These checks validate the
 orchestration only; fresh hosted Android runtime results and all 48 exact
 coverage counters are still required for acceptance.
+
+## Verified live diagnostic: API22, API25 and API31 — 2026-12-26
+
+The [targeted workflow 51980304390](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51980304390)
+ran source `b8bb9f0b8dd82bd763d47d613be6c67083e4a60d`. Three completed
+artifacts were downloaded and independently verified against their
+published SHA-256 checksums. Their runner status codes show:
+
+| Runtime | Successful / selected | Remaining failures | Artifact / SHA-256 |
+|---|---:|---|---|
+| API22 compat | 51 / 52 | One settings focus assertion | 17925370162 / `ae3da759dbb34080d48b3440a24306760699063c59ae29452d4965ef1388e305` |
+| API25 normal | 155 / 156 | Same settings focus assertion | 17924358167 / `c02d6c3f37e1aba3e4cd1d6019b728884e951c1673a5412124bca2534ff32a47` |
+| API31 normal | 31 / 42 | Ten video pixel assertions; one remote seek feedback assertion | 17924912486 / `1d3912b6ae517006ce674391076c7dce88b3441ffae1e8e4ad53cf361d3efcb6` |
+
+API22 passed all 24 JNI contracts (ALAC, audio and output), all 26
+decoder-selection contracts and the gesture contract. API25 passed
+all 23 relay, all 23 selected receiver, and all eight selected video
+pipeline contracts, including the real EGL producer. These are
+successful runtime methods, not a complete replay or a metric
+certificate. API31 ran the complete 19-test video class: nine passed,
+ten observed black or stale colors, including decoded H.264 and the
+actual EGL producer. The swangle backend did not resolve the failures.
+Four of five selected MainActivity contracts passed; the failed remote
+seek test observed +20s but did not observe -10s after the timeout.
+
+Both old-API settings failures show the new receiver value saved and
+the editor still focused after IME Done. The owned-window tap introduced
+in the previous repair bypasses the system input dispatcher's normal
+transition to touch mode. The touch-specific fixture now explicitly
+enters and verifies Android touch mode before editing and restores the
+original mode after testing. The original focus-release, model routing,
+preference persistence and switch assertions are unchanged. The remote
+seek test now dispatches both directions to the same owned player window,
+requires each down event to be consumed, refreshes accessibility caches
+on API29–33 as well as the newest APIs and records foreground-window
+evidence on timeout. Both position and feedback assertions remain.
+
+The new graphics contract verifies three distinct true-color frames
+directly on the actual GPU framebuffer using glReadPixels, then verifies
+the same colors in an ImageReader after each EGL swap, with no
+SurfaceTexture or MediaCodec in the path. It records the GL vendor,
+renderer, version and native EGL visual. The existing external texture
+and decoded-video assertions are unchanged. This differential contract
+will distinguish the EGL/readback path from the external-texture path;
+it is not evidence of a graphics fix until executed.
+
+Focused diagnostics now retain bounded logcat evidence per class, and
+capture separate nonempty raw JVM/native profiles for **every** compat
+class before its process is replaced, including failed classes if a
+profile is available. Missing profiles block successful diagnostics;
+failed transcripts remain failed even if the raw profiles exist.
+Complete matrix failures also preserve the affected shard's logcat
+before the next shard when the original deadline permits. Diagnostic
+profiles are never merged into the sealed acceptance matrix. All
+105 local coverage-automation tests passed; real Android execution
+and all required metric counters remain outstanding.

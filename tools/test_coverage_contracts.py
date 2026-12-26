@@ -1,6 +1,10 @@
+import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
-from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, verify_contracts
+from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, run_contract_group, verify_contracts
 
 
 def transcript(*cases):
@@ -62,3 +66,66 @@ class FocusedContractTests(unittest.TestCase):
                     transcript(*sorted(cases)).replace("STATUS_CODE: 0", "STATUS_CODE: -3", 1)]:
             with self.assertRaises(AssertionError):
                 verify_contracts(cases, bad)
+
+    def test_compat_profiles_are_captured_before_next_process_even_on_failed_method(self):
+        name = "NativeAlacContractTest"
+        _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        commands = []
+        def emulator(command, **kwargs):
+            commands.append(command)
+            if "instrument" in command:
+                kwargs["stdout"].write(transcript(*sorted(expected)).replace("OK (", "FAILURES!!! (").encode())
+            elif "logcat" in command:
+                kwargs["stdout"].write(b"first process diagnostics")
+            elif "exec-out" in command:
+                kwargs["stdout"].write(b"raw process profile")
+            return subprocess.CompletedProcess(command, 0)
+
+        with TemporaryDirectory() as directory, patch("ci_android_contracts.subprocess.run", side_effect=emulator):
+            output = Path(directory)
+            result = run_contract_group("emulator-5554", output, name, None, coverage=True)
+            self.assertFalse(result["passed"])
+            self.assertEqual({"android.ec", "native.profraw"}, set(result["profiles"]))
+            self.assertTrue((output / f"{name}-logcat.txt").is_file())
+            self.assertEqual(b"raw process profile", (output / "coverage" / f"{name}-native.profraw").read_bytes())
+        self.assertIn("rm", commands[0])
+        self.assertIn("instrument", commands[1])
+        self.assertIn("logcat", commands[2])
+        self.assertEqual(2, sum("exec-out" in cmd for cmd in commands))
+
+    def test_green_compat_transcript_cannot_pass_without_fresh_raw_pair(self):
+        name = "NativeAlacContractTest"
+        _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        def emulator(command, **kwargs):
+            if "instrument" in command:
+                kwargs["stdout"].write(transcript(*sorted(expected)).encode())
+            elif "logcat" in command or command[-1].endswith("android.ec"):
+                if "stdout" in kwargs:
+                    kwargs["stdout"].write(b"evidence")
+            elif "exec-out" in command:
+                # A successful adb command producing zero bytes is not a profile.
+                pass
+            return subprocess.CompletedProcess(command, 0)
+
+        with TemporaryDirectory() as directory, patch("ci_android_contracts.subprocess.run", side_effect=emulator):
+            result = run_contract_group("emulator-5554", Path(directory), name, None, coverage=True)
+        self.assertEqual(len(expected), result["executed"])
+        self.assertFalse(result["passed"])
+        self.assertIn("native.profraw", result["profile_errors"])
+        self.assertEqual({"android.ec"}, set(result["profiles"]))
+
+    def test_standard_diagnostic_retains_class_log_without_requesting_coverage(self):
+        name = "NativeAlacContractTest"
+        _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        commands = []
+        def emulator(command, **kwargs):
+            commands.append(command)
+            kwargs["stdout"].write(transcript(*sorted(expected)).encode() if "instrument" in command else b"logcat")
+            return subprocess.CompletedProcess(command, 0)
+
+        with TemporaryDirectory() as directory, patch("ci_android_contracts.subprocess.run", side_effect=emulator):
+            result = run_contract_group("emulator-5554", Path(directory), name, None)
+        self.assertTrue(result["passed"])
+        self.assertEqual(2, len(commands))
+        self.assertNotIn("profiles", result)
+        self.assertFalse(any("exec-out" in cmd or "rm" in cmd for cmd in commands))

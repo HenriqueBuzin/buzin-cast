@@ -34,14 +34,7 @@ if (( api >= 23 )); then install_flags+=(-g); fi
 "${adb_command[@]}" shell settings put secure immersive_mode_confirmations confirmed
 "${adb_command[@]}" shell svc power stayon true
 "${adb_command[@]}" shell input keyevent KEYCODE_WAKEUP
+# The runner preserves a separate raw JVM/native checkpoint for each compat
+# class before the next instrumentation invocation, including failed classes
+# where available. The files remain diagnostic-only.
 python3 tools/ci_android_contracts.py --serial "$serial" --output "$out" --profile "$profile"
-
-# Retain the diagnostic's own raw profiles; these cannot be merged with the
-# separately sealed APKs in the complete coverage matrix.
-if [[ "$profile" == compat ]]; then
-    mkdir -p "$out/coverage"
-    for profile_name in android.ec native.profraw; do
-        "${adb_command[@]}" exec-out run-as com.buzincast.tv cat "files/coverage/$profile_name" > "$out/coverage/$profile_name"
-        test -s "$out/coverage/$profile_name"
-    done
-fi
