@@ -14,7 +14,11 @@ import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
 import org.junit.runner.RunWith
+import java.net.BindException
+import java.net.ConnectException
 import java.net.InetSocketAddress
+import java.net.ServerSocket
+import java.net.SocketAddress
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.CountDownLatch
@@ -67,11 +71,12 @@ class DlnaControlBoundaryContractTest {
         player: TestPlayer = TestPlayer(),
         describe: () -> RendererDescription = ::description,
         eventBody: (String) -> String = { "" },
+        authorize: (String) -> Boolean = { true },
         test: (ControlServer, CastSession) -> Unit,
     ) {
         val events = SubscriptionRegistry()
         val session = CastSession(player)
-        val server = ControlServer(0, describe, SoapRouter(session), events, eventBody, "BuzinCast-Test")
+        val server = ControlServer(0, describe, SoapRouter(session), events, eventBody, "BuzinCast-Test", authorize)
         try {
             server.start()
             assertTrue(server.boundPort > 0)
@@ -116,22 +121,123 @@ class DlnaControlBoundaryContractTest {
         assertTrue(response, "<friendlyName>Buzin HTTP boundary</friendlyName>" in response)
     }
 
-    @Test fun rejectsUnsupportedBodyFramingWithoutReachingPlayback() = withServer { server, session ->
-        for (header in listOf(
-            "Content-Length: -1",
-            "Content-Length: invalid",
-            "Content-Length: 2147483648",
-            "Content-Length: 262145",
-            "Content-Length: 0\r\nTransfer-Encoding: chunked",
-        )) {
-            val response = exchange(server,
-                "POST /ctl/avt HTTP/1.1\r\nHost: 127.0.0.1\r\n$header\r\n\r\n")
-            assertStatus(400, response)
-            assertEquals("unsupported request body", response.substringAfter("\r\n\r\n"))
-            assertNull("Invalid framing reached the router", session.currentUri)
-            assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+    @Test fun rejectsUnsupportedBodyFramingWithoutReachingPlayback() {
+        val approvals = AtomicInteger()
+        withServer(authorize = { approvals.incrementAndGet(); true }) { server, session ->
+            for (header in listOf(
+                "Content-Length: -1",
+                "Content-Length: +0",
+                "Content-Length: -0",
+                "Content-Length: ",
+                "Content-Length: invalid",
+                "Content-Length: 0\r\ncOnTeNt-LeNgTh: 1",
+                "Content-Length: 1\r\nContent-Length: 0",
+                "Content-Length: 2147483648",
+                "Content-Length: 262145",
+                "Content-Length: 0\r\nTransfer-Encoding: chunked",
+            )) {
+                val response = exchange(server,
+                    "POST /ctl/avt HTTP/1.1\r\nHost: 127.0.0.1\r\n$header\r\n\r\n")
+                assertStatus(400, response)
+                assertEquals("unsupported request body", response.substringAfter("\r\n\r\n"))
+                assertNull("Invalid framing reached the router", session.currentUri)
+                assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+                assertEquals("Malformed requests asked for playback approval", 0, approvals.get())
+            }
+            assertDescriptionAvailable(server)
+            assertEquals(0, approvals.get())
         }
+    }
+
+    @Test fun exactHeaderLimitAndCompleteFramingAreRequiredBeforeRouting() {
+        val descriptions = AtomicInteger()
+        withServer(describe = { descriptions.incrementAndGet(); description() }) { server, _ ->
+            val truncated = exchange(server, "GET /desc.xml HTTP/1.1\r\nHost: 127.0.0.1")
+            assertStatus(400, truncated)
+            assertEquals("incomplete request head", truncated.substringAfter("\r\n\r\n"))
+            assertEquals(0, descriptions.get())
+            assertStatus(400, exchange(server, "GET\r\n\r\n"))
+            assertEquals(0, descriptions.get())
+
+            val prefix = "GET /desc.xml HTTP/1.1\r\nX-Padding: "
+            val terminator = "\r\n\r\n"
+            fun head(size: Int) = prefix + "x".repeat(size - prefix.length - terminator.length) + terminator
+            assertStatus(200, exchange(server, head(16 * 1024)))
+            assertEquals(1, descriptions.get())
+            // The terminator itself counts toward the 16 KiB limit.
+            assertEquals("", exchange(server, head(16 * 1024 + 1)))
+            assertEquals(1, descriptions.get())
+            val repeated = exchange(server, "GET /desc.xml HTTP/1.1\r\nContent-Length: 0\r\ncontent-length: 0\r\n\r\n")
+            assertStatus(200, repeated)
+            assertEquals(2, descriptions.get())
+            val maxBody = "x".repeat(256 * 1024)
+            assertStatus(200, request(server, "GET", "/desc.xml", body = maxBody))
+            assertEquals(3, descriptions.get())
+            assertDescriptionAvailable(server)
+        }
+    }
+
+    @Test fun repeatedStartKeepsOneListenerAndStopCannotReopenAClosedPool() = withServer { server, _ ->
+        val initial = server.boundPort
         assertDescriptionAvailable(server)
+        server.start()
+        assertEquals(initial, server.boundPort)
+        assertDescriptionAvailable(server)
+        Socket().use { probe ->
+            probe.bind(InetSocketAddress("127.0.0.1", 0))
+            assertNotEquals(initial, probe.localPort)
+            server.stop()
+            assertEquals(0, server.boundPort)
+            server.stop()
+            server.start()
+            assertEquals(0, server.boundPort)
+            assertThrows(ConnectException::class.java) {
+                probe.connect(InetSocketAddress("127.0.0.1", initial), 5_000)
+            }
+        }
+    }
+
+    @Test fun failedBindAttemptsCloseAllocatedSocketsAndAllowAHealthyRetry() {
+        val events = SubscriptionRegistry()
+        val session = CastSession(TestPlayer())
+        val allocated = mutableListOf<ServerSocket>()
+        val attempts = AtomicInteger()
+        val server = ControlServer(
+            port = 0,
+            descriptionProvider = ::description,
+            router = SoapRouter(session),
+            events = events,
+            eventBody = { "" },
+            serverToken = "BuzinCast-Test",
+            authorize = { true },
+            serverFactory = {
+                val attempt = attempts.incrementAndGet()
+                if (attempt == 3) throw BindException("Fixture rejected socket allocation")
+                val socket = if (attempt <= 2) object : ServerSocket() {
+                    override fun bind(endpoint: SocketAddress?, backlog: Int) {
+                        throw BindException("Fixture rejected bind $attempt")
+                    }
+                } else ServerSocket()
+                allocated += socket
+                socket
+            },
+        )
+        try {
+            assertThrows(IllegalStateException::class.java) { server.start() }
+            assertEquals(0, server.boundPort)
+            assertEquals(2, attempts.get())
+            assertTrue("A failed bind retained its allocated socket", allocated.all { it.isClosed })
+            server.start()
+            assertEquals(4, attempts.get())
+            assertDescriptionAvailable(server)
+            assertFalse(allocated.last().isClosed)
+            server.stop()
+            assertTrue(allocated.all { it.isClosed })
+        } finally {
+            server.stop()
+            events.shutdown()
+            allocated.forEach { runCatching { it.close() } }
+        }
     }
 
     @Test fun closesOversizedHeadersAndHandlesPrematureEndOfSoapBody() = withServer { server, session ->

@@ -4648,3 +4648,24 @@ shows the launcher and the retained logs do not prove the cause.
 UI timeouts in those contracts now record live window ownership, type,
 title and focus before activity teardown; diagnostic exceptions cannot
 replace the original assertion. No assertion or required API is relaxed.
+
+### Compatible normal edition build recovered
+
+The [four-edition matrix 51963845927](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51963845927)
+for `40ab48f5a6d2baf753312e28d4802b2eda9c6581` successfully
+completed its previously failing `seal (compat)` job. The compiled
+artifact 17918724342 was downloaded, with SHA-256
+`8fbe0e0b7f3708e4371c53e10cec9e82e3530a9900f66779e31a4edb5241404c`
+independently verified. The actual `ci_coverage.py locate --variant
+compat` validator confirmed the original APK and instrumentation APK,
+class/native/source fingerprints, unit-test data and frozen native
+executable in the compiled-only snapshot
+`compat/raw/d11d2988f2834502aad0615ba16b9ec5`.
+
+The APK SHA-256 is
+`3d380b595053cfb3e4458a198fa9b6e1de4ff39c94308d38024ee655c982c429`,
+and its instrumentation APK SHA-256 is
+`a9fe721bbc1eecb1daa584992939afb4109261e9355ffc4514d9d2b6e9ad3a20`.
+This establishes build and measurement-input integrity, not an Android
+runtime pass or a coverage percentage. All three required compat
+replays (22, 25, 37) and all twelve counters remain mandatory.

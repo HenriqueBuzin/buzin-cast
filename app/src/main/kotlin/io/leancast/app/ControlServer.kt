@@ -7,6 +7,7 @@ import io.leancast.domain.upnp.SoapParser
 import io.leancast.domain.upnp.SoapRouter
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
+import java.io.EOFException
 import java.io.InputStream
 import java.io.OutputStream
 import java.net.InetSocketAddress
@@ -28,18 +29,29 @@ import java.util.concurrent.ConcurrentHashMap
  * Only the handful of request shapes a DLNA sender emits are supported, and
  * responses are short and unbuffered.
  */
-class ControlServer(
+class ControlServer internal constructor(
     private val port: Int,
     private val descriptionProvider: () -> RendererDescription,
     private val router: SoapRouter,
     private val events: SubscriptionRegistry,
     private val eventBody: (String) -> String,
     private val serverToken: String,
-    private val authorize: (String) -> Boolean = { true },
+    private val authorize: (String) -> Boolean,
+    private val serverFactory: () -> ServerSocket,
 ) {
+    constructor(
+        port: Int,
+        descriptionProvider: () -> RendererDescription,
+        router: SoapRouter,
+        events: SubscriptionRegistry,
+        eventBody: (String) -> String,
+        serverToken: String,
+        authorize: (String) -> Boolean = { true },
+    ) : this(port, descriptionProvider, router, events, eventBody, serverToken, authorize, ::ServerSocket)
 
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var running = false
+    private var stopped = false
     // Track accepted sockets before submitting their workers. A queued request
     // has no running finally block when shutdownNow() discards it.
     private val clients: MutableMap<Socket, Boolean> = ConcurrentHashMap()
@@ -50,22 +62,33 @@ class ControlServer(
     )
 
     /** True-bound port (differs from requested when falling back to ephemeral). */
-    var boundPort: Int = 0
+    @Volatile var boundPort: Int = 0
         private set
 
-    fun start() {
+    @Synchronized fun start() {
+        // The request pool is single-use. Never replace an active listener or
+        // create a new listener after its worker pool has been shut down.
+        if (running || stopped) return
         val bound = bind(port) ?: bind(0) ?: error("no free port for the control server")
         socket = bound
         boundPort = bound.localPort
         running = true
-        Thread({ acceptLoop(bound) }, "leancast-http").apply { isDaemon = true }.start()
+        try {
+            Thread({ acceptLoop(bound) }, "leancast-http").apply { isDaemon = true }.start()
+        } catch (failure: Throwable) {
+            stop()
+            throw failure
+        }
         Log.i(TAG, "control server listening on $boundPort")
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
+        if (stopped) return
+        stopped = true
         running = false
         runCatching { socket?.close() }
         socket = null
+        boundPort = 0
         workers.shutdownNow()
         clients.keys.forEach(::closeClient)
     }
@@ -75,14 +98,20 @@ class ControlServer(
         clients.remove(client)
     }
 
-    private fun bind(candidate: Int): ServerSocket? = try {
-        ServerSocket().apply {
-            reuseAddress = true
-            bind(InetSocketAddress(candidate), BACKLOG)
+    private fun bind(candidate: Int): ServerSocket? {
+        var pending: ServerSocket? = null
+        return try {
+            serverFactory().also {
+                pending = it
+                it.reuseAddress = true
+                it.bind(InetSocketAddress(candidate), BACKLOG)
+            }
+        } catch (e: Exception) {
+            // A bind failure does not close the newly allocated ServerSocket.
+            runCatching { pending?.close() }
+            Log.w(TAG, "port $candidate unavailable: ${e.javaClass.simpleName}")
+            null
         }
-    } catch (e: Exception) {
-        Log.w(TAG, "port $candidate unavailable: ${e.javaClass.simpleName}")
-        null
     }
 
     private fun acceptLoop(server: ServerSocket) {
@@ -111,9 +140,14 @@ class ControlServer(
         try {
             client.soTimeout = SOCKET_TIMEOUT_MS
             val input = BufferedInputStream(client.getInputStream())
-            val head = readHead(input) ?: return
+            val head = try {
+                readHead(input) ?: return
+            } catch (_: EOFException) {
+                respond(client, Status.BAD_REQUEST, TEXT, "incomplete request head".toByteArray())
+                return
+            }
             val lines = head.split("\r\n")
-            val requestLine = lines.firstOrNull()?.split(" ") ?: return
+            val requestLine = lines.first().split(" ")
             if (requestLine.size < 2) {
                 respond(client, Status.BAD_REQUEST, null, "bad request line".toByteArray())
                 return
@@ -121,16 +155,20 @@ class ControlServer(
             val method = requestLine[0].uppercase(Locale.US)
             val path = requestLine[1].substringBefore('?').trimEnd('/')
             val headers = headersOf(lines)
-            if (method !in setOf("GET", "HEAD") && !authorize(client.inetAddress.hostAddress.orEmpty())) {
-                client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+            if (headers == null) {
+                respond(client, Status.BAD_REQUEST, TEXT, "unsupported request body".toByteArray())
                 return
             }
             val lengthHeader = headers["content-length"]
-            val declaredLength = lengthHeader?.toIntOrNull()
+            val declaredLength = lengthHeader?.takeIf { it.isNotEmpty() && it.all { c -> c in '0'..'9' } }?.toIntOrNull()
             val bodyLength = declaredLength ?: 0
             if ((lengthHeader != null && declaredLength == null) ||
-                bodyLength !in 0..MAX_BODY || headers.containsKey("transfer-encoding")) {
+                bodyLength > MAX_BODY || headers.containsKey("transfer-encoding")) {
                 respond(client, Status.BAD_REQUEST, TEXT, "unsupported request body".toByteArray())
+                return
+            }
+            if (method !in setOf("GET", "HEAD") && !authorize(client.inetAddress.hostAddress.orEmpty())) {
+                client.getOutputStream().write("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
                 return
             }
             // Buzin Cast: a GENA callback must point back to the requesting peer.
@@ -274,11 +312,18 @@ class ControlServer(
 
     private fun deviceDoc(): DeviceDescriptionDoc = DeviceDescriptionDoc(descriptionProvider())
 
-    private fun headersOf(lines: List<String>): Map<String, String> {
+    private fun headersOf(lines: List<String>): Map<String, String>? {
         val map = HashMap<String, String>()
         for (line in lines.drop(1)) {
             val colon = line.indexOf(':')
-            if (colon > 0) map[line.substring(0, colon).trim().lowercase(Locale.US)] = line.substring(colon + 1).trim()
+            if (colon > 0) {
+                val name = line.substring(0, colon).trim().lowercase(Locale.US)
+                val value = line.substring(colon + 1).trim()
+                val previous = map.put(name, value)
+                // Do not silently replace a conflicting body length. The
+                // entire request is rejected before authorization or routing.
+                if (name == "content-length" && previous != null && previous != value) return null
+            }
         }
         return map
     }
@@ -288,11 +333,14 @@ class ControlServer(
         var tail = 0
         while (true) {
             val b = input.read()
-            if (b < 0) return if (buffer.size() == 0) null else buffer.toString("ISO-8859-1")
+            if (b < 0) {
+                if (buffer.size() == 0) return null
+                throw EOFException("Incomplete HTTP request head")
+            }
             buffer.write(b)
+            if (buffer.size() > MAX_HEAD) return null
             tail = (tail shl 8) or b
             if (tail == CRLFCRLF) return buffer.toString("ISO-8859-1")
-            if (buffer.size() > MAX_HEAD) return null
         }
     }
 

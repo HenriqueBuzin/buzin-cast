@@ -254,3 +254,29 @@ Cast V2 socket/key-manager contracts and all six command-boundary
 contracts alongside the previous 88 methods, for **110** selected
 Android tests. The 90 local automation tests passed; these newer
 Android contracts and exact coverage remain to be verified in CI.
+
+## DLNA HTTP listener and complete request boundaries
+
+The control listener is idempotent while active, cannot acquire a new
+listener after its single-use worker pool has stopped, and clears its
+advertised bound port on stop. Unsuccessful bind attempts close their
+allocated server socket before fallback; if every attempt fails, a
+later start can retry unless the server has been explicitly stopped.
+
+Incomplete HTTP headers return an error before dispatch, and the
+header-size limit includes the final four-byte terminator. Conflicting
+case-insensitive Content-Length headers, non-decimal lengths and
+unsupported framing are rejected before playback approval; an identical
+repeated length is accepted. The valid 16 KiB header and 256 KiB body
+boundaries remain supported. The prior body-truncation, overload,
+SOAP fault and callback safety contracts remain unchanged.
+
+Three new boundary tests exercise the actual listener and loopback
+clients: exact header/body limits and complete termination, repeated
+start/stop and actual port release, and both failed bind and allocation
+paths followed by recovery on a healthy socket. The existing invalid
+framing contract now also verifies that no approval request is issued.
+All eleven HTTP boundary contracts plus the two selected real DLNA
+listener integrations extend the focused Android plan from 110 to
+**123**. The 90 local coverage-automation tests continue to pass.
+Fresh Android execution is still required.
