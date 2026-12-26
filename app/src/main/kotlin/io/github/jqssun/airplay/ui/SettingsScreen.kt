@@ -707,7 +707,7 @@ private fun SettingTextField(
             // Finishing a touch edit must release the editor before the user
             // scrolls elsewhere; otherwise its bring-into-view request can
             // drag the settings list back as the IME closes.
-            focusManager.clearFocus()
+            focusManager.clearFocus(force = true)
         },
         modifier = Modifier
             .fillMaxWidth()

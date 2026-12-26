@@ -81,9 +81,14 @@ class VideoPipeline internal constructor(
 
     fun setVideoSize(w: Int, h: Int) {
         synchronized(lock) {
+            if (videoW == w && videoH == h) return
             videoW = w
             videoH = h
             if (w > 0 && h > 0) surfaceTexture?.setDefaultBufferSize(w, h)
+            // The retained frame can become renderable without another
+            // decoder callback (e.g. negotiated resolution arrives late).
+            layoutDirty = true
+            lock.notifyAll()
         }
     }
 
@@ -172,15 +177,17 @@ class VideoPipeline internal constructor(
     }
 
     private fun _render() {
-        GLES20.glViewport(0, 0, winW, winH)
-        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         // EGL surface dimensions may change without replacing the Surface object.
         winW = egl?.query(window, EGL14.EGL_WIDTH) ?: winW
         winH = egl?.query(window, EGL14.EGL_HEIGHT) ?: winH
-        if (winW <= 0 || winH <= 0 || videoW <= 0 || videoH <= 0) return
+        val fit = synchronized(lock) {
+            if (winW <= 0 || winH <= 0 || videoW <= 0 || videoH <= 0) return
+            io.buzincast.media.DisplayFit.viewport(winW, winH, videoW, videoH, marginPercent)
+        }
+        GLES20.glViewport(0, 0, winW, winH)
+        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
         // A retained frame is drawn only after the display's EGL surface is current.
         surfaceTexture?.getTransformMatrix(texMatrix)
-        val fit = io.buzincast.media.DisplayFit.viewport(winW, winH, videoW, videoH, marginPercent)
         GLES20.glViewport(fit.x, fit.y, fit.width, fit.height)
         GLES20.glUseProgram(program)
         GLES20.glActiveTexture(GLES20.GL_TEXTURE0)

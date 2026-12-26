@@ -318,3 +318,59 @@ additional video pipeline contract extend the focused plan from 123 to
 **150** source-selected tests. The 90 local coverage-automation tests pass;
 the new Android methods and all exact coverage counters still require
 fresh CI evidence.
+
+## Verified 110- and 150-contract Android diagnostics
+
+Both normal API 25 diagnostics completed compilation and actual instrumentation.
+
+| Source | Run | Artifact | Verified SHA-256 | Exact methods |
+|---|---:|---:|---|---:|
+| `e60db55f0c406cb5e36b3b3a111901976aabc3ff` | [51966372961](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51966372961) | 17919796271 | `833211f4b06f0fb7782dec9c8ccd2ae33dbd9d48fc75bce3e07ab344d51d9d60` | 110/110 |
+| `c08679d5ac20322dc04b6023bf96c821806fd28e` | [51967695092](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51967695092) | 17919739995 | `43dc3b90b88a7c0320936e3a92b5becfd50571a42bc9796118ea58a25317fcfd` | 150/150 |
+
+The archives were independently downloaded and hashed. Every raw transcript
+was verified against the selected method identities from its own historical
+source, with exactly one start and one successful completion per method and
+no skips, failures or duplicates. The second result covers the actual decoder
+inventory, all HTTP boundaries, the Cast TLS/socket contracts and the
+short-prefix AVC restart. These are runtime diagnostics, not exact coverage
+certificates for the four editions.
+
+## Playlist, editor, and retained-frame regressions
+
+The complete matrix for source `40ab48f5a6d2baf753312e28d4802b2eda9c6581`
+([run 51963845927](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51963845927))
+has reported failures, despite four successful sealed builds. Representative
+verified failed archives include normal API 25 (17919863253, SHA-256
+`6b4efb39fb4a92feb13db26ee81a874a8543eee8b96a9a0a4aee018745f2a17d`),
+normal API 31 (17919689165, SHA-256
+`426254056d58752166da79c652690d540b03b620d8fb65fdc48248137711e34e`),
+normal API 32 (17920112261, SHA-256
+`07bcb0aea1ba36a034ece8ebd4db84b9de994268306671963877611451e515f4`),
+and DEAT API 25 (17921805940, SHA-256
+`2730730df1b56bd66bc70369f357ce8faad4be6c92c91c60b036ea0ec0c6bf65`).
+The raw transcripts identify playlist pause/command reset, settings
+rebind/IME/scroll, and API 31/32 rendering failures. The latter still report
+gfxstream lost/invalid ColorBuffers even using swangle. API 32 has additional
+accessibility/window failures. No failed replay contributes accepted coverage.
+
+Player actions now query their live command permissions and playWhenReady
+rather than relying on the last rendered snapshot. The real playlist test
+checks independently that the platform player revoked both commands and the
+actual rendered transport controls became disabled (not merely absent). The
+settings rebind test drives the touch editor using an actual pointer action
+on the TV host, requires the actual IME Done to release focus and persist
+the edited value, and lets the new viewport compose before continuing the
+bounded search. It still verifies both models and their exact preference
+values. The touch editor explicitly clears focus even if captured.
+
+Negotiating a different video size now requests a repaint of any retained
+frame. Both late-size pixel tests require the expected image immediately
+after setting the size, without an unrelated margin update or another
+frame. The viewport uses current EGL dimensions and a consistent layout
+snapshot. Pixel expectations are unchanged; the API 31/32 graphics failures
+are not yet resolved or attributed solely to the emulator.
+
+The selected diagnostic includes these four additional UI/pixel methods
+(**154** total), and the sealed matrix retains every test. Fresh Android
+execution is required.

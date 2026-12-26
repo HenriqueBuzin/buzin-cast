@@ -446,7 +446,8 @@ class VideoPipelineContractTest {
                 reader.acquireLatestImage().use { assertNull(it) }
 
                 pipeline.setVideoSize(size, size)
-                pipeline.setMarginPercent(0)
+                // No new frame or unrelated margin change should be
+                // required for the already-consumed blue frame to appear.
                 awaitPixels(reader, Color.BLUE, Color.BLUE)
             } finally {
                 pipeline.release()

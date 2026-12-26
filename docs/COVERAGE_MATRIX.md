@@ -4669,3 +4669,19 @@ and its instrumentation APK SHA-256 is
 This establishes build and measurement-input integrity, not an Android
 runtime pass or a coverage percentage. All three required compat
 replays (22, 25, 37) and all twelve counters remain mandatory.
+
+## API22 replay preflight — 2026-12-26
+
+The API22 compat job in run 51963845927 (job 160672504450) booted the
+emulator and reported that adbd was already root, then exited in
+`ci_replay_android.sh`, before installation or replay. The previous preflight
+required the output of `id -u` to equal 0, which is not portable to old
+Android toolbox implementations. The revised preflight uses the ordinary
+`id` command and requires a leading UID of exactly zero, independent of
+group membership or adb's root message, with bounded reconnect checks.
+It explicitly fails if a root shell cannot be confirmed. API22 still
+requires `--legacy-offline`; no replay or network test is skipped.
+The five new shell-preflight regressions exercise legacy/modern output,
+reconnection, non-root and unavailable shells, and newer APIs that must
+not request root. All **95/95** local automation checks pass. Fresh API22
+CI execution is necessary to validate the suspected preflight cause.

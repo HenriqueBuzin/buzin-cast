@@ -32,21 +32,30 @@ private data class AudioControlState(val playing: Boolean, val position: Long, v
 }
 @Composable internal fun AudioPlayPauseButton(player: Player, modifier: Modifier = Modifier, iconSize: Dp = 24.dp) {
     val state = audioState(player)
-    IconButton(onClick = { if (state.playing) player.pause() else player.play() }, modifier = modifier,
-        enabled = state.commands.contains(Player.COMMAND_PLAY_PAUSE)) {
+    IconButton(onClick = {
+        // A second click can reach the old composition before the player
+        // event is rendered. Read the live transport state and permission.
+        if (player.isCommandAvailable(Player.COMMAND_PLAY_PAUSE)) {
+            if (player.playWhenReady) player.pause() else player.play()
+        }
+    }, modifier = modifier, enabled = state.commands.contains(Player.COMMAND_PLAY_PAUSE)) {
         Icon(if (state.playing) Icons.Default.Pause else Icons.Default.PlayArrow,
             stringResource(R.string.cd_play_pause), Modifier.size(iconSize))
     }
 }
 @Composable internal fun AudioPreviousButton(player: Player, modifier: Modifier = Modifier) {
     val state = audioState(player)
-    IconButton(onClick = { player.seekToPrevious() }, modifier = modifier, enabled = state.commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS)) {
+    IconButton(onClick = {
+        if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)) player.seekToPrevious()
+    }, modifier = modifier, enabled = state.commands.contains(Player.COMMAND_SEEK_TO_PREVIOUS)) {
         Icon(Icons.Default.SkipPrevious, stringResource(R.string.media_previous))
     }
 }
 @Composable internal fun AudioNextButton(player: Player, modifier: Modifier = Modifier) {
     val state = audioState(player)
-    IconButton(onClick = { player.seekToNext() }, modifier = modifier, enabled = state.commands.contains(Player.COMMAND_SEEK_TO_NEXT)) {
+    IconButton(onClick = {
+        if (player.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT)) player.seekToNext()
+    }, modifier = modifier, enabled = state.commands.contains(Player.COMMAND_SEEK_TO_NEXT)) {
         Icon(Icons.Default.SkipNext, stringResource(R.string.media_next))
     }
 }

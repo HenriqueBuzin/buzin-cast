@@ -689,13 +689,32 @@ class GestureIndicatorContractTest {
             activateControl(title)
             await("The mini player row itself did not open") { openings.get() == 1 }
             scenario.onActivity { player.clearMediaItems() }
-            await("Playlist commands did not reset after removing the items") {
+            await("Real playlist commands did not reset after removing the items") {
                 playerMatches {
                     it.mediaItemCount == 0 &&
                         !it.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT) &&
                         !it.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS)
-                } && withNode({ controlLabel(it, next) }) { !it.isEnabled } == true &&
-                    withNode({ controlLabel(it, previous) }) { !it.isEnabled } == true
+                }
+            }
+            // The merged label may be on the icon while the actual disabled
+            // semantics live on its owning IconButton. Do not infer disabled
+            // from a missing node or from a non-clickable leaf alone.
+            fun disabledTransport(label: String) = withNode({ controlLabel(it, label) }) { leaf ->
+                var owner = AccessibilityNodeInfo.obtain(leaf)
+                try {
+                    while (true) {
+                        if (!owner.isEnabled) return@withNode true
+                        if (owner.className == "android.widget.Button" || owner.isClickable) return@withNode false
+                        val parent = owner.parent ?: return@withNode false
+                        owner.recycle()
+                        owner = parent
+                    }
+                    @Suppress("UNREACHABLE_CODE")
+                    false
+                } finally { owner.recycle() }
+            } == true
+            await("Previous and Next did not render disabled after the playlist was removed") {
+                disabledTransport(next) && disabledTransport(previous)
             }
             assertEquals("Removing the media opened the row", 1, openings.get())
         } finally {

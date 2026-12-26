@@ -199,7 +199,7 @@ class SettingsScreenStateContractTest {
     }
 
     private fun scrollForSetting(direction: Int): Int = try {
-        runBlocking(Dispatchers.Main) {
+        val nextDirection = runBlocking(Dispatchers.Main) {
             val position = scrollState.value
             val step = (scrollState.viewportSize / 2).coerceAtLeast(1)
             val next = (position + direction * step).coerceIn(0, scrollState.maxValue)
@@ -208,6 +208,8 @@ class SettingsScreenStateContractTest {
                 direction
             }
         }
+        instrumentation.waitForIdleSync()
+        nextDirection
     } catch (_: kotlinx.coroutines.CancellationException) {
         // TV focus/IME may interrupt a scroll mutation. The caller must still
         // find the exact rendered row within its existing bounded deadline.
@@ -322,8 +324,32 @@ class SettingsScreenStateContractTest {
         } == true
 
     @Suppress("DEPRECATION")
-    private fun edit(value: String, input: String, expectedText: String = input) {
+    private fun edit(value: String, input: String, expectedText: String = input, touch: Boolean = false) {
         reveal(value)
+        if (touch) {
+            // Exercise the phone-style IME path in touch mode even though
+            // the hosted device starts in TV/remote input mode.
+            var bounds: Rect? = null
+            await("Touch editor has no visible bounds: $value") {
+                withEditor(value) { editor ->
+                    bounds = Rect().apply { editor.getBoundsInScreen(this) }
+                    !requireNotNull(bounds).isEmpty
+                }
+            }
+            val target = requireNotNull(bounds)
+            val down = SystemClock.uptimeMillis()
+            for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
+                    target.exactCenterX(), target.exactCenterY(), 0)
+                try {
+                    event.source = InputDevice.SOURCE_TOUCHSCREEN
+                    instrumentation.sendPointerSync(event)
+                } finally { event.recycle() }
+            }
+            await("Touch did not focus the actual receiver editor: $value") {
+                withEditor(value) { it.isFocused }
+            }
+        }
         var target: AccessibilityNodeInfo? = null
         var direction = 1
         fun currentEditor() = target?.takeIf { it.refresh() && it.isEditable && it.isVisibleToUser }
@@ -607,7 +633,7 @@ class SettingsScreenStateContractTest {
                 reveal("First receiver")
                 instrumentation.runOnMainSync { current.value = replacement }
                 reveal("Second receiver")
-                edit("Second receiver", "Renamed receiver")
+                edit("Second receiver", "Renamed receiver", touch = true)
                 done()
                 await("The receiver edit did not reach the replacement model") {
                     Prefs.SERVER_NAME.read(replacementPrefs) == "Renamed receiver"
@@ -616,6 +642,7 @@ class SettingsScreenStateContractTest {
                     withEditor("Renamed receiver") { !it.isFocused }
                 }
                 val developerOptions = label(R.string.setting_developer_options)
+                reveal(developerOptions)
                 click(developerOptions)
                 await("The switch did not update the replacement model") {
                     Prefs.DEVELOPER_OPTIONS.read(replacementPrefs) && checked(developerOptions) == true
