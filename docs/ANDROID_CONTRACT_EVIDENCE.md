@@ -280,3 +280,41 @@ All eleven HTTP boundary contracts plus the two selected real DLNA
 listener integrations extend the focused Android plan from 110 to
 **123**. The 90 local coverage-automation tests continue to pass.
 Fresh Android execution is still required.
+
+## Verified 88-contract Android diagnostic
+
+- Source: `d330bbbc8c1c2a9336036fcb304846ea67a86b96` (normal, API 25).
+- [GitHub Actions run 51965157479](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51965157479):
+  compilation and emulator execution passed.
+- Artifact 17919237965, SHA-256 independently verified:
+  `15f4649da525c577a67a0d584acc8d1c388009b0497e701cc695f13a0ec25f56`.
+- All eleven raw transcripts matched the historical source-selected plan:
+  23 + 10 + 3 + 16 + 8 + 5 + 4 + 4 + 4 + 4 + 7 = **88/88**,
+  without failures, skipped, duplicate or unexpected methods. This includes
+  the four new DNS-SD lifecycle/registration contracts.
+- This is historical runtime evidence, not acceptance of the newer
+  four-edition coverage matrix.
+
+## Decoder inventory recovery and Annex B restart boundaries
+
+A repeated platform decoder inventory failure now returns no decoder rather
+than escaping the recovery path. The preferred and fallback queries are
+bounded; later selections can recover on the real inventory. Software
+selection treats a stale capability entry as unavailable and continues
+through the remaining candidates. An unavailable AVC or HEVC measurement is
+not evidence to select an untrusted HEVC decoder; forced and trusted
+selection retain their previous policy.
+
+The decoder restart classifier recognizes both three- and four-byte Annex B
+start codes, as well as zero padding, AVC IDR/SPS and HEVC BLA/IDR/CRA
+and VPS/SPS NAL types. Forbidden-bit headers, emulation-prevention octets
+and ordinary reference slices do not qualify. A new instrumentation
+contract uses actual fixture access units and a platform MediaCodec: a
+short-prefix reference slice cannot start the decoder, a short-prefix IDR
+must reach its input queue, and subsequent frames must retain that instance.
+
+Two new decoder selector contracts, all 26 selector methods, and the
+additional video pipeline contract extend the focused plan from 123 to
+**150** source-selected tests. The 90 local coverage-automation tests pass;
+the new Android methods and all exact coverage counters still require
+fresh CI evidence.

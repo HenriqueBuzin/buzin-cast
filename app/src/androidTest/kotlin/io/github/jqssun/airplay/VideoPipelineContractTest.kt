@@ -212,6 +212,33 @@ class VideoPipelineContractTest {
         }
     }
 
+    @Test fun pipelineLifecycleRestartsFromShortAnnexBAvcPrefix() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = VideoRenderer(context)
+        val active = VideoRenderer::class.java.getDeclaredField("codec").apply { isAccessible = true }
+        val queued = VideoRenderer::class.java.getDeclaredField("firstFrameQueued").apply { isAccessible = true }
+        val (keyframe, reference) = avcFrames()
+        fun short(frame: ByteArray) = NalUnits.split(frame).fold(byteArrayOf()) { data, nal ->
+            data + byteArrayOf(0, 0, 1) + nal
+        }
+        try {
+            renderer.selectDecoders(32, 32, fps = 10, h265 = false)
+            renderer.setResolution(32, 32)
+            renderer.startSession()
+            renderer.feedFrame(short(reference), 100_000_000L, isH265 = false)
+            assertNull("A reference slice cannot start the decoder", active.get(renderer))
+            renderer.feedFrame(short(keyframe), 200_000_000L, isH265 = false)
+            val started = requireNotNull(active.get(renderer)) { "The valid short-prefix AVC keyframe was discarded" }
+            assertTrue("The actual decoder did not accept the access unit", queued.getBoolean(renderer))
+            renderer.feedFrame(reference, 300_000_000L, isH265 = false)
+            assertSame(started, active.get(renderer))
+            renderer.stopSession()
+            assertNull(active.get(renderer))
+        } finally {
+            renderer.release()
+        }
+    }
+
     @Test fun pipelineLifecycleDecoderWaitsForKeyframeAfterLosingItsInputSurface() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val renderer = VideoRenderer(context)

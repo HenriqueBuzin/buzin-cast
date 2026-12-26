@@ -244,7 +244,8 @@ class RelayPlaybackContractTest {
             .getDeclaredMethod("_isKeyframe", ByteArray::class.java, Boolean::class.javaPrimitiveType)
             .apply { isAccessible = true }
         fun canRestart(packet: ByteArray, hevc: Boolean) = classify.invoke(renderer, packet, hevc) as Boolean
-        fun nal(header: Int) = byteArrayOf(0, 0, 0, 1, header.toByte())
+        fun nal(header: Int, short: Boolean = false) =
+            (if (short) byteArrayOf(0, 0, 1) else byteArrayOf(0, 0, 0, 1)) + header.toByte()
 
         assertFalse(canRestart(byteArrayOf(0, 0, 0, 1), hevc = false))
         assertFalse(canRestart(byteArrayOf(0, 3, 0, 1, 0x65), hevc = false))
@@ -252,11 +253,20 @@ class RelayPlaybackContractTest {
         assertFalse(canRestart(nal(0x61), hevc = false))
         assertTrue(canRestart(nal(0x65), hevc = false)) // AVC IDR.
         assertTrue(canRestart(nal(0x61) + nal(0x67), hevc = false)) // AVC SPS after a reference slice.
+        assertTrue(canRestart(nal(0x65, short = true), hevc = false))
+        assertTrue(canRestart(nal(0x61, short = true) + nal(0x67), hevc = false))
+        assertFalse(canRestart(nal(0x61, short = true), hevc = false))
+        assertFalse(canRestart(nal(0xE5, short = true), hevc = false)) // forbidden_zero_bit is set.
+        assertFalse(canRestart(byteArrayOf(0, 0, 1), hevc = false))
+        assertFalse(canRestart(byteArrayOf(0, 0, 3, 1, 0x65), hevc = false))
 
         assertFalse(canRestart(nal(1 shl 1), hevc = true))
-        for (type in listOf(19, 20, 21, 32, 33)) {
+        for (type in listOf(16, 17, 18, 19, 20, 21, 32, 33)) {
             assertTrue("HEVC NAL type $type did not qualify for decoder restart", canRestart(nal(type shl 1), hevc = true))
+            assertTrue(canRestart(nal(type shl 1, short = true), hevc = true))
         }
+        assertFalse(canRestart(nal(22 shl 1, short = true), hevc = true))
+        assertFalse(canRestart(nal((19 shl 1) or 0x80, short = true), hevc = true))
         assertTrue(canRestart(byteArrayOf(9, 0, 0, 2) + nal(33 shl 1), hevc = true))
     }
 

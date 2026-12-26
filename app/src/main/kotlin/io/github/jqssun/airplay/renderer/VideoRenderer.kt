@@ -177,21 +177,24 @@ class VideoRenderer(ctx: Context) {
     }
 
     private fun _isKeyframe(data: ByteArray, isH265: Boolean): Boolean {
-        if (data.size < 5) return false
-        var i = 0
-        while (i <= data.size - 5) {
-            if (data[i] == 0.toByte() && data[i + 1] == 0.toByte() &&
-                data[i + 2] == 0.toByte() && data[i + 3] == 1.toByte()) {
-                val key = if (isH265) {
-                    val type = (data[i + 4].toInt() shr 1) and 0x3F
-                    type == 19 || type == 20 || type == 21 || type == 32 || type == 33
-                } else {
-                    val type = data[i + 4].toInt() and 0x1F
-                    type == 5 || type == 7
-                }
-                if (key) return true
+        // Annex B permits both 00 00 01 and 00 00 00 01. Scan without
+        // copying the complete access unit; this runs on the decoder path.
+        var zeros = 0
+        for (index in data.indices) {
+            val value = data[index].toInt() and 0xFF
+            if (value == 0) {
+                zeros++
+                continue
             }
-            i++
+            if (value == 1 && zeros >= 2 && index < data.lastIndex) {
+                val header = data[index + 1].toInt() and 0xFF
+                if ((header and 0x80) == 0) {
+                    val type = if (isH265) (header ushr 1) and 0x3F else header and 0x1F
+                    val key = if (isH265) type in 16..21 || type == 32 || type == 33 else type == 5 || type == 7
+                    if (key) return true
+                }
+            }
+            zeros = 0
         }
         return false
     }

@@ -17,6 +17,7 @@ class DecoderSelector internal constructor(
     private val ctx: Context,
     private val readGlRenderer: () -> String? = { EglCore().use { GLES20.glGetString(GLES20.GL_RENDERER) } },
     private val emulator: Boolean = isEmulatedDevice(Build.HARDWARE, Build.BRAND),
+    private val readVideoCaps: (MediaCodecInfo, String) -> VideoCapabilities = { info, mime -> info.videoCaps(mime) },
     private val codecInventory: (Int) -> Array<MediaCodecInfo>,
 ) {
     constructor(ctx: Context) : this(ctx, codecInventory = { kind -> MediaCodecList(kind).codecInfos })
@@ -43,7 +44,7 @@ class DecoderSelector internal constructor(
         hevcCodecPrefixes(Build.HARDWARE, Build.VERSION.SDK_INT, Build.DEVICE, adreno, fireOs, glRenderer)
     }
 
-    fun avc(): MediaCodecInfo? = _probableSafe(AVC, CodecProfileLevel.AVCProfileHigh) ?: _first(AVC)
+    fun avc(): MediaCodecInfo? = _probableSafe(AVC, CodecProfileLevel.AVCProfileHigh, fallbackIfNoMatch = true)
 
     fun hevc(avc: MediaCodecInfo?, w: Int, h: Int, fps: Int, force: Boolean): MediaCodecInfo? {
         val info = _probableSafe(HEVC, -1) ?: return null
@@ -53,18 +54,30 @@ class DecoderSelector internal constructor(
                 trusted = { _hevcWhitelisted(info) },
                 avcMeetsRequest = {
                     Log.i(TAG, "hevc decoder not whitelisted: ${info.name}")
-                    avc?.videoCaps(AVC)?.let { _canMeet(it, w, h, fps) }
+                    avc?.let { _measuredCapability(it, AVC, w, h, fps) }
                 },
-                hevcMeetsRequest = { _canMeet(info.videoCaps(HEVC), w, h, fps) },
+                hevcMeetsRequest = { _measuredCapability(info, HEVC, w, h, fps) == true },
             )
         }
     }
 
     fun software(mime: String, w: Int, h: Int): MediaCodecInfo? {
-        val decoders = codecInventory(MediaCodecList.ALL_CODECS).asSequence()
-            .filter { !it.isEncoder && it.supportsMime(mime) }
-        fun find(qualifies: (MediaCodecInfo) -> Boolean) = decoders.firstOrNull {
-            qualifies(it) && _portraitSafe(w, h, it.videoCaps(mime)::isSizeSupported)
+        val decoders = try {
+            codecInventory(MediaCodecList.ALL_CODECS)
+        } catch (failure: Exception) {
+            Log.w(TAG, "software decoder inventory unavailable", failure)
+            return null
+        }
+        fun find(qualifies: (MediaCodecInfo) -> Boolean) = decoders.firstOrNull { info ->
+            try {
+                !info.isEncoder && info.supportsMime(mime) && qualifies(info) &&
+                    _portraitSafe(w, h, readVideoCaps(info, mime)::isSizeSupported)
+            } catch (failure: Exception) {
+                // A stale capability entry must not hide the usable decoder
+                // behind it, or abort a later recovery attempt.
+                Log.w(TAG, "software codec caps unavailable: ${info.name}", failure)
+                false
+            }
         }
 
         // Some Android images omit the software flag from their platform codecs.
@@ -129,11 +142,14 @@ class DecoderSelector internal constructor(
     private fun _blacklisted(info: MediaCodecInfo) =
         (!emulator && Build.VERSION.SDK_INT >= 29 && info.isSoftwareOnly) || _inList(blacklist, info.name)
 
-    private fun _probableSafe(mime: String, profile: Int) = try {
-        _knownSafe(mime, profile)
-    } catch (e: Exception) {
-        Log.w(TAG, "caps query failed", e)
-        _first(mime)
+    private fun _probableSafe(mime: String, profile: Int, fallbackIfNoMatch: Boolean = false): MediaCodecInfo? {
+        val preferred = try {
+            _knownSafe(mime, profile)
+        } catch (failure: Exception) {
+            Log.w(TAG, "caps query failed", failure)
+            return _first(mime)
+        }
+        return preferred ?: if (fallbackIfNoMatch) _first(mime) else null
     }
 
     // include exynos omx and qti
@@ -147,7 +163,21 @@ class DecoderSelector internal constructor(
         }
     }
 
-    private fun _first(mime: String) = _decoders(mime).firstOrNull()
+    private fun _first(mime: String): MediaCodecInfo? = try {
+        _decoders(mime).firstOrNull()
+    } catch (failure: Exception) {
+        Log.w(TAG, "fallback codec inventory unavailable", failure)
+        null
+    }
+
+    private fun _measuredCapability(info: MediaCodecInfo, mime: String, w: Int, h: Int, fps: Int): Boolean? = try {
+        _canMeet(readVideoCaps(info, mime), w, h, fps)
+    } catch (failure: Exception) {
+        // Missing evidence is not proof that AVC is incapable, nor proof
+        // that an untrusted HEVC codec can satisfy the requested format.
+        Log.w(TAG, "video capability unavailable: ${info.name}", failure)
+        null
+    }
 
     private fun _lowLatency(info: MediaCodecInfo, mime: String) = Build.VERSION.SDK_INT >= 30 &&
         runCatching { info.getCapabilitiesForType(mime.lowercase(Locale.ROOT)).isFeatureSupported(CodecCapabilities.FEATURE_LowLatency) }

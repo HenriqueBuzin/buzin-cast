@@ -103,6 +103,26 @@ class DecoderSelectorContractTest {
         val height = maxOf(avcCaps.supportedHeights.upper, hevcCaps.supportedHeights.upper) + 64
         assertNull("Neither codec supports the requested size",
             selector.hevc(avcDecoder, width, height, 30, force = false))
+
+        val reads = mutableListOf<String>()
+        val unavailableAvc = DecoderSelector(context, emulator = true, readVideoCaps = { codec, mime ->
+            reads += mime
+            check(mime != DecoderSelector.AVC) { "AVC capability unavailable" }
+            codec.videoCaps(mime)
+        }) { arrayOf(hevc) }
+        assertSame(hevc, unavailableAvc.hevc(avcDecoder, 64, 48, 30, force = true))
+        assertTrue("Forced selection must not query capabilities", reads.isEmpty())
+        assertNull(unavailableAvc.hevc(avcDecoder, 64, 48, 30, force = false))
+        assertEquals(listOf(DecoderSelector.AVC), reads)
+
+        reads.clear()
+        val unavailableHevc = DecoderSelector(context, emulator = true, readVideoCaps = { codec, mime ->
+            reads += mime
+            check(mime != DecoderSelector.HEVC) { "HEVC capability unavailable" }
+            codec.videoCaps(mime)
+        }) { arrayOf(hevc) }
+        assertNull(unavailableHevc.hevc(avcDecoder, width, height, 30, force = false))
+        assertEquals(listOf(DecoderSelector.AVC, DecoderSelector.HEVC), reads)
     }
 
     @Test fun avcFallsBackToTheFirstRegularDecoderWhenTheInitialQueryFails() {
@@ -116,6 +136,59 @@ class DecoderSelectorContractTest {
 
         assertSame(first, selector.avc())
         assertEquals(List(2) { MediaCodecList.REGULAR_CODECS }, queries)
+    }
+
+    @Test fun repeatedInventoryFailureReturnsNoDecoderAndTheNextQueryRecovers() {
+        val realAvc = avc()
+        val queries = mutableListOf<Int>()
+        var unavailable = true
+        val selector = DecoderSelector(context, emulator = true) { kind ->
+            queries += kind
+            check(!unavailable) { "Codec inventory unavailable" }
+            arrayOf(realAvc)
+        }
+        assertNull(selector.avc())
+        assertEquals(List(2) { MediaCodecList.REGULAR_CODECS }, queries)
+        queries.clear()
+        assertNull(selector.hevc(null, 64, 48, 30, force = true))
+        assertEquals(List(2) { MediaCodecList.REGULAR_CODECS }, queries)
+        queries.clear()
+        assertNull(selector.software(DecoderSelector.AVC, 64, 48))
+        assertEquals(listOf(MediaCodecList.ALL_CODECS), queries)
+
+        unavailable = false
+        assertSame(realAvc, selector.avc())
+        assertSame(realAvc, selector.software(DecoderSelector.AVC, 64, 48))
+    }
+
+    @Test fun softwareCapabilitiesCanFailAndRecoverWithoutLosingTheRealDecoder() {
+        val realAvc = avc()
+        var failed = true
+        var reads = 0
+        val selector = DecoderSelector(context, emulator = true, readVideoCaps = { info, mime ->
+            assertSame(realAvc, info)
+            assertEquals(DecoderSelector.AVC, mime)
+            reads++
+            check(!failed) { "Stale codec capability" }
+            info.videoCaps(mime)
+        }) { arrayOf(realAvc) }
+
+        assertNull(selector.software(DecoderSelector.AVC, 64, 48))
+        assertTrue("The selection did not query the real decoder's capabilities", reads > 0)
+        failed = false
+        val before = reads
+        assertSame(realAvc, selector.software(DecoderSelector.AVC, 64, 48))
+        assertEquals(before + 1, reads)
+
+        // A stale candidate can also be followed by a usable entry within
+        // the same inventory; querying the next entry must remain possible.
+        var attempts = 0
+        val recovering = DecoderSelector(context, emulator = true, readVideoCaps = { info, mime ->
+            check(++attempts > 1) { "First capability query unavailable" }
+            info.videoCaps(mime)
+        }) { arrayOf(realAvc, realAvc) }
+        assertSame(realAvc, recovering.software(DecoderSelector.AVC, 64, 48))
+        assertEquals(2, attempts)
     }
 
     @Test fun anEmptyRegularInventoryDoesNotHideAvailableSoftwareDecoders() {

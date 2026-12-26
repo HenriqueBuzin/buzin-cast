@@ -24,6 +24,7 @@ CONTRACTS = (
     ("DlnaControlBoundaryContractTest", None),
     ("CastCommandContractTest", None),
     ("VideoPipelineContractTest", "pipelineLifecycle"),
+    ("DecoderSelectorContractTest", None),
     ("NetworkRecoveryContractTest", None),
     ("NsdServiceManagerContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
