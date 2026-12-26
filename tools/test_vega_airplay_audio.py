@@ -208,7 +208,7 @@ def main():
                 observation(lambda value: value.get('phase') == 'stopped' and value.get('released') is True)
                 report['refusedAndCached'] = True
                 continue
-            waiting = observation(lambda value: value.get('phase') == 'waiting')
+            waiting = observation(lambda value: value.get('phase') == 'waiting' and value.get('advertising') is True)
             if profile:
                 display, = plistlib.loads(request('GET', 9, path='/info', content_type=None))['displays']
                 selected = (display['width'], display['height'], display['maxFPS'])

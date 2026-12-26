@@ -1,5 +1,22 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Recuperação da descoberta após mudança de rede
+
+O anúncio DNS-SD de AirPlay, FCast e Cast V2 volta quando o Vega obtém
+uma interface IPv4 ativa. Ao detectar outro endereço ou interface, o
+app retira os registros antigos quando a rede anterior ainda os aceita
+e publica o endereço novo com a mesma identidade e porta. O receptor
+continua aberto durante a troca, e o emissor pode se reconectar.
+
+No VVD ARM64, o executável de desenvolvimento
+`buzin-mdns-recovery-probe` alternou a interface visível ao processo
+entre a rede do emulador e loopback. O teste conferiu os pacotes
+multicast do endereço anterior e do novo, a retomada após ausência de
+rede e a retirada dos registros ao sair. As regressões de AirPlay,
+FCast e Cast V2 passaram no VVD, assim como os 91 testes Jest e a
+validação ABI das três arquiteturas. A troca de Wi‑Fi com uma
+transmissão em curso ainda precisa de validação em uma TV física.
+
 ## Descoberta de áudio AirPlay no Vega
 
 **Estado do port → Testar áudio AirPlay** anuncia `_raop._tcp.local` na

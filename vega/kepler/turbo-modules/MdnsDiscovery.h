@@ -23,18 +23,13 @@ public:
   void startFCast(uint16_t tcpPort, const std::string& receiverName);
   void start(const std::string& host, std::vector<Service> definitions);
   void stop() noexcept;
-  bool running() const noexcept { return active.load(); }
+  bool running() const noexcept { return published.load(); }
 
 private:
   void run() noexcept;
   std::atomic<bool> active{false};
-  int socketFd = -1;
-  struct PublishedService {
-    Service definition;
-    std::vector<uint8_t> records;
-    std::vector<uint8_t> goodbye;
-  };
-  std::vector<PublishedService> services;
+  std::atomic<bool> published{false};
+  std::vector<Service> services;
   std::string hostName;
   std::thread worker;
 };

@@ -23,6 +23,8 @@ constexpr uint32_t MdnsGroup = 0xe00000fb; // 224.0.0.251
 constexpr uint16_t MdnsPort = 5353;
 constexpr uint32_t RecordTtl = 120;
 constexpr auto AnnounceInterval = std::chrono::seconds(60);
+constexpr auto InterfaceInterval = std::chrono::seconds(1);
+using Clock = std::chrono::steady_clock;
 
 void u16(std::vector<uint8_t>& out, uint16_t value) {
   out.push_back(static_cast<uint8_t>(value >> 8));
@@ -57,20 +59,62 @@ void record(std::vector<uint8_t>& out, const std::string& owner, uint16_t type,
   u16(out, static_cast<uint16_t>(data.size()));
   out.insert(out.end(), data.begin(), data.end());
 }
-uint32_t lanAddress() {
+struct LanInterface {
+  uint32_t address = 0;
+  unsigned index = 0;
+  bool operator==(const LanInterface&) const = default;
+};
+
+LanInterface lanInterface(LanInterface current) {
   ifaddrs* interfaces = nullptr;
-  if (getifaddrs(&interfaces) != 0) throw std::runtime_error("Could not inspect network interfaces");
-  uint32_t selected = 0;
+  if (getifaddrs(&interfaces) != 0) return {};
+  LanInterface selected;
   for (auto* item = interfaces; item; item = item->ifa_next) {
     if (!item->ifa_addr || item->ifa_addr->sa_family != AF_INET ||
         (item->ifa_flags & IFF_LOOPBACK) || !(item->ifa_flags & IFF_UP) ||
-        !(item->ifa_flags & IFF_MULTICAST)) continue;
-    const auto candidate = reinterpret_cast<sockaddr_in*>(item->ifa_addr)->sin_addr.s_addr;
-    if (candidate != htonl(INADDR_ANY)) { selected = candidate; break; }
+        !(item->ifa_flags & IFF_RUNNING) || !(item->ifa_flags & IFF_MULTICAST)) continue;
+    const LanInterface candidate{reinterpret_cast<sockaddr_in*>(item->ifa_addr)->sin_addr.s_addr,
+                                 if_nametoindex(item->ifa_name)};
+    if (!candidate.address || !candidate.index) continue;
+    if (candidate == current) {
+      selected = candidate;
+      break;
+    }
+    if (!selected.address) selected = candidate;
   }
   freeifaddrs(interfaces);
-  if (!selected) throw std::runtime_error("No active LAN IPv4 address for mDNS discovery");
   return selected;
+}
+
+int openMulticast(LanInterface network) {
+  const int fd = socket(AF_INET, SOCK_DGRAM, 0);
+  if (fd < 0) return -1;
+  const int yes = 1;
+  const unsigned char ttl = 255;
+  sockaddr_in local{};
+  local.sin_family = AF_INET;
+  local.sin_port = htons(MdnsPort);
+  local.sin_addr.s_addr = htonl(INADDR_ANY);
+#ifdef __linux__
+  ip_mreqn outgoing{};
+  outgoing.imr_address.s_addr = network.address;
+  outgoing.imr_ifindex = static_cast<int>(network.index);
+  auto membership = outgoing;
+  membership.imr_multiaddr.s_addr = htonl(MdnsGroup);
+#else
+  in_addr outgoing{network.address};
+  ip_mreq membership{{htonl(MdnsGroup)}, outgoing};
+#endif
+  if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) != 0 ||
+      setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes)) != 0 ||
+      bind(fd, reinterpret_cast<const sockaddr*>(&local), sizeof(local)) != 0 ||
+      setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership, sizeof(membership)) != 0 ||
+      setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &outgoing, sizeof(outgoing)) != 0 ||
+      setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl)) != 0) {
+    close(fd);
+    return -1;
+  }
+  return fd;
 }
 
 std::vector<uint8_t> announcement(const MdnsDiscovery::Service& service,
@@ -176,113 +220,120 @@ void MdnsDiscovery::startFCast(uint16_t tcpPort, const std::string& receiverName
 }
 
 void MdnsDiscovery::start(const std::string& host, std::vector<Service> definitions) {
-  if (worker.joinable() || active) throw std::runtime_error("mDNS discovery already started");
+  if (worker.joinable()) throw std::runtime_error("mDNS discovery already started");
   if (definitions.empty()) throw std::invalid_argument("Missing mDNS services");
-  const auto address = lanAddress();
-  std::vector<PublishedService> prepared;
-  for (auto& service : definitions) {
+  for (const auto& service : definitions) {
     if (!service.port || service.instance.empty() || service.instance.find('.') != std::string::npos)
       throw std::invalid_argument("Invalid mDNS service");
-    auto records = announcement(service, host, address, RecordTtl);
-    auto goodbye = announcement(service, host, address, 0);
-    prepared.push_back({std::move(service), std::move(records), std::move(goodbye)});
+    // Validate the service and bound the packet independently of network readiness.
+    announcement(service, host, 0, RecordTtl);
   }
   hostName = host;
-  services = std::move(prepared);
-
-  const int fd = ::socket(AF_INET, SOCK_DGRAM, 0);
-  if (fd < 0) throw std::runtime_error("Could not create mDNS socket");
-  socketFd = fd;
-  const int yes = 1;
-  if (setsockopt(fd, SOL_SOCKET, SO_REUSEADDR, &yes, sizeof(yes)) != 0 ||
-      setsockopt(fd, SOL_SOCKET, SO_REUSEPORT, &yes, sizeof(yes)) != 0) {
-    stop(); throw std::runtime_error("Could not share the mDNS socket");
-  }
-  sockaddr_in local{};
-  local.sin_family = AF_INET;
-  local.sin_port = htons(MdnsPort);
-  local.sin_addr.s_addr = htonl(INADDR_ANY);
-  if (::bind(fd, reinterpret_cast<sockaddr*>(&local), sizeof(local)) != 0) {
-    stop(); throw std::runtime_error("Could not bind mDNS port 5353");
-  }
-  ip_mreq membership{};
-  membership.imr_multiaddr.s_addr = htonl(MdnsGroup);
-  membership.imr_interface.s_addr = address;
-  if (setsockopt(fd, IPPROTO_IP, IP_ADD_MEMBERSHIP, &membership, sizeof(membership)) != 0) {
-    stop(); throw std::runtime_error("Could not join the mDNS multicast group");
-  }
-  const unsigned char ttl = 255;
-  if (setsockopt(fd, IPPROTO_IP, IP_MULTICAST_TTL, &ttl, sizeof(ttl)) != 0 ||
-      setsockopt(fd, IPPROTO_IP, IP_MULTICAST_IF, &address, sizeof(address)) != 0) {
-    setsockopt(fd, IPPROTO_IP, IP_DROP_MEMBERSHIP, &membership, sizeof(membership));
-    stop(); throw std::runtime_error("Could not configure mDNS multicast");
-  }
-  sockaddr_in multicast{};
-  multicast.sin_family = AF_INET;
-  multicast.sin_port = htons(MdnsPort);
-  multicast.sin_addr.s_addr = htonl(MdnsGroup);
-  try {
-    active = true;
-    worker = std::thread([this] { run(); });
-    for (const auto& service : services) {
-      const auto& initial = service.records;
-      if (sendto(fd, initial.data(), initial.size(), 0,
-          reinterpret_cast<const sockaddr*>(&multicast), sizeof(multicast)) !=
-          static_cast<ssize_t>(initial.size()))
-        throw std::runtime_error("Could not announce service over mDNS");
-    }
-  } catch (...) {
-    stop();
-    throw;
-  }
+  services = std::move(definitions);
+  active = true;
+  try { worker = std::thread([this] { run(); }); }
+  catch (...) { stop(); throw; }
 }
 
 void MdnsDiscovery::stop() noexcept {
   active = false;
   if (worker.joinable()) worker.join();
-  if (socketFd >= 0) { ::close(socketFd); socketFd = -1; }
   services.clear();
 }
 
 void MdnsDiscovery::run() noexcept {
+  struct Packets {std::vector<uint8_t> records, goodbye;};
+  std::vector<Packets> packets;
+  LanInterface boundNetwork;
+  int fd = -1;
   sockaddr_in multicast{};
   multicast.sin_family = AF_INET;
   multicast.sin_port = htons(MdnsPort);
   multicast.sin_addr.s_addr = htonl(MdnsGroup);
-  auto lastAnnouncement = std::chrono::steady_clock::now();
   auto sendRecords = [&](const std::vector<uint8_t>& packet) {
-    const auto sent = sendto(socketFd, packet.data(), packet.size(), 0,
-        reinterpret_cast<const sockaddr*>(&multicast), sizeof(multicast));
-    return sent == static_cast<ssize_t>(packet.size());
+    return sendto(fd, packet.data(), packet.size(), 0,
+        reinterpret_cast<const sockaddr*>(&multicast), sizeof(multicast)) ==
+        static_cast<ssize_t>(packet.size());
+  };
+  auto withdraw = [&] {
+    published = false;
+    if (fd >= 0) {
+      for (const auto& packet : packets) sendRecords(packet.goodbye);
+      close(fd);
+      fd = -1;
+    }
+    packets.clear();
+    boundNetwork = {};
+  };
+  auto announce = [&] {
+    for (const auto& packet : packets) {
+      if (!sendRecords(packet.records)) return false;
+    }
+    return true;
   };
 
-  while (active) {
-    const auto now = std::chrono::steady_clock::now();
-    if (now - lastAnnouncement >= AnnounceInterval) {
-      for (const auto& service : services) {
-        if (!sendRecords(service.records)) { active = false; break; }
+  auto nextInterfaceCheck = Clock::now();
+  auto nextAnnouncement = Clock::time_point::max();
+  try {
+    while (active) {
+      const auto now = Clock::now();
+      if (now >= nextInterfaceCheck) {
+        nextInterfaceCheck = now + InterfaceInterval;
+        const auto network = lanInterface(boundNetwork);
+        if (network != boundNetwork) {
+          withdraw();
+          if (network.address) {
+            fd = openMulticast(network);
+            if (fd >= 0) {
+              for (const auto& service : services) {
+                packets.push_back({announcement(service, hostName, network.address, RecordTtl),
+                                   announcement(service, hostName, network.address, 0)});
+              }
+              if (announce()) {
+                boundNetwork = network;
+                published = true;
+                nextAnnouncement = now + AnnounceInterval;
+              } else {
+                withdraw();
+              }
+            }
+          }
+        }
       }
+
+      if (fd >= 0 && now >= nextAnnouncement) {
+        if (!announce()) withdraw();
+        nextAnnouncement = now + AnnounceInterval;
+      }
+      pollfd item{fd, POLLIN, 0};
+      const auto ready = poll(&item, 1, 250);
       if (!active) break;
-      lastAnnouncement = now;
-    }
-    pollfd item{socketFd, POLLIN, 0};
-    const auto ready = ::poll(&item, 1, 1000);
-    if (ready < 0) { if (errno == EINTR) continue; break; }
-    if (!ready || !(item.revents & POLLIN)) continue;
-    uint8_t packet[1500];
-    sockaddr_in peer{};
-    socklen_t peerLength = sizeof(peer);
-    const auto size = recvfrom(socketFd, packet, sizeof(packet), 0,
-        reinterpret_cast<sockaddr*>(&peer), &peerLength);
-    if (size <= 0 || peer.sin_port != htons(MdnsPort)) continue;
-    for (const auto& service : services) {
-      if (asksForService(packet, static_cast<size_t>(size), service.definition, hostName) &&
-          !sendRecords(service.records)) {
-        active = false;
-        break;
+      if (ready < 0) {
+        if (errno != EINTR) withdraw();
+        continue;
+      }
+      if (item.revents & (POLLERR | POLLHUP | POLLNVAL)) {
+        withdraw();
+        continue;
+      }
+      if (!(item.revents & POLLIN)) continue;
+
+      uint8_t packet[1500];
+      sockaddr_in peer{};
+      socklen_t peerLength = sizeof(peer);
+      const auto size = recvfrom(fd, packet, sizeof(packet), MSG_DONTWAIT,
+          reinterpret_cast<sockaddr*>(&peer), &peerLength);
+      if (size <= 0 || peer.sin_port != htons(MdnsPort)) continue;
+      for (size_t i = 0; i < services.size(); ++i) {
+        if (asksForService(packet, static_cast<size_t>(size), services[i], hostName) &&
+            !sendRecords(packets[i].records)) {
+          withdraw();
+          break;
+        }
       }
     }
+  } catch (...) {
+    // Report discovery as unavailable without terminating the media receiver.
   }
-  for (const auto& service : services) sendRecords(service.goodbye);
-  active = false;
+  withdraw();
 }

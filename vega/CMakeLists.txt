@@ -31,6 +31,9 @@ add_executable(buzin-network-probe
 install(TARGETS buzin-network-probe RUNTIME DESTINATION bin)
 add_executable(buzin-dlna-discovery-probe test/DlnaDiscoveryProbe.cpp)
 install(TARGETS buzin-dlna-discovery-probe RUNTIME DESTINATION bin)
+add_executable(buzin-mdns-recovery-probe test/MdnsRecoveryProbe.cpp kepler/turbo-modules/ReceiverSettings.cpp)
+target_link_options(buzin-mdns-recovery-probe PRIVATE "LINKER:--wrap=getifaddrs")
+install(TARGETS buzin-mdns-recovery-probe RUNTIME DESTINATION bin)
 
 include(cmake/AirPlayCore.cmake)
 include(cmake/AlacDecoder.cmake)
