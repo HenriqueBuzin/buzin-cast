@@ -56,7 +56,7 @@ test('aguarda a superfície, controla pausa e libera o player uma única vez', a
   const changed = jest.fn();
   const session = createPlaybackSession(ready, changed);
   await opened;
-  expect(player.src).toBe('file:///pkg/assets/raw/media/playback-sample.mp4');
+  expect(player.src).toBe('/pkg/assets/raw/media/playback-sample.mp4');
   expect(player.play).not.toHaveBeenCalled();
   session.attachSurface('surface-1');
   expect(player.setSurfaceHandle).toHaveBeenCalledWith('surface-1');

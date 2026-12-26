@@ -23,8 +23,9 @@ export default function PlaybackScreen({onBack, recording}: {
   const activeMedia = ['playing', 'paused'].includes(snapshot.state);
   const subtitles = usePlaybackSubtitles(activeMedia ? 1 : null);
   useEffect(() => {
+    // The Vega 1.2 player opens local files by absolute path.
     const request = recording
-      ? {url: recording.url, headers: {}, position: 0, speed: 1, recoverNetwork: false}
+      ? {url: recording.url.replace(/^file:\/\/(?=\/)/, ''), headers: {}, position: 0, speed: 1, recoverNetwork: false}
       : undefined;
     const active = createPlaybackSession(() => setReady(true), setSnapshot, request);
     session.current = active;

@@ -202,8 +202,8 @@ python3 tools/build_vega_deat.py --edition deat --os-min 1.2 --target aarch64
 ```
 
 Os pacotes ficam em `build/vega-1.2-general/` e `build/vega-1.2-deat/`.
-O VVD 1.2 reproduziu vídeos por AirPlay com uma URL HTTPS nas duas edições.
-Nessa imagem, o player recusa URLs HTTP e reporta erro na amostra local.
+O VVD 1.2 reproduziu vídeos por AirPlay com uma URL HTTPS nas duas edições
+e abriu a amostra local. Nessa imagem, o player exige HTTPS para URLs de rede.
 [Resultados por versão](../docs/VEGA_OS_VERSIONS.md).
 
 ## Idioma da interface

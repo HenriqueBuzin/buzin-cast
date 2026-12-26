@@ -15,7 +15,7 @@ para testar os dois pacotes. Veja as
 | Vega OS | SDK disponível | React Native | Linha | Situação |
 |---|---|---|---|---|
 | 2.0 | 2.0.13986 | 0.83 | `vega/` | Ambas as edições executadas no VVD ARM64 |
-| 1.2 | 2.0.13986 para compilar, 0.24.12112 para executar no VVD | 0.83 | `vega/` | AirPlay por URL HTTPS nas duas edições, com limitações em HTTP e mídia local |
+| 1.2 | 2.0.13986 para compilar, 0.24.12112 para executar no VVD | 0.83 | AirPlay por HTTPS e mídia local no VVD. Player por URL exige HTTPS |
 | 1.1 | 0.21.x a 0.23.x (mais novo: 0.23.9221) | 0.72 | Nova, separada | Template compilado, port pendente |
 | 1.0 | Nenhum listado | Desconhecido | — | Bloqueado |
 
@@ -65,10 +65,17 @@ ler `ERROR_APP_NONE` de um módulo vazio no pacote React Native 4.0.2.
 
 Com a dependência corrigida, no VVD ARM64 do SDK 0.24.12112 as duas edições
 reproduziram um MP4 de teste via AirPlay por HTTPS. O ensaio verificou avanço,
-pausa, busca, retomada, parada e liberação do player. Na edição geral, a
-amostra local chega ao player, que sinaliza `Resource not found`. O player
-nativo dessa imagem do Vega OS 1.2 recusa URLs HTTP. A Amazon confirma que a
-opção para esse tipo de URL chegou no OS 2.0.
+pausa, busca, retomada, parada e liberação do player.
+
+O player nativo do 1.2 interpreta a URI `file://` como parte do nome do arquivo
+e retorna `Resource not found`. Ao passar o caminho absoluto para a mídia
+local, as duas edições reproduziram a amostra do pacote no VVD 1.2. A edição
+geral também passou no VVD 2.0 com o pacote de compatibilidade. Nos dois
+simuladores, a biblioteca da edição geral reproduziu arquivos de teste nas
+listas de gravações e downloads até o fim e liberou o player ao sair.
+
+O player nativo dessa imagem do Vega OS 1.2 recusa URLs HTTP. A Amazon
+confirma que a opção para esse tipo de URL chegou no OS 2.0.
 [Resposta da equipe Vega](https://community.amazondeveloper.com/t/recommended-media-player-for-http-hls-raw-mpeg-ts-live-streams-and-mkv-on-amazon-vega/29851/10).
 A validação em Fire TV física segue pendente.
 

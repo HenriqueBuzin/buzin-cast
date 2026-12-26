@@ -26,7 +26,7 @@ export type PlaybackRequest = {
 
 // A quick Back/reopen must wait for the previous native decoder to be released.
 let releaseBarrier: Promise<void> = Promise.resolve();
-const SAMPLE = 'file:///pkg/assets/raw/media/playback-sample.mp4';
+const SAMPLE = '/pkg/assets/raw/media/playback-sample.mp4';
 export const MAX_NETWORK_RETRIES = 3;
 const RETRY_INTERVAL_MS = 1500;
 const HTTP_CHECK_TIMEOUT_MS = 2000;

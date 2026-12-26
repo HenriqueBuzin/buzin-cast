@@ -17,7 +17,11 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   stopSubtitleUpload: jest.fn(),
 }));
 
-test('controle pausa a amostra e segundo plano sai da tela liberando a sessão', () => {
+test.each([
+  ['amostra', undefined],
+  ['gravação', '/data/recordings/Buzin-0000000000000-ABC123.mp4'],
+  ['download', '/data/downloads/Download-0000000000000-ABC123.mp4'],
+])('controle pausa %s e segundo plano libera a sessão', (title, path) => {
   const session = {
     load: jest.fn(),
     clearSource: jest.fn(),
@@ -43,7 +47,12 @@ test('controle pausa a amostra e segundo plano sai da tela liberando a sessão',
       return {remove};
     });
   const back = jest.fn();
-  const screen = render(<PlaybackScreen onBack={back} />);
+  const recording = path ? {title, url: `file://${path}`} : undefined;
+  const screen = render(<PlaybackScreen onBack={back} recording={recording} />);
+  expect(createPlaybackSession).toHaveBeenLastCalledWith(
+    expect.any(Function), expect.any(Function),
+    path ? {url: path, headers: {}, position: 0, speed: 1, recoverNetwork: false} : undefined,
+  );
   fireEvent.press(screen.getByRole('button', {name: 'Pausar'}));
   expect(session.togglePause).toHaveBeenCalledTimes(1);
   act(() => onState?.('background'));
