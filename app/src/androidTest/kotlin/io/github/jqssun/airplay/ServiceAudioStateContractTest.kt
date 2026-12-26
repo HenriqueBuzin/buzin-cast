@@ -1165,6 +1165,43 @@ class ServiceAudioStateContractTest {
         }
     }
 
+    @Test fun relaySessionReplacementRetiresPlaybackBeforePublishingTheNewListener() = withoutAutoLaunch {
+        try {
+            main { service.relay.listen() }
+            withAuthenticatedRelayPeer(service.relay.state.value) { first ->
+                sendRelayVideo(first, 640, 360, 1_000_000_000)
+                val retired = requireNotNull(service.sessionSnapshot()).token
+                assertEquals(Protocol.RELAY, retired.protocol)
+                main {
+                    service.relay.listen()
+                    // This assertion runs before any deferred main callbacks.
+                    // The previous relay must already have relinquished playback.
+                    assertTrue(service.relay.state.value.listening)
+                    assertNull("Old relay ownership outlived its listener", service.sessionSnapshot())
+                    assertFalse("Old mirror is still active after retirement", service.mirroringActive.value)
+                }
+                withAuthenticatedRelayPeer(service.relay.state.value) { second ->
+                    sendRelayVideo(second, 360, 640, 2_000_000_000)
+                    val active = requireNotNull(service.sessionSnapshot())
+                    assertEquals(Protocol.RELAY, active.token.protocol)
+                    assertNotEquals(retired, active.token)
+                    main {
+                        assertEquals(active, service.sessionSnapshot())
+                        assertTrue(service.mirroringActive.value)
+                        assertTrue(service.relay.state.value.receiving)
+                    }
+                    second.send(MirrorPacketCodec.encode(MirrorPacket.End))
+                    await("Replacement relay did not retire its own playback") {
+                        !service.relay.state.value.receiving && !service.mirroringActive.value &&
+                            service.sessionSnapshot() == null
+                    }
+                }
+            }
+        } finally {
+            main { service.relay.stop() }
+        }
+    }
+
     @Test fun relayTeardownDoesNotClearTheAirPlayMirrorThatReplacedIt() = withoutAutoLaunch {
         main { service.relay.listen() }
         withAuthenticatedRelayPeer(service.relay.state.value) { channel ->

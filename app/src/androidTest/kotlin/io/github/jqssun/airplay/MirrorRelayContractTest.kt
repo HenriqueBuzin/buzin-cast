@@ -26,6 +26,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 private fun withRelayHandshake(state: MirrorRelay.State, block: (Socket, SecureMirrorChannel) -> Unit) {
     Socket("127.0.0.1", state.port).use { socket ->
@@ -259,6 +260,79 @@ class MirrorRelayContractTest {
         }
         peer(receiver) { it.send(MirrorPacketCodec.encode(MirrorPacket.End)) }
         await("The replacement peer could not complete") { endings.get() == 1 }
+    }
+
+    @Test fun queuedOldPacketCannotReachPlaybackAfterReplacement() {
+        val receiver = relay()
+        val previousThreads = Thread.getAllStackTraces().keys
+        receiver.listen()
+        peer(receiver) { channel ->
+            val worker = Thread.getAllStackTraces().keys.single {
+                it.name == "buzin-relay-listen" && it !in previousThreads
+            }
+            val oldAudio = MirrorPacket.Audio(byteArrayOf(1, 0, 2, 0), 100, 44100, 2)
+            val replacement = synchronized(receiver) {
+                channel.send(MirrorPacketCodec.encode(oldAudio))
+                await("Old packet did not wait for ownership check", 5_000) {
+                    worker.state == Thread.State.BLOCKED
+                }
+                assertTrue("Packet bypassed the session monitor", packets.isEmpty())
+                receiver.listen()
+                assertEquals(1, endings.get())
+                receiver.state.value
+            }
+            worker.join(5_000)
+            assertFalse("Retired listener did not exit", worker.isAlive)
+            assertEquals(replacement, receiver.state.value)
+            assertTrue("A retired packet reached shared playback", packets.isEmpty())
+        }
+        peer(receiver) { channel ->
+            val fresh = MirrorPacket.Audio(byteArrayOf(3, 0, 4, 0), 200, 44100, 2)
+            channel.send(MirrorPacketCodec.encode(fresh))
+            val received = packets.poll(10, TimeUnit.SECONDS) as MirrorPacket.Audio
+            assertEquals(fresh.ptsNs, received.ptsNs)
+            assertArrayEquals(fresh.data, received.data)
+            channel.send(MirrorPacketCodec.encode(MirrorPacket.End))
+            await("New receiver did not finish") { endings.get() == 2 }
+        }
+    }
+
+    @Test fun retirementWaitsForAnInFlightPlaybackDelivery() {
+        val entered = CountDownLatch(1)
+        val unblock = CountDownLatch(1)
+        val order = LinkedBlockingQueue<String>()
+        val stopFailure = AtomicReference<Throwable?>()
+        val receiver = MirrorRelay(context, {}, {
+            entered.countDown()
+            check(unblock.await(10, TimeUnit.SECONDS)) { "Packet delivery was never unblocked" }
+            order.add("packet")
+        }, { order.add("end") }, { true }).also { relays += it }
+        val stop = Thread {
+            runCatching { receiver.stop() }.onFailure { stopFailure.set(it) }
+        }
+        try {
+            receiver.listen()
+            peer(receiver) { channel ->
+                channel.send(MirrorPacketCodec.encode(MirrorPacket.Audio(byteArrayOf(1, 0, 2, 0), 100, 44100, 2)))
+                assertTrue("Playback delivery did not start", entered.await(10, TimeUnit.SECONDS))
+                stop.start()
+                await("Retirement did not wait for the active delivery", 5_000) {
+                    stop.state == Thread.State.BLOCKED
+                }
+                assertTrue("End ran before delivery finished", order.isEmpty())
+                unblock.countDown()
+                stop.join(5_000)
+                assertFalse(stop.isAlive)
+                assertNull(stopFailure.get())
+                assertEquals("packet", order.poll(5, TimeUnit.SECONDS))
+                assertEquals("end", order.poll(5, TimeUnit.SECONDS))
+                receiver.stop()
+                assertTrue("Retirement ran more than once", order.isEmpty())
+            }
+        } finally {
+            unblock.countDown()
+            stop.join(5_000)
+        }
     }
 
     @Test fun replacementDuringReceiverCompletionDeliversExactlyOneEndCallback() {

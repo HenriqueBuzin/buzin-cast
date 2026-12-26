@@ -134,12 +134,15 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
     } }
     val relay by lazy { MirrorRelay(this, ::updateCaptureTap,
         incoming = { packet -> relayPlayback.accept(packet) },
-        ended = { _mainHandler.post {
+        ended = {
+            // MirrorRelay orders packet delivery, retirement and replacement
+            // on its monitor. Retire playback here, not in a deferred main
+            // callback that could stop a newly authenticated relay.
             relayToken?.let(sessions::finish); relayToken = null
             val noAirplay = _connectionCount.value == 0
             relayPlayback.stop(stopVideo = noAirplay)
             if (noAirplay) _mirroringActive.value = false
-        } },
+        },
         canReceive = { !_videoPlaybackActive.value && _connectionCount.value == 0 }
     ) }
     @Volatile private var captureWidth = 0

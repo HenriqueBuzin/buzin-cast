@@ -22,13 +22,20 @@ CONTRACTS = (
     ("PhotoViewerContractTest", None),
     ("ReceiverIntegrationTest", "dlnaSsdp"),
     ("VideoPipelineContractTest", "pipelineLifecycle"),
-    ("ServiceAudioStateContractTest", "queuedAirPlay"),
+    ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
+                                      "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers")),
 )
 
 
 def contract_selection(class_name, source, prefix=None):
     tests = re.findall(r"@Test\s+fun\s+(\w+)\(", source)
     assert len(tests) == len(set(tests)), f"Duplicate test names in {class_name}"
+    if prefix is not None:
+        prefixes = (prefix,) if isinstance(prefix, str) else prefix
+        for requested in prefixes:
+            assert requested and any(name.startswith(requested) for name in tests), (
+                f"No selected test for {class_name}/{requested}"
+            )
     selected = sorted(name for name in tests if prefix is None or name.startswith(prefix))
     assert selected, f"No selected test in {class_name}"
     qualified = BASE + class_name

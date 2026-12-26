@@ -31,6 +31,14 @@ class FocusedContractTests(unittest.TestCase):
             with self.subTest(source=source), self.assertRaises(AssertionError):
                 contract_selection("Fixture", source, prefix)
 
+    def test_multiple_prefixes_are_independently_required_without_duplicates(self):
+        source = "@Test fun relayStart() {}\n@Test fun relayStop() {}\n@Test fun other() {}"
+        selector, expected = contract_selection("Fixture", source, ("relay", "relayStart"))
+        self.assertEqual({(BASE + "Fixture", "relayStart"), (BASE + "Fixture", "relayStop")}, expected)
+        self.assertEqual(2, len(selector.split(",")))
+        with self.assertRaises(AssertionError):
+            contract_selection("Fixture", source, ("relay", "missing"))
+
     def test_transcript_requires_exact_identities_and_no_skips(self):
         cases = {(BASE + "Fixture", "alpha"), (BASE + "Fixture", "beta")}
         self.assertEqual(2, verify_contracts(cases, transcript(*sorted(cases))))

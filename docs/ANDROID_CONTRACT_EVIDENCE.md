@@ -108,3 +108,35 @@ last disconnect, and a fresh sender to open and terminate its own
 session. The existing queued replacement/shutdown contract is also
 selected. The focused plan now selects 73 contracts; Android execution
 and fresh coverage measurement remain necessary.
+
+## Verified 67-contract Android diagnostic
+
+- Source: `f92ccdc88cf89485e7bf4eae355d814604d3a6c2` (normal, API 25).
+- [GitHub Actions run 51962171884](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51962171884):
+  compilation and all Android runtime contracts completed successfully.
+- Artifact 17918060892, independently SHA-256 verified:
+  `e765cc348b5bd9552ba156e27d9fa819a5a62e0f2256d6a87e0f3f8081e23bee`.
+- All seven transcripts independently matched the historical source's
+  expected test identities: 21 + 10 + 3 + 16 + 8 + 5 + 4 = **67/67**.
+  No failures, skips, duplicate or unexpected test identities.
+- This includes the real AudioTrack and injected relay audio worker
+  replacement/failure contracts. It is runtime evidence for that commit,
+  not a new four-edition coverage report.
+
+## Atomic relay delivery and playback retirement (next diagnostic)
+
+Authenticated network reads and decoding remain outside the relay
+monitor. Packet delivery is now ordered with session replacement and
+retirement, preventing an already-decoded packet from reaching the
+replacement playback owner. Service relay teardown runs within the same
+ordered callback rather than posting a later unowned cleanup. The
+existing AirPlay takeover behavior is retained.
+
+Two real authenticated peer contracts exercise an old packet waiting
+for ownership and an in-flight callback while Stop waits. A bound
+service contract requires the old mirror's session and playback to
+retire before the next listener is published, then exercises a fresh
+peer's independent ownership. Four existing service relay contracts
+also join the focused plan. Each requested source-prefix group must
+independently match at least one test, without duplicate test identities.
+The fresh Android diagnostic selects 80 methods in total.

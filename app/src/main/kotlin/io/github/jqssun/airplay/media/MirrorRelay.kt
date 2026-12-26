@@ -48,6 +48,16 @@ class MirrorRelay @JvmOverloads constructor(
         return true
     }
 
+    // The network read/decode happens outside the monitor. Delivery and
+    // retirement must be ordered, otherwise an old frame can reach the
+    // shared playback owner after stop() has already retired it.
+    @Synchronized private fun deliver(session: Int, packet: MirrorPacket): Boolean {
+        if (session != generation || !alive.get()) return false
+        check(canReceive()) { context.getString(R.string.relay_mirroring_took_over) }
+        incoming(packet)
+        return true
+    }
+
     @Synchronized private fun finishCurrent(session: Int, message: String) {
         if (session != generation) return
         val receiving = mutable.value.receiving
@@ -104,9 +114,7 @@ class MirrorRelay @JvmOverloads constructor(
                             val bytes = channel.receive()
                             if (bytes.isEmpty()) continue // authenticated keepalive while waiting for AirPlay
                             val packet = MirrorPacketCodec.decode(bytes)
-                            if (packet == MirrorPacket.End || !alive.get() || current != generation) break
-                            check(canReceive()) { context.getString(R.string.relay_mirroring_took_over) }
-                            incoming(packet)
+                            if (packet == MirrorPacket.End || !deliver(current, packet)) break
                         }
                         break
                     } catch (e: Exception) {
