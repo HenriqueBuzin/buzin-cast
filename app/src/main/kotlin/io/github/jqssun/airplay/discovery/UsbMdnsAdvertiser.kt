@@ -233,26 +233,32 @@ class UsbMdnsAdvertiser internal constructor(
         return matches
     }
 
-    // true: live, false: goodbye, null: none
+    // true: live, false: goodbye, null: none or malformed response.
+    // Validate the complete response before changing the advertised link.
     private fun _foreign(d: ByteArray): Boolean? {
         var result: Boolean? = null
         var pos = 12
         repeat(_rd16(d, 4)) {
-            pos = (_readName(d, pos) ?: return result).second + 4
+            pos = (_readName(d, pos) ?: return null).second + 4
+            if (pos > d.size) return null
         }
         repeat(_rd16(d, 6) + _rd16(d, 8) + _rd16(d, 10)) {
-            val (name, next) = _readName(d, pos) ?: return result
-            if (next + 10 > d.size) return result
+            val (name, next) = _readName(d, pos) ?: return null
+            if (next + 10 > d.size) return null
             val type = _rd16(d, next)
             val ttl = (_rd16(d, next + 4) shl 16) or _rd16(d, next + 6)
             val rdata = next + 10
             val end = rdata + _rd16(d, next + 8)
-            if (end > d.size) return result
-            if (type == TYPE_SRV && end > rdata + 6 && services.any { _eq(name, _instance(it)) }) {
-                val target = _readName(d, rdata + 6)?.first
-                if (target != null && !_eq(target, host)) {
-                    if (ttl != 0) return true
-                    result = false
+            if (end > d.size) return null
+            if (type == TYPE_SRV && services.any { _eq(name, _instance(it)) }) {
+                if (end <= rdata + 6) return null
+                val (target, afterTarget) = _readName(d, rdata + 6) ?: return null
+                // Compression may reference another part of the message, but
+                // the wire encoding of the target must end inside this RDATA.
+                if (afterTarget != end) return null
+                if (!_eq(target, host)) {
+                    if (ttl != 0) result = true
+                    else if (result != true) result = false
                 }
             }
             pos = end

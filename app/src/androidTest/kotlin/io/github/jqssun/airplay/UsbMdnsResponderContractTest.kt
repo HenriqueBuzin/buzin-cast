@@ -558,4 +558,81 @@ class UsbMdnsResponderContractTest {
         assertEquals(listOf(33, 33, 1), goodbye.records.map { it.type })
         assertTrue(goodbye.records.all { it.ttl == 0 })
     }
+
+    @Test fun foreignSrvTargetsMustFitTheirRdataAndAllDeclaredRecordsMustBeComplete() {
+        val socket = CapturedSocket()
+        val fixture = fixture(socket)
+        fixture.state("ACTIVE")
+        val target = listOf("other-host", "local")
+        val live = foreign(target).drop(12).toByteArray()
+        val goodbye = foreign(target, ttl = 0).drop(12).toByteArray()
+        fun response(vararg records: ByteArray) = bytes {
+            writeShort(0); writeShort(0x8400); writeShort(0); writeShort(records.size)
+            writeShort(0); writeShort(0)
+            records.forEach { write(it) }
+        }
+        val encodedTarget = bytes { name(target) }
+        val shortRdata = bytes {
+            name(instance); writeShort(33); writeShort(1); writeInt(120)
+            // All target bytes exist in the datagram, but the terminator
+            // lies beyond the declared length of this SRV record.
+            writeShort(6 + encodedTarget.size - 1)
+            writeShort(0); writeShort(0); writeShort(7000); write(encodedTarget)
+        }
+        val extraRdata = bytes {
+            name(instance); writeShort(33); writeShort(1); writeInt(120)
+            writeShort(6 + encodedTarget.size + 1)
+            writeShort(0); writeShort(0); writeShort(7000); write(encodedTarget); writeByte(0)
+        }
+        val malformedRecord = byteArrayOf(0xc0.toByte())
+        val incompleteQuestion = bytes {
+            writeShort(0); writeShort(0x8400); writeShort(1); writeShort(0)
+            writeShort(0); writeShort(0); name(target); writeShort(33)
+        }
+        for (packet in listOf(response(shortRdata), response(extraRdata),
+            response(live, malformedRecord), incompleteQuestion)) {
+            fixture.packet(packet)
+            assertEquals("Malformed DNS response withdrew the service", "ACTIVE", fixture.state())
+            assertTrue("Malformed DNS response emitted a goodbye", socket.sent.isEmpty())
+        }
+
+        fixture.packet(response(live, goodbye))
+        assertEquals("A live peer takes priority over a goodbye in the same response", "YIELDED", fixture.state())
+        assertEquals(1, socket.sent.size)
+
+        for (packet in listOf(response(goodbye, malformedRecord), response(goodbye, shortRdata),
+            response(goodbye, live))) {
+            fixture.packet(packet)
+            assertEquals("An incomplete or still-live response restarted discovery", "YIELDED", fixture.state())
+            assertEquals(1, socket.sent.size)
+        }
+        fixture.packet(response(goodbye))
+        assertEquals("CHECKING", fixture.state())
+    }
+
+    @Test fun aCompressedForeignSrvTargetCanReferenceAnEarlierQuestionButNotCrossRdata() {
+        val socket = CapturedSocket()
+        val fixture = fixture(socket)
+        fixture.state("ACTIVE")
+        fun response(ttl: Int, declaredLength: Int) = bytes {
+            writeShort(0); writeShort(0x8400); writeShort(1); writeShort(1)
+            writeShort(0); writeShort(0)
+            // The name at offset 12 is reusable by a DNS compression pointer.
+            name(listOf("other-host", "local")); writeShort(1); writeShort(1)
+            name(instance); writeShort(33); writeShort(1); writeInt(ttl)
+            writeShort(declaredLength); writeShort(0); writeShort(0); writeShort(7000)
+            writeShort(0xc00c)
+        }
+        fixture.packet(response(120, 7))
+        assertEquals("ACTIVE", fixture.state())
+        assertTrue(socket.sent.isEmpty())
+
+        fixture.packet(response(120, 8))
+        assertEquals("YIELDED", fixture.state())
+        assertEquals(1, socket.sent.size)
+        fixture.packet(response(0, 7))
+        assertEquals("YIELDED", fixture.state())
+        fixture.packet(response(0, 8))
+        assertEquals("CHECKING", fixture.state())
+    }
 }
