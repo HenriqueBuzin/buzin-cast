@@ -1,6 +1,6 @@
 import TvButton from './TvButton';
 import React, {useState} from 'react';
-import {StyleSheet, Text, TextInput, View} from 'react-native';
+import {ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
 import type {Message} from './i18n/locale';
@@ -35,6 +35,9 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
   const [recovery, setRecovery] = useState<boolean | null>(() => {
     try {return Network.getNetworkRecovery();} catch {return null;}
   });
+  const [autoFullscreen, setAutoFullscreen] = useState<boolean | null>(() => {
+    try {return Network.getAirPlayAutoFullscreen();} catch {return null;}
+  });
   const [profile, setProfile] = useState<ExperienceProfile | null>(() => {
     try {
       const saved = Network.getExperienceProfile();
@@ -68,6 +71,11 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
       hint: t('networkRecoveryHelp'),
       save: (enabled: boolean) => {Network.setNetworkRecovery(enabled); setRecovery(enabled);},
     },
+    {
+      id: 'autoFullscreen', label: t('autoFullscreen'), value: autoFullscreen,
+      hint: t('autoFullscreenHelp'),
+      save: (enabled: boolean) => {Network.setAirPlayAutoFullscreen(enabled); setAutoFullscreen(enabled);},
+    },
   ];
 
   function saveName() {
@@ -97,82 +105,84 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
 
   return (
     <View style={styles.screen}>
-      <Text style={styles.text}>{t('receiverNameShown')}</Text>
-      <TextInput
-        aria-label={t('receiverName')}
-        accessibilityHint={t('editReceiverName')}
-        value={name}
-        onChangeText={setName}
-        onFocus={() => setFocus('name')}
-        onBlur={() => setFocus('')}
-        style={[styles.input, focus === 'name' && styles.focused]}
-        maxLength={48}
-        autoCorrect={false}
-        autoCapitalize="sentences"
-      />
-      <Text style={styles.text}>{t('receiverNameHelp')}</Text>
-      <View style={[styles.actions, styles.portRow]}>
-        <Text style={styles.text}>{t('receiverPortHelp')}</Text>
+      <ScrollView style={styles.list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.text}>{t('receiverNameShown')}</Text>
         <TextInput
-          aria-label={t('receiverPort')}
-          accessibilityHint={t('receiverPortHelp')}
-          placeholder="0"
-          placeholderTextColor="#B7C9DD"
-          value={port}
-          onChangeText={setPort}
-          onSubmitEditing={({nativeEvent}) => savePort(nativeEvent.text ?? port)}
-          onFocus={() => setFocus('port')}
-          onBlur={() => setFocus(current => current === 'port' ? '' : current)}
-          style={[styles.input, styles.portInput, focus === 'port' && styles.focused]}
-          keyboardType="number-pad"
-          returnKeyType="done"
-          selectTextOnFocus
+          aria-label={t('receiverName')}
+          accessibilityHint={t('editReceiverName')}
+          value={name}
+          onChangeText={setName}
+          onFocus={() => setFocus('name')}
+          onBlur={() => setFocus('')}
+          style={[styles.input, focus === 'name' && styles.focused]}
+          maxLength={48}
           autoCorrect={false}
+          autoCapitalize="sentences"
         />
-        <TvButton role="button" accessibilityHint={t('receiverPortHelp')}
-          onFocus={() => setFocus('savePort')}
-          onBlur={() => setFocus(current => current === 'savePort' ? '' : current)}
-          style={[styles.button, focus === 'savePort' && styles.focused]} onPress={() => savePort(port)}>
-          <Text style={styles.label}>{t('saveReceiverPort')}</Text>
-        </TvButton>
-      </View>
-      <View style={styles.actions}>
-        {switches.map(({id, label, hint, value, save}) => (
-          <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
-            accessibilityState={{checked: value === true, disabled: value === null}}
-            disabled={value === null}
-            onFocus={() => setFocus(id)}
-            onBlur={() => setFocus(current => current === id ? '' : current)}
-            style={[styles.button, focus === id && styles.focused]}
-            onPress={() => {
-              try {save(!value); setMessage('preferenceSaved');}
-              catch {setMessage('preferenceFailed');}
-            }}>
-            <Text style={styles.switchLabel}>{label} {`· ${t(value === null ? 'unavailable' : value ? 'on' : 'off')}`}</Text>
+        <Text style={styles.text}>{t('receiverNameHelp')}</Text>
+        <View style={[styles.actions, styles.portRow]}>
+          <Text style={styles.text}>{t('receiverPortHelp')}</Text>
+          <TextInput
+            aria-label={t('receiverPort')}
+            accessibilityHint={t('receiverPortHelp')}
+            placeholder="0"
+            placeholderTextColor="#B7C9DD"
+            value={port}
+            onChangeText={setPort}
+            onSubmitEditing={({nativeEvent}) => savePort(nativeEvent.text ?? port)}
+            onFocus={() => setFocus('port')}
+            onBlur={() => setFocus(current => current === 'port' ? '' : current)}
+            style={[styles.input, styles.portInput, focus === 'port' && styles.focused]}
+            keyboardType="number-pad"
+            returnKeyType="done"
+            selectTextOnFocus
+            autoCorrect={false}
+          />
+          <TvButton role="button" accessibilityHint={t('receiverPortHelp')}
+            onFocus={() => setFocus('savePort')}
+            onBlur={() => setFocus(current => current === 'savePort' ? '' : current)}
+            style={[styles.button, focus === 'savePort' && styles.focused]} onPress={() => savePort(port)}>
+            <Text style={styles.label}>{t('saveReceiverPort')}</Text>
           </TvButton>
-        ))}
-      </View>
-      <Text style={styles.text}>{t('profiles')}</Text>
-      <View style={styles.actions} aria-label={t('profiles')}>
-        {(Object.entries(experienceProfiles) as [ExperienceProfile, typeof experienceProfiles[ExperienceProfile]][]).map(([key, label]) => (
-          <TvButton key={key} role="radio" aria-label={t(label)}
-            accessibilityHint={t('profileHint')}
-            accessibilityState={{checked: profile === key, disabled: profile === null}}
-            disabled={profile === null}
-            onFocus={() => setFocus(key)}
-            onBlur={() => setFocus(current => current === key ? '' : current)}
-            style={[styles.button, profile === key && styles.selected, focus === key && styles.focused]}
-            onPress={() => {
-              try {
-                Network.setExperienceProfile(key);
-                setProfile(key);
-                setMessage('profileSaved');
-              } catch {setMessage('profileFailed');}
-            }}>
-            <Text style={styles.label}>{t(label)}</Text>
-          </TvButton>
-        ))}
-      </View>
+        </View>
+        <View style={styles.actions}>
+          {switches.map(({id, label, hint, value, save}) => (
+            <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
+              accessibilityState={{checked: value === true, disabled: value === null}}
+              disabled={value === null}
+              onFocus={() => setFocus(id)}
+              onBlur={() => setFocus(current => current === id ? '' : current)}
+              style={[styles.button, focus === id && styles.focused]}
+              onPress={() => {
+                try {save(!value); setMessage('preferenceSaved');}
+                catch {setMessage('preferenceFailed');}
+              }}>
+              <Text style={styles.switchLabel}>{label} {`· ${t(value === null ? 'unavailable' : value ? 'on' : 'off')}`}</Text>
+            </TvButton>
+          ))}
+        </View>
+        <Text style={styles.text}>{t('profiles')}</Text>
+        <View style={styles.actions} aria-label={t('profiles')}>
+          {(Object.entries(experienceProfiles) as [ExperienceProfile, typeof experienceProfiles[ExperienceProfile]][]).map(([key, label]) => (
+            <TvButton key={key} role="radio" aria-label={t(label)}
+              accessibilityHint={t('profileHint')}
+              accessibilityState={{checked: profile === key, disabled: profile === null}}
+              disabled={profile === null}
+              onFocus={() => setFocus(key)}
+              onBlur={() => setFocus(current => current === key ? '' : current)}
+              style={[styles.button, profile === key && styles.selected, focus === key && styles.focused]}
+              onPress={() => {
+                try {
+                  Network.setExperienceProfile(key);
+                  setProfile(key);
+                  setMessage('profileSaved');
+                } catch {setMessage('profileFailed');}
+              }}>
+              <Text style={styles.label}>{t(label)}</Text>
+            </TvButton>
+          ))}
+        </View>
+      </ScrollView>
       <Text style={styles.text} aria-live="polite">{message && t(message)}</Text>
       <View style={styles.actions}>
         {actions.map(({id, label, hint, onPress}) => (
@@ -193,7 +203,9 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
   );
 }
 const styles = StyleSheet.create({
-  screen: {flex: 1, paddingHorizontal: 24, paddingVertical: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: '#081323'},
+  screen: {flex: 1, alignItems: 'center', paddingBottom: 8, backgroundColor: '#081323'},
+  list: {flex: 1, width: '100%'},
+  content: {flexGrow: 1, paddingHorizontal: 24, paddingVertical: 8, justifyContent: 'center', alignItems: 'center'},
   text: {fontSize: 18, color: '#B7C9DD', marginVertical: 5},
   input: {width: 600, maxWidth: '90%', color: 'white', fontSize: 22, padding: 9, borderWidth: 3, borderColor: '#B7C9DD', borderRadius: 12},
   portRow: {alignItems: 'center', marginBottom: 8},

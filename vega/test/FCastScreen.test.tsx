@@ -1,16 +1,29 @@
 import React from 'react';
-import {render} from '@testing-library/react-native';
+import {act, fireEvent, render} from '@testing-library/react-native';
 import FCastScreen from '../src/FCastScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
+import type {PlaybackSnapshot} from '../src/playbackSession';
 
-jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => null}));
+const mockSurfaceMount = jest.fn();
+const mockSurfaceUnmount = jest.fn();
+let mockSendToken: (token: number | null) => void;
+let mockSendPlayback: (snapshot: PlaybackSnapshot | null) => void;
+
+jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => {
+  const {useEffect} = jest.requireActual('react');
+  useEffect(() => {mockSurfaceMount(); return () => mockSurfaceUnmount();}, []);
+  return null;
+}}));
 jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: () => undefined}));
 jest.mock('../src/playbackSession', () => ({MAX_NETWORK_RETRIES: 3}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   supportsMediaSaving: jest.fn(),
+  getAirPlayAutoFullscreen: jest.fn(() => true),
 }}));
 jest.mock('../src/airplayReceiver', () => ({
-  createAirPlayReceiver: (_token: unknown, _state: unknown, _error: unknown, listening: (port: number) => void) => {
+  createAirPlayReceiver: (token: typeof mockSendToken, state: typeof mockSendPlayback, _error: unknown, listening: (port: number) => void) => {
+    mockSendToken = token;
+    mockSendPlayback = state;
     listening(7000);
     return {stop: jest.fn()};
   },
@@ -18,6 +31,51 @@ jest.mock('../src/airplayReceiver', () => ({
 jest.mock('../src/RecordingButton', () => () => {
   const {Text} = jest.requireActual('react-native');
   return <Text>Iniciar gravação</Text>;
+});
+
+test('Voltar restaura a prévia sem recriar a superfície nem repetir a entrada automática', () => {
+  mockSurfaceMount.mockClear();
+  mockSurfaceUnmount.mockClear();
+  const exitFullscreenRef = {current: null as (() => void) | null};
+  const onBack = jest.fn();
+  const screen = render(<FCastScreen onBack={onBack} protocol="mirror" exitFullscreenRef={exitFullscreenRef} />);
+  act(() => {
+    mockSendToken(1);
+    mockSendPlayback({state: 'loading', seconds: 0});
+  });
+  expect(screen.queryByRole('button', {name: 'Sair da tela cheia'})).toBeNull();
+  act(() => mockSendPlayback({state: 'playing', seconds: 0.5}));
+  expect(screen.getByRole('button', {name: 'Sair da tela cheia'})).toBeTruthy();
+  expect(exitFullscreenRef.current).not.toBeNull();
+  act(() => exitFullscreenRef.current?.());
+  expect(onBack).not.toHaveBeenCalled();
+  act(() => mockSendPlayback({state: 'playing', seconds: 1}));
+  expect(screen.queryByRole('button', {name: 'Sair da tela cheia'})).toBeNull();
+  fireEvent.press(screen.getByRole('button', {name: 'Tela cheia'}));
+  expect(screen.getByRole('button', {name: 'Sair da tela cheia'})).toBeTruthy();
+  expect(mockSurfaceMount).toHaveBeenCalledTimes(1);
+  expect(mockSurfaceUnmount).not.toHaveBeenCalled();
+  act(() => {
+    mockSendToken(null);
+    mockSendPlayback(null);
+  });
+  expect(exitFullscreenRef.current).toBeNull();
+  act(() => {
+    mockSendToken(2);
+    mockSendPlayback({state: 'playing', seconds: 0.5});
+  });
+  expect(screen.getByRole('button', {name: 'Sair da tela cheia'})).toBeTruthy();
+});
+
+test('espelhamento mantém a prévia quando a entrada automática está desligada', () => {
+  jest.mocked(Network.getAirPlayAutoFullscreen).mockReturnValueOnce(false);
+  const screen = render(<FCastScreen onBack={jest.fn()} protocol="mirror" />);
+  act(() => {
+    mockSendToken(1);
+    mockSendPlayback({state: 'playing', seconds: 1});
+  });
+  expect(screen.queryByRole('button', {name: 'Sair da tela cheia'})).toBeNull();
+  expect(screen.getByRole('button', {name: 'Tela cheia'})).toBeTruthy();
 });
 jest.mock('../src/DownloadButton', () => () => {
   const {Text} = jest.requireActual('react-native');

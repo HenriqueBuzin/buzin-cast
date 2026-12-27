@@ -77,6 +77,7 @@ function AppNavigation() {
   const osVersion = page === 'about' ? Network.getVegaOsVersion() : '';
   const addInputListener = useAddUserInputListenerCallback();
   const currentPage = useRef(page);
+  const exitMirrorFullscreen = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     currentPage.current = page;
   }, [page]);
@@ -87,6 +88,10 @@ function AppNavigation() {
       const activePage = currentPage.current;
       if (activePage === 'home') {return false;}
       if (phase !== 'RELEASED') {return true;}
+      if (activePage === 'airplayVideo' && exitMirrorFullscreen.current) {
+        exitMirrorFullscreen.current();
+        return true;
+      }
       if (activePage === 'calibration') {
         finishCalibration();
       } else if (receivers.some(id => id === activePage)) {
@@ -117,7 +122,7 @@ function AppNavigation() {
     return <FCastScreen onBack={goReceivers} protocol="airplay" />;
   }
   if (page === 'airplayVideo') {
-    return <FCastScreen onBack={goReceivers} protocol="mirror" />;
+    return <FCastScreen onBack={goReceivers} protocol="mirror" exitFullscreenRef={exitMirrorFullscreen} />;
   }
 
   if (page === 'fcast') {

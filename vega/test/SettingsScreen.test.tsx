@@ -7,6 +7,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
     getAirPlayPort: jest.fn(() => 0), setAirPlayPort: jest.fn(),
+    getAirPlayAutoFullscreen: jest.fn(() => true), setAirPlayAutoFullscreen: jest.fn(),
     getAirPlayAutoStart: jest.fn(() => false), setAirPlayAutoStart: jest.fn(),
     getAirPlayAudioBackground: jest.fn(() => false), setAirPlayAudioBackground: jest.fn(),
     getConnectionApproval: jest.fn(() => false), setConnectionApproval: jest.fn(),

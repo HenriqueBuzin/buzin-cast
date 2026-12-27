@@ -97,6 +97,20 @@ após encerrar e reabrir o app, o encerramento pelo controle e o retorno
 ao menu inicial após desligar a opção. O ensaio de aprovação do AirPlay
 verifica também cancelamento, recusa e encerramento ao ir para segundo plano.
 
+## Tela cheia no espelhamento AirPlay
+
+**Configurações → Tela cheia automática** vem ligada e guarda a escolha
+entre aberturas. O espelhamento abre em tela cheia quando o vídeo começa a
+reproduzir. **Voltar** retorna à prévia sem interromper o emissor. O botão de
+tela cheia pode ser usado pelo controle ou por toque. A calibração de margem
+continua valendo nos dois modos.
+
+No VVD 2.0, um pacote de teste entregou um vídeo sintético ao player na tela
+de espelhamento. O relógio avançou durante a entrada automática, a volta à
+prévia pelo controle e as duas alternâncias por toque. A opção desligada
+manteve a prévia quando o vídeo começou. O teste de Configurações verificou a
+preferência após reabrir o app e a rolagem até os perfis pelo controle.
+
 ## Áudio AirPlay em segundo plano
 
 **Configurações → Áudio AirPlay em segundo plano** guarda a escolha entre
@@ -174,6 +188,12 @@ No Fire OS, a opção usa `FLAG_KEEP_SCREEN_ON` durante a sessão. A Amazon
 documenta que o Vega não oferece uma API para o app impedir o protetor de
 tela. Essa opção depende de suporte da plataforma no Vega.
 [Notas do SDK Vega](https://developer.amazon.com/docs/vega/2.0/vega-release-notes#screensaver-starts-during-gameplay-with-a-phone-controller)
+
+## Volume do sistema
+
+O Vega aplica os comandos de volume do emissor à reprodução do Buzin Cast.
+A sincronização com o volume global da TV exige um privilégio reservado aos
+apps de sistema. [API AudioManager do Vega](https://developer.amazon.com/docs/vega-api/2.0/classes.AudioManager.amazon-devices_keplerscript-audio-lib)
 
 ## Recuperação da descoberta após mudança de rede
 

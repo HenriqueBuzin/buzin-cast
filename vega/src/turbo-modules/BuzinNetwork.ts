@@ -8,6 +8,8 @@ export interface BuzinNetwork extends KeplerTurboModule {
   setReceiverName: (name: string) => void;
   getAirPlayPort: () => number;
   setAirPlayPort: (port: number) => void;
+  getAirPlayAutoFullscreen: () => boolean;
+  setAirPlayAutoFullscreen: (enabled: boolean) => void;
   startAirPlayUrl: () => number;
   startAirPlayAudio: () => number;
   getExperienceProfile: () => string;

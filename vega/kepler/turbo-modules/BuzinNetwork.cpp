@@ -19,6 +19,7 @@
 namespace BuzinNetworkTurboModule {
 namespace {
 constexpr auto AirPlayPortPath = "/data/airplay-port";
+constexpr auto AirPlayAutoFullscreenPath = "/data/airplay-auto-fullscreen";
 constexpr auto NetworkRecoveryPath = "/data/network-recovery";
 constexpr auto AirPlayAutoStartPath = "/data/airplay-auto-start";
 constexpr auto AirPlayAudioBackgroundPath = "/data/airplay-audio-background";
@@ -52,6 +53,8 @@ std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/rec
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
 double BuzinNetwork::getAirPlayPort() {return readReceiverPort(AirPlayPortPath);}
 void BuzinNetwork::setAirPlayPort(double port) {writeReceiverPort(AirPlayPortPath, port);}
+bool BuzinNetwork::getAirPlayAutoFullscreen() {return readBooleanSetting(AirPlayAutoFullscreenPath, true);}
+void BuzinNetwork::setAirPlayAutoFullscreen(bool enabled) {writeBooleanSetting(AirPlayAutoFullscreenPath, enabled);}
 double BuzinNetwork::startAirPlayUrl() {return startAirPlayReceiver(false);}
 double BuzinNetwork::startAirPlayAudio() {
   clearAirPlayAudioRestore();
