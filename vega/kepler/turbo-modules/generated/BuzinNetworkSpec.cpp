@@ -22,6 +22,8 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("getVegaOsVersion", &BuzinNetworkSpec::getVegaOsVersion);
   methodAggregator.addMethod("getReceiverName", &BuzinNetworkSpec::getReceiverName);
   methodAggregator.addMethod("setReceiverName", &BuzinNetworkSpec::setReceiverName);
+  methodAggregator.addMethod("getAirPlayPort", &BuzinNetworkSpec::getAirPlayPort);
+  methodAggregator.addMethod("setAirPlayPort", &BuzinNetworkSpec::setAirPlayPort);
   methodAggregator.addMethod("startAirPlayUrl", &BuzinNetworkSpec::startAirPlayUrl);
   methodAggregator.addMethod("startAirPlayAudio", &BuzinNetworkSpec::startAirPlayAudio);
   methodAggregator.addMethod("getExperienceProfile", &BuzinNetworkSpec::getExperienceProfile);

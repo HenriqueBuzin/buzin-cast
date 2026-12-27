@@ -46,6 +46,7 @@
   "profilePresentation": "setting_profile_presentation",
   "profiles": "setting_streaming_profile",
   "receiverName": "setting_server_name",
+  "receiverPort": "setting_server_port",
   "receiverStartFailed": "error_starting_server",
   "recordAction": "tools_record_title",
   "recordEmpty": "capture_no_keyframe",

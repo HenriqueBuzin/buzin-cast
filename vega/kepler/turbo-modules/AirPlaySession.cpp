@@ -107,7 +107,7 @@ AirPlaySession::~AirPlaySession() {stop();}
 uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& name,
                              const std::string& identity, bool loopbackOnly, AirPlayAudioWorker* audio,
                              AirPlayVideoWorker* video, bool requireApproval, AirPlayMirrorOptions options,
-                             bool recoverNetwork) {
+                             bool recoverNetwork, uint16_t requestedPort) {
   if (impl->receiver) throw std::runtime_error("AirPlay session already running");
   validateReceiverName(name);
   unsigned int octets[6]; char trailing;
@@ -294,7 +294,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     if (audio || advertiseMirror) android_dnssd_set_compressed_audio_only(impl->discovery);
     raop_set_dnssd(impl->receiver, impl->discovery);
     raop_set_plist(impl->receiver, "hls", audio || video ? 0 : 1);
-    unsigned short port = 0;
+    unsigned short port = requestedPort;
     if (dnssd_register_airplay(impl->discovery, port) != 0 ||
         dnssd_register_raop(impl->discovery, port) != 0)
       throw std::runtime_error("Could not prepare AirPlay identity records");

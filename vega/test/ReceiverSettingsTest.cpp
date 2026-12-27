@@ -31,6 +31,19 @@ int main() {
     check(corruptRejected);
     writeReceiverName(path, "Restored");
     check(readReceiverName(path) == "Restored");
+    const auto port = std::string(folder) + "/airplay-port";
+    check(readReceiverPort(port) == 0);
+    writeReceiverPort(port, 65535);
+    check(readReceiverPort(port) == 65535);
+    for (double value : {-1.0, 65536.0, 7000.5, std::numeric_limits<double>::quiet_NaN()}) {
+      bool rejected = false;
+      try {writeReceiverPort(port, value);} catch (const std::invalid_argument&) {rejected = true;}
+      check(rejected && readReceiverPort(port) == 65535);
+    }
+    {std::ofstream corrupt(port); corrupt << "7000x";}
+    check(readReceiverPort(port) == 0);
+    writeReceiverPort(port, 0);
+    check(readReceiverPort(port) == 0);
     const auto approval = std::string(folder) + "/approval";
     check(!readBooleanSetting(approval, false));
     writeBooleanSetting(approval, true);

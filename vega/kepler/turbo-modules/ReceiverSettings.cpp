@@ -1,5 +1,6 @@
 #include "ReceiverSettings.h"
 #include <cerrno>
+#include <charconv>
 #include <cmath>
 #include <cstdio>
 #include <fstream>
@@ -58,6 +59,27 @@ static void writeSetting(const std::string& path, const std::string& value) {
 void writeReceiverName(const std::string& path, const std::string& name) {
   validateReceiverName(name);
   writeSetting(path, name);
+}
+
+uint16_t readReceiverPort(const std::string& path) {
+  errno = 0;
+  std::ifstream input(path, std::ios::binary);
+  if (!input && errno == ENOENT) return 0;
+  if (!input) throw std::runtime_error("Could not read receiver port");
+  char bytes[6];
+  input.read(bytes, sizeof(bytes));
+  if (input.bad()) throw std::runtime_error("Could not read receiver port");
+  const auto end = bytes + input.gcount();
+  if (end == bytes + sizeof(bytes)) return 0;
+  uint16_t port = 0;
+  const auto parsed = std::from_chars(bytes, end, port);
+  return parsed.ec == std::errc{} && parsed.ptr == end ? port : 0;
+}
+
+void writeReceiverPort(const std::string& path, double port) {
+  if (!(port >= 0 && port <= 65535) || std::floor(port) != port)
+    throw std::invalid_argument("Receiver port must be a whole number from 0 to 65535");
+  writeSetting(path, std::to_string(static_cast<uint16_t>(port)));
 }
 
 namespace {

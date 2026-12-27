@@ -90,6 +90,7 @@ def main():
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
     parser.add_argument('--volume', action='store_true', help='Verify RTSP gain and mute reach the active Vega player')
     parser.add_argument('--approval', action='store_true', help='Approve the actual HTTP play request with TV controls')
+    parser.add_argument('--receiver-port', type=int, help='Verify playback on a fixed AirPlay listener port')
     parser.add_argument('--media-key', action='store_true', help='Pause and resume on-demand video with the system media key')
     parser.add_argument('--seek-keys', action='store_true', help='Verify system fast-forward and rewind with a long MP4')
     parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, *VP8_FIXTURES, 'opus'],
@@ -100,6 +101,8 @@ def main():
     component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
+    if args.receiver_port is not None and not 1 <= args.receiver_port <= 65535:
+        parser.error('--receiver-port must be between 1 and 65535')
     if args.media_key and args.live:
         parser.error('--media-key requires on-demand video')
     if args.seek_keys and (args.live or args.download):
@@ -125,6 +128,7 @@ def main():
               'httpsFixture': args.https_fixture is not None, 'checks': {}}
     forwards = []
     saved_approval = None
+    saved_port = None
     client = None
     volume_client = None
     log_stream = None
@@ -304,6 +308,12 @@ def main():
                 raise RuntimeError('Unexpected approval preference')
             saved_approval = saved
             shell('-c', component, 'printf 1 > /data/dlna-approval')
+        if args.receiver_port is not None:
+            saved = shell('-c', component, 'if test -f /data/airplay-port; then cat /data/airplay-port; else echo missing; fi')
+            if saved.strip() != 'missing' and not re.fullmatch(r'[0-9]{1,5}', saved):
+                raise RuntimeError('Unexpected AirPlay port preference')
+            saved_port = saved.strip()
+            shell('-c', component, f'printf {args.receiver_port} > /data/airplay-port')
         log_output = (args.output / 'receiver-stream.log').open('w')
         log_stream = subprocess.Popen([sdk, 'exec', 'vda', '-s', args.serial, 'shell', 'loggingctl', 'log', '-f', '-v', package_id], stdout=log_output, stderr=subprocess.STDOUT)
         shell('-c', component, 'rm', '-f', '/data/airplay-port.json')
@@ -317,6 +327,10 @@ def main():
                 time.sleep(0.5)
         if not isinstance(port, int) or not 1 <= port <= 65535:
             raise RuntimeError('AirPlay URL listener did not start')
+        if args.receiver_port is not None:
+            if port != args.receiver_port:
+                raise RuntimeError(f'Expected AirPlay on port {args.receiver_port}, found {port}')
+            result['checks']['configuredReceiverPort'] = port
         requested_forwards = [(port, 'true')]
         if server is not None:
             requested_forwards.append((40881, 'false'))
@@ -496,6 +510,9 @@ def main():
                 result['downloadCleanupError'] = str(cleanup_error)
         if saved_approval is not None:
             restore = f'printf {saved_approval} > /data/dlna-approval' if saved_approval else 'rm -f /data/dlna-approval'
+            shell('-c', component, restore)
+        if saved_port is not None:
+            restore = 'rm -f /data/airplay-port' if saved_port == 'missing' else f'printf {saved_port} > /data/airplay-port'
             shell('-c', component, restore)
         if log_stream:
             log_stream.terminate()

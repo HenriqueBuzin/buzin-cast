@@ -201,13 +201,13 @@ function AppNavigation() {
 
   return (
     <View style={[styles.screen, page !== 'home' && styles.compactScreen]}>
-      <Image
+      {page !== 'settings' && <Image
         accessible
         aria-label="Buzin Cast"
         source={require('./assets/buzin_banner.png')}
         resizeMode="contain"
         style={page === 'home' ? styles.logo : styles.compactLogo}
-      />
+      />}
       {page === 'home' && (
         <>
           <Text style={styles.description}>{t('homeDescription')}</Text>

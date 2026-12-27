@@ -18,6 +18,7 @@
 
 namespace BuzinNetworkTurboModule {
 namespace {
+constexpr auto AirPlayPortPath = "/data/airplay-port";
 constexpr auto NetworkRecoveryPath = "/data/network-recovery";
 constexpr auto AirPlayAutoStartPath = "/data/airplay-auto-start";
 constexpr auto AirPlayAudioBackgroundPath = "/data/airplay-audio-background";
@@ -49,6 +50,8 @@ std::string BuzinNetwork::getVegaOsVersion() {
 }
 std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/receiver-name"); }
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
+double BuzinNetwork::getAirPlayPort() {return readReceiverPort(AirPlayPortPath);}
+void BuzinNetwork::setAirPlayPort(double port) {writeReceiverPort(AirPlayPortPath, port);}
 double BuzinNetwork::startAirPlayUrl() {return startAirPlayReceiver(false);}
 double BuzinNetwork::startAirPlayAudio() {
   clearAirPlayAudioRestore();
@@ -236,7 +239,8 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
       throw std::runtime_error("Could not save local AirPlay identity");
   }
   const auto port = airplay.start("/data/airplay.key", getReceiverName(), identity, false,
-    audioMode ? &audio : nullptr, videoMode ? &video : nullptr, getConnectionApproval(), options, getNetworkRecovery());
+    audioMode ? &audio : nullptr, videoMode ? &video : nullptr, getConnectionApproval(), options,
+    getNetworkRecovery(), readReceiverPort(AirPlayPortPath));
   videoModeActive = videoMode;
   std::ofstream report(videoMode ? "/data/airplay-video-port.json" : audioMode ? "/data/airplay-audio-port.json" : "/data/airplay-port.json", std::ios::trunc);
   report << "{\"port\":" << port;

@@ -69,6 +69,20 @@ um toque abriu o áudio AirPlay e outro voltou à lista com a opção em foco.
 Pressionar OK no controle reabriu o áudio. A validação com emissores em
 uma Fire TV Vega física segue pendente.
 
+## Porta TCP do AirPlay
+
+Em **Configurações**, a porta vale para AirPlay por URL, Áudio AirPlay e
+Espelhamento AirPlay na próxima ativação do receptor. O valor `0` deixa o
+Vega escolher a porta. Para uma porta fixa, use um número de `1` a `65535`.
+Se a porta escolhida estiver em uso, a ativação falha e a preferência fica
+disponível para correção. Os anúncios usam a porta efetivamente aberta.
+
+`tools/test_vega_airplay_url.py --receiver-port 19000` verifica que o
+receptor aceita a sessão na porta configurada e restaura a preferência
+original no VVD ao terminar. A edição geral passou em 1.1, 1.2 e 2.0.
+No VVD 2.0, a edição DE/AT também passou, e os receptores de áudio e
+espelhamento da edição geral responderam a RTSP na porta fixa.
+
 ## Início automático do receptor AirPlay
 
 **Configurações → Iniciar ao abrir o app** abre o Espelhamento AirPlay na

@@ -1,10 +1,13 @@
 #pragma once
+#include <cstdint>
 #include <string>
 
 // The path is supplied by the caller so storage can be verified off-device.
 std::string readReceiverName(const std::string& path);
 void writeReceiverName(const std::string& path, const std::string& name);
 void validateReceiverName(const std::string& name);
+uint16_t readReceiverPort(const std::string& path);
+void writeReceiverPort(const std::string& path, double port);
 std::string readExperienceProfile(const std::string& path);
 void writeExperienceProfile(const std::string& path, const std::string& profile);
 int readVideoMargin(const std::string& path);

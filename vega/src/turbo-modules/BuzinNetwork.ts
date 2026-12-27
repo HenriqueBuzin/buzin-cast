@@ -6,6 +6,8 @@ export interface BuzinNetwork extends KeplerTurboModule {
   getVegaOsVersion: () => string;
   getReceiverName: () => string;
   setReceiverName: (name: string) => void;
+  getAirPlayPort: () => number;
+  setAirPlayPort: (port: number) => void;
   startAirPlayUrl: () => number;
   startAirPlayAudio: () => number;
   getExperienceProfile: () => string;

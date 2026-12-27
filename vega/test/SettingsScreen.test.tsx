@@ -6,6 +6,7 @@ jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
+    getAirPlayPort: jest.fn(() => 0), setAirPlayPort: jest.fn(),
     getAirPlayAutoStart: jest.fn(() => false), setAirPlayAutoStart: jest.fn(),
     getAirPlayAudioBackground: jest.fn(() => false), setAirPlayAudioBackground: jest.fn(),
     getConnectionApproval: jest.fn(() => false), setConnectionApproval: jest.fn(),
@@ -51,6 +52,31 @@ test('edita e salva o nome, preservando a tela em falha de armazenamento', () =>
   expect(back).not.toHaveBeenCalled();
   fireEvent.press(screen.getByRole('button', {name: 'Voltar'}));
   expect(back).toHaveBeenCalledTimes(1);
+});
+
+test('salva a porta do AirPlay, rejeita valores inválidos e volta ao modo automático', () => {
+  const settings = () => render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const screen = settings();
+  const port = screen.getByLabelText('Porta do receptor');
+  const save = screen.getByRole('button', {name: 'Salvar porta'});
+  expect(port.props.value).toBe('');
+  expect(port.props.placeholder).toBe('0');
+  fireEvent.changeText(port, '65536');
+  fireEvent.press(save);
+  expect(Network.setAirPlayPort).not.toHaveBeenCalled();
+  expect(screen.getByText(/Digite uma porta/)).toBeTruthy();
+  fireEvent.changeText(port, '19000');
+  fireEvent.press(save);
+  expect(Network.setAirPlayPort).toHaveBeenCalledWith(19000);
+  expect(Network.setReceiverName).not.toHaveBeenCalled();
+  expect(screen.getByText(/Porta salva/)).toBeTruthy();
+  screen.unmount();
+  jest.mocked(Network.getAirPlayPort).mockReturnValueOnce(19000);
+  const reopened = settings();
+  const persisted = reopened.getByLabelText('Porta do receptor');
+  expect(persisted.props.value).toBe('19000');
+  fireEvent(persisted, 'submitEditing', {nativeEvent: {text: '0'}});
+  expect(Network.setAirPlayPort).toHaveBeenLastCalledWith(0);
 });
 
 test('salva a aprovação DLNA e mantém o estado se a escrita falhar', () => {

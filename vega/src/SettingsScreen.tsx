@@ -16,6 +16,12 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
   const [name, setName] = useState(() => {
     try {return Network.getReceiverName();} catch {return '';}
   });
+  const [port, setPort] = useState(() => {
+    try {
+      const saved = Network.getAirPlayPort();
+      return saved ? String(saved) : '';
+    } catch {return '';}
+  });
   const [message, setMessage] = useState<Message | null>(null);
   const [autoStart, setAutoStart] = useState<boolean | null>(() => {
     try {return Network.getAirPlayAutoStart();} catch {return null;}
@@ -75,6 +81,20 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
     }
   }
 
+  function savePort(input: string) {
+    const label = input.trim();
+    const value = Number(label);
+    if (label && (!/^\d{1,5}$/.test(label) || value > 65535)) {
+      setMessage('receiverPortInvalid');
+      return;
+    }
+    try {
+      Network.setAirPlayPort(value);
+      setPort(value ? String(value) : '');
+      setMessage('receiverPortSaved');
+    } catch {setMessage('preferenceFailed');}
+  }
+
   return (
     <View style={styles.screen}>
       <Text style={styles.text}>{t('receiverNameShown')}</Text>
@@ -91,6 +111,31 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
         autoCapitalize="sentences"
       />
       <Text style={styles.text}>{t('receiverNameHelp')}</Text>
+      <View style={[styles.actions, styles.portRow]}>
+        <Text style={styles.text}>{t('receiverPortHelp')}</Text>
+        <TextInput
+          aria-label={t('receiverPort')}
+          accessibilityHint={t('receiverPortHelp')}
+          placeholder="0"
+          placeholderTextColor="#B7C9DD"
+          value={port}
+          onChangeText={setPort}
+          onSubmitEditing={({nativeEvent}) => savePort(nativeEvent.text ?? port)}
+          onFocus={() => setFocus('port')}
+          onBlur={() => setFocus(current => current === 'port' ? '' : current)}
+          style={[styles.input, styles.portInput, focus === 'port' && styles.focused]}
+          keyboardType="number-pad"
+          returnKeyType="done"
+          selectTextOnFocus
+          autoCorrect={false}
+        />
+        <TvButton role="button" accessibilityHint={t('receiverPortHelp')}
+          onFocus={() => setFocus('savePort')}
+          onBlur={() => setFocus(current => current === 'savePort' ? '' : current)}
+          style={[styles.button, focus === 'savePort' && styles.focused]} onPress={() => savePort(port)}>
+          <Text style={styles.label}>{t('saveReceiverPort')}</Text>
+        </TvButton>
+      </View>
       <View style={styles.actions}>
         {switches.map(({id, label, hint, value, save}) => (
           <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
@@ -151,6 +196,8 @@ const styles = StyleSheet.create({
   screen: {flex: 1, paddingHorizontal: 24, paddingVertical: 8, justifyContent: 'center', alignItems: 'center', backgroundColor: '#081323'},
   text: {fontSize: 18, color: '#B7C9DD', marginVertical: 5},
   input: {width: 600, maxWidth: '90%', color: 'white', fontSize: 22, padding: 9, borderWidth: 3, borderColor: '#B7C9DD', borderRadius: 12},
+  portRow: {alignItems: 'center', marginBottom: 8},
+  portInput: {width: 112},
   actions: {flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 14},
   button: {minHeight: 44, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 22, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
   selected: {backgroundColor: '#245578'},
