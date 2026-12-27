@@ -6,6 +6,7 @@ import json
 from pathlib import Path
 import plistlib
 import re
+import shlex
 import shutil
 import socket
 import subprocess
@@ -259,7 +260,7 @@ def main():
     def choose_profile(index, profile):
         for _ in range(5):
             press_tv('LEFT')
-        for name in ('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'ENTER', 'UP'):
+        for name in ('RIGHT', 'RIGHT', 'RIGHT', 'RIGHT', 'ENTER', 'RIGHT'):
             press_tv(name)
         for _ in range(index):
             press_tv('RIGHT')
@@ -307,7 +308,9 @@ def main():
             shell('-c', component, f'printf 1 > {background_path}')
         if args.profiles:
             saved = shell('-c', component, 'if test -f /data/experience-profile; then cat /data/experience-profile; fi')
-            if saved and saved not in profiles:
+            fields = saved.split()
+            if saved and (not fields or fields[0] not in profiles or len(fields) not in (1, 4) or
+                          any(re.fullmatch(r'[0-9]+', value) is None for value in fields[1:])):
                 raise RuntimeError('Unexpected existing experience profile')
             saved_profile = saved
         first_identity = None
@@ -546,7 +549,8 @@ def main():
             restore = f'printf {saved_background} > {background_path}' if saved_background else f'rm -f {background_path}'
             shell('-c', component, restore)
         if saved_profile is not None:
-            restore = f'printf {saved_profile} > /data/experience-profile' if saved_profile else 'rm -f /data/experience-profile'
+            restore = (f"printf '%s' {shlex.quote(saved_profile)} > /data/experience-profile"
+                       if saved_profile else 'rm -f /data/experience-profile')
             shell('-c', component, restore)
         if saved_handoff is not None:
             restore = f'printf {saved_handoff} > {handoff_path}' if saved_handoff else f'rm -f {handoff_path}'
