@@ -53,6 +53,17 @@ cobriram também o limite de tentativas, os comandos durante a espera e
 o cancelamento. Lint, TypeScript e a validação ABI de ARM64, ARMv7 e x86_64
 passaram. A troca de rede em uma sessão com uma TV Vega física segue pendente.
 
+## HLS pelo canal reverso do AirPlay
+
+O AirPlay por URL usa o endereço de loopback IPv4 nas playlists HLS
+entregues ao player Vega. O teste `tools/test_vega_airplay_url.py
+--reverse-hls` abre o canal reverso, entrega as playlists principal e de
+mídia e verifica a reprodução a partir de um segundo, pausa, busca,
+retomada e encerramento. A edição geral passou com candidatos para os
+simuladores 1.1, 1.2 e 2.0. No VVD 2.0, o ensaio também passou na edição
+DE/AT e, na edição geral, com aprovação pelo controle da TV e porta fixa.
+A recepção com emissores Apple físicos segue pendente.
+
 ## Entrada dos receptores na tela inicial
 
 **Receber** abre o menu com Espelhamento AirPlay, Áudio AirPlay,

@@ -51,8 +51,9 @@ vez que o app abrir.
 AirPlay por URL passou no VVD ARM64 com MP4 HTTP, posição inicial, relógio
 avançando, pausa, busca, retomada, Stop e liberação ao Voltar. É ativado em
 **Receber → AirPlay por URL**, por conexão manual em porta dinâmica,
-sem descoberta ou PIN. Isso ainda não comprova recepção com iPhone/Mac, HLS por
-AirPlay ou espelhamento. Identidade/chave ficam apenas no sandbox.
+sem descoberta ou PIN. O modo também reproduz HLS sob demanda quando o
+emissor entrega as playlists pelo canal reverso do AirPlay. A validação
+com iPhone e Mac segue pendente. Identidade e chave ficam no sandbox.
 
 **Receber → AirPlay por URL → Baixar vídeo** salva mídia sob demanda em
 MP4. Preserva as faixas compatíveis, converte vídeo VP8 para H.264 e áudio
@@ -276,7 +277,8 @@ python3 tools/test_vega_airplay_url.py --serial emulator-5554 \
 
 No VVD 1.2, use `--https-fixture` com a URL HTTPS pública de um MP4 de teste
 com pelo menos cinco segundos. Passe `--edition deat` para usar a edição
-regional.
+regional. Use `--reverse-hls` para exercitar a troca de playlists pelo
+canal reverso e a reprodução dos segmentos sintéticos.
 
 O script recusa TVs físicas. Exercita o controle real, os oito resultados
 nativos, consulta de mídia, Sobre/Voltar e repetição. Resultados e comandos ficam

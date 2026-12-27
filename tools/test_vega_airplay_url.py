@@ -80,6 +80,54 @@ def check_video_conversion(original, converted):
     return {'frames': len(source_frames), 'meanAbsoluteRgbError': round(error, 4)}
 
 
+def start_reverse_hls(reverse, session_id, start, base, playlist, request):
+    master_url = f'{base}/master.m3u8'
+    variant_url = f'{base}/variant.m3u8'
+    media = playlist.replace('\nhls-', f'\n{base}/hls-')
+    playlists = {
+        master_url: f'#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=250000,RESOLUTION=160x90\n{variant_url}\n',
+        variant_url: media,
+    }
+    observed = []
+    with reverse.makefile('rb') as stream:
+        def incoming():
+            first = stream.readline(1024).rstrip(b'\r\n')
+            headers = http.client.parse_headers(stream)
+            length = int(headers.get('Content-Length', '0'))
+            if length < 0 or length > 64 * 1024:
+                raise RuntimeError('Unbounded reverse AirPlay response')
+            return first, stream.read(length)
+
+        reverse.sendall((f'POST /reverse HTTP/1.1\r\nX-Apple-Session-ID: {session_id}\r\n'
+                         'Connection: Upgrade\r\nUpgrade: PTTH/1.0\r\nX-Apple-Purpose: event\r\n'
+                         'Content-Length: 0\r\n\r\n').encode('ascii'))
+        status, _ = incoming()
+        if not status.startswith(b'HTTP/1.1 101 '):
+            raise RuntimeError(f'AirPlay did not upgrade the reverse channel: {status!r}')
+        play = plistlib.dumps({
+            'uuid': '22222222-2222-4222-8222-222222222222',
+            'Content-Location': master_url,
+            'Start-Position-Seconds': float(start),
+        }, fmt=plistlib.FMT_BINARY)
+        request('POST', '/play', play, 'application/x-apple-binary-plist')
+        for expected in playlists:
+            method, data = incoming()
+            if method != b'POST /event HTTP/1.1':
+                raise RuntimeError(f'Unexpected AirPlay reverse request: {method!r}')
+            event = plistlib.loads(data)
+            query = event['request']
+            if event['type'] != 'unhandledURLRequest' or query['FCUP_Response_URL'] != expected:
+                raise RuntimeError('AirPlay requested the wrong reverse playlist')
+            reverse.sendall(b'HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n')
+            reply = plistlib.dumps({'type': 'unhandledURLResponse', 'params': {
+                'FCUP_Response_URL': expected, 'FCUP_Response_RequestID': query['FCUP_Response_RequestID'],
+                'FCUP_Response_StatusCode': 200, 'FCUP_Response_Data': playlists[expected].encode(),
+            }}, fmt=plistlib.FMT_BINARY)
+            request('POST', '/action', reply, 'application/x-apple-binary-plist')
+            observed.append(urlsplit(expected).path)
+        return observed
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
@@ -88,6 +136,7 @@ def main():
     parser.add_argument('--media-file', type=Path, help='Use a custom source for playback or a codec conversion test')
     parser.add_argument('--https-fixture', help='Play a public HTTPS MP4 test fixture')
     parser.add_argument('--live', action='store_true', help='Check startup and release without seeking in an unindexed MP4')
+    parser.add_argument('--reverse-hls', action='store_true', help='Serve HLS playlists over the AirPlay reverse channel')
     parser.add_argument('--volume', action='store_true', help='Verify RTSP gain and mute reach the active Vega player')
     parser.add_argument('--approval', action='store_true', help='Approve the actual HTTP play request with TV controls')
     parser.add_argument('--receiver-port', type=int, help='Verify playback on a fixed AirPlay listener port')
@@ -107,6 +156,9 @@ def main():
         parser.error('--media-key requires on-demand video')
     if args.seek_keys and (args.live or args.download):
         parser.error('--seek-keys requires on-demand playback of an indexed MP4 at least 16 seconds long')
+    if args.reverse_hls and (args.https_fixture or args.media_file or args.download or
+                             args.live or args.seek_keys):
+        parser.error('--reverse-hls uses its own on-demand fixture and play sequence')
     if args.https_fixture is not None:
         if args.media_file is not None or args.download:
             parser.error('--https-fixture cannot be combined with --media-file or --download')
@@ -130,6 +182,7 @@ def main():
     saved_approval = None
     saved_port = None
     client = None
+    reverse_client = None
     volume_client = None
     log_stream = None
     log_output = None
@@ -169,13 +222,14 @@ def main():
             self.serve(True)
         def serve(self, body):
             filename = self.path.removeprefix('/')
-            if filename == 'playback-sample.mp4':
+            if filename == 'playback-sample.mp4' and not args.reverse_hls:
                 source = content
                 content_type = 'video/mp4'
             elif converted_fixture and filename == location:
                 source = converted_fixture.read_bytes()
                 content_type = 'video/webm' if converted_fixture.suffix == '.webm' else 'video/x-matroska'
-            elif args.download in {'hls', 'dash'} and re.fullmatch(r'[A-Za-z0-9.-]+', filename):
+            elif ((args.download in {'hls', 'dash'} and re.fullmatch(r'[A-Za-z0-9.-]+', filename)) or
+                  (args.reverse_hls and re.fullmatch(r'hls-\d{2}\.ts', filename))):
                 fixture = fixture_dir / filename
                 content_type = adaptive_types.get(fixture.suffix)
                 if not content_type or not fixture.is_file():
@@ -247,8 +301,10 @@ def main():
             time.sleep(0.1)
         raise RuntimeError(f'Native player did not reach {label}: {state}')
 
-    def request(method, path, body=b''):
-        client.request(method, path, body, {'Content-Type': 'text/parameters', 'X-Apple-Session-ID': '00112233-4455-6677-8899-aabbccddeeff'})
+    session_id = '00112233-4455-6677-8899-aabbccddeeff'
+
+    def request(method, path, body=b'', content_type='text/parameters'):
+        client.request(method, path, body, {'Content-Type': content_type, 'X-Apple-Session-ID': session_id})
         response = client.getresponse()
         data = response.read()
         if response.status != 200:
@@ -351,18 +407,30 @@ def main():
         start = 0 if args.live else 1
         fixture_url = args.https_fixture or f'http://127.0.0.1:40881/{location}'
         play = f'Content-Location: {fixture_url}\r\nStart-Position: {start}\r\n'.encode()
+        if args.reverse_hls:
+            reverse_client = socket.create_connection(('127.0.0.1', port), timeout=8)
+
+        def start_playback():
+            if reverse_client:
+                return start_reverse_hls(reverse_client, session_id, start, 'http://127.0.0.1:40881',
+                                         (fixture_dir / 'movie.m3u8').read_text(), request)
+            request('POST', '/play', play)
+            return None
+
         if args.approval:
             with ThreadPoolExecutor(max_workers=1) as pool:
-                waiting = pool.submit(request, 'POST', '/play', play)
+                waiting = pool.submit(start_playback)
                 time.sleep(0.8)
                 if waiting.done() or media_requests:
-                    raise RuntimeError('HTTP play did not wait for TV approval')
+                    raise RuntimeError('AirPlay did not wait for TV approval')
                 shell('inputd-cli', 'button_press', 'KEY_RIGHT')
                 shell('inputd-cli', 'button_press', 'KEY_ENTER')
-                waiting.result(timeout=6)
+                playlists = waiting.result(timeout=10)
             result['checks']['approvedPlayOnTv'] = True
         else:
-            request('POST', '/play', play)
+            playlists = start_playback()
+        if playlists:
+            result['checks']['reversePlaylists'] = playlists
         # A currentTime setter can expose its target before native seeking
         # finishes. Require an advancing clock before issuing pause.
         result['checks']['playing'] = wait(lambda value: value.get('rate', 0) > 0 and value.get('position', 0) > start + 0.3)
@@ -474,6 +542,8 @@ def main():
             result['checks']['stopped'] = wait(lambda value: value.get('rate') == 0 and value.get('duration') == 0)
         if server is not None and not any(value['body'] for value in media_requests):
             raise RuntimeError('The system player did not request the media')
+        if args.reverse_hls and not any(value['body'] and value['file'].endswith('.ts') for value in media_requests):
+            raise RuntimeError('AirPlay did not play any segment from the reverse playlists')
         shell('inputd-cli', 'button_press', 'KEY_BACK')
         result['checks']['released'] = wait_native_playback(lambda state: state['state'] == 'released', 'release')
         if converted_fixture:
@@ -525,6 +595,8 @@ def main():
             log_output.close()
         if client:
             client.close()
+        if reverse_client:
+            reverse_client.close()
         if volume_client:
             volume_client.close()
         for number, direction in reversed(forwards):

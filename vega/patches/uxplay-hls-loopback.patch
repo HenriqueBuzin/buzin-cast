@@ -1,0 +1,13 @@
+diff --git a/lib/airplay_video.c b/lib/airplay_video.c
+--- a/lib/airplay_video.c
++++ b/lib/airplay_video.c
+@@ -86,7 +86,8 @@ static char *_raw_copy_playlist(const char *s) {
+ 
+ //  initialize airplay_video service.
+ airplay_video_t *airplay_video_init(raop_t *raop, unsigned short http_port, const char *lang) {
+-    char uri[] = "http://localhost:";
++    /* Vega's AirPlay listener admits IPv4 peers, including loopback. */
++    const char uri[] = "http://127.0.0.1:";
+     char port[6] = { '\0' };
+     assert(raop);
+ 
