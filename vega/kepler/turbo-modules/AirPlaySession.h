@@ -35,7 +35,7 @@ public:
                  const std::string& identity, bool loopbackOnly = true,
                  AirPlayAudioWorker* audio = nullptr, AirPlayVideoWorker* video = nullptr,
                  bool requireApproval = false, AirPlayMirrorOptions options = {}, bool recoverNetwork = true,
-                 uint16_t requestedPort = 0);
+                 uint16_t requestedPort = 0, bool allowNewSender = true);
   void stop() noexcept;
   void setApprovalPromptAvailable(bool available);
   std::string pollApproval();

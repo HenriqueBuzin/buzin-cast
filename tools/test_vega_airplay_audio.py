@@ -38,6 +38,7 @@ def main():
     parser.add_argument('--video', action='store_true', help='Test video worker ownership; no Apple media negotiation or rendering proof')
     parser.add_argument('--profiles', action='store_true', help='Select all mirror profiles with the TV control and verify RTSP /info')
     parser.add_argument('--approval', action='store_true', help='Check TV approval before RTSP dispatch')
+    parser.add_argument('--sender-handoff', choices=('keep', 'replace'), help='Check ownership across two audio senders')
     parser.add_argument('--background', action='store_true', help='Keep the audio receiver active across Home and return')
     parser.add_argument('--restore', action='store_true', help='Reopen the audio receiver after terminating the app process')
     parser.add_argument('--dacp', action='store_true', help='Check controls against a synthetic AirPlay audio sender')
@@ -53,6 +54,8 @@ def main():
         parser.error('--profiles requires --video')
     if args.dacp and args.video:
         parser.error('--dacp requires the audio receiver')
+    if args.sender_handoff and args.video:
+        parser.error('--sender-handoff uses the audio receiver')
     if args.media_keys and not (args.dacp and args.background):
         parser.error('--media-keys requires --dacp and --background')
     if args.background and args.video:
@@ -68,6 +71,8 @@ def main():
     saved_approval = None
     saved_background = None
     saved_profile = None
+    saved_handoff = None
+    handoff_path = '/data/airplay-allow-new-sender'
     background_path = '/data/airplay-audio-background'
     listener_path = f'/data/airplay-{mode}-port.json'
     state_path = f'/data/airplay-{mode}-state.json'
@@ -288,6 +293,12 @@ def main():
                 raise RuntimeError('Unexpected approval preference')
             saved_approval = saved
             shell('-c', component, 'printf 1 > /data/dlna-approval')
+        if args.sender_handoff:
+            saved = shell('-c', component, f'if test -f {handoff_path}; then cat {handoff_path}; fi')
+            if saved not in ('', '0', '1'):
+                raise RuntimeError('Unexpected AirPlay handoff preference')
+            saved_handoff = saved
+            shell('-c', component, f'printf {int(args.sender_handoff == "replace")} > {handoff_path}')
         if args.background:
             saved = shell('-c', component, f'if test -f {background_path}; then cat {background_path}; fi')
             if saved not in ('', '0', '1'):
@@ -427,6 +438,27 @@ def main():
                 request('SET_PARAMETER', 5, b'volume: -144.000000\r\n')
                 muted = observation(lambda value: value.get('volumeDb') == -144)
                 cycle_result = {'gain': gain, 'muted': muted, 'discoveryPreservedControlSocket': True}
+                if args.sender_handoff:
+                    replace = args.sender_handoff == 'replace'
+                    challenger = socket.create_connection(('127.0.0.1', port), timeout=3)
+                    try:
+                        request('OPTIONS', 6, connection=challenger)
+                        request('GET_PARAMETER', 7, b'volume\r\n', connection=challenger,
+                                status=200 if replace else 409)
+                        if replace:
+                            if client.recv(1) != b'':
+                                raise RuntimeError('The replaced sender still owns its connection')
+                            observation(lambda value: value.get('volumeDb') == 0)
+                            client.close()
+                            client, challenger = challenger, None
+                        else:
+                            observation(lambda value: value.get('volumeDb') == -144)
+                        request('SET_PARAMETER', 8, b'volume: -12.000000\r\n')
+                        observation(lambda value: value.get('volumeDb') == -12)
+                        cycle_result['senderHandoff'] = args.sender_handoff
+                    finally:
+                        if challenger is not None:
+                            challenger.close()
                 if args.dacp:
                     cycle_result['dacp'] = check_dacp(cycle, port)
                     if cycle == last_cycle:
@@ -515,6 +547,9 @@ def main():
             shell('-c', component, restore)
         if saved_profile is not None:
             restore = f'printf {saved_profile} > /data/experience-profile' if saved_profile else 'rm -f /data/experience-profile'
+            shell('-c', component, restore)
+        if saved_handoff is not None:
+            restore = f'printf {saved_handoff} > {handoff_path}' if saved_handoff else f'rm -f {handoff_path}'
             shell('-c', component, restore)
         for port in forwards:
             try:

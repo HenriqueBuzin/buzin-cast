@@ -1,5 +1,6 @@
 {
   "allow": "btn_allow",
+  "allowNewAirPlaySender": "setting_allow_new_conn",
   "approval": "setting_approve_connections",
   "approvalHelp": "setting_approve_connections_desc",
   "audioCover": "cd_cover_art",

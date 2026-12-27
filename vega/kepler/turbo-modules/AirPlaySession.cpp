@@ -107,7 +107,7 @@ AirPlaySession::~AirPlaySession() {stop();}
 uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& name,
                              const std::string& identity, bool loopbackOnly, AirPlayAudioWorker* audio,
                              AirPlayVideoWorker* video, bool requireApproval, AirPlayMirrorOptions options,
-                             bool recoverNetwork, uint16_t requestedPort) {
+                             bool recoverNetwork, uint16_t requestedPort, bool allowNewSender) {
   if (impl->receiver) throw std::runtime_error("AirPlay session already running");
   validateReceiverName(name);
   unsigned int octets[6]; char trailing;
@@ -227,6 +227,16 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.video_reset = [](void* cls, reset_type_t reason) {
     auto& state = Impl::self(cls);
+    if (reason == RESET_TYPE_NOHOLD) {
+      if (state.audio) {
+        state.remote.reset();
+        state.resetTrack();
+        state.audio->flush();
+        state.audio->volume(0);
+        return;
+      }
+      if (state.video) {state.setVolume(0);}
+    }
     // In mirror mode the actual media thread reports its end above.
     if (!state.video) state.simple(AirPlayEvent::Kind::Reset, reason);
   };
@@ -261,7 +271,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     if (audio) audio->start();
     if (video) video->start(true, options.fps, options.startupCushionMs);
     impl->receiver = raop_init(&callbacks);
-    if (!impl->receiver || raop_init2(impl->receiver, advertiseMirror ? 0 : 1, identity.c_str(), keyPath.c_str()) != 0)
+    if (!impl->receiver || raop_init2(impl->receiver, allowNewSender ? 1 : 0, identity.c_str(), keyPath.c_str()) != 0)
       throw std::runtime_error("Could not initialize AirPlay session");
     raop_set_log_level(impl->receiver, 0);
     if (video &&

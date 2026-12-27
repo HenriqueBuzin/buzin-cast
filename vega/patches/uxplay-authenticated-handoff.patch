@@ -1,0 +1,18 @@
+--- a/lib/raop.c
++++ b/lib/raop.c
+@@ -292,0 +293,4 @@
++    const bool pairing = raop->callbacks.require_verified_pin &&
++        !strcmp(protocol, "RTSP/1.0") && !strcmp(method, "POST") &&
++        (!strcmp(url, "/pair-pin-start") || !strcmp(url, "/pair-setup-pin") ||
++         !strcmp(url, "/pair-verify"));
+@@ -294,3 +297,0 @@
+-        bool pairing = !strcmp(protocol, "RTSP/1.0") && !strcmp(method, "POST") &&
+-            (!strcmp(url, "/pair-pin-start") || !strcmp(url, "/pair-setup-pin") ||
+-             !strcmp(url, "/pair-verify"));
+@@ -315 +316,5 @@
+-    if (conn->connection_type == CONNECTION_TYPE_UNKNOWN) {
++    /* A PIN exchange must not take over the active receiver. Claim the
++     * RAOP slot on a subsequent authenticated request from this socket. */
++    const bool pairing_before_handoff = pairing && cseq && !client_session_id &&
++        httpd_nohold(raop->httpd);
++    if (conn->connection_type == CONNECTION_TYPE_UNKNOWN && !pairing_before_handoff) {

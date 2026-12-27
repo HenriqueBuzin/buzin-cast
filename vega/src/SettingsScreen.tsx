@@ -38,6 +38,9 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
   const [autoFullscreen, setAutoFullscreen] = useState<boolean | null>(() => {
     try {return Network.getAirPlayAutoFullscreen();} catch {return null;}
   });
+  const [allowNewSender, setAllowNewSender] = useState<boolean | null>(() => {
+    try {return Network.getAllowNewAirPlaySender();} catch {return null;}
+  });
   const [profile, setProfile] = useState<ExperienceProfile | null>(() => {
     try {
       const saved = Network.getExperienceProfile();
@@ -75,6 +78,11 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
       id: 'autoFullscreen', label: t('autoFullscreen'), value: autoFullscreen,
       hint: t('autoFullscreenHelp'),
       save: (enabled: boolean) => {Network.setAirPlayAutoFullscreen(enabled); setAutoFullscreen(enabled);},
+    },
+    {
+      id: 'allowNewSender', label: t('allowNewAirPlaySender'), value: allowNewSender,
+      hint: t('allowNewAirPlaySenderHelp'),
+      save: (enabled: boolean) => {Network.setAllowNewAirPlaySender(enabled); setAllowNewSender(enabled);},
     },
   ];
 

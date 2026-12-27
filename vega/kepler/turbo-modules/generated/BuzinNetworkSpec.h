@@ -40,6 +40,8 @@ public:
   virtual void setAirPlayPort(double port) = 0;
   virtual bool getAirPlayAutoFullscreen() = 0;
   virtual void setAirPlayAutoFullscreen(bool enabled) = 0;
+  virtual bool getAllowNewAirPlaySender() = 0;
+  virtual void setAllowNewAirPlaySender(bool enabled) = 0;
   virtual double startAirPlayUrl() = 0;
   virtual double startAirPlayAudio() = 0;
   virtual std::string getExperienceProfile() = 0;

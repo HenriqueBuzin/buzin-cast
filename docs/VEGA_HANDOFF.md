@@ -97,6 +97,25 @@ após encerrar e reabrir o app, o encerramento pelo controle e o retorno
 ao menu inicial após desligar a opção. O ensaio de aprovação do AirPlay
 verifica também cancelamento, recusa e encerramento ao ir para segundo plano.
 
+## Troca de emissor AirPlay
+
+**Configurações → Permitir nova conexão** vem ligada e é aplicada na próxima
+ativação dos receptores de áudio e espelhamento AirPlay. Com a opção desligada,
+o receptor preserva a sessão ativa até o emissor desconectar. Consultas de
+descoberta continuam disponíveis enquanto há uma sessão.
+
+No espelhamento, o emissor atual segue conectado durante o pareamento. A troca
+acontece no primeiro comando de controle após a verificação do PIN do novo
+emissor. A aprovação na TV também vale quando ativada. Na prévia do vídeo,
+**Mostrar PIN** exibe o código para quem vai assumir a sessão.
+
+No VVD 2.0, dois emissores sintéticos testaram as duas posições da opção.
+No áudio, `tools/test_vega_airplay_audio.py` com `--sender-handoff keep` e
+`--sender-handoff replace` verificou a preservação da sessão, a liberação do
+emissor anterior e a limpeza do volume na troca. No espelhamento, a sessão
+original continuou respondendo durante o pareamento. O primeiro comando
+autenticado do novo emissor encerrou a sessão anterior.
+
 ## Tela cheia no espelhamento AirPlay
 
 **Configurações → Tela cheia automática** vem ligada e guarda a escolha

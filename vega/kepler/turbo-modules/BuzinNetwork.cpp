@@ -20,6 +20,7 @@ namespace BuzinNetworkTurboModule {
 namespace {
 constexpr auto AirPlayPortPath = "/data/airplay-port";
 constexpr auto AirPlayAutoFullscreenPath = "/data/airplay-auto-fullscreen";
+constexpr auto AllowNewAirPlaySenderPath = "/data/airplay-allow-new-sender";
 constexpr auto NetworkRecoveryPath = "/data/network-recovery";
 constexpr auto AirPlayAutoStartPath = "/data/airplay-auto-start";
 constexpr auto AirPlayAudioBackgroundPath = "/data/airplay-audio-background";
@@ -55,6 +56,8 @@ double BuzinNetwork::getAirPlayPort() {return readReceiverPort(AirPlayPortPath);
 void BuzinNetwork::setAirPlayPort(double port) {writeReceiverPort(AirPlayPortPath, port);}
 bool BuzinNetwork::getAirPlayAutoFullscreen() {return readBooleanSetting(AirPlayAutoFullscreenPath, true);}
 void BuzinNetwork::setAirPlayAutoFullscreen(bool enabled) {writeBooleanSetting(AirPlayAutoFullscreenPath, enabled);}
+bool BuzinNetwork::getAllowNewAirPlaySender() {return readBooleanSetting(AllowNewAirPlaySenderPath, true);}
+void BuzinNetwork::setAllowNewAirPlaySender(bool enabled) {writeBooleanSetting(AllowNewAirPlaySenderPath, enabled);}
 double BuzinNetwork::startAirPlayUrl() {return startAirPlayReceiver(false);}
 double BuzinNetwork::startAirPlayAudio() {
   clearAirPlayAudioRestore();
@@ -243,7 +246,8 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
   }
   const auto port = airplay.start("/data/airplay.key", getReceiverName(), identity, false,
     audioMode ? &audio : nullptr, videoMode ? &video : nullptr, getConnectionApproval(), options,
-    getNetworkRecovery(), readReceiverPort(AirPlayPortPath));
+    getNetworkRecovery(), readReceiverPort(AirPlayPortPath),
+    (!audioMode && !videoMode) || getAllowNewAirPlaySender());
   videoModeActive = videoMode;
   std::ofstream report(videoMode ? "/data/airplay-video-port.json" : audioMode ? "/data/airplay-audio-port.json" : "/data/airplay-port.json", std::ios::trunc);
   report << "{\"port\":" << port;

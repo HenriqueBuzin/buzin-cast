@@ -1,6 +1,7 @@
 {
   "en": {
     "allow": "Allow",
+    "allowNewAirPlaySender": "Allow new connections",
     "approval": "Approve connections",
     "approvalHelp": "Use the remote to accept or reject AirPlay, DLNA, FCast, and Cast V2 connections. Approval applies to the protocol and IP address for five minutes.",
     "audioCover": "Cover art",
@@ -75,6 +76,7 @@
   },
   "ar": {
     "allow": "السماح",
+    "allowNewAirPlaySender": "السماح باتصالات جديدة",
     "approval": "الموافقة على الاتصالات",
     "approvalHelp": "استخدم جهاز التحكم لقبول اتصالات AirPlay وDLNA وFCast وCast V2 أو رفضها. تسري الموافقة على البروتوكول وعنوان IP لمدة خمس دقائق.",
     "audioCover": "صورة الغلاف",
@@ -149,6 +151,7 @@
   },
   "cs": {
     "allow": "Povolit",
+    "allowNewAirPlaySender": "Povolit nová připojení",
     "approval": "Schvalovat připojení",
     "approvalHelp": "Pomocí ovladače přijměte nebo odmítněte připojení přes AirPlay, DLNA, FCast a Cast V2. Schválení platí pět minut pro daný protokol a IP adresu.",
     "audioCover": "Obal alba",
@@ -223,6 +226,7 @@
   },
   "de": {
     "allow": "Zulassen",
+    "allowNewAirPlaySender": "Neue Verbindungen zulassen",
     "approval": "Verbindungen genehmigen",
     "approvalHelp": "Mit der Fernbedienung kannst du Verbindungen über AirPlay, DLNA, FCast und Cast V2 annehmen oder ablehnen. Die Freigabe gilt fünf Minuten lang für das Protokoll und die IP-Adresse.",
     "audioCover": "Cover",
@@ -297,6 +301,7 @@
   },
   "el": {
     "allow": "Αποδοχή",
+    "allowNewAirPlaySender": "Αποδοχή νέων συνδέσεων",
     "approval": "Έγκριση συνδέσεων",
     "approvalHelp": "Χρησιμοποιήστε το τηλεχειριστήριο για να αποδεχτείτε ή να απορρίψετε συνδέσεις AirPlay, DLNA, FCast και Cast V2. Η έγκριση ισχύει για το πρωτόκολλο και τη διεύθυνση IP για πέντε λεπτά.",
     "audioCover": "Εξώφυλλο",
@@ -371,6 +376,7 @@
   },
   "es": {
     "allow": "Permitir",
+    "allowNewAirPlaySender": "Permitir nuevas conexiones",
     "approval": "Aprobar conexiones",
     "approvalHelp": "Usa el mando a distancia para aceptar o rechazar conexiones AirPlay, DLNA, FCast y Cast V2. La autorización dura cinco minutos para ese protocolo y esa dirección IP.",
     "audioCover": "Carátula",
@@ -445,6 +451,7 @@
   },
   "fr": {
     "allow": "Autoriser",
+    "allowNewAirPlaySender": "Autoriser les nouvelles connexions",
     "approval": "Approuver les connexions",
     "approvalHelp": "Utilisez la télécommande pour accepter ou refuser les connexions AirPlay, DLNA, FCast et Cast V2. L’autorisation vaut cinq minutes pour le protocole et l’adresse IP concernés.",
     "audioCover": "Pochette",
@@ -519,6 +526,7 @@
   },
   "he": {
     "allow": "אפשר",
+    "allowNewAirPlaySender": "אפשר חיבורים חדשים",
     "approval": "אישור חיבורים",
     "approvalHelp": "השתמשו בשלט כדי לאשר או לדחות חיבורי AirPlay, DLNA, FCast ו-Cast V2. האישור תקף לחמש דקות עבור הפרוטוקול וכתובת ה-IP.",
     "audioCover": "עטיפת אלבום",
@@ -593,6 +601,7 @@
   },
   "hi": {
     "allow": "अनुमति दें",
+    "allowNewAirPlaySender": "नए कनेक्शन की अनुमति दें",
     "approval": "कनेक्शन की मंज़ूरी",
     "approvalHelp": "रिमोट से AirPlay, DLNA, FCast और Cast V2 कनेक्शन स्वीकार या अस्वीकार करें। उस प्रोटोकॉल और IP पते के लिए मंज़ूरी पाँच मिनट तक रहती है।",
     "audioCover": "कवर आर्ट",
@@ -667,6 +676,7 @@
   },
   "it": {
     "allow": "Consenti",
+    "allowNewAirPlaySender": "Consenti nuove connessioni",
     "approval": "Approva le connessioni",
     "approvalHelp": "Usa il telecomando per accettare o rifiutare le connessioni AirPlay, DLNA, FCast e Cast V2. L’autorizzazione vale cinque minuti per il protocollo e l’indirizzo IP.",
     "audioCover": "Copertina",
@@ -741,6 +751,7 @@
   },
   "ja": {
     "allow": "許可",
+    "allowNewAirPlaySender": "新しい接続を許可",
     "approval": "接続を承認",
     "approvalHelp": "AirPlay、DLNA、FCast、Cast V2 の接続はリモコンで許可または拒否できます。承認は対象のプロトコルと IP アドレスに対して5分間有効です。",
     "audioCover": "カバーアート",
@@ -815,6 +826,7 @@
   },
   "kk": {
     "allow": "Рұқсат ету",
+    "allowNewAirPlaySender": "Жаңа қосылымдарға рұқсат ету",
     "approval": "Қосылымдарды мақұлдау",
     "approvalHelp": "AirPlay, DLNA, FCast және Cast V2 қосылымдарын қашықтан басқару пультімен қабылдаңыз немесе қабылдамаңыз. Рұқсат осы протокол мен IP мекенжайы үшін бес минут жарамды.",
     "audioCover": "Мұқаба суреті",
@@ -889,6 +901,7 @@
   },
   "ko": {
     "allow": "허용",
+    "allowNewAirPlaySender": "새 연결 허용",
     "approval": "연결 승인",
     "approvalHelp": "리모컨으로 AirPlay, DLNA, FCast, Cast V2 연결을 수락하거나 거부할 수 있습니다. 승인은 해당 프로토콜과 IP 주소에 대해 5분간 유효합니다.",
     "audioCover": "앨범 아트",
@@ -963,6 +976,7 @@
   },
   "kw": {
     "allow": "Gasa",
+    "allowNewAirPlaySender": "Gasa junyansow nowydh",
     "approval": "Apruvya junyansow",
     "approvalHelp": "Usyewgh an rewler pell rag degemeres po nagha junyansow AirPlay, DLNA, FCast ha Cast V2. An apruvyans yw da rag pymp mynysen rag an protokol ha’n trigva IP.",
     "audioCover": "Arlun a-dro",
@@ -1037,6 +1051,7 @@
   },
   "nl": {
     "allow": "Toestaan",
+    "allowNewAirPlaySender": "Nieuwe verbindingen toestaan",
     "approval": "Verbindingen goedkeuren",
     "approvalHelp": "Gebruik de afstandsbediening om AirPlay-, DLNA-, FCast- en Cast V2-verbindingen te accepteren of te weigeren. De goedkeuring geldt vijf minuten voor dat protocol en IP-adres.",
     "audioCover": "Hoesafbeelding",
@@ -1111,6 +1126,7 @@
   },
   "pl": {
     "allow": "Zezwól",
+    "allowNewAirPlaySender": "Zezwalaj na nowe połączenia",
     "approval": "Zatwierdzaj połączenia",
     "approvalHelp": "Użyj pilota, aby zaakceptować lub odrzucić połączenia AirPlay, DLNA, FCast i Cast V2. Zgoda jest ważna przez pięć minut dla danego protokołu i adresu IP.",
     "audioCover": "Okładka",
@@ -1185,6 +1201,7 @@
   },
   "pt-BR": {
     "allow": "Permitir",
+    "allowNewAirPlaySender": "Permitir nova conexão",
     "approval": "Aprovar conexões",
     "approvalHelp": "Use o controle para aceitar ou recusar conexões AirPlay, DLNA, FCast e Cast V2. A autorização vale por cinco minutos para o protocolo e o endereço IP.",
     "audioCover": "Capa do álbum",
@@ -1259,6 +1276,7 @@
   },
   "ru": {
     "allow": "Разрешить",
+    "allowNewAirPlaySender": "Разрешить новые подключения",
     "approval": "Подтверждать подключения",
     "approvalHelp": "Принимайте или отклоняйте подключения AirPlay, DLNA, FCast и Cast V2 с помощью пульта. Разрешение действует пять минут для этого протокола и IP-адреса.",
     "audioCover": "Обложка",
@@ -1333,6 +1351,7 @@
   },
   "sv": {
     "allow": "Tillåt",
+    "allowNewAirPlaySender": "Tillåt nya anslutningar",
     "approval": "Godkänn anslutningar",
     "approvalHelp": "Använd fjärrkontrollen för att godkänna eller neka AirPlay-, DLNA-, FCast- och Cast V2-anslutningar. Godkännandet gäller protokollet och IP-adressen i fem minuter.",
     "audioCover": "Omslagsbild",
@@ -1407,6 +1426,7 @@
   },
   "tl": {
     "allow": "Payagan",
+    "allowNewAirPlaySender": "Payagan ang bagong koneksyon",
     "approval": "Aprubahan ang mga koneksyon",
     "approvalHelp": "Gamitin ang remote para tanggapin o tanggihan ang mga koneksyon sa AirPlay, DLNA, FCast, at Cast V2. May bisa ang pag-apruba sa loob ng limang minuto para sa protocol at IP address na iyon.",
     "audioCover": "Cover art",
@@ -1481,6 +1501,7 @@
   },
   "vi": {
     "allow": "Cho phép",
+    "allowNewAirPlaySender": "Cho phép kết nối mới",
     "approval": "Phê duyệt kết nối",
     "approvalHelp": "Dùng điều khiển từ xa để chấp nhận hoặc từ chối kết nối AirPlay, DLNA, FCast và Cast V2. Phê duyệt có hiệu lực trong năm phút đối với giao thức và địa chỉ IP tương ứng.",
     "audioCover": "Ảnh bìa",
@@ -1555,6 +1576,7 @@
   },
   "zh-CN": {
     "allow": "允许",
+    "allowNewAirPlaySender": "允许新连接",
     "approval": "批准连接",
     "approvalHelp": "使用遥控器接受或拒绝 AirPlay、DLNA、FCast 和 Cast V2 连接。批准对相应协议和 IP 地址有效，有效期为五分钟。",
     "audioCover": "封面图",

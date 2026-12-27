@@ -8,6 +8,7 @@ const mockSurfaceMount = jest.fn();
 const mockSurfaceUnmount = jest.fn();
 let mockSendToken: (token: number | null) => void;
 let mockSendPlayback: (snapshot: PlaybackSnapshot | null) => void;
+let mockSendPin: (pin: string) => void;
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => {
   const {useEffect} = jest.requireActual('react');
@@ -19,11 +20,14 @@ jest.mock('../src/playbackSession', () => ({MAX_NETWORK_RETRIES: 3}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   supportsMediaSaving: jest.fn(),
   getAirPlayAutoFullscreen: jest.fn(() => true),
+  getAllowNewAirPlaySender: jest.fn(() => true),
 }}));
 jest.mock('../src/airplayReceiver', () => ({
-  createAirPlayReceiver: (token: typeof mockSendToken, state: typeof mockSendPlayback, _error: unknown, listening: (port: number) => void) => {
+  createAirPlayReceiver: (token: typeof mockSendToken, state: typeof mockSendPlayback, _error: unknown,
+    listening: (port: number) => void, _mode: string, pin: typeof mockSendPin) => {
     mockSendToken = token;
     mockSendPlayback = state;
+    mockSendPin = pin;
     listening(7000);
     return {stop: jest.fn()};
   },
@@ -72,10 +76,19 @@ test('espelhamento mantém a prévia quando a entrada automática está desligad
   const screen = render(<FCastScreen onBack={jest.fn()} protocol="mirror" />);
   act(() => {
     mockSendToken(1);
+    mockSendPin('0123');
     mockSendPlayback({state: 'playing', seconds: 1});
   });
   expect(screen.queryByRole('button', {name: 'Sair da tela cheia'})).toBeNull();
   expect(screen.getByRole('button', {name: 'Tela cheia'})).toBeTruthy();
+  expect(screen.queryByText('PIN 0123')).toBeNull();
+  fireEvent.press(screen.getByRole('button', {name: 'Mostrar PIN'}));
+  expect(screen.getByText('PIN 0123')).toBeTruthy();
+  act(() => {
+    mockSendToken(2);
+    mockSendPlayback({state: 'playing', seconds: 0.5});
+  });
+  expect(screen.queryByText('PIN 0123')).toBeNull();
 });
 jest.mock('../src/DownloadButton', () => () => {
   const {Text} = jest.requireActual('react-native');

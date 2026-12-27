@@ -56,11 +56,18 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
     if (protocol !== 'mirror') {return false;}
     try {return Network.getAirPlayAutoFullscreen();} catch {return true;}
   });
+  const [allowNewSender] = useState(() => {
+    if (protocol !== 'mirror') {return false;}
+    try {return Network.getAllowNewAirPlaySender();} catch {return false;}
+  });
+  const [visiblePinToken, setVisiblePinToken] = useState<number | null>(null);
   const [fullscreenToken, setFullscreenToken] = useState<number | null>(null);
   const lastMirroringToken = useRef<number | null>(null);
   const mirrorPlaying = protocol === 'mirror' && token !== null && !failed &&
     (snapshot?.state === 'playing' || snapshot?.state === 'paused');
   const fullscreen = mirrorPlaying && !approval && token === fullscreenToken;
+  const showPinControl = mirrorPlaying && allowNewSender && pin !== '' && !approval;
+  const showActivePin = showPinControl && token === visiblePinToken;
   const exitFullscreen = useCallback(() => setFullscreenToken(null), []);
   useEffect(() => {
     if (!mirrorPlaying || approval) {
@@ -198,7 +205,19 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
         />
       )}
       {protocol === 'mirror' && listening && !failed && (
-        <View style={fullscreen && styles.hidden}><RelaySenderControls disabled={!!approval} /></View>
+        <View style={fullscreen && styles.hidden}>
+          {showActivePin && <Text style={styles.activePin}>PIN {pin}</Text>}
+          <View style={[styles.actions, styles.mirrorActions]}>
+            <RelaySenderControls disabled={!!approval} />
+            {showPinControl && (
+              <TvButton role="button" onPress={() => setVisiblePinToken(showActivePin ? null : token)}
+                onFocus={() => setFocus('showPin')} onBlur={() => setFocus('')}
+                style={[styles.button, focus === 'showPin' && styles.focused]}>
+                <Text style={styles.label}>{t(showActivePin ? 'hideAirPlayPin' : 'showAirPlayPin')}</Text>
+              </TvButton>
+            )}
+          </View>
+        </View>
       )}
       {subtitleMedia !== null && <SubtitleNotice link={subtitles.link} message={subtitles.message} />}
       <View style={[styles.actions, fullscreen && styles.hidden]}>
@@ -262,6 +281,7 @@ const styles = StyleSheet.create({
   },
   title: {color: 'white', fontSize: 26, marginBottom: 12},
   pin: {color: 'white', fontSize: 36, fontWeight: 'bold'},
+  activePin: {color: 'white', fontSize: 28, fontWeight: 'bold', textAlign: 'center'},
   waiting: {flex: 1, maxWidth: 820, justifyContent: 'center', gap: 20},
   video: {width: '80%', flex: 1, backgroundColor: 'black'},
   fullscreenScreen: {backgroundColor: 'black', padding: 0},
@@ -274,6 +294,7 @@ const styles = StyleSheet.create({
     marginVertical: 10,
   },
   actions: {flexDirection: 'row', gap: 24},
+  mirrorActions: {alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center'},
   button: {
     paddingVertical: 10,
     paddingHorizontal: 28,
