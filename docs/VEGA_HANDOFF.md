@@ -391,17 +391,24 @@ abrir o espelhamento. Selecionar um perfil
 restaura a resolução e o FPS dele. Quando o H.264 exige um modo menor,
 a tela de espera mostra a resolução e o FPS que o receptor anunciou.
 
-O worker usa uma meta inicial de 80 ms de mídia em Cinema e Apresentação
-e de 25 ms em Jogos. O player também pode abrir após 250 ms com o
-quadro estático disponível. A latência real e o comportamento adaptativo
-de áudio equivalentes ao Fire OS ainda precisam de validação e trabalho.
+O vídeo usa uma meta inicial de 80 ms em Cinema e Apresentação e de 25 ms
+em Jogos. Na abertura, Padrão, Cinema e Apresentação ajustam o buffer de
+áudio pela variação na chegada dos pacotes, com o estimador compartilhado
+do Fire OS. Usam os percentis 95, 99 e 90, respectivamente, com limite de
+200 ms. Jogos mantém o áudio em 25 ms. Com amostras de cada faixa, o
+player pode abrir após 250 ms de pré-buffer. A medição de latência em
+aparelho físico e o ajuste contínuo durante a reprodução seguem pendentes.
 
 No VVD ARM64, `tools/test_vega_airplay_audio.py --video --profiles`
 selecionou e salvou os quatro perfis pelo controle e verificou resolução
 e FPS na resposta RTSP real. `tools/test_vega_msse_video.py
 --profile-cushion` verificou a liberação do player após os quadros
 previstos para 0, 25 e 80 ms e confirmou o caso do quadro estático.
-Lint, TypeScript, 84 testes Jest e a validação ABI ARM64, ARMv7 e
+O teste nativo do worker simulou atrasos de 95 e 450 ms, verificou o
+limite de 200 ms e confirmou o reinício do cálculo após o flush. O ensaio
+de mux A/V preservou os pacotes AAC e os timestamps do vídeo com o
+buffer adaptativo ligado.
+Lint, TypeScript, 125 testes Jest e a validação ABI ARM64, ARMv7 e
 x86_64 passaram.
 
 ## Envio da retransmissão Buzin no Vega

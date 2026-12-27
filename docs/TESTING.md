@@ -1919,7 +1919,7 @@ o relatório mantém `visualValidation=false` e não certifica imagem exibida.
 
 ```sh
 clang++ -std=c++23 -Wall -Wextra -Werror -pthread -fsanitize=address,undefined \
-  -Ivega/generated/UxPlay/lib vega/test/AirPlayVideoWorkerTest.cpp \
+  -Ivega/generated/UxPlay/lib -Iapp/src/main/cpp vega/test/AirPlayVideoWorkerTest.cpp \
   vega/kepler/turbo-modules/AirPlayVideoWorker.cpp \
   -o build/vega-native-tests/airplay-video-worker
 build/vega-native-tests/airplay-video-worker

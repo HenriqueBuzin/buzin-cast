@@ -398,7 +398,7 @@ int main(int argc, char** argv) {
     if (avMux) {
       for (int cycle = 0; cycle < 2; ++cycle) {
         AirPlayVideoWorker worker([convertAlac] {return std::make_unique<FileVideoOutput>(convertAlac);});
-        worker.start();
+        worker.start(false,30,0,95);
         worker.audioFormat(audioCodec,audioSamplesPerFrame);
         const float reportedWidth = width, reportedHeight = height;
         forwardAirPlayVideoSize(worker,&reportedWidth,&reportedHeight);
@@ -432,12 +432,13 @@ int main(int argc, char** argv) {
         worker.end();
         while (check().phase != "ended") std::this_thread::sleep_for(std::chrono::milliseconds(1));
         const auto state = check();
-        if (!state.released || state.accepted != count || state.audioAccepted != audio.size() ||
+        if (!state.released || !state.audioStartupTargetMs || state.accepted != count || state.audioAccepted != audio.size() ||
             state.dropped || state.audioDropped || state.queuedBytes) {
           throw std::runtime_error("A/V worker lost a fixture packet or failed to release");
         }
         std::cout << "{\"cycle\":" << cycle+1 << ",\"frames\":" << state.accepted
-          << ",\"audioPackets\":" << state.audioAccepted << ",\"workerOwned\":true,\"released\":true}" << std::endl;
+          << ",\"audioPackets\":" << state.audioAccepted << ",\"audioStartupTargetMs\":" << state.audioStartupTargetMs
+          << ",\"workerOwned\":true,\"released\":true}" << std::endl;
       }
       return 0;
     }

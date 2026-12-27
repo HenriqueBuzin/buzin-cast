@@ -82,10 +82,10 @@ def main():
     dacp_log = args.output / 'dacp-sender.log'
     observed_profiles = {}
     profiles = {
-        'default': (0, {(1920, 1080, 30)}),
-        'cinema': (80, {(1920, 1080, 30), (1280, 720, 30)}),
-        'presentation': (80, {(1920, 1080, 60), (1920, 1080, 30), (1280, 720, 60), (1280, 720, 30)}),
-        'games': (25, {(1280, 720, 60), (1280, 720, 30)}),
+        'default': (0, 95, {(1920, 1080, 30)}),
+        'cinema': (80, 99, {(1920, 1080, 30), (1280, 720, 30)}),
+        'presentation': (80, 90, {(1920, 1080, 60), (1920, 1080, 30), (1280, 720, 60), (1280, 720, 30)}),
+        'games': (25, 0, {(1280, 720, 60), (1280, 720, 30)}),
     }
 
     def run(*command, timeout=30):
@@ -383,10 +383,12 @@ def main():
                 display, = plistlib.loads(request('GET', 9, path='/info', content_type=None))['displays']
                 selected = (display['width'], display['height'], display['maxFPS'])
                 advertised = (listener['width'], listener['height'], listener['fps'])
-                cushion, allowed = profiles[profile]
-                if selected != advertised or selected not in allowed or listener['startupCushionMs'] != cushion:
+                cushion, percentile, allowed = profiles[profile]
+                if (selected != advertised or selected not in allowed or listener['startupCushionMs'] != cushion or
+                        listener['audioBufferPercentile'] != percentile):
                     raise RuntimeError('AirPlay advertised an unexpected profile')
-                observed_profiles[profile] = {'mode': selected, 'startupCushionMs': cushion}
+                observed_profiles[profile] = {'mode': selected, 'startupCushionMs': cushion,
+                                              'audioBufferPercentile': percentile}
             if args.video:
                 txt = {}
                 for index, key in enumerate(('txtAirPlay', 'txtRAOP'), start=7):

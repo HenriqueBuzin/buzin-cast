@@ -66,8 +66,12 @@ public:
 };
 struct Test {
   std::shared_ptr<Trace> trace = std::make_shared<Trace>();
-  AirPlayVideoWorker worker{[this] {return std::make_unique<Sink>(trace);}};
-  explicit Test(bool reconnects = false) {worker.start(reconnects); worker.format(320,180);}
+  int64_t arrivalNs = 10000000000;
+  AirPlayVideoWorker worker{[this] {return std::make_unique<Sink>(trace);}, [this] {return arrivalNs;}};
+  explicit Test(bool reconnects = false, int cushionMs = 0, int percentile = 0) {
+    worker.start(reconnects,30,cushionMs,percentile);
+    worker.format(320,180);
+  }
   template<class Function> auto inspect(Function function) {std::lock_guard lock(trace->mutex); return function(*trace);}
   void submit(const std::vector<uint8_t>& bytes, uint64_t pts = 1000000000) {
     video_decode_struct frame{}; frame.data = const_cast<uint8_t*>(bytes.data()); frame.data_len = bytes.size(); frame.ntp_time_local = pts;
@@ -89,6 +93,60 @@ struct Test {
 };
 }
 int main() {
+  struct BufferScenario {int percentile, delayMs, targetMs, packetsBeforePlay;};
+  for (const auto scenario : {BufferScenario{0,95,25,2}, BufferScenario{99,95,118,6}, BufferScenario{99,450,200,9}}) {
+    const auto percentile = scenario.percentile;
+    const int videoCushion = percentile ? 80 : 25;
+    Test test(false, videoCushion, percentile);
+    const auto mediaStart = uint64_t{1000000000};
+    const auto arrivalStart = test.arrivalNs;
+    const auto packetNs = uint64_t{1000000000} * 1024 / 44100;
+    test.worker.audioFormat(4,1024);
+    test.submit(initial(),mediaStart);
+    test.submit(delta,mediaStart+90000000);
+    test.submitAudio({0x21},mediaStart);
+    await([&] {return test.worker.state().audioAccepted == 1;});
+    AirPlayVideoCommand command;
+    assert(!test.worker.poll(command));
+    assert(test.worker.state().audioStartupTargetMs == (percentile ? 28 : 25));
+
+    // A duplicate packet must not skew the startup estimate.
+    test.arrivalNs = arrivalStart + 30000000;
+    test.submitAudio({0xaa},mediaStart);
+    await([&] {return test.worker.state().audioDropped == 1;});
+    assert(test.worker.state().audioStartupTargetMs == (percentile ? 28 : 25));
+
+    // Delay arrival without changing the media timestamp.
+    const auto delayNs = int64_t(scenario.delayMs) * 1000000;
+    test.arrivalNs = arrivalStart + packetNs + delayNs;
+    test.submitAudio({0x22},mediaStart+packetNs);
+    await([&] {return test.worker.state().audioAccepted == 2;});
+    assert(test.worker.state().audioStartupTargetMs == scenario.targetMs);
+    if (percentile) {
+      assert(!test.worker.poll(command));
+      for (int packet = 2; packet < scenario.packetsBeforePlay; ++packet) {
+        test.arrivalNs = arrivalStart + packet * packetNs + delayNs;
+        test.submitAudio({0x22},mediaStart+packet*packetNs);
+        await([&] {return test.worker.state().audioAccepted == static_cast<unsigned>(packet + 1);});
+        if (packet + 1 < scenario.packetsBeforePlay) assert(!test.worker.poll(command));
+      }
+    }
+    const auto first = test.play();
+    test.inspect([](Trace& trace) {assert(trace.audio[1].pts == 23220);});
+    test.worker.flush();
+    assert(test.worker.state().audioStartupTargetMs == 0);
+    assert(test.worker.poll(command) && command.kind == AirPlayVideoCommand::Kind::Stop);
+    test.submit(idr,mediaStart+1000000000);
+    test.submit(delta,mediaStart+1090000000);
+    const auto previous = test.worker.state().audioAccepted;
+    test.arrivalNs = arrivalStart + 1000000000;
+    test.submitAudio({0x23},mediaStart+1000000000);
+    await([&] {return test.worker.state().audioAccepted == previous + 1;});
+    assert(test.worker.state().audioStartupTargetMs == (percentile ? 28 : 25));
+    test.arrivalNs += packetNs;
+    test.submitAudio({0x24},mediaStart+1000000000+packetNs);
+    assert(test.play().generation > first.generation);
+  }
   {
     Test test(true);
     test.worker.audioFormat(4,1024);

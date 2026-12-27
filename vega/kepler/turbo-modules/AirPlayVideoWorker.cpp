@@ -1,6 +1,7 @@
 #include "AirPlayVideoWorker.h"
 #include "AirPlayAudioFormat.h"
 #include "H264AnnexB.h"
+#include "timeline_buffer.h"
 #include <algorithm>
 #include <chrono>
 #include <condition_variable>
@@ -12,13 +13,18 @@
 #include <thread>
 
 struct AirPlayVideoWorker::Impl {
+  static constexpr int AudioRate = 44100;
+  // Leave room before the static-frame deadline and the bounded mux queue.
+  static constexpr size_t MaxAdaptivePrerollFrames = AudioRate * 200 / 1000;
   enum class Kind {Sample, Audio, Reset, End};
   struct Event {
     Kind kind = Kind::Reset;
     uint64_t generation = 0, ntp = 0;
     std::vector<uint8_t> bytes;
+    int64_t arrivalNs = 0;
   };
   std::function<std::unique_ptr<VideoSampleSink>()> factory;
+  std::function<int64_t()> audioArrivalClock;
   mutable std::mutex mutex;
   std::condition_variable changed;
   std::deque<Event> queue;
@@ -31,7 +37,7 @@ struct AirPlayVideoWorker::Impl {
   bool clearParametersPending = false;
   size_t inFlightBytes = 0, heldBytes = 0, heldCount = 0;
   int audioSamples = 0;
-  int maxFps = 30, startupCushionMs = 0;
+  int maxFps = 30, startupCushionMs = 0, audioBufferPercentile = 0;
 
   // Called with mutex held; cancel never joins the media worker. Keep this
   // ordering so a late cancellation cannot stop the next generation's output.
@@ -41,9 +47,9 @@ struct AirPlayVideoWorker::Impl {
     return queue.size() + heldCount + (processing ? 1 : 0) >= 256 ||
       observation.queuedBytes + bytes > 8 * 1024 * 1024;
   }
-  void enqueueSampleLocked(Kind kind, const uint8_t* bytes, size_t size, uint64_t ntp) {
+  void enqueueSampleLocked(Kind kind, const uint8_t* bytes, size_t size, uint64_t ntp, int64_t arrivalNs = 0) {
     if (fullLocked(size)) {errorLocked("videoQueueOverflow"); return;}
-    Event event{kind,observation.generation,ntp,{}};
+    Event event{kind,observation.generation,ntp,{},arrivalNs};
     event.bytes.assign(bytes,bytes+size);
     queue.push_back(std::move(event));
     observation.queuedBytes += size;
@@ -65,6 +71,7 @@ struct AirPlayVideoWorker::Impl {
   }
   void resetLocked(bool clearParameters) {
     ++observation.generation; ++observation.flushes; inputEnded = false;
+    observation.audioStartupTargetMs = 0;
     clearParametersPending = clearParametersPending || clearParameters;
     clearLocked(); cancelLocked(); stopCommandLocked();
     queue.push_back({Kind::Reset,observation.generation,0,{}}); changed.notify_all();
@@ -73,11 +80,14 @@ struct AirPlayVideoWorker::Impl {
     std::shared_ptr<VideoSampleSink> sink;
     uint64_t outputGeneration = 0, epoch = 0;
     int64_t lastPts = -1, firstVideoPts = -1, lastVideoEnd = -1;
-    int64_t firstAudioTicks = -1;
     std::string pendingUrl;
     const auto defaultDuration = int64_t(1000000 / maxFps);
     int outputAudioSamples = 0;
     int64_t lastAudioTicks = -1;
+    size_t bufferedAudioFrames = 0;
+    const size_t fixedAudioFrames = (startupCushionMs * AudioRate + 999) / 1000;
+    size_t minAudioFrames = fixedAudioFrames;
+    std::optional<DelayTracker> audioDelay;
     bool prepared = false, draining = false;
     std::vector<uint8_t> sps, pps;
     std::deque<Event> pendingVideo, pendingAudio;
@@ -101,9 +111,11 @@ struct AirPlayVideoWorker::Impl {
       }
       prepared = draining = false; epoch = 0;
       pendingUrl.clear();
-      lastPts = firstVideoPts = lastVideoEnd = firstAudioTicks = -1;
+      lastPts = firstVideoPts = lastVideoEnd = -1;
       outputAudioSamples = 0;
       lastAudioTicks = -1;
+      bufferedAudioFrames = 0;
+      audioDelay.reset();
     };
     auto stage = [&](std::deque<Event>& pending, Event& event) {
       const auto size = event.bytes.size();
@@ -135,6 +147,7 @@ struct AirPlayVideoWorker::Impl {
         height = observation.height;
         observation.phase = "preparing";
         observation.released = false;
+        observation.audioStartupTargetMs = 0;
       }
       std::vector<uint8_t> parameters{0,0,0,1};
       parameters.insert(parameters.end(),sps.begin(),sps.end());
@@ -143,6 +156,8 @@ struct AirPlayVideoWorker::Impl {
       auto url = sink->start(width,height,parameters,samples);
       prepared = true;
       outputAudioSamples = samples;
+      minAudioFrames = fixedAudioFrames;
+      if (samples && audioBufferPercentile) audioDelay.emplace(AudioRate, 1, 0, audioBufferPercentile);
       epoch = firstNtp;
       outputGeneration = generation;
       const auto now = std::chrono::steady_clock::now();
@@ -156,12 +171,10 @@ struct AirPlayVideoWorker::Impl {
       else command = AirPlayVideoCommand{AirPlayVideoCommand::Kind::Play,generation,std::move(url)};
     };
     auto publishBuffered = [&](uint64_t generation, bool force = false) {
-      if (pendingUrl.empty() || firstVideoPts < 0 || (outputAudioSamples && firstAudioTicks < 0)) return;
+      if (pendingUrl.empty() || firstVideoPts < 0 || (outputAudioSamples && !bufferedAudioFrames)) return;
       const auto bufferedVideo = lastVideoEnd - firstVideoPts;
-      const auto bufferedAudio = lastAudioTicks - firstAudioTicks + outputAudioSamples;
-      const auto minAudio = (startupCushionMs * 44100 + 999) / 1000;
       const bool enough = bufferedVideo >= startupCushionMs * 1000 &&
-          (!outputAudioSamples || bufferedAudio >= minAudio);
+          (!outputAudioSamples || bufferedAudioFrames >= minAudioFrames);
       if (force || enough || sink->state().queuedBytes >= 4 * 1024 * 1024) {
         publish(generation, std::move(pendingUrl));
         pendingUrl.clear();
@@ -183,15 +196,26 @@ struct AirPlayVideoWorker::Impl {
         // Quantize to the audio track's 44.1 kHz timescale. Allow a one-tick
         // rounding discrepancy, but preserve real gaps and discard overlap.
         const auto pts = ptsUs(sample);
-        auto ticks = pts/1000000*44100 + (pts%1000000*44100+500000)/1000000;
+        auto ticks = pts/1000000*AudioRate + (pts%1000000*AudioRate+500000)/1000000;
         const auto expected = lastAudioTicks+outputAudioSamples;
         if (lastAudioTicks < 0 || (ticks > lastAudioTicks && ticks >= expected-1)) {
           if (lastAudioTicks >= 0) ticks = std::max(ticks,expected);
-          const auto timeUs = ticks/44100*1000000 + (ticks%44100*1000000+22050)/44100;
+          const auto timeUs = ticks/AudioRate*1000000 + (ticks%AudioRate*1000000+AudioRate/2)/AudioRate;
           sink->appendAudio(sample.bytes,timeUs);
-          if (firstAudioTicks < 0) firstAudioTicks = ticks;
+          const bool buffering = !pendingUrl.empty();
+          if (buffering) {
+            bufferedAudioFrames += outputAudioSamples;
+            if (audioDelay && timeUs <= std::numeric_limits<int64_t>::max() / 1000) {
+              if (lastAudioTicks >= 0 && ticks - lastAudioTicks > AudioRate) audioDelay->reanchor();
+              const auto durationNs = outputAudioSamples * NS_PER_SEC / AudioRate;
+              audioDelay->observe(timeUs * 1000, sample.arrivalNs, durationNs);
+              minAudioFrames = std::min(audioDelay->target(), MaxAdaptivePrerollFrames);
+            }
+          }
           lastAudioTicks = ticks;
           std::lock_guard lock(mutex);
+          if (buffering && sample.generation == observation.generation)
+            observation.audioStartupTargetMs = static_cast<int>((minAudioFrames * 1000 + AudioRate / 2) / AudioRate);
           ++observation.audioAccepted;
           return;
         }
@@ -396,11 +420,16 @@ struct AirPlayVideoWorker::Impl {
   }
 };
 
-AirPlayVideoWorker::AirPlayVideoWorker(std::function<std::unique_ptr<VideoSampleSink>()> factory)
-  : impl(std::make_unique<Impl>()) {impl->factory = std::move(factory);}
+AirPlayVideoWorker::AirPlayVideoWorker(std::function<std::unique_ptr<VideoSampleSink>()> factory,
+                                       std::function<int64_t()> audioArrivalClock)
+  : impl(std::make_unique<Impl>()) {
+  impl->factory = std::move(factory);
+  impl->audioArrivalClock = audioArrivalClock ? std::move(audioArrivalClock) : monoNs;
+}
 AirPlayVideoWorker::~AirPlayVideoWorker() {stop();}
-void AirPlayVideoWorker::start(bool acceptReconnects, int maxFps, int startupCushionMs) {
-  if (maxFps < 1 || maxFps > 60 || startupCushionMs < 0 || startupCushionMs > 200)
+void AirPlayVideoWorker::start(bool acceptReconnects, int maxFps, int startupCushionMs, int audioBufferPercentile) {
+  if (maxFps < 1 || maxFps > 60 || startupCushionMs < 0 || startupCushionMs > 200 ||
+      audioBufferPercentile < 0 || audioBufferPercentile > 100)
     throw std::invalid_argument("Invalid video startup policy");
   stop();
   std::lock_guard lock(impl->mutex);
@@ -411,6 +440,7 @@ void AirPlayVideoWorker::start(bool acceptReconnects, int maxFps, int startupCus
   impl->acceptReconnects = acceptReconnects;
   impl->maxFps = maxFps;
   impl->startupCushionMs = startupCushionMs;
+  impl->audioBufferPercentile = audioBufferPercentile;
   impl->clearParametersPending = false;
   try {impl->worker = std::thread([this] {impl->run();});}
   catch (...) {impl->closing = true; impl->observation.phase = "error"; impl->observation.error = "videoWorkerStartFailure"; throw;}
@@ -460,6 +490,8 @@ void AirPlayVideoWorker::audioFormat(int codec, int samplesPerFrame) noexcept {
 }
 void AirPlayVideoWorker::audioSample(const uint8_t* bytes, size_t size, int codec, uint64_t ntp) noexcept {
   try {
+    // The estimator measures packet arrival, before waiting on the worker queue.
+    const auto arrivalNs = impl->audioArrivalClock();
     std::lock_guard lock(impl->mutex);
     if (impl->closing || !impl->observation.error.empty() || !codec ||
         airPlayAudioCodec(impl->audioSamples) != codec) return;
@@ -467,7 +499,7 @@ void AirPlayVideoWorker::audioSample(const uint8_t* bytes, size_t size, int code
       ++impl->observation.audioDropped;
       return;
     }
-    impl->enqueueSampleLocked(Impl::Kind::Audio,bytes,size,ntp);
+    impl->enqueueSampleLocked(Impl::Kind::Audio,bytes,size,ntp,arrivalNs);
   } catch (...) {std::lock_guard lock(impl->mutex); impl->errorLocked("videoQueueFailure");}
 }
 void AirPlayVideoWorker::flush() noexcept {

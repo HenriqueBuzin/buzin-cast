@@ -8,7 +8,7 @@ struct AirPlayVideoState {
   uint64_t generation = 0, accepted = 0, dropped = 0, flushes = 0;
   uint64_t audioAccepted = 0, audioDropped = 0;
   size_t queuedBytes = 0;
-  int width = 0, height = 0;
+  int width = 0, height = 0, audioStartupTargetMs = 0;
   bool released = true;
   LocalVideoStreamState output;
 };
@@ -24,11 +24,13 @@ struct AirPlayVideoCommand {
 // Initial implementation expects low-delay H.264 (no reordered pictures).
 class AirPlayVideoWorker {
 public:
-  explicit AirPlayVideoWorker(std::function<std::unique_ptr<VideoSampleSink>()> factory);
+  explicit AirPlayVideoWorker(std::function<std::unique_ptr<VideoSampleSink>()> factory,
+                              std::function<int64_t()> audioArrivalClock = {});
   ~AirPlayVideoWorker();
   AirPlayVideoWorker(const AirPlayVideoWorker&) = delete;
   AirPlayVideoWorker& operator=(const AirPlayVideoWorker&) = delete;
-  void start(bool acceptReconnects = false, int maxFps = 30, int startupCushionMs = 0);
+  void start(bool acceptReconnects = false, int maxFps = 30, int startupCushionMs = 0,
+             int audioBufferPercentile = 0);
   void stop() noexcept;
   void format(int width, int height) noexcept;
   void sample(const uint8_t* bytes, size_t length, bool h265, uint64_t localNtpNs) noexcept;

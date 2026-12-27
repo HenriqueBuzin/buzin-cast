@@ -86,6 +86,7 @@ install(TARGETS buzin-msse-probe RUNTIME DESTINATION bin)
 if(BUZIN_MEDIA_SAVING)
   add_executable(buzin-msse-video-probe kepler/msse_video_probe_main.cpp
     kepler/probes/MsseVideoPlayer.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp kepler/AirPlayMirrorProbe.cpp)
+  target_include_directories(buzin-msse-video-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp")
   target_link_libraries(buzin-msse-video-probe PRIVATE BuzinMediaIdl BuzinVideoOutput BuzinAirPlayCore)
   install(TARGETS buzin-msse-video-probe RUNTIME DESTINATION bin)
 endif()
@@ -93,5 +94,6 @@ endif()
 # Development-only BZCAST02 receiver with the production media pipeline.
 add_executable(buzin-relay-receiver-probe test/RelayReceiverProbe.cpp
   kepler/turbo-modules/RelayReceiver.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp)
+target_include_directories(buzin-relay-receiver-probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}/../app/src/main/cpp")
 target_link_libraries(buzin-relay-receiver-probe PRIVATE BuzinVideoOutput buzin_crypto)
 install(TARGETS buzin-relay-receiver-probe RUNTIME DESTINATION bin)

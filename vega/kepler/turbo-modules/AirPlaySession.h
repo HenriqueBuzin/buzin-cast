@@ -10,7 +10,7 @@ class AirPlayAudioWorker;
 class AirPlayVideoWorker;
 
 struct AirPlayMirrorOptions {
-  int width = 1920, height = 1080, fps = 30, startupCushionMs = 0;
+  int width = 1920, height = 1080, fps = 30, startupCushionMs = 0, audioBufferPercentile = 0;
 };
 
 struct AirPlayEvent {

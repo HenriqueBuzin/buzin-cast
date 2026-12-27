@@ -156,9 +156,10 @@ Cinema, Apresentação ou Jogos. O próximo receptor anuncia ao emissor a
 resolução e o limite de quadros do perfil. O Vega consulta os modos
 H.264 do dispositivo e usa 720p a 30 fps nos perfis personalizados
 quando a consulta não confirma nenhum modo. Cinema e Apresentação
-miram 80 ms de mídia antes de abrir o player. Jogos usa 25 ms. Um
+miram 80 ms de vídeo antes de abrir o player. Jogos usa 25 ms. Um
 quadro estático pode aparecer sem esperar a próxima imagem.
-O Padrão mantém o modo anterior de 1080p a 30 fps.
+Padrão, Cinema e Apresentação ajustam o buffer inicial de áudio à chegada
+dos pacotes. Jogos usa 25 ms de áudio. O Padrão mantém 1080p a 30 fps.
 
 ## Ambiente e build
 

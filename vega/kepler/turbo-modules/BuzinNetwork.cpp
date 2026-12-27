@@ -87,8 +87,10 @@ double BuzinNetwork::startAirPlayVideo(double width, double height, double fps) 
     throw std::invalid_argument("Invalid AirPlay mirror mode");
   const auto profile = getExperienceProfile();
   const int cushion = profile == "games" ? 25 : profile == "default" ? 0 : 80;
+  // Match the Fire OS defaults and the percentiles selected by its profiles.
+  const int percentile = profile == "games" ? 0 : profile == "cinema" ? 99 : profile == "presentation" ? 90 : 95;
   return startAirPlayReceiver(false, true, {
-    static_cast<int>(width), static_cast<int>(height), static_cast<int>(fps), cushion,
+    static_cast<int>(width), static_cast<int>(height), static_cast<int>(fps), cushion, percentile,
   });
 }
 bool BuzinNetwork::supportsMediaSaving() {return BUZIN_MEDIA_SAVING;}
@@ -190,6 +192,7 @@ std::string BuzinNetwork::getAirPlayVideoState() {
   output << "{\"phase\":\"" << state.phase << "\",\"generation\":" << state.generation
     << ",\"accepted\":" << state.accepted << ",\"dropped\":" << state.dropped << ",\"flushes\":" << state.flushes
     << ",\"audioAccepted\":" << state.audioAccepted << ",\"audioDropped\":" << state.audioDropped
+    << ",\"audioStartupTargetMs\":" << state.audioStartupTargetMs
     << ",\"volumeDb\":" << airplay.volumeDb()
     << ",\"advertising\":" << (airplay.advertising() ? "true" : "false")
     << ",\"queuedBytes\":" << state.queuedBytes << ",\"released\":" << (state.released ? "true" : "false")
@@ -260,7 +263,8 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
   report << "{\"port\":" << port;
   if (videoMode) {
     report << ",\"width\":" << options.width << ",\"height\":" << options.height
-           << ",\"fps\":" << options.fps << ",\"startupCushionMs\":" << options.startupCushionMs;
+           << ",\"fps\":" << options.fps << ",\"startupCushionMs\":" << options.startupCushionMs
+           << ",\"audioBufferPercentile\":" << options.audioBufferPercentile;
   }
   report << '}';
   report.close();

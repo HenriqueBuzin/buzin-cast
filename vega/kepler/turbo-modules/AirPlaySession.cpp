@@ -269,7 +269,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   try {
     // Startup of either worker is covered by the same rollback as transport.
     if (audio) audio->start();
-    if (video) video->start(true, options.fps, options.startupCushionMs);
+    if (video) video->start(true, options.fps, options.startupCushionMs, options.audioBufferPercentile);
     impl->receiver = raop_init(&callbacks);
     if (!impl->receiver || raop_init2(impl->receiver, allowNewSender ? 1 : 0, identity.c_str(), keyPath.c_str()) != 0)
       throw std::runtime_error("Could not initialize AirPlay session");

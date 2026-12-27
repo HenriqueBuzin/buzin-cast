@@ -65,7 +65,7 @@ jobs:
           ../build/vega-native-tests/local-video-stream
       - name: Testar callbacks, gerações e fila de vídeo AirPlay
         run: |
-          clang++ -std=c++23 -Wall -Wextra -Werror -pthread -Igenerated/UxPlay/lib test/AirPlayVideoWorkerTest.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp -o ../build/vega-native-tests/airplay-video-worker
+          clang++ -std=c++23 -Wall -Wextra -Werror -pthread -Igenerated/UxPlay/lib -I../app/src/main/cpp test/AirPlayVideoWorkerTest.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp -o ../build/vega-native-tests/airplay-video-worker
           ../build/vega-native-tests/airplay-video-worker
       - name: Testar estado AES-CTR do espelhamento
         run: python3 ../tools/test_vega_mirror_crypto.py
