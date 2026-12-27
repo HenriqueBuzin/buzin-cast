@@ -40,6 +40,8 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
     getAirPlayAutoStart: jest.fn(() => false),
     shouldRestoreAirPlayAudio: jest.fn(() => false),
     getVegaOsVersion: jest.fn(() => '1.1'),
+    getMirrorVideoOverride: jest.fn(() => '{"width":0,"height":0,"fps":0}'),
+    setMirrorVideoOverride: jest.fn(),
     getVideoMargin: jest.fn(() => 2),
     setVideoMargin: jest.fn(),
     recordMediaCapabilities: jest.fn(),
@@ -144,6 +146,43 @@ test('separa o diagnóstico de rede e permite voltar ao menu', () => {
   fireEvent.press(screen.getByRole('button', {name: 'Voltar'}));
   fireEvent.press(screen.getByRole('button', {name: 'Sobre'}));
   expect(screen.getByText(/Buzin Cast 0\.6\.0 • Vega OS 1\.1 •/)).toBeTruthy();
+});
+
+test('salva limites manuais de espelhamento e restaura o foco em Configurações', () => {
+  const screen = render(<App />);
+  fireEvent.press(screen.getByRole('button', {name: 'Configurações'}));
+  fireEvent.press(screen.getByRole('button', {name: 'Resolução e FPS'}));
+  fireEvent.press(screen.getByRole('radio', {name: '3840 × 2160'}));
+  fireEvent.press(screen.getByRole('radio', {name: '60 fps'}));
+  fireEvent.press(screen.getByRole('button', {name: 'Salvar'}));
+  expect(Network.setMirrorVideoOverride).toHaveBeenLastCalledWith(3840, 2160, 60);
+  remoteKey('BACK', 'RELEASED');
+  expect(screen.getByRole('button', {name: 'Resolução e FPS'}).props.hasTVPreferredFocus).toBe(true);
+});
+
+test('edita dimensões e FPS pelo teclado e descarta o valor em edição ao voltar', () => {
+  const screen = render(<App />);
+  const press = (name: string | RegExp) => fireEvent.press(screen.getByRole('button', {name}));
+  const number = (value: string) => Array.from(value).forEach(press);
+  press('Configurações');
+  press('Resolução e FPS');
+  fireEvent.press(screen.getByRole('radio', {name: 'Personalizado'}));
+  press(/^Largura,/);
+  number('960');
+  press('OK');
+  expect(screen.getByRole('button', {name: 'Largura, 960'}).props.hasTVPreferredFocus).toBe(true);
+  press(/^Altura,/);
+  number('540');
+  press('OK');
+  press(/^Taxa máxima de quadros,/);
+  number('24');
+  press('OK');
+  press(/^Taxa máxima de quadros,/);
+  press('Limpar');
+  number('9');
+  remoteKey('BACK', 'RELEASED');
+  press('Salvar');
+  expect(Network.setMirrorVideoOverride).toHaveBeenLastCalledWith(960, 540, 24);
 });
 
 test('Voltar fecha a página interna e permite sair a partir do início', () => {

@@ -10,6 +10,13 @@ uint16_t readReceiverPort(const std::string& path);
 void writeReceiverPort(const std::string& path, double port);
 std::string readExperienceProfile(const std::string& path);
 void writeExperienceProfile(const std::string& path, const std::string& profile);
+struct ExperienceSettings {
+  std::string profile = "default";
+  int width = 0, height = 0, fps = 0;
+};
+ExperienceSettings readExperienceSettings(const std::string& path);
+bool validMirrorVideoOverride(double width, double height, double fps);
+void writeMirrorVideoOverride(const std::string& path, double width, double height, double fps);
 int readVideoMargin(const std::string& path);
 void writeVideoMargin(const std::string& path, double percent);
 bool readBooleanSetting(const std::string& path, bool defaultValue);

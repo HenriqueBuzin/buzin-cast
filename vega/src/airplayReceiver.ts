@@ -4,7 +4,8 @@ import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
-import {chooseMirrorVideoMode, isExperienceProfile} from './experienceProfiles';
+import {chooseMirrorVideoMode, isExperienceProfile, readMirrorVideoOverride} from './experienceProfiles';
+import type {MirrorVideoMode} from './experienceProfiles';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
 export type RelayView = {address: string; code: string; phase: string};
@@ -13,7 +14,7 @@ export function createAirPlayReceiver(
   onReady: (token: number | null) => void,
   onChange: (snapshot: PlaybackSnapshot | null) => void,
   onFailure: () => void,
-  onListening?: (port: number) => void,
+  onListening?: (port: number, mirrorMode?: MirrorVideoMode) => void,
   mode: 'url' | 'mirror' | 'relay' = 'url',
   onPin?: (pin: string) => void,
   onApproval?: (request: ConnectionApprovalRequest | null) => void,
@@ -81,6 +82,7 @@ export function createAirPlayReceiver(
     if (closed) {return;}
     player = ready;
     try {
+      let mirrorMode: MirrorVideoMode | undefined;
       if (mode === 'relay') {
         const endpoint = object(JSON.parse(Network.startRelayReceiver()));
         const address = String(endpoint.address);
@@ -96,14 +98,15 @@ export function createAirPlayReceiver(
         onRelay?.(relay);
       } else if (mode === 'mirror') {
         const selected = Network.getExperienceProfile();
-        const {width, height, fps} = chooseMirrorVideoMode(isExperienceProfile(selected) ? selected : 'default');
+        mirrorMode = chooseMirrorVideoMode(isExperienceProfile(selected) ? selected : 'default', readMirrorVideoOverride());
+        const {width, height, fps} = mirrorMode;
         port = Network.startAirPlayVideo(width, height, fps);
       } else {
         port = Network.startAirPlayUrl();
       }
       clearTimeout(deadline);
       publish();
-      onListening?.(port);
+      onListening?.(port, mirrorMode);
     } catch {fail();}
   }, (state) => {
     if (closed) {return;}

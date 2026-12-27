@@ -72,3 +72,12 @@ test('mantém o modo existente no Padrão e usa HD 30 sem resposta do SDK', () =
   expect(query).not.toHaveBeenCalled();
   expect(chooseMirrorVideoMode('games')).toEqual({width: 1280, height: 720, fps: 30});
 });
+
+test('só anuncia UHD quando a consulta H.264 confirma o modo e respeita o teto de FPS', () => {
+  const requested = {width: 3840, height: 2160, fps: 48};
+  const query = jest.spyOn(KeplerMediaDescriptor, 'queryMediaCapabilitiesSync').mockReturnValueOnce(new Array(1));
+  expect(chooseMirrorVideoMode('default', requested)).toEqual(requested);
+  query.mockReturnValue([]);
+  expect(chooseMirrorVideoMode('default', requested)).toEqual({width: 1920, height: 1080, fps: 30});
+  expect(chooseMirrorVideoMode('default', {width: 640, height: 360, fps: 24})).toEqual({width: 640, height: 360, fps: 24});
+});

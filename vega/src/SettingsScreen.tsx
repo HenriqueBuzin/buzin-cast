@@ -7,10 +7,11 @@ import type {Message} from './i18n/locale';
 import {experienceProfiles, isExperienceProfile} from './experienceProfiles';
 import type {ExperienceProfile} from './experienceProfiles';
 
-export default function SettingsScreen({onBack, onCalibration, focusCalibration = false}: {
+export default function SettingsScreen({onBack, onCalibration, onMirrorSettings, preferredAction = 'save'}: {
   onBack: () => void;
   onCalibration: () => void;
-  focusCalibration?: boolean;
+  onMirrorSettings?: () => void;
+  preferredAction?: 'save' | 'calibration' | 'mirrorSettings';
 }) {
   const t = useText();
   const [name, setName] = useState(() => {
@@ -47,10 +48,12 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
       return isExperienceProfile(saved) ? saved : 'default';
     } catch {return null;}
   });
-  const [focus, setFocus] = useState(focusCalibration ? 'calibration' : 'name');
+  const [focus, setFocus] = useState(preferredAction === 'save' ? 'name' : preferredAction);
   const actions = [
     {id: 'save', label: t('save'), hint: t('saveReceiverName'), onPress: saveName},
     {id: 'calibration', label: t('calibrate'), hint: t('calibrateHint'), onPress: onCalibration},
+    ...(onMirrorSettings ? [{id: 'mirrorSettings', label: t('mirrorVideoSettings'),
+      hint: t('mirrorVideoSettingsHelp'), onPress: onMirrorSettings}] : []),
     {id: 'back', label: t('back'), hint: t('returnHome'), onPress: onBack},
   ];
   const switches = [
@@ -198,7 +201,7 @@ export default function SettingsScreen({onBack, onCalibration, focusCalibration 
             key={id}
             role="button"
             accessibilityHint={hint}
-            hasTVPreferredFocus={id === (focusCalibration ? 'calibration' : 'save')}
+            hasTVPreferredFocus={id === preferredAction}
             onFocus={() => setFocus(id)}
             onBlur={() => setFocus('')}
             style={[styles.button, focus === id && styles.focused]}

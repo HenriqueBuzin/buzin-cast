@@ -8,6 +8,7 @@ import PlaybackScreen from './PlaybackScreen';
 import RecordingLibrary from './RecordingLibrary';
 import FCastScreen from './FCastScreen';
 import SettingsScreen from './SettingsScreen';
+import MirrorVideoSettings from './MirrorVideoSettings';
 import CalibrationScreen from './CalibrationScreen';
 import AirPlayAudioScreen from './AirPlayAudioScreen';
 import {LocaleProvider, useText} from './i18n/LocaleProvider';
@@ -25,7 +26,7 @@ const receiverRows = [
   ['relay'],
 ] as const;
 type Receiver = typeof receiverRows[number][number];
-type Page = 'home' | 'receivers' | 'status' | 'about' | 'media' | 'playback' | 'settings' | 'calibration' | 'recordings' | 'recording' | 'downloads' | 'download' | Receiver;
+type Page = 'home' | 'receivers' | 'status' | 'about' | 'media' | 'playback' | 'settings' | 'calibration' | 'mirrorSettings' | 'recordings' | 'recording' | 'downloads' | 'download' | Receiver;
 const receivers = receiverRows.flat();
 const menuItems = ['receivers', 'media', 'about', 'status', 'settings'];
 const codecFields = [
@@ -57,13 +58,17 @@ function AppNavigation() {
   const goLibrary = useCallback(() => setPage('recordings'), []);
   const goDownloads = useCallback(() => setPage('downloads'), []);
   const goMedia = useCallback(() => setPage('media'), []);
-  const [focusCalibration, setFocusCalibration] = useState(false);
+  const [settingsFocus, setSettingsFocus] = useState<'save' | 'calibration' | 'mirrorSettings'>('save');
   const goSettings = useCallback(() => {
-    setFocusCalibration(false);
+    setSettingsFocus('save');
     setPage('settings');
   }, []);
   const finishCalibration = useCallback(() => {
-    setFocusCalibration(true);
+    setSettingsFocus('calibration');
+    setPage('settings');
+  }, []);
+  const finishMirrorSettings = useCallback(() => {
+    setSettingsFocus('mirrorSettings');
     setPage('settings');
   }, []);
   const goReceivers = useCallback(() => setPage('receivers'), []);
@@ -78,6 +83,7 @@ function AppNavigation() {
   const addInputListener = useAddUserInputListenerCallback();
   const currentPage = useRef(page);
   const exitMirrorFullscreen = useRef<(() => void) | null>(null);
+  const closeMirrorValueEditor = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     currentPage.current = page;
   }, [page]);
@@ -94,6 +100,10 @@ function AppNavigation() {
       }
       if (activePage === 'calibration') {
         finishCalibration();
+      } else if (activePage === 'mirrorSettings') {
+        const closeEditor = closeMirrorValueEditor.current;
+        if (closeEditor) {closeEditor();}
+        else {finishMirrorSettings();}
       } else if (receivers.some(id => id === activePage)) {
         goReceivers();
       } else if (activePage === 'download') {
@@ -108,10 +118,13 @@ function AppNavigation() {
       return true;
     });
     return () => subscription.remove();
-  }, [addInputListener, finishCalibration, goDownloads, goHome, goLibrary, goMedia, goReceivers]);
+  }, [addInputListener, finishCalibration, finishMirrorSettings, goDownloads, goHome, goLibrary, goMedia, goReceivers]);
 
   if (page === 'calibration') {
     return <CalibrationScreen onBack={finishCalibration} />;
+  }
+  if (page === 'mirrorSettings') {
+    return <MirrorVideoSettings onBack={finishMirrorSettings} closeEditorRef={closeMirrorValueEditor} />;
   }
 
   if (page === 'airplayAudio') {
@@ -251,7 +264,8 @@ function AppNavigation() {
       </View>
       {page === 'settings' ? (
         <View style={styles.settings}>
-          <SettingsScreen onBack={goHome} onCalibration={() => setPage('calibration')} focusCalibration={focusCalibration} />
+          <SettingsScreen onBack={goHome} onCalibration={() => setPage('calibration')}
+            onMirrorSettings={() => setPage('mirrorSettings')} preferredAction={settingsFocus} />
         </View>
       ) : page !== 'home' && (
         <View style={styles.panel}>

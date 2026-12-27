@@ -16,6 +16,8 @@ export interface BuzinNetwork extends KeplerTurboModule {
   startAirPlayAudio: () => number;
   getExperienceProfile: () => string;
   setExperienceProfile: (profile: string) => void;
+  getMirrorVideoOverride: () => string;
+  setMirrorVideoOverride: (width: number, height: number, fps: number) => void;
   getVideoMargin: () => number;
   setVideoMargin: (percent: number) => void;
   startAirPlayVideo: (width: number, height: number, fps: number) => number;

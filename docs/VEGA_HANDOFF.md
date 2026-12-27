@@ -372,6 +372,14 @@ escolhido no RTSP `/info`. Padrão mantém 1080p a 30 fps. Uma consulta
 sem resposta usa 720p a 30 fps nos três perfis personalizados.
 [SDK Vega Media Descriptor](https://developer.amazon.com/docs/vega-api/2.0/README.amazon-devices_keplermediadescriptor).
 
+**Configurações → Resolução e FPS** permite escolher 720p, 1080p, 2160p
+ou dimensões personalizadas e ajustar o limite entre 1 e 60 fps. O teclado
+na tela aceita toque e controle remoto. Cada ajuste pode seguir o perfil
+selecionado. As escolhas persistem após fechar o app e são aplicadas ao
+abrir o espelhamento. Selecionar um perfil
+restaura a resolução e o FPS dele. Quando o H.264 exige um modo menor,
+a tela de espera mostra a resolução e o FPS que o receptor anunciou.
+
 O worker usa uma meta inicial de 80 ms de mídia em Cinema e Apresentação
 e de 25 ms em Jogos. O player também pode abrir após 250 ms com o
 quadro estático disponível. A latência real e o comportamento adaptativo

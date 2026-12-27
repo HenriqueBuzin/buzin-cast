@@ -42,6 +42,8 @@ public:
   double startAirPlayAudio() override;
   std::string getExperienceProfile() override;
   void setExperienceProfile(std::string profile) override;
+  std::string getMirrorVideoOverride() override;
+  void setMirrorVideoOverride(double width, double height, double fps) override;
   double getVideoMargin() override;
   void setVideoMargin(double percent) override;
   double startAirPlayVideo(double width, double height, double fps) override;

@@ -18,6 +18,7 @@
 
 namespace BuzinNetworkTurboModule {
 namespace {
+constexpr auto ExperienceProfilePath = "/data/experience-profile";
 constexpr auto AirPlayPortPath = "/data/airplay-port";
 constexpr auto AirPlayAutoFullscreenPath = "/data/airplay-auto-fullscreen";
 constexpr auto AllowNewAirPlaySenderPath = "/data/airplay-allow-new-sender";
@@ -69,14 +70,20 @@ double BuzinNetwork::startAirPlayAudio() {
   }
   return port;
 }
-std::string BuzinNetwork::getExperienceProfile() {return readExperienceProfile("/data/experience-profile");}
-void BuzinNetwork::setExperienceProfile(std::string profile) {writeExperienceProfile("/data/experience-profile", profile);}
+std::string BuzinNetwork::getExperienceProfile() {return readExperienceProfile(ExperienceProfilePath);}
+void BuzinNetwork::setExperienceProfile(std::string profile) {writeExperienceProfile(ExperienceProfilePath, profile);}
+std::string BuzinNetwork::getMirrorVideoOverride() {
+  const auto settings = readExperienceSettings(ExperienceProfilePath);
+  return "{\"width\":" + std::to_string(settings.width) + ",\"height\":" + std::to_string(settings.height) +
+      ",\"fps\":" + std::to_string(settings.fps) + '}';
+}
+void BuzinNetwork::setMirrorVideoOverride(double width, double height, double fps) {
+  writeMirrorVideoOverride(ExperienceProfilePath, width, height, fps);
+}
 double BuzinNetwork::getVideoMargin() {return readVideoMargin("/data/video-margin");}
 void BuzinNetwork::setVideoMargin(double percent) {writeVideoMargin("/data/video-margin", percent);}
 double BuzinNetwork::startAirPlayVideo(double width, double height, double fps) {
-  const bool fullHd = width == 1920 && height == 1080;
-  const bool hd = width == 1280 && height == 720;
-  if ((!fullHd && !hd) || (fps != 30 && fps != 60))
+  if (!width || !height || !fps || !validMirrorVideoOverride(width, height, fps))
     throw std::invalid_argument("Invalid AirPlay mirror mode");
   const auto profile = getExperienceProfile();
   const int cushion = profile == "games" ? 25 : profile == "default" ? 0 : 80;

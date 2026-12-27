@@ -73,6 +73,23 @@ int main() {
     }
     {std::ofstream corrupt(margin); corrupt << "10x";}
     check(readVideoMargin(margin) == 2);
+    const auto experience = std::string(folder) + "/experience-profile";
+    check(readExperienceSettings(experience).profile == "default");
+    writeExperienceProfile(experience, "cinema");
+    auto settings = readExperienceSettings(experience);
+    check(settings.profile == "cinema" && !settings.width && !settings.height && !settings.fps);
+    writeMirrorVideoOverride(experience, 3840, 2160, 48);
+    settings = readExperienceSettings(experience);
+    check(settings.profile == "cinema" && settings.width == 3840 && settings.height == 2160 && settings.fps == 48);
+    check(!validMirrorVideoOverride(0, 720, 60) && !validMirrorVideoOverride(1920, 1080, 61));
+    {std::ofstream corrupt(experience); corrupt << "cinema 1920 9999 60";}
+    settings = readExperienceSettings(experience);
+    check(settings.profile == "cinema" && !settings.width && !settings.fps);
+    writeMirrorVideoOverride(experience, 0, 0, 24);
+    check(readExperienceSettings(experience).fps == 24);
+    writeExperienceProfile(experience, "games");
+    settings = readExperienceSettings(experience);
+    check(settings.profile == "games" && !settings.width && !settings.height && !settings.fps);
     std::filesystem::remove_all(folder);
   } catch (...) {std::filesystem::remove_all(folder); throw;}
   std::cout << "Receiver settings: defaults, persistence, validation and recovery passed\n";

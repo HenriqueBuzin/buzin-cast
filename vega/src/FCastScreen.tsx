@@ -20,6 +20,7 @@ import DlnaPhotoViewer from './DlnaPhotoViewer';
 import DownloadButton from './DownloadButton';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
+import type {MirrorVideoMode} from './experienceProfiles';
 
 type Protocol = 'fcast' | 'castv2' | 'airplay' | 'mirror' | 'relay' | 'dlna';
 
@@ -42,6 +43,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
   const [port, setPort] = useState(46899);
+  const [mirrorMode, setMirrorMode] = useState<MirrorVideoMode>();
   const [token, setToken] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<PlaybackSnapshot | null>(null);
   const [photo, setPhoto] = useState<DlnaPhotoView | null>(null);
@@ -88,7 +90,11 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
   useEffect(() => {
     try {
       const onFailure = () => setFailed(true);
-      const onListening = (activePort?: number) => {setPort(activePort || 46899); setListening(true);};
+      const onListening = (activePort?: number, mode?: MirrorVideoMode) => {
+        setPort(activePort || 46899);
+        setMirrorMode(mode);
+        setListening(true);
+      };
       receiver.current = protocol === 'fcast'
         ? createFCastReceiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
         : protocol === 'castv2'
@@ -160,6 +166,9 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
           </Text>}
           {protocol === 'mirror' && listening && !failed && pin !== '' && (
             <Text style={styles.pin}>PIN {pin}</Text>
+          )}
+          {mirrorMode && listening && !failed && (
+            <Text style={styles.details}>{t('mirrorAdvertisedMode', mirrorMode.width, mirrorMode.height, mirrorMode.fps)}</Text>
           )}
           <Text style={styles.details}>{t('receiverBackHelp')}</Text>
         </View>

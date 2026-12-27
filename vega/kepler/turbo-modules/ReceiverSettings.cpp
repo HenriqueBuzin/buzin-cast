@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstdio>
 #include <fstream>
+#include <sstream>
 #include <stdexcept>
 #include <cstdint>
 
@@ -88,21 +89,48 @@ bool validProfile(const std::string& profile) {
 }
 }
 
-std::string readExperienceProfile(const std::string& path) {
+bool validMirrorVideoOverride(double width, double height, double fps) {
+  const bool usesProfileSize = width == 0 && height == 0;
+  const bool validSize = width >= 16 && width <= 3840 && height >= 16 && height <= 2160 &&
+      std::floor(width) == width && std::floor(height) == height;
+  return (usesProfileSize || validSize) && fps >= 0 && fps <= 60 && std::floor(fps) == fps;
+}
+
+ExperienceSettings readExperienceSettings(const std::string& path) {
   errno = 0;
   std::ifstream input(path, std::ios::binary);
-  if (!input && errno == ENOENT) return "default";
+  if (!input && errno == ENOENT) return {};
   if (!input) throw std::runtime_error("Could not read experience profile");
-  char bytes[13];
+  char bytes[40];
   input.read(bytes, sizeof(bytes));
   if (input.bad()) throw std::runtime_error("Could not read experience profile");
-  const std::string profile(bytes, static_cast<size_t>(input.gcount()));
-  return validProfile(profile) ? profile : "default";
+  std::istringstream record(std::string(bytes, static_cast<size_t>(input.gcount())));
+  std::string profile;
+  if (!(record >> profile) || !validProfile(profile)) return {};
+  int width = 0, height = 0, fps = 0;
+  char trailing;
+  if (record.eof() || input.gcount() == static_cast<std::streamsize>(sizeof(bytes)) ||
+      !(record >> width >> height >> fps) || (record >> trailing) || !validMirrorVideoOverride(width, height, fps))
+    return {profile};
+  return {profile, width, height, fps};
 }
+
+std::string readExperienceProfile(const std::string& path) {return readExperienceSettings(path).profile;}
 
 void writeExperienceProfile(const std::string& path, const std::string& profile) {
   if (!validProfile(profile)) throw std::invalid_argument("Invalid experience profile");
   writeSetting(path, profile);
+}
+
+void writeMirrorVideoOverride(const std::string& path, double width, double height, double fps) {
+  if (!validMirrorVideoOverride(width, height, fps)) throw std::invalid_argument("Invalid mirror video limits");
+  const auto profile = readExperienceProfile(path);
+  if (!width && !height && !fps) {
+    writeExperienceProfile(path, profile);
+    return;
+  }
+  writeSetting(path, profile + ' ' + std::to_string(static_cast<int>(width)) + ' ' +
+      std::to_string(static_cast<int>(height)) + ' ' + std::to_string(static_cast<int>(fps)));
 }
 
 int readVideoMargin(const std::string& path) {
