@@ -26,10 +26,13 @@ import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -704,6 +707,7 @@ private fun SettingTextField(
     }
     val focusManager = LocalFocusManager.current
     val scope = rememberCoroutineScope()
+    val hostView = LocalView.current
     var text by remember(value) { mutableStateOf(value) }
     fun isValid(input: String) = range == null || input.toIntOrNull()?.let { it in range } == true
     val valid = isValid(text)
@@ -731,8 +735,22 @@ private fun SettingTextField(
             // across composition frames for the real row to own focus, using
             // the same bounded observed-focus retry as the TV controls.
             scope.launch {
-                if (!doneFocus.requestFocusUntilLanded(attempts = 8, isFocused = doneFocused)) {
+                val landed = doneFocus.requestFocusUntilLanded(attempts = 8, isFocused = doneFocused)
+                if (!landed) {
                     focusManager.clearFocus(force = true)
+                } else {
+                    // The commit may recompose the editor and queue a new IME
+                    // session after the initial Compose keyboard.hide(). On
+                    // Android 12 the non-editor can already own focus while
+                    // the old IME still pans the settings window off-screen.
+                    // Wait for that focus transaction to settle first.
+                    withFrameNanos { }
+                    if (!doneFocused()) return@launch // A new editor may now own input.
+                }
+                // Dismiss through the attached Android window, not through the
+                // text input session which may already have been replaced.
+                if (hostView.isAttachedToWindow) {
+                    ViewCompat.getWindowInsetsController(hostView)?.hide(WindowInsetsCompat.Type.ime())
                 }
             }
         },

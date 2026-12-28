@@ -5511,3 +5511,52 @@ and observes editor/row focus directly, including the passing API25
 diagnostic above. The regional sealed replay still must be revalidated.
 Do not aggregate across source revisions or claim coverage acceptance
 from any focused result.
+
+### Restore the settings viewport after IME Done (2026-12-28)
+
+Run 52299632112 (`bc1087d`) completed all remaining focused jobs.
+API31: 47/48, artifact 18052184268, SHA-256
+`68323f76cc397d34a7bd5038f869a77c116a8f9ca9cbb4ef83e079ff3ed185c4`.
+The sole failed method was Settings rebinding. The real app root remained
+at (0,-202)-(1920,878), with the IME accessibility window still present,
+even though focus had moved to the non-editor row and ScrollState was
+3808/3808. The last 202px of the settings window therefore remained
+off-screen. This evidence identifies the viewport/IME problem, not a
+missing preference or an arbitrary need to scroll farther. The settings
+editor now requests platform IME dismissal through its attached Compose
+host view after observed non-editor focus and the next composition frame;
+if a different editor has obtained focus, the delayed hide is abandoned.
+The earlier immediate Compose keyboard hide is retained. The regression
+observes the original app root bounds and IME insets before the edit and
+requires that same unpanned, keyboard-hidden viewport after Done, with
+real preference persistence, focus transfer and subsequent Developer
+options edits unchanged. It logs the before/editing/restored viewports.
+Local automation 125/125 passed, diff validation passed. Android
+compilation and runtime confirmation of this change are pending.
+
+API32 passed 48/48 focused methods, artifact 18054550139, SHA-256
+`66760968e19d8604c114d821d21204b1e61afb97d537f2190209323a1dafc5f2`.
+API37 passed 23/23, artifact 18052962497, SHA-256
+`99bd7844c235718e9293ff01f896e5fc67e91a0d10a45c943f831d4e6fdcbb11`.
+API30 compiled and booted, but the old shell rejected 30/touch/false;
+artifact 18053315681, SHA-256
+`452fe9ac881cd47a5f88827939db9c8295a096461e5b7ea10c138f77fc343400`.
+API28 had the identical dispatch defect; both are corrected in `4bb438d`.
+Across the five jobs with actual instrumentation from the same revision,
+393/395 methods passed (99.49%); the 31 API28 and 5 API30 selected methods
+were not executed. Neither the job-level failures nor the unexecuted
+methods can be counted green.
+
+The older full run 52290263121 (`16e38e8`) accepted three more Normal
+replays, APIs 33, 35 and 37. Each contains 585/585 instrumentation methods,
+23/23 shards, 21/21 native methods and every required runtime result
+(including the additional API37 permission cases). The three runtime
+manifests have matching archived source, compiled auxiliary, APK,
+test APK, class, native library and native-test hashes with API34.
+Runtime artifact IDs and SHA-256:
+- API33: 18053495838, `0a81f5bc47ecab171ad5a318c29174e7bc9d2aee040326169a25cfa188367163`.
+- API35: 18051623405, `cd6c4337604f0bedab8e0ff90fca7e11cdf0f4418b17014edc39395958020520`.
+- API37: 18053880328, `b447141c2e4e842ea4c95d4d292c84642688a63069c31a1fe59e99cbda9167aa`.
+The same-source accepted replay count therefore reached 5/28 (Normal
+APIs 29, 33, 34, 35, 37), not whole-app coverage acceptance. All four
+variant gates and exact 100% metric thresholds remain required.

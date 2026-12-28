@@ -30,6 +30,8 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.core.view.ViewCompat
+import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -117,6 +119,19 @@ class SettingsScreenStateContractTest {
         val root = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return null
         try { return block(root) } finally { root.recycle() }
     }
+    private data class SettingsViewport(val bounds: Rect, val imeVisible: Boolean)
+
+    private fun settingsViewport(): SettingsViewport? {
+        val bounds = tree { root -> Rect().also(root::getBoundsInScreen) } ?: return null
+        if (bounds.isEmpty) return null
+        var imeVisible = false
+        instrumentation.runOnMainSync {
+            val decor = requireNotNull(activity).window.decorView
+            imeVisible = ViewCompat.getRootWindowInsets(decor)?.isVisible(WindowInsetsCompat.Type.ime()) == true
+        }
+        return SettingsViewport(bounds, imeVisible)
+    }
+
     private fun matches(node: AccessibilityNodeInfo, value: String): Boolean =
         node.text?.toString()?.lines()?.contains(value) == true || node.contentDescription?.toString() == value ||
             (Build.VERSION.SDK_INT >= 26 && node.hintText?.toString() == value)
@@ -614,8 +629,15 @@ class SettingsScreenStateContractTest {
                 reveal("First receiver")
                 instrumentation.runOnMainSync { current.value = replacement }
                 reveal("Second receiver")
+                var beforeEditor: SettingsViewport? = null
+                await("Settings window did not settle before editing") {
+                    beforeEditor = settingsViewport()
+                    beforeEditor?.imeVisible == false
+                }
+                val originalViewport = requireNotNull(beforeEditor)
                 val bootBefore = Prefs.BOOT_AUTO_START.read(replacementPrefs)
                 edit("Second receiver", "Renamed receiver", touch = true)
+                Log.i("SettingsViewport", "before=$originalViewport editing=${settingsViewport()}")
                 done()
                 await("The receiver edit did not reach the replacement model") {
                     Prefs.SERVER_NAME.read(replacementPrefs) == "Renamed receiver"
@@ -630,6 +652,15 @@ class SettingsScreenStateContractTest {
                     } == true
                 }
                 assertEquals("Focus transfer changed the boot setting", bootBefore, Prefs.BOOT_AUTO_START.read(replacementPrefs))
+                // A non-editor focus is not proof the platform keyboard hid.
+                // On API31 the real root had stayed panned 202px above its
+                // original bounds even at max scroll. Require the original
+                // unpanned viewport and hidden IME before inspecting the
+                // bottom developer controls; never dismiss it from the test.
+                await("IME Done left the keyboard open or the settings window panned") {
+                    settingsViewport() == originalViewport
+                }
+                Log.i("SettingsViewport", "restored=${settingsViewport()}")
                 reveal("Renamed receiver")
                 await("IME Done retained focus on the receiver editor") {
                     withEditor("Renamed receiver") { !it.isFocused }
