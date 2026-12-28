@@ -262,6 +262,7 @@ def main():
             report['hevc_native_wire']=native_hevc_evidence(args.output,report['hevc_native'])
         if args.discovery:
             expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
+            report['settings_permission']=instrumentation_value(result,'settings_permission',('android.permission.DUMP',))
             report['wifi_optional']=instrumentation_value(result,'wifi_optional',('installed_manifest_and_absent_service',))
         if args.approval:expected='approval=native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants'
         if args.pin:expected='pin=native_srp_proofs_ui_txt_background_disabled_and_stop'
@@ -294,6 +295,7 @@ def main():
         if args.controls and not args.metadata and not args.system_media:
             if 'INSTRUMENTATION_RESULT: sender_volume=rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore' not in result:
                 raise AssertionError('Missing AirPlay sender volume scenario')
+            report['sender_scan']=instrumentation_value(result,'sender_scan',('touch_dpad_cancel_sender_replacement',))
             report['sender_volume_runtime']='pass'
         if args.orientation or args.advertisement:
             from check_legacy_wire_settings import evidence, filenames, hevc_setting_states

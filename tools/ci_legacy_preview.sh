@@ -30,6 +30,7 @@ run_case() {
 }
 run_case about "${ui[@]}" --about-only
 run_case tools "${ui[@]}" --tools-only
+run_case settings "${ui[@]}" --settings-only
 run_case discovery "${gestures[@]}" --discovery
 run_case media_settings "${gestures[@]}" --media-settings
 run_case hevc_transport "${gestures[@]}" --hevc-transport --ffprobe "$(command -v ffprobe)" --ffmpeg "$(command -v ffmpeg)"

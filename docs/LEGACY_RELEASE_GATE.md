@@ -84,14 +84,18 @@ python3 tools/test_legacy_upgrade.py \
 Executar também com `--edition legacy.nodownload`, os APKs correspondentes
 e `--output outputs/fireos/legacy-upgrade-nodownload`. O executor recusa um
 dispositivo físico, API diferente de 22, ABI incompatível, assinatura diferente,
-código que não aumente ou pacote da loja já instalado. Ele instala o APK
-publicado, grava um nome sintético e uma porta não padrão através da interface
-de configurações protegida do aplicativo anterior e confirma ambos pelo
-RTSP real. Depois usa exclusivamente `adb install -r`, verifica a versão,
-UID, data da primeira instalação, nome e porta novamente, e remove somente
-a instalação criada pelo próprio teste. Não limpa dados, não força downgrade
-e não utiliza chaves de assinatura privadas. A preservação desses dois
-campos não comprova a migração de todas as preferências.
+código que não aumente ou pacote da loja já instalado. O teste instala o APK
+publicado e grava seis valores pela interface protegida. Confere nome,
+porta, 24 FPS, overscan ligado, ALAC ligado e AAC desligado no
+`LIST_SETTINGS` antes e depois de `adb install -r`. Também verifica
+versão, UID, data da instalação e o RTSP real nas duas versões, incluindo
+nome, porta, FPS, período de atualização, overscan e continuidade de
+`deviceID` e `pk`. Só o legado comprova a seleção de codecs também pelos
+bits do RTSP. O relatório usa identificadores de comparação válidos
+apenas durante o teste, sem registrar o MAC ou a chave pública em claro.
+O executor remove somente a instalação criada pelo teste, sem limpar dados
+entre versões, forçar downgrade ou usar chaves de assinatura privadas.
+Essa amostra ainda não cobre a migração de todas as preferências.
 
 Acrescentar ao comando de verificação de release:
 
@@ -103,7 +107,7 @@ Acrescentar ao comando de verificação de release:
 
 O relatório `emulatorUpgradeComplete` exige as duas substituições aprovadas,
 com os SHA-256 exatos dos APKs, certificado, API22, mesma identidade instalada
-e os dois campos preservados. `upgradeGateMet` também exige o gate de
+e as seis preferências preservadas, com a mesma identidade AirPlay. `upgradeGateMet` também exige o gate de
 identidade e os quatro smokes de instalação limpa. Ausência dos relatórios
 não é evidência de atualização; `submissionReady` continua falso. A
 validação de licença e do AFTM físico permanece separada.
@@ -131,21 +135,22 @@ comprovou build, Sobre e controles nativos em x86/API17 para as duas edições.
 
 A matriz de prévia reutiliza o **mesmo APK** e o mesmo APK de instrumentação
 em todos os cenários de cada edição, sem recompilar entre emuladores.
-O script `tools/ci_legacy_preview.sh` executa 12 cenários em cada API
+O script `tools/ci_legacy_preview.sh` executa 13 cenários em cada API
 x86 (17 e 22).
 
 | Cenários | Evidências exigidas |
 | --- | --- |
 | `about`, `tools` | Identidade da prévia, inicialização, telas Sobre e Ferramentas e disponibilidade de gravação por edição |
-| `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão e controles de mídia |
+| `settings` | As 45 preferências públicas e seus padrões, entradas inválidas, atualização em tempo real da tela e do RTSP, continuidade da conexão e persistência após reinício |
+| `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão, busca de áudio por toque e OK, cancelamento e troca de emissor |
 | `media_settings`, `orientation` | Vídeo e áudio, calibração, diagnósticos, decodificação HEVC e modos de exibição anunciados |
 | `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
 | `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos |
 | `recording`, `download` | Gravação, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
-O comando `tools/check_legacy_preview.py` exige 24 relatórios por edição,
-48 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
+O comando `tools/check_legacy_preview.py` exige 26 relatórios por edição,
+52 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
 API e cenário. Nos casos instrumentados, o hash do APK de testes também
 deve corresponder. O verificador confere as evidências de rede, os hashes
 das gravações e dos 15 MP4 da edição geral, a temporização AAC, os quadros B

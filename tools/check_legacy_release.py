@@ -15,10 +15,12 @@ from check_fireos_release import (
     ROOT, DEVICE_ABIS, SMOKE_APIS, expected, load_plan, read_apk, receiver_abis,
     signer_fingerprint, verify_smoke,
 )
+from check_legacy_wire_settings import ALAC_FEATURE, CODEC_FEATURES, PCM_FEATURE
 
 LEGACY_EDITIONS = ("legacy.general", "legacy.nodownload")
 PREVIOUS_EDITIONS = ("compat.general", "compat.nodownload", "modern.general", "modern.nodownload")
 UPGRADE_PORT = 17070
+UPGRADE_MEDIA = {"max_fps": 24, "overscanned": True, "alac_enabled": True, "aac_enabled": False}
 
 
 def sha256(path):
@@ -61,6 +63,46 @@ def previous_release(edition, path, candidates, aapt, apksigner):
             "versionCodeIncrease": destination["versionCode"] - actual["versionCode"]}
 
 
+def upgrade_settings(name):
+    return {"server_name": name, "server_port": UPGRADE_PORT, **UPGRADE_MEDIA}
+
+
+def verify_upgrade_observations(evidence):
+    """Check actual non-default values, not just equality of two snapshots."""
+    before, after = evidence.get("previous_rtsp"), evidence.get("legacy_rtsp")
+    if not isinstance(before, dict) or not isinstance(after, dict):
+        raise ValueError("Missing RTSP observations")
+    name = before.get("name")
+    if not isinstance(name, str) or not re.fullmatch(r"BuzinUpgrade-[0-9a-f]{12}", name):
+        raise ValueError("Missing synthetic receiver name")
+    for snapshot in (before, after):
+        if (snapshot.get("name") != name or type(snapshot.get("port")) is not int or
+                snapshot["port"] != UPGRADE_PORT or snapshot.get("native_rtsp") != "pass"):
+            raise ValueError("Update did not preserve the observed receiver name and port")
+        if (type(snapshot.get("max_fps")) is not int or snapshot["max_fps"] != UPGRADE_MEDIA["max_fps"] or
+                snapshot.get("overscanned") is not UPGRADE_MEDIA["overscanned"]):
+            raise ValueError("Update did not preserve native FPS and overscan")
+        for field in ("device_id_token", "public_key_token"):
+            token = snapshot.get(field)
+            if not isinstance(token, str) or not re.fullmatch(r"[0-9a-f]{64}", token):
+                raise ValueError("Missing per-run AirPlay identity evidence")
+    if before != after:
+        raise ValueError("Update changed the AirPlay receiver identity")
+    expected = upgrade_settings(name)
+    for field in ("previous_settings", "legacy_settings"):
+        stored = evidence.get(field)
+        if (not isinstance(stored, dict) or stored != expected or
+                any(type(stored[key]) is not type(value) for key, value in expected.items())):
+            raise ValueError("APK did not retain the requested settings: "+field)
+    # The previous Android build exposes codec choices through LIST_SETTINGS.
+    # The legacy runtime additionally sets the matching RAOP feature bits.
+    features = evidence.get("legacy_features")
+    if (type(features) is not int or not 0 <= features < 1 << 64 or
+            (features & CODEC_FEATURES) != (PCM_FEATURE | ALAC_FEATURE)):
+        raise ValueError("Legacy RTSP codec offer does not match the previous settings")
+    return list(expected)
+
+
 def verify_upgrades(inputs, candidates, previous):
     """Bind real API22 replacement evidence to the exact two signed files."""
     verified = {}
@@ -93,14 +135,11 @@ def verify_upgrades(inputs, candidates, previous):
                 not isinstance(old.get("firstInstallTime"),str) or not old["firstInstallTime"] or
                 old["firstInstallTime"] != new.get("firstInstallTime")):
             raise ValueError("Update did not preserve installed package identity: "+edition)
-        before, after = evidence.get("previous_rtsp"), evidence.get("legacy_rtsp")
-        if (not isinstance(before,dict) or not isinstance(after,dict) or before != after or
-                not isinstance(before.get("name"),str) or not re.fullmatch(r"BuzinUpgrade-[0-9a-f]{12}",before["name"]) or
-                before.get("port") != UPGRADE_PORT or before.get("native_rtsp") != "pass" or
-                evidence.get("preferences_preserved") != ["server_name","server_port"]):
-            raise ValueError("Update did not preserve the observed receiver name and port: "+edition)
+        preserved = verify_upgrade_observations(evidence)
+        if evidence.get("preferences_preserved") != preserved:
+            raise ValueError("Missing verified upgrade preferences: "+edition)
         verified[edition] = {"device_sdk":22,"installed_abi":abi,"previous_sha256":source["sha256"],
-                             "candidate_sha256":destination["sha256"],"preferences_preserved":["server_name","server_port"]}
+                             "candidate_sha256":destination["sha256"],"preferences_preserved":preserved}
     return verified
 
 

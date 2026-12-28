@@ -49,6 +49,37 @@ reais nas duas versões e nos dispositivos-alvo.
   Resoluções não confirmadas pelo dispositivo usam um modo efetivo conservador,
   sem alterar o valor armazenado. A leitura de `auto`, `portrait` e `landscape` agora segue a política descrita abaixo.
 
+### Identidade e configurações em uma atualização
+
+- O receptor usa `airplay.pem` no diretório privado do app, como o
+  frontend publicado, e entrega o caminho à mesma função nativa. O primeiro
+  endereço utilizável de uma interface `wlan*` ou `eth*` identifica o
+  aparelho. Sem acesso a ele, o app reutiliza `fallback_mac_address` ou
+  cria um endereço local persistente. Uma instalação antiga da prévia com
+  apenas `receiver.key` conserva esse arquivo e o endereço da prévia.
+  O probe isolado continua usando sua identidade explícita.
+- As duas edições usam o componente `io.github.jqssun.airplay.SettingsReceiver`
+  e as ações `LIST_SETTINGS` e `SET_SETTING` protegidas por
+  `android.permission.DUMP`. A geração copia a definição das preferências
+  do app atual. Alterações externas notificam a tela e o serviço já ativos,
+  sem abrir o app ou criar outro serviço quando estão parados.
+- O novo cenário de prévia compara as 45 preferências públicas com os
+  padrões, rejeita chaves privadas e entradas inválidas, observa nome e
+  limite de FPS por RTSP e mantém a conexão durante ajustes de margem,
+  sincronização de volume e repetição do mesmo limite. Após encerrar e abrir
+  o processo, confere os valores e a identidade AirPlay. O teste de
+  substituição com os APKs assinados permanece separado e necessário.
+
+### Busca de áudio pelo controle remoto
+
+- No painel do emissor, manter pressionado o botão de avanço ou retrocesso
+  inicia a busca por DACP. Soltar, cancelar o toque ou perder o foco encerra
+  a busca. O botão OK funciona sem teclas físicas de mídia. A fila só
+  envia `playresume` após o início reconhecido pelo mesmo emissor ativo.
+  Os comandos de busca discreta da mídia por URL continuam separados.
+- A instrumentação em `controls` verifica os pedidos HTTP com dois emissores
+  simulados, incluindo repetição da tecla, cancelamento e troca do emissor.
+
 ### Descoberta e abertura automática
 
 - O manifesto legado declara os mesmos recursos opcionais de hardware

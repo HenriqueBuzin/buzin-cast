@@ -88,7 +88,11 @@ final class LegacySystemMedia implements java.io.Closeable {
     }
     boolean prepare(LegacyDacp.Command command) {
         if(!registered)return true;
-        if(command==LegacyDacp.Command.PLAY || command==LegacyDacp.Command.RESUME) {
+        // Neither end of an audio scan is a new play request after focus loss.
+        if(url==null && (command==LegacyDacp.Command.RESUME ||
+                command==LegacyDacp.Command.REWIND || command==LegacyDacp.Command.FAST_FORWARD))
+            return focusRequested && !suppressed;
+        if(command==LegacyDacp.Command.PLAY) {
             try {return focusRequested && !suppressed || requestFocus();}
             catch(RuntimeException unavailable) {sink.failure(unavailable);return false;}
         }

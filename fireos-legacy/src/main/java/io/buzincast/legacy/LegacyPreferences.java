@@ -2,8 +2,7 @@ package io.buzincast.legacy;
 
 import android.content.Context;
 import android.content.SharedPreferences;
-import java.security.SecureRandom;
-import java.util.Locale;
+import io.buzincast.fireos3probe.LegacyAirPlayIdentity;
 import io.buzincast.fireos3probe.ReceiverOptions;
 import io.buzincast.core.*;
 
@@ -153,12 +152,9 @@ final class LegacyPreferences {
         ReceiverOptions options=LegacyMediaSettings.options(values,capabilities,name(),port(),panel,displayProbe);
         return LegacyMediaSettings.applyHevc(options,values,HEVC_PREVIEW);
     }
-    String identity() {
-        String stored=preferences.getString("fallback_mac_address",null);
-        if (stored!=null && stored.matches("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}")) return stored;
-        byte[] value=new byte[6]; new SecureRandom().nextBytes(value); value[0]=(byte)((value[0]&0xfc)|2);
-        String result=String.format(Locale.US,"%02X:%02X:%02X:%02X:%02X:%02X",value[0]&255,value[1]&255,
-                value[2]&255,value[3]&255,value[4]&255,value[5]&255);
-        preferences.edit().putString("fallback_mac_address",result).apply(); return result;
+    LegacyAirPlayIdentity identity() throws java.io.IOException {
+        String saved=LegacyMediaSettings.string(preferences.getAll(),"fallback_mac_address",null);
+        return LegacyAirPlayIdentity.resolve(context.getFilesDir(),saved,
+            value->preferences.edit().putString("fallback_mac_address",value).apply());
     }
 }

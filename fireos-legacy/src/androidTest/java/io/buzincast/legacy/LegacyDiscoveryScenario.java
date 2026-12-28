@@ -129,6 +129,10 @@ final class LegacyDiscoveryScenario {
         finally {manager.release();}
     }
     static void check(Instrumentation runner,Activity activity) throws Exception {
+        android.content.pm.ActivityInfo settings=activity.getPackageManager().getReceiverInfo(
+            new android.content.ComponentName(activity.getPackageName(),"io.github.jqssun.airplay.SettingsReceiver"),0);
+        if(!settings.enabled || !settings.exported || !"android.permission.DUMP".equals(settings.permission))
+            throw new AssertionError("Installed settings receiver lacks the protected settings contract");
         checkOptionalWifi(activity);
         try {
             LegacyNetwork.select(null,true);

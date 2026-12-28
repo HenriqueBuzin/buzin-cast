@@ -80,6 +80,7 @@ public final class LegacyActivity extends Activity {
         if(this.foreground && this.service!=null) {mediaState=this.service.mediaState();refreshMediaUi();}
     };
     private LegacyPreferences prefs;
+    private final LegacySettingChanges.Listener settingsListener=this::externalSetting;
     private FrameLayout root,pane,videoLayer,previewFrame;
     private LinearLayout previewPanel;
     private Button previewFullscreen;
@@ -154,6 +155,7 @@ public final class LegacyActivity extends Activity {
             }
         });
         setContentView(root);buildShell();
+        LegacySettingChanges.register(settingsListener);
         bound=bindService(new Intent(this,LegacyReceiverService.class),connection,Context.BIND_AUTO_CREATE);
         if(state!=null && state.containsKey("calibration_margin"))calibrate(state.getInt("calibration_margin"));
     }
@@ -164,6 +166,7 @@ public final class LegacyActivity extends Activity {
         foreground=false;if(approvalModal!=null)approvalModal.dismiss();if(pinModal!=null)pinModal.dismiss();root.removeCallbacks(mediaTick);if(service!=null)service.detach(serviceOwner);video=false;updateAwake();super.onStop();
     }
     @Override protected void onDestroy() {
+        LegacySettingChanges.unregister(settingsListener);
         if(isFinishing() && service!=null)service.endSubtitlePicker();
         if(service!=null)service.detach(serviceOwner);
         if(bound) {unbindService(connection);bound=false;}
@@ -285,6 +288,14 @@ public final class LegacyActivity extends Activity {
         if(approvalModal!=modal)return;
         approvalModal=null;modal.onDismiss=null;modal.dismiss();
         if(service!=null)service.answerApproval(id,allow);
+    }
+    private void externalSetting(String key,boolean restart) {
+        if(isFinishing())return;
+        if("server_name".equals(key))shownName=prefs.name();
+        // Keep transient sender controls intact when a live setting changes.
+        if("settings".equals(destination) || "developer_options".equals(key))render();
+        else refreshReceiverUi();
+        fitVideo();layoutVideo();updateAwake();
     }
     private void restart() {
         shownName=prefs.name();render();LegacyReceiverService.dispatch(this,LegacyReceiverService.RESTART);
@@ -615,6 +626,13 @@ public final class LegacyActivity extends Activity {
         LegacyDacp.Command[] commands={LegacyDacp.Command.PREVIOUS,null,
             LegacyDacp.Command.NEXT,LegacyDacp.Command.VOLUME_DOWN,LegacyDacp.Command.VOLUME_UP};
         for(int i=0;i<labels.length;i++) {
+            if(i==0 || i==3) {
+                LegacyScanButton scan=new LegacyScanButton(this,i==3,command-> {
+                    if(controlState.ready && urlState==null)senderCommand(command);
+                });
+                LinearLayout.LayoutParams scanSize=new LinearLayout.LayoutParams(dp(this,58),dp(this,54));
+                scanSize.setMarginEnd(dp(this,8));transport.addView(scan,scanSize);
+            }
             final int index=i;Button control=button(this,labels[i],false,()->senderCommand(commands[index]==null?
                 (senderPlaying()?LegacyDacp.Command.PAUSE:LegacyDacp.Command.PLAY):commands[index]));
             control.setTag("sender-"+i);

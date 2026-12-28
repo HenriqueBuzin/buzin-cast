@@ -43,7 +43,7 @@ public final class LegacyReceiverSession {
         default void urlStop(long token) {}
     }
     private final Context context;
-    private final String identity;
+    private final LegacyAirPlayIdentity.Source identitySource;
     private final Listener listener;
     private final Object nativeLock = new Object();
     private final AudioPacketQueue audioQueue = new AudioPacketQueue();
@@ -84,9 +84,16 @@ public final class LegacyReceiverSession {
     public LegacyReceiverSession(Context context,Surface surface,String identity,Listener listener,ReceiverOptions options,LegacyNetwork network) {
         this(context,surface,identity,listener,false,options);requestedNetwork=network;
     }
+    public LegacyReceiverSession(Context context,Surface surface,LegacyAirPlayIdentity.Source source,Listener listener,ReceiverOptions options,LegacyNetwork network) {
+        this(context,surface,source,listener,false,options);requestedNetwork=network;
+    }
     LegacyReceiverSession(Context context, Surface surface, String identity, Listener listener, boolean muted, ReceiverOptions options) {
+        // The standalone probe keeps its explicit test identity.
+        this(context,surface,()->new LegacyAirPlayIdentity(new File(context.getFilesDir(),"receiver.key"),identity),listener,muted,options);
+    }
+    private LegacyReceiverSession(Context context,Surface surface,LegacyAirPlayIdentity.Source source,Listener listener,boolean muted,ReceiverOptions options) {
         this.context = context.getApplicationContext();
-        this.identity = identity; this.listener = listener; this.options=options;
+        this.identitySource = source; this.listener = listener; this.options=options;
         displayWidth=options==null?1280:options.width;displayHeight=options==null?720:options.height;displayFps=options==null?30:options.fps;
         String hevcMode=options==null?"off":options.hevcMode;
         boolean fireTv="auto".equals(hevcMode) && ("Amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER) ||
@@ -196,10 +203,12 @@ public final class LegacyReceiverSession {
             });
             if(options==null || !options.usbOnly)
                 multicast=LegacyMulticast.acquire(context,"buzin-api17-probe");
+            LegacyAirPlayIdentity identity=identitySource.resolve();
+            if(stopping.get())return;
             String[] video, audio;
             synchronized (nativeLock) {
-                handle = NativeReceiver.startNetworkReceiver(new File(context.getFilesDir(), "receiver.key").getAbsolutePath(),
-                        queue, identity, network.address.getHostAddress(), network.prefix,
+                handle = NativeReceiver.startNetworkReceiver(identity.key.getAbsolutePath(),
+                        queue, identity.address, network.address.getHostAddress(), network.prefix,
                         options == null ? null : options.name, options == null ? 0 : options.port,
                         options == null ? 1280 : options.width,options == null ? 720 : options.height,options == null ? 30 : options.fps,options!=null && options.requirePin,options==null || options.allowNewConnections,
                         options==null || options.advertiseVideo,options==null || options.advertiseMirroring,options==null || options.advertiseAudio,
@@ -217,7 +226,7 @@ public final class LegacyReceiverSession {
                 catch (LinkageError error) { if (!stopping.get()) audioFailure = new IOException("Legacy audio dependency failed", error); }
             }, "fireos3-live-audio");
             audioWorker.start();
-            discovery.start(network.address, identity, port, video, audio,options == null ? null : options.name);
+            discovery.start(network.address, identity.address, port, video, audio,options == null ? null : options.name);
             discoveryReady.countDown();
             if (stopping.get()) return;
             ready.countDown(); listener.ready(discovery.name());

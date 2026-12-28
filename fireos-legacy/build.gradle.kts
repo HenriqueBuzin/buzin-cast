@@ -98,8 +98,7 @@ val sharedResources = tasks.register<SharedResourcesCopy>("syncSharedResources")
     outputDir.set(layout.buildDirectory.dir("generated/shared-res"))
     into(outputDir)
 }
-// Share transports and photo controls with the modern frontend. Only platform
-// lifecycle/resource bindings and the bounded API17 photo loader differ.
+// Share transports, photo controls and the protected settings contract.
 val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport") {
     from(rootProject.file("app/src/main/kotlin")) {
         include("io/github/jqssun/airplay/discovery/FCastReceiver.kt", "io/github/jqssun/airplay/discovery/DlnaReceiver.kt",
@@ -109,6 +108,18 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         include("io/github/jqssun/airplay/media/ConnectionApproval.kt")
         include("io/github/jqssun/airplay/discovery/CastV2Receiver.kt")
         include("io/github/jqssun/airplay/media/MirrorRelay.kt")
+        include("io/github/jqssun/airplay/Prefs.kt", "io/github/jqssun/airplay/SettingsReceiver.kt")
+        // Keep the modern parser, defaults and restart flags. API17 has no
+        // modern core-ktx or MediaFormat constants. Only receiver writes use
+        // this binding, so the legacy UI keeps its own command lifecycle.
+        filesMatching("**/Prefs.kt") {
+            filter { line: String -> when (line) {
+                "import android.media.MediaFormat", "import androidx.core.content.edit" -> ""
+                else -> line.replace("MediaFormat.KEY_ALLOW_FRAME_DROP", "\"allow-frame-drop\"")
+                    .replace("MediaFormat.KEY_PRIORITY", "\"priority\"")
+                    .replace("p.edit { store(v) }", "io.buzincast.legacy.LegacySettingChanges.write(p, key, v, restart) { store(v) }")
+            } }
+        }
         filesMatching("**/MirrorRelay.kt") {
             filter { line: String -> when {
                 line == "import io.github.jqssun.airplay.R" -> "import io.buzincast.legacy.R"
@@ -211,6 +222,13 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         }
     }
     doLast {
+        val prefs = outputDir.get().asFile.resolve("io/github/jqssun/airplay/Prefs.kt").readText()
+        check(!prefs.contains("androidx.core.content.edit") && !prefs.contains("MediaFormat.") &&
+            prefs.contains("bool(\"allow-frame-drop\", true, restart = true)") &&
+            prefs.contains("bool(\"priority\", true, restart = true)") &&
+            prefs.lineSequence().count { it.contains("LegacySettingChanges.write(p, key, v, restart) { store(v) }") } == 1) {
+            "Review the API17 settings persistence and decoder bindings"
+        }
         val dlna = outputDir.get().asFile.resolve("io/github/jqssun/airplay/discovery/DlnaReceiver.kt").readText()
         check(!dlna.contains("Context.WIFI_SERVICE") && !dlna.contains("wifi.createMulticastLock") &&
             dlna.lineSequence().count { it.trim() == """lock = io.buzincast.fireos3probe.LegacyMulticast.acquire(context, "buzin-dlna")""" } == 1 &&

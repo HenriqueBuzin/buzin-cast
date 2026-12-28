@@ -47,6 +47,7 @@ final class LegacyControlScenario {
             catch(AssertionError error) {throw new AssertionError(error.getMessage()+"; "+controlDiagnostic(runner,activity),error);}
             if(metadata)LegacyMetadataScenario.check(runner,activity);
             if(systemMedia)systemChecks(runner,activity,first);
+            if(!metadata)heldScans(runner,activity,first);
             int base=first.size();
             touch(runner,activity,"sender-1");first.expect(base,"pause");await(runner,()->text(activity,"sender-1").equals("▶"));
             touch(runner,activity,"sender-1");first.expect(base+1,"play");await(runner,()->text(activity,"sender-1").equals("Ⅱ"));
@@ -64,15 +65,64 @@ final class LegacyControlScenario {
             // Failure cannot make the UI claim that playback resumed.
             first.code=500;touch(runner,activity,"sender-1");first.expect(base+15,"play");SystemClock.sleep(200);
             if(!textOnUi(runner,activity,"sender-1").equals("▶"))throw new AssertionError("Failed command changed the playback state");
-            second.identify();await(runner,()->find(activity,"sender-0").isShown() && text(activity,"sender-1").equals("Ⅱ"));
+            first.code=204;
+            long scanDown=SystemClock.uptimeMillis();
+            try {
+                if(!metadata) {
+                    runner.sendKeySync(new KeyEvent(scanDown,scanDown,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,0));
+                    first.expect(base+16,"beginff");
+                }
+                second.identify();await(runner,()->find(activity,"sender-0").isShown() && text(activity,"sender-1").equals("Ⅱ"));
+            } finally {
+                if(!metadata)runner.sendKeySync(new KeyEvent(scanDown,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,0));
+            }
             if(metadata)LegacyMetadataScenario.cleared(runner,activity);
+            // The replacement did not start the scan. Its first request must
+            // be the explicit next-item action, never the previous key-up.
             touch(runner,activity,"sender-2");second.expect(0,"nextitem");
-            if(first.size()!=base+16)throw new AssertionError("Replacement command reached the old sender");
+            if(first.size()!=base+(metadata?16:17))throw new AssertionError("Replacement command reached the old sender");
             touch(runner,activity,"receiver-toggle");
             await(runner,()->!find(activity,"sender-0").isShown());
             if(systemMedia)LegacySystemMediaScenario.stopped(runner,activity);
         }
         return activity;
+    }
+    private static void heldScans(Instrumentation runner,Activity activity,Peer peer) throws Exception {
+        int base=peer.size();
+        for(boolean cancel:new boolean[]{false,true}) {
+            String tag=cancel?"sender-rewind":"sender-forward";
+            int[] point=point(runner,activity,tag);
+            long down=SystemClock.uptimeMillis();
+            pointer(runner,down,point,MotionEvent.ACTION_DOWN);
+            try {
+                peer.expect(base++,cancel?"beginrew":"beginff");
+                await(runner,()->find(activity,tag).isPressed() && find(activity,tag).hasFocus());
+                if(peer.size()!=base)throw new AssertionError("Scan ended before touch release");
+            } finally {
+                pointer(runner,down,point,cancel?MotionEvent.ACTION_CANCEL:MotionEvent.ACTION_UP);
+            }
+            peer.expect(base++,"playresume");
+            await(runner,()->!find(activity,tag).isPressed());
+        }
+        // Reach the control using TV navigation, then hold OK through a repeat.
+        boolean nextOnRight=point(runner,activity,"sender-0")[0]>point(runner,activity,"sender-rewind")[0];
+        runner.sendKeyDownUpSync(nextOnRight?KeyEvent.KEYCODE_DPAD_RIGHT:KeyEvent.KEYCODE_DPAD_LEFT);
+        await(runner,()->find(activity,"sender-0").hasFocus());
+        runner.sendKeyDownUpSync(nextOnRight?KeyEvent.KEYCODE_DPAD_LEFT:KeyEvent.KEYCODE_DPAD_RIGHT);
+        await(runner,()->find(activity,"sender-rewind").hasFocus());
+        long down=SystemClock.uptimeMillis();
+        int key=KeyEvent.KEYCODE_DPAD_CENTER;
+        runner.sendKeySync(new KeyEvent(down,down,KeyEvent.ACTION_DOWN,key,0));
+        try {
+            peer.expect(base++,"beginrew");
+            runner.sendKeySync(new KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_DOWN,key,1));
+            await(runner,()->find(activity,"sender-rewind").isPressed());
+        } finally {
+            runner.sendKeySync(new KeyEvent(down,SystemClock.uptimeMillis(),KeyEvent.ACTION_UP,key,0));
+        }
+        peer.expect(base++,"playresume");
+        await(runner,()->!find(activity,"sender-rewind").isPressed());
+        if(peer.size()!=base)throw new AssertionError("Duplicate DACP scan request");
     }
     /** A held RTSP connection, real Android music-stream indices and a DNS-SD-resolved DACP peer. */
     private static void volumeChecks(Instrumentation runner,Activity activity,Peer peer) throws Exception {
@@ -226,15 +276,24 @@ final class LegacyControlScenario {
         runner.runOnMainSync(()->{try {action.run();}catch(Throwable error) {failure.set(error);}});
         if(failure.get()!=null)throw new AssertionError(failure.get());
     }
-    private static void touch(Instrumentation runner,Activity activity,String tag) throws Exception {
-        int[] point=new int[2];ui(runner,()-> {
-            View view=find(activity,tag);view.getLocationOnScreen(point);point[0]+=view.getWidth()/2;point[1]+=view.getHeight()/2;
+    private static int[] point(Instrumentation runner,Activity activity,String tag) throws Exception {
+        int[] point=new int[2];await(runner,()-> {
+            View view=find(activity,tag);
+            if(!activity.hasWindowFocus() || !view.isShown() || view.getWidth()==0 || view.getHeight()==0)return false;
+            view.getLocationOnScreen(point);point[0]+=view.getWidth()/2;point[1]+=view.getHeight()/2;
+            return true;
         });
+        return point;
+    }
+    private static void pointer(Instrumentation runner,long down,int[] point,int action) {
+        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point[0],point[1],0);
+        try {runner.sendPointerSync(event);}finally {event.recycle();}
+    }
+    private static void touch(Instrumentation runner,Activity activity,String tag) throws Exception {
+        int[] point=point(runner,activity,tag);
         long down=SystemClock.uptimeMillis();
-        for(int action:new int[]{MotionEvent.ACTION_DOWN,MotionEvent.ACTION_UP}) {
-            MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point[0],point[1],0);
-            try {runner.sendPointerSync(event);}finally {event.recycle();}
-        }
+        pointer(runner,down,point,MotionEvent.ACTION_DOWN);
+        pointer(runner,down,point,MotionEvent.ACTION_UP);
         runner.waitForIdleSync();ui(runner,()-> {if(!find(activity,tag).hasFocus())throw new AssertionError("Touch did not focus "+tag);});
     }
     private static final class Peer implements java.io.Closeable {

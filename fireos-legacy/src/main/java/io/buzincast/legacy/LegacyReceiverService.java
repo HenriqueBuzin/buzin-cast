@@ -109,6 +109,7 @@ public final class LegacyReceiverService extends Service {
     }
     private final ArrayDeque<String> events=new ArrayDeque<>();
     private LegacyPreferences prefs;
+    private final LegacySettingChanges.Listener settingsListener=this::externalSetting;
     private boolean approvalConfigured,pinConfigured,newConnectionConfigured,usbConfigured;
     private String pinCode;
     void dismissPin() {pinCode=null;publish();}
@@ -391,6 +392,7 @@ public final class LegacyReceiverService extends Service {
             @Override public void failure(RuntimeException error) {record("System media: "+error.getClass().getSimpleName());}
             @Override public void changed() {publish();}
         });
+        LegacySettingChanges.register(settingsListener);
     }
     static void mediaButton(Context context,KeyEvent event,int epoch) {
         Intent command=new Intent(context,LegacyReceiverService.class).setAction(Intent.ACTION_MEDIA_BUTTON)
@@ -416,35 +418,66 @@ public final class LegacyReceiverService extends Service {
         else if(START.equals(action)) {desired=true;opened=true;failure=null;urlFailure=null;resetRetries();}
         else if(STOP.equals(action)) {pinCode=null;approval.close();desired=false;opened=true;bootSession=false;failure=null;urlFailure=null;downloads.cancel();relay.stop();stopUrl();}
         else if(BOOT.equals(action)) {desired=prefs.bootAutoStart();bootSession=desired;opened=true;}
-        else if(RESTART.equals(action)) {name=prefs.name();resetRetries();if(session!=null)stopNative();}
-        else if(CONFIGURE.equals(action)) {
-            approval.close();
-            if(usbConfigured!=prefs.usbOnly()) {
-                // An explicit discovery-mode change is not an unexpected network
-                // failure: stop the old advertisement and start a fresh scan.
-                usbConfigured=prefs.usbOnly();closeWatcher();failure=null;
-                relay.stop();if(session!=null)stopNative();
-                if(urlRequested)stopUrl();
-            }
-            if(approvalConfigured!=prefs.approveConnections() || pinConfigured!=prefs.requirePin() || newConnectionConfigured!=prefs.allowNewConnections()) {
-                approvalConfigured=prefs.approveConnections();
-                pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();pinCode=null;
-                if(session!=null)stopNative();
-            } else if(wanted())approval.open();
-            volume.configure(prefs.syncClientVolume());
-            if(session!=null && !stopping) {
-                io.buzincast.fireos3probe.ReceiverOptions options=prefs.options();
-                session.configureAudioBuffer(options.cushionMs,options.percentile);
-                session.configureAudioOutput(options.outputBufferFrames,options.lowLatency);
-                session.configureAudioDecoderPolicy(options.audioDecoderPolicy);
-            }
-        }
+        else if(RESTART.equals(action))restartReceiver();
+        else if(CONFIGURE.equals(action))configureReceiver();
         else if(Intent.ACTION_MEDIA_BUTTON.equals(action)) {
             Object event=intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
             if(event instanceof KeyEvent)systemMedia.key((KeyEvent)event,intent.getIntExtra("media_epoch",-1));
         }
         prefs.serviceRequested(desired);reconcile();
         return desired && (prefs.background() || bootSession)?START_STICKY:START_NOT_STICKY;
+    }
+    private void restartReceiver() {
+        name=prefs.name();resetRetries();
+        if(session!=null)stopNative();
+    }
+    private void configureReceiver() {
+        approval.close();
+        if(usbConfigured!=prefs.usbOnly()) {
+            // An explicit discovery-mode change is not an unexpected network
+            // failure: stop the old advertisement and start a fresh scan.
+            usbConfigured=prefs.usbOnly();closeWatcher();failure=null;
+            relay.stop();if(session!=null)stopNative();
+            if(urlRequested)stopUrl();
+        }
+        if(approvalConfigured!=prefs.approveConnections() || pinConfigured!=prefs.requirePin() || newConnectionConfigured!=prefs.allowNewConnections()) {
+            approvalConfigured=prefs.approveConnections();
+            pinConfigured=prefs.requirePin();newConnectionConfigured=prefs.allowNewConnections();pinCode=null;
+            if(session!=null)stopNative();
+        } else if(wanted())approval.open();
+        volume.configure(prefs.syncClientVolume());
+        configureAudio();
+    }
+    private void configureAudio() {
+        if(session!=null && !stopping) {
+            io.buzincast.fireos3probe.ReceiverOptions options=prefs.options();
+            session.configureAudioBuffer(options.cushionMs,options.percentile);
+            session.configureAudioOutput(options.outputBufferFrames,options.lowLatency);
+            session.configureAudioDecoderPolicy(options.audioDecoderPolicy);
+        }
+    }
+    private void externalSetting(String key,boolean restart) {
+        if(destroyed)return;
+        // Access or discovery changes also retire clients and the old network
+        // watcher. A live volume/buffer change must not revoke a pending approval.
+        switch(key) {
+            case "usb_only": case "approve_connections": case "allow_new_conn": case "require_pin":
+                configureReceiver();
+                break;
+            case "sync_client_volume":
+                volume.configure(prefs.syncClientVolume());
+                publish();return;
+            case "audio_auto_buffer": case "audio_adaptive_step": case "audio_cushion_ms":
+            case "low_latency": case "oboe_buffer_frames": case "force_sw_alac": case "force_sw_aac":
+                configureAudio();
+                publish();return;
+            case "run_in_background": case "network_recovery":
+                break;
+            default:
+                if(!restart) {publish();return;}
+                restartReceiver();
+        }
+        reconcile();
     }
     void attach(Object owner,Observer listener) {
         if(client!=owner) {target=null;bindSurface();}
@@ -770,7 +803,7 @@ public final class LegacyReceiverService extends Service {
         main.removeCallbacks(retry);main.removeCallbacks(stable);
         busy=true;stopping=false;failure=null;name=prefs.name();final int owner=++generation;
         acquireWakeLock();
-        session=new LegacyReceiverSession(this,null,prefs.identity(),new LegacyReceiverSession.Listener() {
+        session=new LegacyReceiverSession(this,null,prefs::identity,new LegacyReceiverSession.Listener() {
             private boolean connected;
             @Override public void pin(String code) {post(()-> {
                 if(stopping || !prefs.requirePin())return;
@@ -950,6 +983,7 @@ public final class LegacyReceiverService extends Service {
     }
     private void demote() {if(promoted) {stopForeground(true);promoted=false;}}
     @Override public void onDestroy() {
+        LegacySettingChanges.unregister(settingsListener);
         destroyed=true;main.removeCallbacks(diagnosticsTick);diagnosticsScheduled=false;endVolume();++outputEpoch;client=null;observer=null;target=null;closeWatcher();
         pinCode=null;
         approval.close();

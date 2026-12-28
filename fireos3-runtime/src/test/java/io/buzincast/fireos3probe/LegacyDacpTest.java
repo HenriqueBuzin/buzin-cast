@@ -93,6 +93,44 @@ public class LegacyDacpTest {
             assertTrue(control.state().playing);
         }
     }
+    @Test public void scanReleaseWaitsForOneSuccessfulBeginAndSurvivesVolumeChanges() throws Exception {
+        try(Peer peer=new Peer();LegacyDacp control=new LegacyDacp(name->peer.endpoint(),()->{})) {
+            control.update("FIRST","one");ready(control);
+            assertNull(command(control,LegacyDacp.Command.RESUME));assertTrue(peer.requests.isEmpty());
+            peer.hold=true;
+            control.command(LegacyDacp.Command.FAST_FORWARD,null);
+            assertTrue(peer.received.await(2,TimeUnit.SECONDS));
+            control.command(LegacyDacp.Command.VOLUME_DOWN,null);
+            control.command(LegacyDacp.Command.RESUME,null);
+            peer.release.countDown();
+            assertNull(command(control,LegacyDacp.Command.RESUME));
+            assertEquals(3,peer.requests.size());
+            assertTrue(peer.requests.get(0).contains("/beginff "));
+            assertTrue(peer.requests.get(1).contains("/volumedown "));
+            assertTrue(peer.requests.get(2).contains("/playresume "));
+        }
+    }
+    @Test public void releaseCannotResumeFailedPausedStoppedOrReplacedSender() throws Exception {
+        try(Peer peer=new Peer();LegacyDacp control=new LegacyDacp(name->peer.endpoint(),()->{})) {
+            control.update("FIRST","one");ready(control);
+            peer.code=500;
+            assertNotNull(command(control,LegacyDacp.Command.REWIND));
+            peer.code=204;
+            assertNull(command(control,LegacyDacp.Command.RESUME));assertEquals(1,peer.requests.size());
+            assertNull(command(control,LegacyDacp.Command.REWIND));
+            assertNull(command(control,LegacyDacp.Command.PAUSE));
+            assertNull(command(control,LegacyDacp.Command.RESUME));assertEquals(3,peer.requests.size());
+            assertFalse(control.state().playing);
+            assertNull(command(control,LegacyDacp.Command.REWIND));control.senderStopped();
+            assertNull(command(control,LegacyDacp.Command.RESUME));assertEquals(4,peer.requests.size());
+            assertFalse(control.state().playing);
+            assertNull(command(control,LegacyDacp.Command.FAST_FORWARD));
+            control.update("SECOND","two");ready(control);
+            assertNull(command(control,LegacyDacp.Command.RESUME));assertEquals(5,peer.requests.size());
+            assertNull(command(control,LegacyDacp.Command.NEXT));
+            assertTrue(peer.requests.get(5).contains("Active-Remote: two\r\n"));
+        }
+    }
     @Test public void httpErrorsAndRedirectsDoNotChangePlayingState() throws Exception {
         try(Peer peer=new Peer();LegacyDacp control=new LegacyDacp(name->peer.endpoint(),()->{})) {
             control.update("ID","token");ready(control);

@@ -22,6 +22,38 @@ def reviewed_hash(variable):
 
 
 class LegacyBindingSourceTest(unittest.TestCase):
+    def test_settings_receiver_matches_protected_component_and_actions(self):
+        android = "{http://schemas.android.com/apk/res/android}"
+        package = "io.github.jqssun.airplay."
+        actions = {package + "SET_SETTING", package + "LIST_SETTINGS"}
+        for module in ("app", "fireos-legacy"):
+            root = ET.parse(ROOT / module / "src/main/AndroidManifest.xml")
+            name = ".SettingsReceiver" if module == "app" else package + "SettingsReceiver"
+            receivers = [r for r in root.findall("application/receiver")
+                         if r.get(android + "name") == name or
+                         any(a.get(android + "name") in actions for a in r.findall("intent-filter/action"))]
+            self.assertEqual(1, len(receivers), module)
+            receiver, = receivers
+            self.assertEqual(name, receiver.get(android + "name"))
+            self.assertEqual("true", receiver.get(android + "exported"))
+            self.assertEqual("android.permission.DUMP", receiver.get(android + "permission"))
+            self.assertEqual(actions, {a.get(android + "name") for a in receiver.findall("intent-filter/action")})
+
+    def test_shared_settings_binding_keeps_the_typed_registry_and_writer(self):
+        for file in ("Prefs.kt", "SettingsReceiver.kt"):
+            self.assertIn(f'"io/github/jqssun/airplay/{file}"', BINDINGS)
+        source = (SHARED / "Prefs.kt").read_text()
+        for anchor in ("import androidx.core.content.edit", "import android.media.MediaFormat",
+                       "MediaFormat.KEY_ALLOW_FRAME_DROP", "MediaFormat.KEY_PRIORITY",
+                       "p.edit { store(v) }"):
+            self.assertEqual(1, source.count(anchor), anchor)
+            self.assertIn(anchor, BINDINGS)
+        self.assertIn("LegacySettingChanges.write(p, key, v, restart) { store(v) }", BINDINGS)
+        receiver = (SHARED / "SettingsReceiver.kt").read_text()
+        self.assertIn("val pref = Prefs.all[key]", receiver)
+        self.assertIn("Prefs.all.forEach", receiver)
+        self.assertIn("pref.writeText(prefs, value)", receiver)
+
     def test_tv_hardware_remains_optional_in_both_frontends(self):
         android="{http://schemas.android.com/apk/res/android}"
         def declared(module):

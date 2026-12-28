@@ -54,6 +54,7 @@ public final class LegacyGestureChecks extends Instrumentation {
             if(controls) {
                 activity=LegacyControlScenario.run(this,metadata,systemMedia);result.putString("status","pass");
                 result.putString("controls","native_rtsp_mdns_http_touch_media_keys_and_sender_replacement");
+                if(!metadata)result.putString("sender_scan","touch_dpad_cancel_sender_replacement");
                 if(!metadata)result.putString("sender_volume","rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore");
                 if(metadata)result.putString("metadata","synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup");
                 if(systemMedia) {
@@ -79,6 +80,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 result.putString("media_settings","manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc");
             } else if(discovery) {
                 LegacyDiscoveryScenario.check(this,activity);
+                result.putString("settings_permission","android.permission.DUMP");
                 result.putString("wifi_optional","installed_manifest_and_absent_service");
                 result.putString("discovery","usb_no_fallback_wire_listener_retirement_and_launch_policy");
             } else if(hevcTransport) {

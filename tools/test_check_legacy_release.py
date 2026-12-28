@@ -59,7 +59,10 @@ class LegacyReleaseGateTest(unittest.TestCase):
             source = "compat."+edition.split(".")[1]
             path = self.root / f"{edition}-upgrade.json"
             identity=dict(uid=10042,firstInstallTime="2026-12-26 10:00:00",abi="armeabi-v7a")
-            receiver=dict(name="BuzinUpgrade-abcdef123456",port=UPGRADE_PORT,native_rtsp="pass")
+            receiver=dict(name="BuzinUpgrade-abcdef123456",port=UPGRADE_PORT,native_rtsp="pass",
+                          max_fps=24,overscanned=True,device_id_token="c"*64,public_key_token="d"*64)
+            prefs=dict(server_name=receiver["name"],server_port=UPGRADE_PORT,max_fps=24,
+                       overscanned=True,alac_enabled=True,aac_enabled=False)
             path.write_text(json.dumps(dict(
                 edition=edition, previous_edition=source, device_sdk=22, status="pass", cleanup="uninstalled",
                 replacement_install="pass", package=self.metadata[self.apk[edition]]["package"],
@@ -67,7 +70,8 @@ class LegacyReleaseGateTest(unittest.TestCase):
                 certificate_sha256=self.certificates[self.apk[edition]], installed_abi="armeabi-v7a",
                 previous_install=dict(identity,versionCode=self.metadata[self.apk[source]]["versionCode"]),
                 legacy_install=dict(identity,versionCode=self.metadata[self.apk[edition]]["versionCode"]),
-                previous_rtsp=receiver, legacy_rtsp=receiver, preferences_preserved=["server_name","server_port"])))
+                previous_rtsp=receiver, legacy_rtsp=receiver, previous_settings=prefs, legacy_settings=prefs,
+                legacy_features=(1<<18)|(1<<19),preferences_preserved=list(prefs))))
             self.args.upgrade.append(f"{edition}={path}")
 
     def change_upgrade(self, index, change):
@@ -87,6 +91,9 @@ class LegacyReleaseGateTest(unittest.TestCase):
         self.assertTrue(report["emulatorUpgradeComplete"])
         self.assertTrue(report["upgradeGateMet"])
         self.assertFalse(report["submissionReady"])
+        for item in report["emulatorUpgrades"].values():
+            self.assertEqual(["server_name","server_port","max_fps","overscanned","alac_enabled","aac_enabled"],
+                             item["preferences_preserved"])
 
     def test_missing_upgrade_evidence_fails_only_when_required(self):
         self.previous_files()
@@ -120,6 +127,49 @@ class LegacyReleaseGateTest(unittest.TestCase):
                 path.write_text(original)
                 self.change_upgrade(0,lambda data:data[field].update({key:value}))
                 self.assertIn(error,check(self.args)["error"])
+
+    def test_upgrade_rejects_partial_display_identity_and_codec_evidence_in_either_edition(self):
+        self.previous_files()
+        self.upgrade_files()
+        for index,entry in enumerate(self.args.upgrade):
+            path=Path(entry.split("=",1)[1])
+            original=path.read_text()
+            for change in (
+                lambda data:data.update(preferences_preserved=["server_name","server_port"]),
+                lambda data:data["previous_settings"].pop("overscanned"),
+                lambda data:data["legacy_settings"].update(aac_enabled=0),
+                lambda data:data["legacy_settings"].update(alac_enabled=False),
+                lambda data:data["legacy_rtsp"].update(max_fps=24.0),
+                lambda data:data["previous_rtsp"].update(overscanned=1),
+                lambda data:data["legacy_rtsp"].update(public_key_token="f"*64),
+                lambda data:data["previous_rtsp"].update(device_id_token="e"*64),
+                lambda data:data.pop("legacy_features"),
+                lambda data:data.update(legacy_features=(1<<18)|(1<<19)|(1<<21)),
+                lambda data:data.update(legacy_features=(1<<18)|(1<<19)|(1<<64)),
+                lambda data:data.update(legacy_features=(1<<18)),
+            ):
+                with self.subTest(index=index,change=change):
+                    path.write_text(original)
+                    self.change_upgrade(index,change)
+                    report=check(self.args)
+                    self.assertEqual("failed",report["status"])
+                    self.assertFalse(report["emulatorUpgradeComplete"])
+            path.write_text(original)
+
+    def test_equal_reset_values_are_not_evidence_of_preservation(self):
+        self.previous_files()
+        self.upgrade_files()
+        path=Path(self.args.upgrade[0].split("=",1)[1])
+        original=path.read_text()
+        for section,key,value in (("rtsp","max_fps",30),("rtsp","overscanned",False),
+                                  ("rtsp","public_key_token","invalid"),("settings","aac_enabled",True),
+                                  ("settings","alac_enabled",False),("settings","max_fps",30)):
+            with self.subTest(section=section,key=key):
+                data=json.loads(original)
+                for prefix in ("previous_", "legacy_"):
+                    data[prefix+section][key]=value
+                path.write_text(json.dumps(data))
+                self.assertEqual("failed",check(self.args)["status"])
 
     def test_static_check_does_not_claim_upgrade_or_runtime_readiness(self):
         report = check(self.args)

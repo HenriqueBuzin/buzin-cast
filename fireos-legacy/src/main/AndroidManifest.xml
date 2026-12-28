@@ -32,6 +32,13 @@
         </provider>
         <activity android:name="io.github.jqssun.airplay.media.PhotoActivity" android:exported="false"
             android:screenOrientation="landscape" android:launchMode="singleTop" />
+        <receiver android:name="io.github.jqssun.airplay.SettingsReceiver"
+            android:exported="true" android:permission="android.permission.DUMP">
+            <intent-filter>
+                <action android:name="io.github.jqssun.airplay.SET_SETTING" />
+                <action android:name="io.github.jqssun.airplay.LIST_SETTINGS" />
+            </intent-filter>
+        </receiver>
         <receiver android:name=".LegacyMediaButtonReceiver" android:exported="false">
             <intent-filter><action android:name="android.intent.action.MEDIA_BUTTON" /></intent-filter>
         </receiver>

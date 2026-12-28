@@ -45,7 +45,7 @@ public final class LegacyDacp implements java.io.Closeable {
     private String id="",token="";
     private Endpoint endpoint;
     private long generation,playbackRevision;
-    private boolean closed,resolving,playing=true;
+    private boolean closed,resolving,scanning,playing=true;
     private Exception failure;
 
     LegacyDacp(Resolver resolver,Runnable changed) {this.resolver=resolver;this.changed=changed;}
@@ -55,7 +55,7 @@ public final class LegacyDacp implements java.io.Closeable {
         synchronized(this) {
             if(closed)return;
             if(this.id.equals(id) && this.token.equals(token) && (endpoint!=null || resolving))return;
-            generation++;owner=generation;endpoint=null;resolving=false;failure=null;this.id="";this.token="";playing=true;
+            generation++;owner=generation;endpoint=null;resolving=false;failure=null;this.id="";this.token="";playing=true;scanning=false;
             if(id==null || !id.matches("[A-Za-z0-9_-]{1,48}") || !validToken(token)) {changed.run();return;}
             this.id=id;this.token=token;resolving=true;
         }
@@ -77,17 +77,25 @@ public final class LegacyDacp implements java.io.Closeable {
         for(int i=0;i<value.length();i++)if(value.charAt(i)<33 || value.charAt(i)>126)return false;
         return true;
     }
-    void senderPlaying(boolean value) {synchronized(this) {if(!value)playbackRevision++;playing=value;}changed.run();}
+    void senderPlaying(boolean value) {synchronized(this) {if(!value) {playbackRevision++;scanning=false;}playing=value;}changed.run();}
     void senderStopped() {senderPlaying(false);}
     public void command(Command command,Completion completion) {
         final Endpoint target;final String secret;final long owner,playbackOwner;
         synchronized(this) {target=endpoint;secret=token;owner=generation;playbackOwner=playbackRevision;}
         FutureTask<Void> task=new FutureTask<Void>(()-> {
-            synchronized(this) {if(closed || target==null || owner!=generation)throw new IOException("Sender controls are not available");}
+            synchronized(this) {
+                if(closed || target==null || owner!=generation)throw new IOException("Sender controls are not available");
+                // A key-up can arrive after sender replacement or before the
+                // begin request finishes. Check the acknowledged pair on the
+                // serial worker, before sending anything to this endpoint.
+                if(command==Command.RESUME && !scanning)return null;
+                if(command!=Command.VOLUME_UP && command!=Command.VOLUME_DOWN)scanning=false;
+            }
             send(target,secret,command);
             synchronized(this) {
                 if(closed || owner!=generation)throw new IOException("Sender session changed during the command");
                 if(playbackOwner==playbackRevision) {
+                    if(command==Command.FAST_FORWARD || command==Command.REWIND)scanning=true;
                     if(command==Command.PLAY || command==Command.RESUME)playing=true;
                     else if(command==Command.PAUSE)playing=false;
                 }

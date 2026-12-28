@@ -21,7 +21,7 @@ def main():
     parser.add_argument('--adb',default='adb')
     parser.add_argument('--adb-server-port',type=int,default=5037,help='ADB server port; isolate concurrent emulator runs when needed.')
     parser.add_argument('--serial',required=True)
-    parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='API17 or API22 (About/Tools smoke only on API22).')
+    parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='API17 or API22 (About/Tools/Settings smoke only on API22).')
     parser.add_argument('--startup-timeout',type=int,default=60,help='Maximum seconds to wait for a fresh Home hierarchy after launch.')
     parser.add_argument('--aapt',help='Verify the APK preview identity before installing.')
     parser.add_argument('--apk',type=Path,required=True)
@@ -31,12 +31,15 @@ def main():
     parser.add_argument('--lifecycle-checks',action='store_true',help='Check Home/Back, background opt-out and boot opt-in/out; reboots only the selected emulator twice.')
     parser.add_argument('--lifecycle-only',action='store_true',help='Run only service lifecycle/recovery checks; defaults to English, reboots only this emulator twice.')
     parser.add_argument('--about-only',action='store_true',help='Capture and verify only Home/About, saving their real accessibility tree for layout review.')
+    parser.add_argument('--settings-only',action='store_true',help='Check the protected settings API, live RTSP updates and process restart on a fresh English preview.')
     parser.add_argument('--tools-only',action='store_true',help='Capture Tools and verify recording prepare/stop controls, or their absence in DE/AT. Omit --locales for every app language.')
     parser.add_argument('--output',type=Path,default=Path('outputs/legacy-ui-checks'))
     args=parser.parse_args()
     if args.about_only and (args.lifecycle_only or args.lifecycle_checks):parser.error('Choose About-only or lifecycle checks.')
     if args.tools_only and (args.about_only or args.lifecycle_only or args.lifecycle_checks):parser.error('Choose Tools-only or another UI scenario.')
-    if args.device_sdk==22 and not (args.about_only or args.tools_only):parser.error('API22 supports the About-only or Tools-only smoke in this runner.')
+    if args.settings_only and (args.about_only or args.tools_only or args.lifecycle_only or args.lifecycle_checks or args.locales not in (None,['en']) or not args.aapt):
+        parser.error('Settings requires --aapt, English and no other UI scenarios.')
+    if args.device_sdk==22 and not (args.about_only or args.tools_only or args.settings_only):parser.error('API22 requires About, Tools or Settings.')
     if not 1<=args.startup_timeout<=300:parser.error('Startup timeout must be between 1 and 300 seconds.')
     if not 1 <= args.adb_server_port <= 65535: parser.error('Invalid ADB server port.')
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -48,11 +51,11 @@ def main():
     for folder in resources.glob('values-*'):
         suffix=folder.name[7:]
         if re.fullmatch(r'[a-z]{2}(-r[A-Z]{2})?',suffix): locales[suffix.replace('-r','-')]=folder.name
-    wanted=args.locales or (['en'] if args.lifecycle_only else sorted(locales))
+    wanted=args.locales or (['en'] if args.lifecycle_only or args.settings_only else sorted(locales))
     if any(locale not in locales for locale in wanted): parser.error('Unsupported app locale.')
     args.output.mkdir(parents=True,exist_ok=True)
     report={'locales':{},'scope':'Native legacy UI and receiver control, not a real sender session or physical Fire OS',
-            'status':'running','scenario':'about' if args.about_only else 'tools' if args.tools_only else 'full',
+            'status':'running','scenario':'settings' if args.settings_only else 'about' if args.about_only else 'tools' if args.tools_only else 'full',
             'package':args.package,'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
             'native_rtsp':'not_run','apk_identity':'not_checked'}
     if args.aapt:
@@ -375,7 +378,9 @@ def main():
     adb('shell','input','keyevent',82) # Dismiss the fresh API17 emulator's keyguard.
     installed=False
     try:
-        installation=adb('install','-r',args.apk.resolve())
+        if args.settings_only and 'package:'+args.package in adb('shell','pm','list','packages').splitlines():
+            raise AssertionError('Settings requires an empty preview installation slot')
+        installation=adb('install',args.apk.resolve()) if args.settings_only else adb('install','-r',args.apk.resolve())
         if not re.search(r'(?m)^Success\s*$',installation):
             raise AssertionError('APK installation failed: '+installation.strip())
         installed=True
@@ -393,6 +398,12 @@ def main():
             if index==0:
                 if rtsp(7000)['name']!='Buzin Cast':raise AssertionError('Native receiver name differs from UI')
                 report['native_rtsp']='pass'
+            if args.settings_only:
+                from test_legacy_settings import exercise
+                local=int(adb('forward','tcp:0','tcp:7000').strip());forwards.append(local)
+                report['settings']=exercise(adb,args.package,local,expect,strings['buzin_ready'])
+                report['locales'][locale]='pass'
+                continue
             capture(args.output/(locale+'-home.png'))
             if args.tools_only:
                 tap(strings['tab_tools'])

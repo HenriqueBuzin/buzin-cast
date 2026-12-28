@@ -8,6 +8,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
+from check_legacy_settings import DEFAULTS, CHANGES, INVALID
 from check_legacy_preview import PACKAGES, INSTRUMENTATION, check, digest
 
 def native_hevc_fixture(folder, state):
@@ -64,6 +65,20 @@ def pcm_fixture():
     return bytes(result)
 
 
+def settings_fixture():
+    snapshot = {"invalid_keys_rejected": sorted(INVALID), "live_ui": "pass", "continuous_rtsp": "pass"}
+    for stage in ("initial", "rejected", "live", "reopened"):
+        edits = CHANGES if stage in ("live", "reopened") else {}
+        snapshot[stage] = {key: {"value": edits.get(key, default), "default": default}
+                           for key, default in DEFAULTS.items()}
+    snapshot["observations"] = [
+        dict(name=name, port=7000, max_fps=fps, native_rtsp="pass", overscanned=False,
+             device_id_token="a"*64, public_key_token="b"*64)
+        for name, fps in (("Buzin Cast", 30), ("BuzinExternal", 30), ("BuzinExternal", 24), ("BuzinExternal", 24))
+    ]
+    return snapshot
+
+
 class PreviewGateTest(unittest.TestCase):
     def setUp(self):
         directory = TemporaryDirectory()
@@ -82,6 +97,8 @@ class PreviewGateTest(unittest.TestCase):
                          "recording=native_h264_pcm_mkv_local_play_export_delete", download="download=restricted_disabled" if regional else
                          "download=mp4_hls_dash_multiperiod_bframes_cancel_local_library")
         for api in (17, 22):
+            self.write(api, "settings", dict(base, device_sdk=api, scenario="settings", apk_identity="pass",
+                                             native_rtsp="pass", locales={"en": "pass"}, settings=settings_fixture()))
             for scenario in ("about", "tools"):
                 self.write(api, scenario, dict(base, device_sdk=api, scenario=scenario, apk_identity="pass",
                                                native_rtsp="pass", locales={"en": "pass"},
@@ -117,6 +134,7 @@ class PreviewGateTest(unittest.TestCase):
                     data["wire_settings"]=wire_evidence(folder,scenario,data.get("hevc_setting"))
                 if scenario == "controls":
                     data["sender_volume_runtime"] = "pass"
+                    data["sender_scan"] = "touch_dpad_cancel_sender_replacement"
                 if scenario == "media_settings":
                     data["media_settings_runtime"] = "pass"
                     data["hevc_preview"] = "unsupported_api" if api<21 else "decoded_cropped_main"
@@ -134,6 +152,7 @@ class PreviewGateTest(unittest.TestCase):
                         data["hevc_recording_check"]={"video_codec":"hevc","width":322,"height":242,"video_packets":60,"audio_codec":"pcm_s16le","sample_rate":44100,"channels":2,"pcm_packets":60,"independent_decode":"pass","sha256":digest(path)}
                 if scenario == "discovery":
                     data["usb_no_fallback_wire_listener_retirement_and_launch_policy"] = "pass"
+                    data["settings_permission"]="android.permission.DUMP"
                     data["wifi_optional"]="installed_manifest_and_absent_service"
                 if scenario == "dlna":
                     data["dlna_position_runtime"] = "pass"
@@ -184,19 +203,50 @@ class PreviewGateTest(unittest.TestCase):
     def gate(self, package):
         return check(self.apk, self.test_apk, package, self.root)
 
+    def test_requires_the_installed_receiver_permission(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17, "discovery", settings_permission=None)
+        self.modify(22, "discovery", settings_permission="pass")
+        self.assertEqual(2, len(self.gate(PACKAGES[0])["errors"]))
+
+    def test_requires_live_settings_identity_and_scan_gestures_in_each_edition(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            for api, key in ((17, "device_id_token"), (22, "public_key_token")):
+                evidence = settings_fixture()
+                evidence["observations"][-1][key] = "d"*64
+                self.modify(api, "settings", settings=evidence)
+                self.modify(api, "controls", sender_scan=None)
+            result = self.gate(package)
+            self.assertEqual(4, len(result["errors"]))
+            self.assertEqual(22, len(result["verified"]))
+
+    def test_rejects_leaked_internal_keys_altered_defaults_and_wrong_types(self):
+        self.write_reports(PACKAGES[0])
+        first, last = settings_fixture(), settings_fixture()
+        first["initial"]["fallback_mac_address"] = {"value": "", "default": ""}
+        last["reopened"]["sync_client_volume"]["value"] = 0
+        self.modify(17, "settings", settings=first)
+        self.modify(22, "settings", settings=last)
+        self.assertEqual(2, len(self.gate(PACKAGES[0])["errors"]))
+        evidence = settings_fixture()
+        evidence["rejected"]["tv_margin"]["default"] = 0
+        self.modify(17, "settings", settings=evidence)
+        self.assertEqual(2, len(self.gate(PACKAGES[0])["errors"]))
+
     def test_complete_general_and_regional_matrices(self):
         for package in PACKAGES:
             self.write_reports(package)
             report = self.gate(package)
             self.assertEqual("pass", report["status"], report)
-            self.assertEqual(24, len(report["verified"]))
+            self.assertEqual(26, len(report["verified"]))
 
     def test_rejects_missing_report(self):
         self.write_reports(PACKAGES[0])
         self.path(22, "about").unlink()
         report = self.gate(PACKAGES[0])
         self.assertEqual("failed", report["status"])
-        self.assertEqual(23, len(report["verified"]))
+        self.assertEqual(25, len(report["verified"]))
 
     def test_rejects_missing_or_wrong_discovery_run_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -204,7 +254,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "discovery", instrumentation_result="generic_smoke")
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_requires_dlna_position_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -212,7 +262,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "dlna", dlna_position_runtime=None)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_requires_photo_safety_in_both_apis_and_editions(self):
         for package in PACKAGES:
@@ -221,7 +271,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(22, "dlna", photo_safety_runtime=None)
             report = self.gate(package)
             self.assertEqual(2, len(report["errors"]))
-            self.assertEqual(22, len(report["verified"]))
+            self.assertEqual(24, len(report["verified"]))
 
     def test_requires_native_recording_audio_handoff(self):
         self.write_reports(PACKAGES[0])
@@ -229,7 +279,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "recording", recording_audio_handoff=None)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_requires_sender_volume_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -237,7 +287,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "controls", sender_volume_runtime=None)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_requires_native_media_settings_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -245,7 +295,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "media_settings", media_settings_runtime="fail")
         report = self.gate(PACKAGES[0])
         self.assertEqual(3, len(report["errors"]))
-        self.assertEqual(21, len(report["verified"]))
+        self.assertEqual(23, len(report["verified"]))
 
     def test_rejects_media_settings_reports_without_connected_idle_preview(self):
         self.write_reports(PACKAGES[0])
@@ -254,7 +304,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(api, "media_settings", instrumentation_result=old)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_media_settings_reports_without_real_stream_diagnostics(self):
         self.write_reports(PACKAGES[0])
@@ -263,7 +313,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(api, "media_settings", instrumentation_result=old)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_media_settings_reports_without_live_hardware_output(self):
         self.write_reports(PACKAGES[0])
@@ -272,7 +322,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(api, "media_settings", instrumentation_result=old)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_media_settings_without_aligned_frame_pacing(self):
         self.write_reports(PACKAGES[0])
@@ -281,7 +331,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(api, "media_settings", instrumentation_result=old)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_media_settings_without_effective_software_audio(self):
         self.write_reports(PACKAGES[0])
@@ -290,7 +340,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(api, "media_settings", instrumentation_result=old)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_media_settings_without_api_gated_decoder_hints(self):
         self.write_reports(PACKAGES[0])
@@ -299,7 +349,7 @@ class PreviewGateTest(unittest.TestCase):
             self.modify(api, "media_settings", instrumentation_result=old)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_stale_calibration_and_hevc_evidence(self):
         self.write_reports(PACKAGES[0])
@@ -309,7 +359,7 @@ class PreviewGateTest(unittest.TestCase):
         report = self.gate(PACKAGES[0])
         self.assertTrue(any("without local decoder evidence" in e for e in report["errors"]))
         self.assertEqual(4, len(report["errors"]))
-        self.assertEqual(20, len(report["verified"]))
+        self.assertEqual(22, len(report["verified"]))
 
     def set_hevc_setting(self, api, state):
         folder = self.path(api, "advertisement").parent
@@ -327,7 +377,7 @@ class PreviewGateTest(unittest.TestCase):
         (self.path(22,"hevc_transport").parent/"synthetic-hevc-recording.mkv").unlink()
         report = self.gate(PACKAGES[0])
         self.assertEqual([], report["errors"])
-        self.assertEqual(24, len(report["verified"]))
+        self.assertEqual(26, len(report["verified"]))
 
     def test_rejects_native_hevc_flags_and_digests(self):
         self.write_reports(PACKAGES[0])
@@ -347,7 +397,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "media_settings", hevc_relay="no_decoder")
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_missing_authenticated_hevc_and_recording_evidence(self):
         self.write_reports(PACKAGES[0])
@@ -355,7 +405,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22,"hevc_transport",hevc_recording_check={})
         report=self.gate(PACKAGES[0])
         self.assertEqual(2,len(report["errors"]))
-        self.assertEqual(22,len(report["verified"]))
+        self.assertEqual(24,len(report["verified"]))
 
     def test_rejects_tampered_hevc_recording_and_restricted_artifact(self):
         self.write_reports(PACKAGES[0])
@@ -371,7 +421,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "advertisement", advertisement_runtime="fail")
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_discovery_without_optional_wifi_evidence(self):
         self.write_reports(PACKAGES[0])
@@ -463,7 +513,7 @@ class PreviewGateTest(unittest.TestCase):
         (folder/"advertisement-500.rtsp").write_bytes(b"RTSP/1.0 200 OK\r\nAudio-Latency: 11025\r\n\r\n")
         report=self.gate(PACKAGES[0])
         self.assertEqual(2,len(report["errors"]))
-        self.assertEqual(22,len(report["verified"]))
+        self.assertEqual(24,len(report["verified"]))
 
     def test_codec_wire_messages_are_required_in_both_apis(self):
         self.write_reports(PACKAGES[0])
@@ -474,7 +524,7 @@ class PreviewGateTest(unittest.TestCase):
         (folder/"advertisement-codecs-pcm.plist").write_bytes(plistlib.dumps({"features":MEDIA_FEATURES|AUDIO_FEATURE},fmt=plistlib.FMT_BINARY))
         result=self.gate(PACKAGES[0])
         self.assertEqual(2,len(result["errors"]))
-        self.assertEqual(22,len(result["verified"]))
+        self.assertEqual(24,len(result["verified"]))
 
     def test_codec_parser_requires_pcm_and_rejects_hidden_raop_and_invalid_compression(self):
         flags=MEDIA_FEATURES|AUDIO_FEATURE|CODEC_CASES["aac"][1]
@@ -503,7 +553,7 @@ class PreviewGateTest(unittest.TestCase):
         (self.path(22,"advertisement").parent/"advertisement-pcm.bin").write_bytes(wrong_time)
         result=self.gate(PACKAGES[1])
         self.assertEqual(2,len(result["errors"]))
-        self.assertEqual(22,len(result["verified"]))
+        self.assertEqual(24,len(result["verified"]))
         for malformed in (good[:-1],good[:13],bytes(wrong_sample),bytes(wrong_time),good+good[13:]):
             with self.assertRaises(ValueError):pcm_capture(malformed)
 
@@ -515,7 +565,7 @@ class PreviewGateTest(unittest.TestCase):
         report=self.gate(PACKAGES[0])
         self.assertEqual(1,len(report["errors"]))
         self.assertIn("Wire settings evidence",report["errors"][0])
-        self.assertEqual(23,len(report["verified"]))
+        self.assertEqual(25,len(report["verified"]))
 
     def test_rejects_different_apk_and_instrumentation(self):
         self.write_reports(PACKAGES[0])
@@ -549,7 +599,7 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(22, "recording", device_sdk=17)
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
-        self.assertEqual(22, len(report["verified"]))
+        self.assertEqual(24, len(report["verified"]))
 
     def test_rejects_tampered_media_even_when_report_passed(self):
         self.write_reports(PACKAGES[0])

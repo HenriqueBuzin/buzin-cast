@@ -1,11 +1,12 @@
 """Verify an official API22 APK -> signed legacy APK update on an isolated emulator.
 
-Uses the previous application's permission-protected settings receiver and
-observes the real RTSP identity on both sides of an in-place replacement.
+Uses permission-protected settings receivers and observes the real RTSP
+identity and non-default media settings on both sides of a replacement.
 Never force a downgrade, clear application data, access private app files,
 or operate on a preinstalled store package. No Appstore license test.
 """
 import argparse
+import hmac
 import json
 from pathlib import Path
 import plistlib
@@ -17,7 +18,11 @@ import time
 from zipfile import BadZipFile
 
 from check_fireos_release import ROOT, load_plan, receiver_abis
-from check_legacy_release import LEGACY_EDITIONS, UPGRADE_PORT, candidate, previous_release, sha256
+from check_legacy_release import (
+    LEGACY_EDITIONS, UPGRADE_PORT, candidate, previous_release, sha256,
+    upgrade_settings, verify_upgrade_observations,
+)
+from check_legacy_wire_settings import display
 
 PORT = UPGRADE_PORT
 PACKAGES = ("com.buzincast.tv", "com.buzincast.tv.deat")
@@ -85,6 +90,7 @@ def rtsp_info(port):
             result = plistlib.loads(data)
             if not isinstance(result, dict) or not isinstance(result.get("name"), str):
                 raise ValueError("Receiver info has no name")
+            result["_display"] = display(data)
             return result
 
 
@@ -93,10 +99,10 @@ def wait_for_identity(port, name, timeout=60):
     last = "no response"
     while time.monotonic() < deadline:
         try:
-            actual = rtsp_info(port)["name"]
-            if actual == name:
-                return {"name": actual, "port": PORT, "native_rtsp": "pass"}
-            last = "receiver name was "+repr(actual)
+            info = rtsp_info(port)
+            if info["name"] == name:
+                return info
+            last = "receiver name differs"
         except (OSError, ValueError, plistlib.InvalidFileException) as error:
             last = str(error)
         time.sleep(.25)
@@ -114,8 +120,62 @@ def wait_for_stopped(port, timeout=15):
     raise AssertionError("Previous receiver remained active after force-stop")
 
 
+def receiver_snapshot(info, comparison_key, port=PORT):
+    # Neither raw identifier goes into the report. A fresh, unrecorded key
+    # permits comparison only within this run, not across emulator installs.
+    device, pk = info.get("deviceID"), info.get("pk")
+    if (not isinstance(device, str) or not re.fullmatch(r"(?:[0-9a-fA-F]{2}:){5}[0-9a-fA-F]{2}", device)
+            or device in ("00:00:00:00:00:00", "02:00:00:00:00:00")
+            or not isinstance(pk, bytes) or len(pk) != 32 or not any(pk)):
+        raise ValueError("Missing or invalid native AirPlay identity")
+    screen = info["_display"]
+    return {"name": info["name"], "port": port, "native_rtsp": "pass",
+            "max_fps": screen["fps"], "overscanned": screen["overscanned"],
+            "device_id_token": hmac.digest(comparison_key, device.upper().encode("ascii"), "sha256").hex(),
+            "public_key_token": hmac.digest(comparison_key, pk, "sha256").hex()}
+
+
+def parse_settings_response(response):
+    """Read am's ordered broadcast reply without logging private settings."""
+    matches = re.findall(r'(?m)^Broadcast completed: result=-1, data=([^\r\n]+)', response)
+    if len(matches) != 1:
+        raise ValueError("Missing successful LIST_SETTINGS result")
+    data = matches[0].strip()
+    # Android am normally wraps the JSON in quotes without escaping its
+    # internal quotes. Also accept plain JSON and an escaped JSON string.
+    if data.startswith('"{') and data.endswith('}"') and not data.startswith('"{\\"'):
+        data = data[1:-1]
+    try:
+        result = json.loads(data)
+        if isinstance(result, str):
+            result = json.loads(result)
+    except ValueError:
+        raise ValueError("Malformed LIST_SETTINGS JSON") from None
+    if (not isinstance(result, dict) or not result or
+            any(not isinstance(item, dict) or "value" not in item or "default" not in item
+                for item in result.values())):
+        raise ValueError("Invalid LIST_SETTINGS snapshot")
+    return result
+
+
+def list_settings(adb, package):
+    return parse_settings_response(adb("shell", "am", "broadcast", "-n", package+"/"+SETTINGS_RECEIVER,
+                                       "-a", "io.github.jqssun.airplay.LIST_SETTINGS"))
+
+
+def read_upgrade_settings(adb, package, name):
+    listed = list_settings(adb, package)
+    expected = upgrade_settings(name)
+    for key, value in expected.items():
+        actual = listed.get(key, {}).get("value")
+        if type(actual) is not type(value) or actual != value:
+            raise AssertionError("Unexpected persisted preference: "+key)
+    return {key: listed[key]["value"] for key in expected}
+
+
 def configure_previous(adb, package, name):
-    for key, value in (("server_name", name), ("server_port", str(PORT)), ("auto_start", "true")):
+    for key, setting in dict(upgrade_settings(name), auto_start=True).items():
+        value = str(setting).lower() if isinstance(setting, bool) else str(setting)
         response = adb("shell", "am", "broadcast", "-n", package+"/"+SETTINGS_RECEIVER,
                        "-a", "io.github.jqssun.airplay.SET_SETTING", "--es", "key", key,
                        "--es", "value", value)
@@ -178,7 +238,9 @@ def run(args, report, adb):
         if not 0 < forward < 65536:
             forward = None
             raise AssertionError("ADB did not allocate a valid forward port")
-        report["previous_rtsp"] = wait_for_identity(forward,name)
+        comparison_key = secrets.token_bytes(32)
+        report["previous_rtsp"] = receiver_snapshot(wait_for_identity(forward,name), comparison_key)
+        report["previous_settings"] = read_upgrade_settings(adb, package, name)
         adb("shell","am","force-stop",package)
         wait_for_stopped(forward)
         if sha256(args.candidate_apk) != target["sha256"]:
@@ -193,8 +255,13 @@ def run(args, report, adb):
         if after["uid"] != before["uid"] or after["firstInstallTime"] != before["firstInstallTime"]:
             raise AssertionError("The update did not retain the installed application identity")
         launch(adb,package,LEGACY_LAUNCHER)
-        report["legacy_rtsp"] = wait_for_identity(forward,name)
-        report["preferences_preserved"] = ["server_name","server_port"]
+        info = wait_for_identity(forward,name)
+        report["legacy_rtsp"] = receiver_snapshot(info, comparison_key)
+        if type(info.get("features")) is not int:
+            raise ValueError("Missing native AirPlay feature flags")
+        report["legacy_features"] = info["features"]
+        report["legacy_settings"] = read_upgrade_settings(adb, package, name)
+        report["preferences_preserved"] = verify_upgrade_observations(report)
         report["status"] = "pass"
     finally:
         cleanup = []

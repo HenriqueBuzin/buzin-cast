@@ -7,6 +7,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
+from check_legacy_settings import validate_settings
 from check_legacy_wire_settings import evidence as wire_evidence, hevc_setting_states, native_hevc_evidence
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
@@ -80,7 +81,7 @@ def check(apk, test_apk, package, evidence):
     ), download=(
         "download=restricted_disabled" if restricted else "download=mp4_hls_dash_multiperiod_bframes_cancel_local_library"
     ))
-    reports = [(api, scenario) for api in (17, 22) for scenario in ("about", "tools")]
+    reports = [(api, scenario) for api in (17, 22) for scenario in ("about", "tools", "settings")]
     reports.extend((api, scenario) for api in (17, 22) for scenario in scenarios)
     verified, errors = [], []
     for api, scenario in reports:
@@ -95,11 +96,13 @@ def check(apk, test_apk, package, evidence):
                 raise ValueError("Report is for a different API, package or APK")
             if item.get("device_abi") != "x86":
                 raise ValueError("Expected the x86 emulator used by this CI")
-            if scenario in ("about", "tools"):
+            if scenario in ("about", "tools", "settings"):
                 if (item.get("scenario"), item.get("apk_identity"), item.get("native_rtsp")) != (scenario, "pass", "pass"):
                     raise ValueError("Missing UI, preview identity or native RTSP evidence")
                 if item.get("locales", {}).get("en") != "pass":
                     raise ValueError("Missing English UI smoke")
+                if scenario == "settings":
+                    validate_settings(item.get("settings", {}))
                 if scenario == "tools" and item.get("recording_ui") != expected_ui:
                     raise ValueError("Recording UI differs from the selected edition")
             else:
@@ -120,6 +123,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing native orientation evidence")
                 if scenario == "advertisement" and item.get("advertisement_runtime") != "pass":
                     raise ValueError("Missing wire advertisement evidence")
+                if scenario == "controls" and item.get("sender_scan") != "touch_dpad_cancel_sender_replacement":
+                    raise ValueError("Missing sender scan gesture and ownership evidence")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":
@@ -136,6 +141,8 @@ def check(apk, test_apk, package, evidence):
                         raise ValueError("Missing or inconsistent native HEVC capability evidence")
                     if item.get("hevc_native_wire")!=native_hevc_evidence(evidence/name,native):
                         raise ValueError("Missing or inconsistent native HEVC wire evidence")
+                if scenario == "discovery" and item.get("settings_permission") != "android.permission.DUMP":
+                    raise ValueError("Public settings receiver lacks installed permission evidence")
                 if scenario == "discovery" and item.get("wifi_optional") != "installed_manifest_and_absent_service":
                     raise ValueError("Missing optional Wi-Fi manifest and service evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":
