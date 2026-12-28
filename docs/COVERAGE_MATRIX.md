@@ -6026,3 +6026,47 @@ cannot silently disappear from those cohorts. The host automation
 suite passes **137/137**; Android compilation and current hosted
 runtime are pending. Neither the production receiver nor any of
 the 28 sealed replay and 48 exact coverage acceptance gates changed.
+
+### Android 9 emulator color-buffer transport (2026-12-28)
+
+The complete focused run [52357148247](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52357148247)
+at `39fb07c` returned **604/606 passing method executions (99.67%)**,
+eight of nine jobs green, two terminal failures, zero skipped,
+incomplete or unexecuted methods. All nine artifact ZIPs were checked
+against the GitHub-provided SHA-256 digests:
+
+| Edition / API | Passed / selected | Artifact ID |
+|---|---:|---:|
+| Normal / 25 | 205/205 | 18075584918 |
+| Compat / 22 | 85/85 | 18076766504 |
+| Compat-DEAT / 22 | 85/85 | 18076516988 |
+| Normal / 28 | 30/32 | 18077237907 |
+| Normal / 30 | 8/8 | 18075888711 |
+| Normal / 31 | 54/54 | 18076529797 |
+| Normal / 32 | 54/54 | 18076593398 |
+| DEAT / 32 | 54/54 | 18076919695 |
+| Normal / 37 | 29/29 | 18076859760 |
+
+All named volume ranges, settings traversal and Android 12 delayed
+IME assertions passed. The remaining API28 failures were the real
+scheduled AVC decode (26 distinct latched frames, none matching the
+reference color) and independent CPU Canvas/ImageReader control
+(expected green at both coordinates, observed black).
+
+The API28 pipeline log contains 29 `updateHostColorBuffer: Unexpected DMA`
+messages, including during both failing methods. The previous passing
+API28 pipeline artifact 18074213405 contains zero occurrences. The
+[Goldfish gralloc implementation](https://android.googlesource.com/device/generic/goldfish-opengl/+/868f84257a194212eca43bd76e0719275c9842f9/system/gralloc/gralloc.cpp)
+shows that the warning occurs when neither DMA backing region is
+available while the color-buffer update has selected the DMA path.
+The [Android Emulator feature definitions](https://android.googlesource.com/platform/external/qemu/+/emu-master-dev/android/data/advancedFeatures.ini)
+identify the DMA and direct-memory transport features.
+
+The focused and exact sealed-replay workflows now request the explicit
+non-DMA transfer path for API28 only (`-feature -GLDMA,-GLDMA2,-GLDirectMem`).
+No app or instrumentation logic, test selection, image expectations,
+coverage denominator, fallback verdict or mandatory replay is changed.
+This is a targeted emulator configuration hypothesis, not yet a
+verified fix. API28 must rerun with genuine matching CPU and AVC/GPU
+pixels and the complete same-revision replay gate must still pass.
+The earlier 604/606 diagnostic is not an exact coverage result.

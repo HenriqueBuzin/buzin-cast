@@ -190,7 +190,10 @@ jobs:
           target: ${{ matrix.api == 37 && 'default' || 'google_apis' }}
           profile: tv_1080p
           disable-animations: false
-          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
+          # API28 ranchu can advertise DMA without a valid backing region;
+          # use the non-DMA color-buffer transfer path, keeping the real
+          # Canvas, GLES, MediaCodec and pixel assertions unchanged.
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || matrix.api == 28 && '-feature -GLDMA,-GLDMA2,-GLDirectMem' || matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
           script: bash tools/ci_relay_contract.sh
       - name: Measure successful compat groups (diagnostic only)
         if: always() && matrix.profile == 'compat' && steps.compile.outcome == 'success'
