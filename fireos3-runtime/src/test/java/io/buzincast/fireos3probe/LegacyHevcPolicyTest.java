@@ -35,14 +35,41 @@ public class LegacyHevcPolicyTest {
         ReceiverOptions source=new ReceiverOptions("Legacy TV",7001,720,1280,24,true,36,97,
             true,false,true,false,true,false,true,500,false,true,1024,true,
             new LegacyAudioDecoderPolicy(false,true,false),new LegacyVideoDecoderPolicy(false,false,"auto"));
-        ReceiverOptions requested=source.withHevcRequested(true),disabled=requested.withHevcRequested(false);
-        assertFalse(source.hevcRequested);assertTrue(requested.hevcRequested);assertFalse(disabled.hevcRequested);
-        assertFalse(new ReceiverOptions("TV",7000).hevcRequested);
+        ReceiverOptions requested=source.withHevcMode("on"),disabled=requested.withHevcMode("off");
+        assertEquals("off",source.hevcMode);assertEquals("on",requested.hevcMode);assertEquals("off",disabled.hevcMode);
+        assertEquals("off",new ReceiverOptions("TV",7000).hevcMode);
+        assertEquals("auto",requested.withHevcMode("auto").hevcMode);
+        assertThrows(IllegalArgumentException.class,()->source.withHevcMode(null));
+        assertThrows(IllegalArgumentException.class,()->source.withHevcMode("yes"));
         for(java.lang.reflect.Field field:ReceiverOptions.class.getFields()) {
-            if(!"hevcRequested".equals(field.getName())) {
+            if(!"hevcMode".equals(field.getName())) {
                 assertEquals(field.get(source),field.get(requested));
                 assertEquals(field.get(source),field.get(disabled));
             }
         }
+    }
+    @Test public void automaticApprovalIsNarrowerThanManualAndNeverOverridesExclusions() {
+        assertTrue(LegacyHevcPolicy.permits("auto","OMX.MTK.VIDEO.DECODER.HEVC",22,"mt","Amazon",true));
+        assertFalse(LegacyHevcPolicy.permits("auto","OMX.MTK.VIDEO.DECODER.HEVC",22,"mt","Other",false));
+        assertTrue(LegacyHevcPolicy.permits("on","OMX.Vendor.HEVC",22,"mt","Other",false));
+        assertFalse(LegacyHevcPolicy.permits("auto","OMX.Vendor.HEVC",22,"mt","Other",false));
+        for(String mode:new String[]{"on","auto"}) {
+            assertTrue(LegacyHevcPolicy.permits(mode,"OMX.google.hevc.decoder",22,"ranchu","Android",false));
+            assertFalse(LegacyHevcPolicy.permits(mode,"OMX.google.hevc.decoder",22,"mt","Amazon",true));
+            for(String codec:new String[]{"OMX.SEC.hevc.sw.dec","OMX.qcom.video.decoder.hevcswvdec",
+                    "OMX.ffmpeg.hevc","OMX.MTK.hevc.secure","",null})
+                assertFalse(LegacyHevcPolicy.permits(mode,codec,22,"mt","Amazon",true));
+        }
+        for(String mode:new String[]{"off","unknown",null})
+            assertFalse(LegacyHevcPolicy.permits(mode,"OMX.Exynos.hevc",22,"mt","Amazon",true));
+        assertFalse(LegacyHevcPolicy.permits("on","OMX.Exynos.hevc",17,"mt","Amazon",true));
+    }
+    @Test public void permitsPaddedFullHdOnlyAsCodedSize() {
+        assertTrue(LegacyHevcPolicy.codedSize(1920,1088,60));
+        assertTrue(LegacyHevcPolicy.codedSize(1088,1920,60));
+        assertFalse(LegacyHevcPolicy.eligible(true,true,22,1920,1088,60));
+        assertFalse(LegacyHevcPolicy.codedSize(1920,1089,60));
+        assertFalse(LegacyHevcPolicy.codedSize(1920,1088,61));
+        assertFalse(LegacyHevcPolicy.codedSize(Integer.MAX_VALUE,16,30));
     }
 }

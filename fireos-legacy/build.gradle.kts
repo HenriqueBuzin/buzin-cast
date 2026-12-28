@@ -262,6 +262,7 @@ android {
         ndk { abiFilters += setOf("armeabi-v7a", "x86") }
         buildConfigField("boolean", "VIDEO_DOWNLOAD_ENABLED", (!noDownload).toString())
         buildConfigField("boolean", "RECORDING_ENABLED", (!noDownload).toString())
+        buildConfigField("boolean", "HEVC_PREVIEW", (!storeEdition).toString())
     }
     buildFeatures { buildConfig = true }
     sourceSets.getByName("androidTest").assets.srcDir(rootProject.file("fireos3-probe/src/main/assets"))

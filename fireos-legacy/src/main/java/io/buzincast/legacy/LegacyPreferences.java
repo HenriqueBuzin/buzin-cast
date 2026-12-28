@@ -82,6 +82,12 @@ final class LegacyPreferences {
     }
     io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoderPolicy() {return LegacyMediaSettings.audioDecoderPolicy(preferences.getAll());}
     io.buzincast.fireos3probe.LegacyVideoDecoderPolicy videoDecoderPolicy() {return LegacyMediaSettings.videoDecoderPolicy(preferences.getAll());}
+    static final boolean HEVC_PREVIEW=BuildConfig.DEBUG && BuildConfig.HEVC_PREVIEW;
+    String hevcMode() {return LegacyMediaSettings.hevcMode(preferences.getAll());}
+    void hevcMode(String value) {
+        if(!HEVC_PREVIEW || !ReceiverOptions.validHevcMode(value))throw new IllegalArgumentException("Invalid HEVC mode");
+        preferences.edit().putString("h265",value).apply();
+    }
     void operatingRate(String rate) {
         if(!io.buzincast.fireos3probe.LegacyVideoDecoderPolicy.validRate(rate))throw new IllegalArgumentException("Invalid decoder rate");
         preferences.edit().putString("operating_rate",rate).apply();
@@ -144,7 +150,8 @@ final class LegacyPreferences {
                 orientation==android.content.res.Configuration.ORIENTATION_UNDEFINED && size.y>size.x;
             panel=new LegacyDisplayPolicy.Panel(size.x,size.y,portrait);
         }
-        return LegacyMediaSettings.options(values,capabilities,name(),port(),panel,displayProbe);
+        ReceiverOptions options=LegacyMediaSettings.options(values,capabilities,name(),port(),panel,displayProbe);
+        return LegacyMediaSettings.applyHevc(options,values,HEVC_PREVIEW);
     }
     String identity() {
         String stored=preferences.getString("fallback_mac_address",null);

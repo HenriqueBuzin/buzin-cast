@@ -51,6 +51,11 @@ final class LegacyAvcPlayer {
     private final MediaCodec.BufferInfo output = new MediaCodec.BufferInfo();
     private MediaCodec codec;
     private final String nativeHevcDecoder;
+    private volatile int nativeHevcFps=30;
+    volatile int nativeHevcRejections,nativeHevcDecoderFailures;
+    private int checkedWidth,checkedHeight,checkedFps;
+    private boolean checkedModeSupported;
+    private long retryNativeDecoderAtMs;
     private ByteBuffer[] inputs;
     private AvcConfig config;
     private HevcConfig hevcConfig;
@@ -79,6 +84,8 @@ final class LegacyAvcPlayer {
         setSurface(surface,null);this.queue = queue; this.listener = listener; this.clock = clock;
         this.lowLatency=lowLatency;this.alignedRelease=alignedRelease;this.decoderPolicy=decoderPolicy;
     }
+
+    void nativeHevcFps(int fps) {nativeHevcFps=fps;}
 
     void setSurface(Surface surface,Runnable whenReleased) {
         targets.request(surface,surface==null?null:()-> {
@@ -151,6 +158,34 @@ final class LegacyAvcPlayer {
 
     private void resetStreamConfig() {
         config=null;hevcConfig=null;hevcCollector.reset();hevcStream=false;
+        retryNativeDecoderAtMs=0;
+    }
+
+    private boolean nativeHevc() {return nativeHevcDecoder!=null && hevcStream;}
+
+    // Repeated inline VPS/SPS/PPS must not trigger a codec inventory scan per picture.
+    private boolean supportsNativeSize(HevcConfig value) {
+        int fps=nativeHevcFps;
+        if(checkedWidth!=value.codedWidth || checkedHeight!=value.codedHeight || checkedFps!=fps) {
+            checkedModeSupported=LegacyHevcCapability.supportsCodedSize(nativeHevcDecoder,value.codedWidth,value.codedHeight,fps);
+            checkedWidth=value.codedWidth;checkedHeight=value.codedHeight;checkedFps=fps;
+        }
+        return checkedModeSupported;
+    }
+
+    // Retire only this stream's video state. A subsequent native AVC frame or
+    // fresh HEVC parameter sets and random access picture can use this session.
+    private void rejectNativeHevc() {
+        releaseCodec();hevcCollector.reset();hevcConfig=null;
+        queue.stats.discarded(generation,1);nativeHevcRejections++;
+    }
+
+    private void nativeDecoderFailed(Exception error) {
+        nativeHevcDecoderFailures++;
+        // Do not repeatedly recreate a failed codec for every self-contained keyframe.
+        retryNativeDecoderAtMs=SystemClock.elapsedRealtime()+1000;
+        android.util.Log.w("LegacyAvcPlayer","Native HEVC decoder failed, waiting for fresh video configuration",error);
+        rejectNativeHevc();
     }
 
     private void processHevc(VideoFrameQueue.Frame frame,StopSignal stop) throws IOException,InterruptedException {
@@ -160,10 +195,18 @@ final class LegacyAvcPlayer {
             if(!frame.hevcRecoveryConfig.matches(hevcConfig))releaseCodec();
             hevcConfig=frame.hevcRecoveryConfig;
         }
-        HevcConfig received=hevcCollector.accept(frame.data);
+        HevcConfig received;
+        try {received=hevcCollector.accept(frame.data);}
+        catch(IllegalArgumentException malformed) {
+            if(!nativeHevc())throw malformed;
+            rejectNativeHevc();return;
+        }
         if(!hevcCollector.complete() && hevcConfig!=null) {releaseCodec();hevcConfig=null;}
         if(received!=null && !received.matches(hevcConfig)) {
             releaseCodec();hevcConfig=received;
+        }
+        if(nativeHevc() && hevcConfig!=null && !supportsNativeSize(hevcConfig)) {
+            rejectNativeHevc();return;
         }
         if(!HevcConfig.containsPicture(frame.data))return;
         if(hevcConfig!=null)listener.encodedHevcFrame(frame.data,frame.timeNs,hevcConfig);
@@ -172,13 +215,24 @@ final class LegacyAvcPlayer {
             if(hevcConfig==null || !HevcConfig.containsRandomAccess(frame.data)) {
                 skippedUntilIdr++;queue.stats.discarded(frame.generation,1);return;
             }
-            configureFormat("video/hevc",hevcConfig.width,hevcConfig.height,hevcConfig.codecSpecificData(),null);
+            if(nativeHevc() && SystemClock.elapsedRealtime()<retryNativeDecoderAtMs) {
+                queue.stats.discarded(frame.generation,1);return;
+            }
+            int width=nativeHevc()?hevcConfig.codedWidth:hevcConfig.width;
+            int height=nativeHevc()?hevcConfig.codedHeight:hevcConfig.height;
+            try {configureFormat("video/hevc",width,height,hevcConfig.codecSpecificData(),null);}
+            catch(IOException | RuntimeException failure) {
+                if(!nativeHevc())throw failure;
+                nativeDecoderFailed(failure);return;
+            }
+            listener.resized(hevcConfig.width,hevcConfig.height);
         }
         enqueue(frame,stop);
     }
 
     private void configure(AvcConfig next) throws IOException {
         configureFormat("video/avc",next.width,next.height,next.spsWithStartCode(),next.ppsWithStartCode());
+        listener.resized(next.width,next.height);
         config=next;
     }
 
@@ -194,7 +248,6 @@ final class LegacyAvcPlayer {
             android.util.Log.w("LegacyAvcPlayer","Optional MediaFormat hints rejected; retrying without hints",rejected);
             startCodec(mime,width,height,csd0,csd1,Collections.<String,Integer>emptyMap());
         }
-        listener.resized(width,height);
     }
 
     private void startCodec(String mime,int width,int height,byte[] csd0,byte[] csd1,Map<String,Integer> hints) throws IOException {
@@ -222,19 +275,25 @@ final class LegacyAvcPlayer {
         long deadline = SystemClock.elapsedRealtime()+1000;
         while (!stop.stopped()) {
             if(outputChanged())return;
-            int index = codec.dequeueInputBuffer(10000);
-            if (index >= 0) {
-                ByteBuffer buffer = inputs[index]; buffer.clear();
-                if (frame.data.length > buffer.remaining()) throw new IllegalStateException("Video frame exceeds decoder input capacity");
-                buffer.put(frame.data);
-                if (timestamps.size() >= 64) throw new IllegalStateException("Video output timestamp budget exceeded");
-                long token = nextTokenUs; nextTokenUs += 1000;
-                long queuedNs=System.nanoTime();lastQueueDelayNs=queuedNs-frame.receivedNs;
-                codec.queueInputBuffer(index, 0, frame.data.length, token, 0);
-                timestamps.put(token,new Pending(frame.timeNs,queuedNs)); queuedFrames++;
-                return;
+            try {
+                int index = codec.dequeueInputBuffer(10000);
+                if (index >= 0) {
+                    ByteBuffer buffer = inputs[index]; buffer.clear();
+                    if (frame.data.length > buffer.remaining()) throw new IllegalStateException("Video frame exceeds decoder input capacity");
+                    buffer.put(frame.data);
+                    if (timestamps.size() >= 64) throw new IllegalStateException("Video output timestamp budget exceeded");
+                    long token = nextTokenUs; nextTokenUs += 1000;
+                    long queuedNs=System.nanoTime();lastQueueDelayNs=queuedNs-frame.receivedNs;
+                    codec.queueInputBuffer(index, 0, frame.data.length, token, 0);
+                    timestamps.put(token,new Pending(frame.timeNs,queuedNs)); queuedFrames++;
+                    return;
+                }
+            } catch(RuntimeException failure) {
+                if(!nativeHevc())throw failure;
+                nativeDecoderFailed(failure);return;
             }
             drain(stop);
+            if(codec==null)return;
             if (SystemClock.elapsedRealtime() > deadline) {
                 if (outputChanged() || stop.stopped()) return;
                 if (relayStallsWithoutFrame<2 && queue.recoverRelayStall(relayEpoch)) {
@@ -242,7 +301,9 @@ final class LegacyAvcPlayer {
                     android.util.Log.w("LegacyAvcPlayer","Relay decoder input stalled; waiting for a new IDR");
                     return;
                 }
-                throw new IllegalStateException("Video decoder input stalled");
+                IllegalStateException stalled=new IllegalStateException("Video decoder input stalled");
+                if(!nativeHevc())throw stalled;
+                nativeDecoderFailed(stalled);return;
             }
         }
     }
@@ -251,27 +312,44 @@ final class LegacyAvcPlayer {
         if (codec == null) return;
         for (int attempt=0; attempt<32; attempt++) {
             if(outputChanged())return;
-            int index = codec.dequeueOutputBuffer(output, 0);
+            int index;
+            try {index=codec.dequeueOutputBuffer(output,0);}
+            catch(RuntimeException failure) {
+                if(!nativeHevc())throw failure;
+                nativeDecoderFailed(failure);return;
+            }
             if (index >= 0) {
                 boolean frame = output.size > 0 && (output.flags & MediaCodec.BUFFER_FLAG_CODEC_CONFIG) == 0;
                 boolean render = false;
                 long sourcePts = AudioPlaybackClock.UNKNOWN;
+                Pending pending=null;
                 try {
                     if (frame) {
                         outputFrames++;
-                        Pending pending = timestamps.remove(output.presentationTimeUs);
-                        if (pending == null) throw new IllegalStateException("Video output has no source timestamp");
-                        sourcePts = pending.pts;lastDecodeDelayNs=System.nanoTime()-pending.queuedNs;
-                        render = readyToRender(sourcePts,stop) && !outputChanged() && !stop.stopped() && generation==queue.generation();
+                        pending = timestamps.remove(output.presentationTimeUs);
+                        if(pending!=null) {
+                            sourcePts = pending.pts;lastDecodeDelayNs=System.nanoTime()-pending.queuedNs;
+                            render = readyToRender(sourcePts,stop) && !outputChanged() && !stop.stopped() && generation==queue.generation();
+                        }
+                    }
+                } finally {
+                    try {
+                        if(render && alignedRelease && LegacyFramePacing.nativeTimestampSupported(android.os.Build.VERSION.SDK_INT)) {
+                            Api21.release(codec,index,releaseNs);nativeScheduledFrames++;
+                        } else {
+                            codec.releaseOutputBuffer(index,render);
+                            if(render && alignedRelease)softwarePacedFrames++;
+                        }
+                    } catch(RuntimeException failure) {
+                        if(!nativeHevc())throw failure;
+                        nativeDecoderFailed(failure);
                     }
                 }
-                finally {
-                    if(render && alignedRelease && LegacyFramePacing.nativeTimestampSupported(android.os.Build.VERSION.SDK_INT)) {
-                        Api21.release(codec,index,releaseNs);nativeScheduledFrames++;
-                    } else {
-                        codec.releaseOutputBuffer(index,render);
-                        if(render && alignedRelease)softwarePacedFrames++;
-                    }
+                if(codec==null)return;
+                if(frame && pending==null) {
+                    IllegalStateException missing=new IllegalStateException("Video output has no source timestamp");
+                    if(!nativeHevc())throw missing;
+                    nativeDecoderFailed(missing);return;
                 }
                 if(frame)queue.stats.output(generation,render,System.nanoTime());
                 if (frame && !render) droppedFrames++;
@@ -333,6 +411,11 @@ final class LegacyAvcPlayer {
         pacing.reset();
         MediaCodec previous = codec;
         codec = null; inputs = null; configuredHints=Collections.emptyMap(); timestamps.clear(); nextTokenUs=1000;
-        if (previous != null) previous.release();
+        if(previous!=null)try {previous.release();}
+        catch(RuntimeException cleanup) {
+            if(!nativeHevc())throw cleanup;
+            nativeHevcDecoderFailures++;
+            android.util.Log.w("LegacyAvcPlayer","Native HEVC decoder did not release cleanly",cleanup);
+        }
     }
 }

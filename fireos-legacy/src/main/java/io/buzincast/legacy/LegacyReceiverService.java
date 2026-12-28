@@ -46,7 +46,7 @@ public final class LegacyReceiverService extends Service {
     private static final String CHANNEL="buzin-legacy-receiver";
     interface Observer { void changed(State state); }
     static final class State {
-        final boolean desired,running,busy,video,networkWaiting,audioSuppressed,audioActive,alternatePlayback;
+        final boolean desired,running,busy,video,networkWaiting,audioSuppressed,audioActive,alternatePlayback,hevcEnabled;
         final String name,address,pin;
         final int port,width,height,connections;
         final Exception failure;
@@ -66,6 +66,7 @@ public final class LegacyReceiverService extends Service {
             video=relay!=null && !relay.closed?relay.decodedFrames>0:url==null?service.video:url.width>0 && url.height>0;
             audioSuppressed=service.systemMedia.suppressed();
             LegacyReceiverSession receiver=service.stopping?null:service.session;
+            hevcEnabled=receiver!=null && receiver.hevcEnabled();
             connections=receiver==null?0:receiver.connectionCount();
             audioActive=receiver!=null && receiver.audioActive();
             alternatePlayback=service.urlRequested || service.relay!=null && service.relay.receiving();

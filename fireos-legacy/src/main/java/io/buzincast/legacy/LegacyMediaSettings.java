@@ -50,6 +50,13 @@ final class LegacyMediaSettings {
             bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES),
             bool(settings,"scheduled_output_buffer_release",false),audioDecoderPolicy(settings),videoDecoderPolicy(settings));
     }
+    static String hevcMode(Map<String,?> settings) {
+        String requested=string(settings,"h265","off");
+        return ReceiverOptions.validHevcMode(requested)?requested:"off";
+    }
+    static ReceiverOptions applyHevc(ReceiverOptions options,Map<String,?> settings,boolean preview) {
+        return options.withHevcMode(preview?hevcMode(settings):"off");
+    }
     static io.buzincast.fireos3probe.LegacyAudioDecoderPolicy audioDecoderPolicy(Map<String,?> settings) {
         return new io.buzincast.fireos3probe.LegacyAudioDecoderPolicy(
             bool(settings,"force_sw_alac",true),bool(settings,"force_sw_aac",false),bool(settings,"priority",true));

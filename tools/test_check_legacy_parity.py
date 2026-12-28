@@ -1,9 +1,15 @@
 import unittest
 
-from check_legacy_parity import audit
+from check_legacy_parity import LEGACY, MODERN, audit
 
 
 class LegacyParityAuditTest(unittest.TestCase):
+    def test_all_modern_settings_labels_referenced_in_legacy_activity(self):
+        result = audit(MODERN.read_text(encoding="utf-8"), LEGACY.read_text(encoding="utf-8"))
+        self.assertTrue(result["modern_labels"])
+        self.assertEqual([], result["unmatched_labels"])
+        self.assertFalse(result["parity_verified"])
+
     def test_labels_not_descriptions(self):
         result = audit(
             "R.string.setting_port R.string.setting_port R.string.setting_port_desc "

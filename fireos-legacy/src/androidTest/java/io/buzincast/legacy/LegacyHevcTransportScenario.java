@@ -14,6 +14,7 @@ import io.buzincast.media.MirrorPacket;
 import io.buzincast.media.MirrorPacketCodec;
 import java.io.*;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicInteger;
 
 import static io.buzincast.legacy.LegacyApprovalScenario.await;
 import static io.buzincast.legacy.LegacyApprovalScenario.read;
@@ -65,7 +66,7 @@ final class LegacyHevcTransportScenario {
             if(nativeSession(runner,service)!=owner || owner.isClosed())throw new AssertionError("Relay replaced native receiver");
             result.putString("hevc_transport",capability);
             result.putString("hevc_avc_recovery","pass");
-            result.putString("hevc_recording",record(runner,activity,service,capability));
+            result.putString("hevc_recording",record(runner,activity,service,capability,result));
         } finally {
             ui(runner,()-> {service.relay().stop();service.stopUrl();});
         }
@@ -91,31 +92,78 @@ final class LegacyHevcTransportScenario {
             return output.decodedFrames>before && output.width==width && output.height==height && output.videoStats().hevc==hevc && output.videoStats().rendered>0;
         });
     }
-    private static String record(Instrumentation runner,Activity activity,LegacyReceiverService service,String capability) throws Exception {
+    private static String record(Instrumentation runner,Activity activity,LegacyReceiverService service,String capability,Bundle result) throws Exception {
         LegacyMirrorCapture capture=service.capture();
         byte[] frame=LegacyHevcDecodeScenario.captureFixture();
-        long base=System.nanoTime();
+        LegacyHevcDecodeScenario.replaySession(nativeSession(runner,service),frame,System.nanoTime(),false);
         if(!BuildConfig.RECORDING_ENABLED) {
-            capture.start();capture.video(frame,base,WIDTH,HEIGHT,true);
+            result.putString("hevc_capture_path","restricted_disabled");
+            capture.start();capture.video(frame,System.nanoTime(),WIDTH,HEIGHT,true);
             if(capture.active() || capture.busy() || capture.files().length!=0)
                 throw new AssertionError("Restricted edition accepted HEVC recording");
             return "restricted_disabled";
         }
-        if(!"decoded_cropped_main".equals(capability))return capability;
+        if(!"decoded_cropped_main".equals(capability)) {
+            result.putString("hevc_capture_path",capability);return capability;
+        }
+        ui(runner,()-> {
+            click(activity,"nav-settings");
+            if(new LegacyPreferences(activity).autoFullscreen())click(activity,"auto_fullscreen");
+        });
+        LegacyReceiverSession live=LegacyAdvertisementScenario.selectHevc(runner,activity,service,"on");
+        boolean nativePath=live.hevcEnabled();
+        result.putString("hevc_capture_path",nativePath?"native_session":"synthetic_sink");
         if(capture.files().length!=0)throw new AssertionError("Recording fixture requires an empty library");
         ui(runner,capture::start);
         if(!capture.active())throw new AssertionError("HEVC recording did not arm");
         // 40 ms stereo PCM per picture, exact 44.1 kHz sample count.
         short[] pcm=new short[1764*2];
         for(int i=0;i<pcm.length;i++)pcm[i]=(short)(Math.sin(i*.1)*1000);
-        for(int i=0;i<FRAMES;i++) {
-            long pts=base+i*40_000_000L;
-            capture.video(frame,pts,WIDTH,HEIGHT,true);capture.audio(pcm,0,pcm.length,pts);
-            if(!capture.active())throw new AssertionError("HEVC capture terminated: "+capture.state().message);
-            SystemClock.sleep(10);
+        long base=System.nanoTime();
+        LegacyReceiverSession.Capture production=(LegacyReceiverSession.Capture)read(runner,live,"capture");
+        AtomicInteger forwarded=new AtomicInteger();
+        if(nativePath) {
+            // Observe the production fan-out after JNI + player configuration.
+            // Each audio block follows its matching video in the recorder queue.
+            live.capture(new LegacyReceiverSession.Capture() {
+                @Override public boolean active() {return production.active();}
+                @Override public void ended() {production.ended();}
+                @Override public void audio(short[] data,int offset,int count,long pts) {production.audio(data,offset,count,pts);}
+                @Override public void video(byte[] data,long pts,int width,int height,boolean hevc) {
+                    if(!hevc || width!=WIDTH || height!=HEIGHT || pts!=base+forwarded.get()*40_000_000L ||
+                        !java.util.Arrays.equals(data,frame))throw new AssertionError("HEVC capture lost configuration, dimensions or PTS");
+                    production.video(data,pts,width,height,true);
+                    forwarded.incrementAndGet();
+                }
+            });
         }
-        await(()->capture.state().recording);
-        ui(runner,capture::stop);await(()->!capture.busy());
+        try {
+            byte[][] units=LegacyHevcDecodeScenario.relayFixture();
+            if(nativePath)for(int i=0;i<3;i++)LegacyHevcDecodeScenario.replaySession(live,units[i],base,true);
+            for(int i=0;i<FRAMES;i++) {
+                long pts=base+i*40_000_000L;
+                if(nativePath) {
+                    int expected=i+1;
+                    LegacyHevcDecodeScenario.replaySession(live,units[4],pts,true);
+                    await(()->forwarded.get()==expected || !capture.active());
+                } else capture.video(frame,pts,WIDTH,HEIGHT,true);
+                capture.audio(pcm,0,pcm.length,pts);
+                if(!capture.active())throw new AssertionError("HEVC capture terminated: "+capture.state().message);
+                SystemClock.sleep(nativePath?40:10);
+            }
+            if(nativePath) {
+                await(()->live.videoStats().hevc && live.videoStats().rendered>0);
+                if(forwarded.get()!=FRAMES || live.isClosed())throw new AssertionError("Incomplete native video capture");
+            }
+            await(()->capture.state().recording);
+        } finally {
+            if(nativePath)live.capture(production);
+            ui(runner,capture::stop);await(()->!capture.busy());
+        }
+        LegacyReceiverSession restored=LegacyAdvertisementScenario.selectHevc(runner,activity,service,"off");
+        if(restored.hevcEnabled())throw new AssertionError("HEVC remained enabled after selecting Off");
+        LegacyHevcDecodeScenario.replaySession(restored,frame,System.nanoTime(),false);
+        ui(runner,()->click(activity,"nav-tools"));
         File[] files=capture.files();
         if(files.length!=1 || files[0].length()<4096)throw new AssertionError("HEVC MKV was not created");
         String name=files[0].getName();

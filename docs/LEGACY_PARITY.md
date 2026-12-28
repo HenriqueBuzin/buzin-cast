@@ -149,9 +149,11 @@ reais nas duas versões e nos dispositivos-alvo.
   a ausência de evidências ou gravação em SDK/edição incompatível.
   Esses novos cenários ainda exigem CI verde; não são captura AirPlay
   nativa nem interoperabilidade física.
-  A negociação nativa HEVC passa a ter uma opção interna explícita,
-  desligada por padrão (nenhuma preferência do app ou anúncio de produção
-  é alterado). Apenas API21+, espelhamento anunciado e decoder Main que
+  A prévia de depuração das duas edições usa a preferência moderna
+  `h265` com `auto`, `on` e `off`. O padrão é desligado. A leitura preserva
+  o valor salvo mesmo em aparelho incompatível. O controle exibe a escolha
+  e o estado efetivo do receptor. A configuração de loja mantém AVC.
+  Apenas API21+, espelhamento anunciado e decoder Main que
   divulgue suporte às dimensões alinhadas e FPS do modo, com limite
   conservador de 1080p/60, podem autorizar o bit 42 e o callback H.265.
   O mesmo componente de decoder é selecionado por nome no player; se uma
@@ -164,9 +166,23 @@ reais nas duas versões e nos dispositivos-alvo.
   os bits 7/42 no TXT gerado e no plist RTSP /info, modo 336×256/30 e
   hashes dos artefatos. Esses testes não estabelecem negociação criptográfica
   com remetente Apple real, não substituem testes físicos e ainda exigem
-  CI verde. A configuração normal do app permanece AVC-only; não habilitar
-  a preferência nem publicar antes da validação de paridade. Inventário
-  de decoder não certifica desempenho.
+  CI verde. Inventário de decoder não certifica desempenho.
+  Automático usa uma lista conservadora de decoders conhecidos no legado.
+  Ligado admite outros fornecedores dentro dos mesmos limites de segurança.
+  A identificação de GPU e a comparação de desempenho AVC/HEVC da versão
+  atual ainda precisam ser validadas no legado. O player verifica o tamanho
+  codificado do SPS antes da captura e da reprodução. Erros de parâmetros
+  ou do decoder nativo invalidam o fluxo HEVC e permitem retomar em AVC.
+  O cenário `advertisement` altera a preferência na interface, espera a
+  substituição do receptor e verifica TXT AirPlay por DNS-SD, /server-info e
+  /info em automático, ligado, espelhamento oculto, restaurado e desligado.
+  Quando elegível, exige recuperação AVC na mesma sessão após SPS truncado.
+  A gravação na edição geral exige a passagem dos 60 quadros sintéticos
+  por JNI, player e callback de captura quando o modo padrão permite HEVC.
+  Caso o decoder local exista sem suporte ao modo anunciado, o relatório
+  distingue a entrada direta no gravador (`synthetic_sink`). O gate compara
+  a rota com a oferta medida no cenário de anúncio e impede classificá-la
+  como gravação da sessão nativa. Os novos testes aguardam validação Android.
 - Calibração: o controle remoto é interceptado pela Activity enquanto a
   prévia está aberta, inclusive sem foco no botão e em touch mode. A
   margem só persiste na liberação de OK; Voltar cancela. O cenário exige

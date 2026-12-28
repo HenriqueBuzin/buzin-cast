@@ -88,8 +88,11 @@ public final class LegacyReceiverSession {
         this.context = context.getApplicationContext();
         this.identity = identity; this.listener = listener; this.options=options;
         displayWidth=options==null?1280:options.width;displayHeight=options==null?720:options.height;displayFps=options==null?30:options.fps;
-        nativeHevcDecoder=LegacyHevcCapability.nativeDecoder(options!=null && options.hevcRequested,
-            options==null || options.advertiseMirroring,displayWidth,displayHeight,displayFps);
+        String hevcMode=options==null?"off":options.hevcMode;
+        boolean fireTv="auto".equals(hevcMode) && ("Amazon".equalsIgnoreCase(android.os.Build.MANUFACTURER) ||
+            this.context.getPackageManager().hasSystemFeature("amazon.hardware.fire_tv"));
+        nativeHevcDecoder=LegacyHevcCapability.nativeDecoder(hevcMode,options==null || options.advertiseMirroring,
+            displayWidth,displayHeight,displayFps,fireTv);
         media=new LegacyMedia(listener::mediaChanged);
         queue = new VideoFrameQueue(audioQueue, () -> { videoActive.set(false); listener.videoStopped(); },active-> {
             mirrorActive.set(active);if(active)streamEpoch.incrementAndGet();
@@ -142,6 +145,7 @@ public final class LegacyReceiverSession {
             }
         }, playbackClock,options!=null && options.lowLatency,options!=null && options.scheduledOutputBufferRelease,
             options==null?LegacyVideoDecoderPolicy.DEFAULT:options.videoDecoderPolicy,nativeHevcDecoder);
+        videoPlayer.nativeHevcFps(displayFps);
         worker = new Thread(this::run, "fireos3-live-receiver");
     }
 
@@ -261,6 +265,13 @@ public final class LegacyReceiverSession {
     }
 
     // Only the synthetic self-test calls this. The lock prevents use-after-free on stop.
+    boolean replayHevc(byte[] annexB,long timeNs) {
+        ByteBuffer packet=ByteBuffer.allocateDirect(annexB.length);packet.put(annexB);
+        synchronized(nativeLock) {
+            if(handle==0 || stopping.get())throw new IllegalStateException("Receiver stopped before HEVC replay");
+            return NativeReceiver.replayReceiverVideoCodec(handle,packet,annexB.length,timeNs,true);
+        }
+    }
     void replay(byte[] annexB, long timeNs) {
         ByteBuffer packet = ByteBuffer.allocateDirect(annexB.length); packet.put(annexB);
         synchronized (nativeLock) {
@@ -290,6 +301,7 @@ public final class LegacyReceiverSession {
         }
     }
     public boolean isClosed() { return closed.getCount()==0; }
+    public boolean hevcEnabled() {return nativeHevcDecoder!=null;}
     public int listeningPort() { return port; }
     public int connectionCount() {return queue.connectionCount();}
     public String localAddress() { return network == null ? null : network.address.getHostAddress(); }
@@ -312,6 +324,7 @@ public final class LegacyReceiverSession {
             if(stopping.get() || handle==0 || width==displayWidth && height==displayHeight && fps==displayFps)return false;
             if(nativeHevcDecoder!=null && !LegacyHevcCapability.supportsNativeDecoder(nativeHevcDecoder,width,height,fps))return false;
             if(!NativeReceiver.setDisplaySize(handle,width,height,fps))return false;
+            videoPlayer.nativeHevcFps(fps);
             displayWidth=width;displayHeight=height;displayFps=fps;return true;
         }
     }

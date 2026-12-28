@@ -381,8 +381,16 @@ public final class LegacyActivity extends Activity {
         Button close=button(this,R.string.buzin_close,true,dialog::dismiss);outer.addView(close);show(dialog);
         if(selected!=null)selected.requestFocus();else close.requestFocus();
     }
+    private TextView hevcSettingTitle;
+    private String hevcSettingLabel() {
+        String requested=decoderRateLabel(prefs.hevcMode());
+        String label=receiverState!=null && running && !busy?
+            effectiveLabel(requested,getString(receiverState.hevcEnabled?R.string.chip_on:R.string.chip_off)):requested;
+        return getString(R.string.setting_h265)+" · "+label;
+    }
     // Runtime callbacks must not replace controls between ACTION_DOWN and UP.
     private void refreshReceiverUi() {
+        if(hevcSettingTitle!=null)hevcSettingTitle.setText(hevcSettingLabel());
         refreshMediaUi();
         if(senderControls!=null) {
             if(!controlState.ready && senderControls.hasFocus()) {View nav=shell.findViewWithTag("nav-overview");if(nav!=null)nav.requestFocus();}
@@ -521,7 +529,7 @@ public final class LegacyActivity extends Activity {
         captureToggle=null;captureStatus=null;captureLibrary=null;captureFilesKey=null;captureSnapshot=null;
         relayStatus=relayDetails=relayAddress=null;relayListen=relayConnect=relayStop=null;
         downloadStatus=null;downloadLibrary=null;downloadCancel=null;downloadFilesKey=null;
-        receiverStatus=receiverLabel=diagnosticView=null;receiverToggle=null;
+        receiverStatus=receiverLabel=diagnosticView=hevcSettingTitle=null;receiverToggle=null;
         senderControls=null;
         root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFullscreen=null;previewFrame=null;debugPage=null;shownArtwork=null;
         View previous=getCurrentFocus();if(previous!=null && previous.getTag() instanceof String)lastFocus=(String)previous.getTag();
@@ -651,6 +659,12 @@ public final class LegacyActivity extends Activity {
                 new int[]{24,30,60,120},prefs::maxFps,this::restart));
         fps.setTag("max_fps");addSpaced(body,fps,-2);
         restartToggle(body,R.string.setting_overscanned,R.string.setting_overscanned_desc,"overscanned",prefs.overscanned());
+        if(LegacyPreferences.HEVC_PREVIEW) {
+            LinearLayout hevc=row(this,hevcSettingLabel(),getString(R.string.setting_h265_desc),
+                ()->decoderChoiceDialog(R.string.setting_h265,"h265",prefs.hevcMode(),prefs::hevcMode));
+            hevcSettingTitle=(TextView)hevc.getChildAt(0);
+            hevc.setTag("h265");addSpaced(body,hevc,-2);
+        }
         audioDecoderSetting(body,R.string.setting_sw_alac,"force_sw_alac",2);
         audioDecoderSetting(body,R.string.setting_sw_aac,"force_sw_aac",4);
         toggle(body,R.string.setting_sync_client_volume,R.string.setting_sync_client_volume_desc,"sync_client_volume",prefs.syncClientVolume());
@@ -689,7 +703,7 @@ public final class LegacyActivity extends Activity {
             LinearLayout rate=row(this,getString(R.string.setting_operating_rate)+" · "+decoderRateLabel(decoder.operatingRate),
                 getString(R.string.setting_operating_rate_desc)+" · "+getString(!rateSupported?R.string.legacy_decoder_hint_unavailable:
                     !"on".equals(decoder.operatingRate)?R.string.legacy_decoder_auto_default:R.string.legacy_decoder_hint_request),
-                this::decoderRateDialog);
+                ()->decoderChoiceDialog(R.string.setting_operating_rate,"operating-rate",prefs.videoDecoderPolicy().operatingRate,prefs::operatingRate));
             rate.setTag("operating_rate");addSpaced(body,rate,-2);
             restartToggle(body,R.string.setting_scheduled_output_buffer_release,
                 android.os.Build.VERSION.SDK_INT>=21?R.string.setting_scheduled_output_buffer_release_desc:R.string.legacy_software_frame_pacing_desc,
@@ -732,17 +746,17 @@ public final class LegacyActivity extends Activity {
     private String decoderRateLabel(String value) {
         return getString("on".equals(value)?R.string.chip_on:"off".equals(value)?R.string.chip_off:R.string.chip_auto);
     }
-    private void decoderRateDialog() {
+    private interface DecoderChoice {void save(String value);}
+    private void decoderChoiceDialog(int title,String tag,String current,DecoderChoice choice) {
         Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,-2);
-        addSpaced(outer,text(this,getString(R.string.setting_operating_rate),18,WHITE,true),-2);
+        addSpaced(outer,text(this,getString(title),18,WHITE,true),-2);
         Button selected=null;
         for(String value:new String[]{"auto","on","off"}) {
-            final String choice=value;
-            Button option=button(this,R.string.setting_operating_rate,false,()-> {
-                prefs.operatingRate(choice);dialog.dismiss();restart();
+            Button option=button(this,title,false,()-> {
+                choice.save(value);dialog.dismiss();restart();
             });
-            option.setText(decoderRateLabel(value));option.setTag("operating-rate-"+value);
-            option.setSelected(value.equals(prefs.videoDecoderPolicy().operatingRate));
+            option.setText(decoderRateLabel(value));option.setTag(tag+"-"+value);
+            option.setSelected(value.equals(current));
             addSpaced(outer,option,48);if(option.isSelected())selected=option;
         }
         outer.addView(button(this,R.string.tv_edit_cancel,false,dialog::dismiss));show(dialog);

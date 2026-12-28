@@ -124,7 +124,7 @@ def main():
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
     if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
     if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; not physical rotation or portrait decoder certification'
-    if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
+    if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, H.265 preference in AirPlay TXT and /info, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
     if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and live AudioTrack buffer allocation, live picture fit/calibration, connected idle preview, real stream diagnostics, requested decoder hints gated by SDK, AVC preview/fullscreen, local and relay HEVC, native HEVC offer/admission and synthetic JNI output; not Apple sender negotiation or physical decoder/orientation parity'
     if args.discovery:report['scope']=f'API{actual_sdk} real RTSP launch policy and USB-only no-fallback listener retirement/restoration on emulator; not actual USB tether or interface isolation validation'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
@@ -137,7 +137,7 @@ def main():
     if args.castv2:report['scope']='Actual API17 TLS1.2 with the owned experimental identity, shared Cast V2 discovery/protobuf/media/approval and key persistence/recovery; synthetic sender, no Google certification or protected services'
     if args.https:report['scope']='Public HTTPS media playback, photo redirect and permitted MP4 export with default Android roots; owned untrusted/wrong-hostname rejection; not universal server or physical-device validation'
     if args.relay:report['scope']='Shared BZCAST02 relay transport on API17 with native AES-GCM and independent PBKDF2/AES-GCM host peers; both roles, malformed frames, admission, queue bounds and teardown; not service/UI/decoded media or physical interoperability'
-    if args.hevc_transport:report['scope']=f'API{actual_sdk} authenticated local BZCAST02 sender, codec-switch/rejection and AVC recovery; synthetic HEVC capture tap, MKV/local playback/export/delete; not native HEVC negotiation or physical relay'
+    if args.hevc_transport:report['scope']=f'API{actual_sdk} authenticated local BZCAST02 sender, codec-switch/rejection and AVC recovery; synthetic HEVC input via eligible native session or capture sink, MKV/local playback/export/delete; not Apple sender negotiation or physical relay'
     if args.relay_app:report['scope']='Actual API17 relay Tools UI/service, decoded AVC Surface, timestamped PCM AudioTrack, native capture, native takeover, background/return and cleanup; synthetic local sender/receiver, not a physical multi-TV test'
     if display:report['display_init']=display
     def capture_native_view(source='legacy-metadata.b64',target='metadata-ui.png'):
@@ -274,6 +274,8 @@ def main():
             restricted=args.package.endswith('deat.legacy.preview')
             recording='restricted_disabled' if restricted else ('recorded_cropped_main' if report['hevc_transport']=='decoded_cropped_main' else report['hevc_transport'])
             report['hevc_recording']=instrumentation_value(result,'hevc_recording',(recording,))
+            paths=('native_session','synthetic_sink') if recording=='recorded_cropped_main' else (recording,)
+            report['hevc_capture_path']=instrumentation_value(result,'hevc_capture_path',paths)
         if 'INSTRUMENTATION_RESULT: '+expected not in result:raise AssertionError('Test APK did not run the requested scenario')
         report['instrumentation_result']=expected
         if args.recording and not args.package.endswith('deat.legacy.preview'):
@@ -292,12 +294,14 @@ def main():
                 raise AssertionError('Missing AirPlay sender volume scenario')
             report['sender_volume_runtime']='pass'
         if args.orientation or args.advertisement:
-            from check_legacy_wire_settings import evidence, filenames
+            from check_legacy_wire_settings import evidence, filenames, hevc_setting_states
             scenario='orientation' if args.orientation else 'advertisement'
+            if args.advertisement:
+                report['hevc_setting']=instrumentation_value(result,'hevc_setting',hevc_setting_states(args.device_sdk))
             for filename in filenames(scenario):
                 payload=base64.b64decode(adb('shell','run-as',args.package,'cat',f'files/{filename}.b64').strip(),validate=True)
                 (args.output/filename).write_bytes(payload)
-            report['wire_settings']=evidence(args.output,scenario)
+            report['wire_settings']=evidence(args.output,scenario,report.get('hevc_setting'))
         if args.approval:capture_native_view('legacy-approval.b64','approval-ui.png')
         if args.pin:capture_native_view('legacy-pin.b64','pin-ui.png')
         if args.download and not args.package.endswith('deat.legacy.preview'):

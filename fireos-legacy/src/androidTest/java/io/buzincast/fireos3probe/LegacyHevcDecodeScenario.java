@@ -42,6 +42,27 @@ public final class LegacyHevcDecodeScenario {
             annex("AgHQCXiDsJgAAKiA"),
             annex("KAGsdiQr/tyXYJ58Zad/ymfE0AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAArYA=")};
     }
+    public static void replaySession(LegacyReceiverSession session,byte[] bytes,long pts,boolean expected) {
+        if(session.replayHevc(bytes,pts)!=expected)throw new AssertionError("Native HEVC session admission differs");
+    }
+    /** The live receiver must survive malformed native input without a service restart. */
+    public static void verifyAvcRecovery(LegacyReceiverSession session,byte[] avc) throws Exception {
+        long drops=session.videoStats().drops;
+        replaySession(session,new byte[]{0,0,0,1,0x42,1},System.nanoTime(),true);
+        long deadline=SystemClock.elapsedRealtime()+5000;
+        while(session.videoStats().drops==drops && !session.isClosed() && SystemClock.elapsedRealtime()<deadline)
+            SystemClock.sleep(20);
+        if(session.videoStats().drops<=drops || session.isClosed())throw new AssertionError("Native SPS rejection lost the live receiver");
+        long rendered=session.videoStats().rendered;
+        for(int i=0;i<16 && session.videoStats().rendered==rendered;i++) {
+            session.replay(avc,System.nanoTime());SystemClock.sleep(80);
+        }
+        deadline=SystemClock.elapsedRealtime()+5000;
+        while(session.videoStats().rendered==rendered && !session.isClosed() && SystemClock.elapsedRealtime()<deadline)
+            SystemClock.sleep(20);
+        if(session.isClosed() || session.videoStats().hevc || session.videoStats().rendered<=rendered)
+            throw new AssertionError("Native AVC failed to recover in the same HEVC session");
+    }
     public static byte[] captureFixture() {
         byte[][] units=relayFixture();
         HevcConfig.Collector collector=new HevcConfig.Collector();
@@ -95,6 +116,20 @@ public final class LegacyHevcDecodeScenario {
         },"local-hevc-validation");
         worker.start();
         try {
+            if(handle!=0) {
+                // A truncated replacement SPS invalidates the previous configuration.
+                // The following bare IDR must not reach capture or the decoder.
+                long before=System.nanoTime();
+                input(queue,handle,vps,before);input(queue,handle,sps,before);input(queue,handle,pps,before);
+                input(queue,handle,new byte[]{0,0,0,1,0x42,1},before);
+                input(queue,handle,idr,before);
+                long deadline=SystemClock.elapsedRealtime()+5000;
+                while(player.skippedUntilIdr==0 && failure.get()==null && SystemClock.elapsedRealtime()<deadline)
+                    SystemClock.sleep(10);
+                if(failure.get()!=null)throw new AssertionError("Malformed SPS terminated native video",failure.get());
+                if(player.nativeHevcRejections!=1 || player.skippedUntilIdr!=1 || capturedKey.get() || player.queuedFrames!=0)
+                    throw new AssertionError("Invalid SPS retained stale native HEVC configuration");
+            }
             long pts=System.nanoTime();
             input(queue,handle,vps,pts);input(queue,handle,sps,pts);input(queue,handle,pps,pts);
             input(queue,handle,inter,pts); // must wait for random-access picture
@@ -105,7 +140,8 @@ public final class LegacyHevcDecodeScenario {
             long until=SystemClock.elapsedRealtime()+10000;
             while(player.renderedFrames==0 && failure.get()==null && SystemClock.elapsedRealtime()<until)SystemClock.sleep(20);
             if(failure.get()!=null)throw new AssertionError("HEVC local codec failed",failure.get());
-            if(!size.get() || !capturedKey.get() || !queue.stats.snapshot(System.nanoTime()).hevc || player.renderedFrames==0 || player.skippedUntilIdr==0)
+            if(!size.get() || !capturedKey.get() || !queue.stats.snapshot(System.nanoTime()).hevc || player.renderedFrames==0 ||
+                    player.skippedUntilIdr<(handle==0?1:2))
                 throw new AssertionError("HEVC did not decode cropped video after a random-access picture");
         } finally {
             stop.set(true);queue.close();worker.join(5000);
@@ -113,6 +149,8 @@ public final class LegacyHevcDecodeScenario {
             if(worker.isAlive())throw new AssertionError("HEVC codec worker did not release its surface");
             runner.runOnMainSync(()->texture.get().release());
         }
+        if(failure.get()!=null)throw new AssertionError("HEVC codec cleanup failed",failure.get());
+        if(player.nativeHevcDecoderFailures!=0)throw new AssertionError("Native HEVC decoder reported a failure");
         return "decoded_cropped_main";
     }
     /** Isolated ephemeral native receiver; no network publication or real sender negotiation. */

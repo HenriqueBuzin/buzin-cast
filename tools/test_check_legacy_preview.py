@@ -19,17 +19,38 @@ def native_hevc_fixture(folder, state):
     return native_hevc_evidence(folder,state)
 
 
-def codec_packet(cn, features, force_raop=False):
+def codec_packet(cn, features, force_raop=False, *, extra_raop=None):
     # A question plus compressed owner name in the TXT response; this is a
     # synthetic DNS message, never presented as emulator evidence.
     raop=bool(cn) or force_raop
     service=b"_raop" if raop else b"_airplay"
     name=b"".join(bytes([len(label)])+label for label in (service,b"_tcp",b"local"))+b"\x00"
-    flags=f"0x{features:X},0x0".encode("ascii")
-    entries=([b"cn="+cn.encode("ascii"),b"ft="+flags,b"md=0,1,2",b"sr=44100",b"ss=16",b"ch=2"] if raop else [b"features="+flags])
-    data=b"".join(bytes([len(entry)])+entry for entry in entries)
-    return (struct.pack("!HHHHHH",0xB018,0x8400,1,1,0,0)+name+struct.pack("!HH",12,1)+
-        b"\x04test\xc0\x0c"+struct.pack("!HHIH",16,0x8001,120,len(data))+data)
+    def txt(owner, bits, audio_codecs):
+        flags=f"0x{bits&0xffffffff:X},0x{bits>>32:X}".encode("ascii")
+        entries=([b"cn="+audio_codecs.encode("ascii"),b"ft="+flags,b"md=0,1,2",b"sr=44100",b"ss=16",b"ch=2"]
+                 if audio_codecs is not None else [b"features="+flags])
+        data=b"".join(bytes([len(entry)])+entry for entry in entries)
+        return b"\x04test"+owner+struct.pack("!HHIH",16,0x8001,120,len(data))+data
+    extra = b""
+    if extra_raop is not None:
+        extra = txt(b"\x05_raop\x04_tcp\x05local\x00", extra_raop, "0,2,3")
+    return (struct.pack("!HHHHHH",0xB018,0x8400,1,1,0,int(bool(extra)))+name+struct.pack("!HH",12,1)+
+        txt(b"\xc0\x0c", features, cn if raop else None)+extra)
+
+
+def hevc_setting_fixture(folder, state):
+    offered = {"automatic": ("auto", "on", "restored"), "manual_only": ("on", "restored")}.get(state, ())
+    mode = dict(width=1280, height=720, widthPixels=1280, heightPixels=720, maxFPS=30, refreshRate=1/30, overscanned=False)
+    for case in ("auto", "on", "hidden", "restored", "off"):
+        flags = MEDIA_FEATURES | AUDIO_FEATURE | CODEC_CASES["aac"][1]
+        if case == "hidden":
+            flags ^= 1 << 7
+        if case in offered:
+            flags |= 1 << 42
+        packet = codec_packet("", flags, extra_raop=flags if case == "on" else None)
+        (folder / f"advertisement-hevc-{case}.dns").write_bytes(packet)
+        (folder / f"advertisement-hevc-{case}.plist").write_bytes(
+            plistlib.dumps({"features": flags, "displays": [mode]}, fmt=plistlib.FMT_BINARY))
 
 
 def pcm_fixture():
@@ -91,7 +112,9 @@ class PreviewGateTest(unittest.TestCase):
                             (folder/f"advertisement-codecs-{name}.dns").write_bytes(codec_packet(cn,flags))
                             (folder/f"advertisement-codecs-{name}.plist").write_bytes(plistlib.dumps({"features":flags},fmt=plistlib.FMT_BINARY))
                         (folder/"advertisement-pcm.bin").write_bytes(pcm_fixture())
-                    data["wire_settings"]=wire_evidence(folder,scenario)
+                        data["hevc_setting"] = "unsupported_api" if api == 17 else "automatic"
+                        hevc_setting_fixture(folder, data["hevc_setting"])
+                    data["wire_settings"]=wire_evidence(folder,scenario,data.get("hevc_setting"))
                 if scenario == "controls":
                     data["sender_volume_runtime"] = "pass"
                 if scenario == "media_settings":
@@ -104,6 +127,7 @@ class PreviewGateTest(unittest.TestCase):
                     data["hevc_transport"]="unsupported_api" if api<21 else "decoded_cropped_main"
                     data["hevc_avc_recovery"]="pass"
                     data["hevc_recording"]="restricted_disabled" if regional else ("unsupported_api" if api<21 else "recorded_cropped_main")
+                    data["hevc_capture_path"]="native_session" if not regional and api>=21 else data["hevc_recording"]
                     if not regional and api==22:
                         path=folder/"synthetic-hevc-recording.mkv"
                         path.write_bytes(b"mock HEVC recording for gate tests")
@@ -282,14 +306,21 @@ class PreviewGateTest(unittest.TestCase):
         self.modify(17, "media_settings", instrumentation_result=old)
         self.modify(22, "media_settings", hevc_preview="unsupported_api")
         report = self.gate(PACKAGES[0])
-        self.assertEqual(3, len(report["errors"]))
-        self.assertEqual(21, len(report["verified"]))
+        self.assertTrue(any("without local decoder evidence" in e for e in report["errors"]))
+        self.assertEqual(4, len(report["errors"]))
+        self.assertEqual(20, len(report["verified"]))
+
+    def set_hevc_setting(self, api, state):
+        folder = self.path(api, "advertisement").parent
+        hevc_setting_fixture(folder, state)
+        self.modify(api, "advertisement", hevc_setting=state, wire_settings=wire_evidence(folder, "advertisement", state))
 
     def test_distinguishes_api22_device_without_hevc_decoder(self):
         self.write_reports(PACKAGES[0])
+        self.set_hevc_setting(22, "unsupported_mode")
         self.modify(22, "media_settings", hevc_preview="no_decoder", hevc_relay="no_decoder", hevc_native="unsupported_mode", hevc_native_wire=native_hevc_fixture(self.path(22,"media_settings").parent,"unsupported_mode"))
         data=json.loads(self.path(22,"hevc_transport").read_text())
-        data.update(hevc_transport="no_decoder",hevc_recording="no_decoder")
+        data.update(hevc_transport="no_decoder",hevc_recording="no_decoder",hevc_capture_path="no_decoder")
         del data["hevc_recording_check"]
         self.write(22,"hevc_transport",data)
         (self.path(22,"hevc_transport").parent/"synthetic-hevc-recording.mkv").unlink()
@@ -340,6 +371,80 @@ class PreviewGateTest(unittest.TestCase):
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
         self.assertEqual(22, len(report["verified"]))
+
+    def test_requires_native_capture_for_advertised_receiver(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(22,"hevc_transport",hevc_capture_path="synthetic_sink")
+        self.assertTrue(any("capture path" in error for error in self.gate(PACKAGES[0])["errors"]))
+        self.write_reports(PACKAGES[1])
+        self.modify(22,"hevc_transport",hevc_capture_path="native_session")
+        self.assertTrue(any("capture path" in error for error in self.gate(PACKAGES[1])["errors"]))
+
+    def test_hevc_setting_states_and_sdk_restrictions(self):
+        self.write_reports(PACKAGES[0])
+        for state in ("unsupported_mode", "manual_only", "automatic"):
+            self.set_hevc_setting(22, state)
+            self.modify(22,"hevc_transport",hevc_capture_path="synthetic_sink" if state=="unsupported_mode" else "native_session")
+            self.assertEqual([], self.gate(PACKAGES[0])["errors"])
+        # Even a matching set of DNS and RTSP artifacts cannot authorize
+        # HEVC on API17, or a pre-21 classification on API22.
+        self.set_hevc_setting(17, "automatic")
+        self.set_hevc_setting(22, "unsupported_api")
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(3, len(report["errors"]))
+        self.assertTrue(all("H.265 setting state for SDK" in e for e in report["errors"]))
+        self.modify(17, "advertisement", hevc_setting=None)
+        self.modify(22, "advertisement", hevc_setting="unknown")
+        self.assertEqual(3, len(self.gate(PACKAGES[0])["errors"]))
+
+    def test_hevc_setting_requires_airplay_txt_and_both_feature_words(self):
+        self.write_reports(PACKAGES[1])
+        folder = self.path(22, "advertisement").parent
+        for state in ("unsupported_mode", "manual_only"):
+            with self.assertRaisesRegex(ValueError, "AirPlay codec feature flags"):
+                wire_evidence(folder, "advertisement", state)
+        bits = MEDIA_FEATURES | AUDIO_FEATURE | CODEC_CASES["aac"][1]
+        enabled = bits | (1 << 42)
+        for case, packet in (
+                ("on", codec_packet("0,2,3", enabled)),
+                ("on", codec_packet("", enabled, extra_raop=bits)),
+                ("auto", codec_packet("", bits)),
+                ("restored", codec_packet("", bits)),
+                ("hidden", codec_packet("", bits)),
+                ("hidden", codec_packet("", enabled ^ (1 << 7))),
+                ("off", codec_packet("", enabled)),
+                ("off", codec_packet("", bits ^ AUDIO_FEATURE)),
+                ("on", codec_packet("", enabled ^ PCM_FEATURE))):
+            with self.subTest(case=case):
+                hevc_setting_fixture(folder, "automatic")
+                (folder / f"advertisement-hevc-{case}.dns").write_bytes(packet)
+                with self.assertRaisesRegex(ValueError, "TXT|feature flags"):
+                    wire_evidence(folder, "advertisement", "automatic")
+
+    def test_hevc_setting_rejects_plist_display_mismatch_and_digest_changes(self):
+        self.write_reports(PACKAGES[0])
+        folder = self.path(22, "advertisement").parent
+        path = folder / "advertisement-hevc-on.plist"
+        original = path.read_bytes()
+        value = plistlib.loads(original)
+        value["features"] ^= 1 << 42
+        path.write_bytes(plistlib.dumps(value, fmt=plistlib.FMT_BINARY))
+        with self.assertRaisesRegex(ValueError, "/info codec feature flags"):
+            wire_evidence(folder, "advertisement", "automatic")
+        for change in (dict(overscanned=True), dict(width=640, widthPixels=640), dict(maxFPS=60, refreshRate=1/60)):
+            value = plistlib.loads(original)
+            value["displays"][0].update(change)
+            path.write_bytes(plistlib.dumps(value, fmt=plistlib.FMT_BINARY))
+            with self.assertRaisesRegex(ValueError, "advertised display"):
+                wire_evidence(folder, "advertisement", "automatic")
+        # Keep the measured bits unchanged and alter an unrelated bit.
+        value = plistlib.loads(original)
+        value["features"] ^= 1 << 41
+        path.write_bytes(plistlib.dumps(value, fmt=plistlib.FMT_BINARY))
+        self.assertTrue(any("Wire settings evidence" in e for e in self.gate(PACKAGES[0])["errors"]))
+        path.write_bytes(original)
+        (folder / "advertisement-hevc-auto.dns").unlink()
+        self.assertTrue(any("advertisement-hevc-auto.dns" in e for e in self.gate(PACKAGES[0])["errors"]))
 
     def test_requires_actual_wire_display_and_latency_in_both_apis(self):
         self.write_reports(PACKAGES[0])

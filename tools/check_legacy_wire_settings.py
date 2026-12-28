@@ -21,6 +21,12 @@ MEDIA_FEATURES = (1 << 0) | (1 << 4) | (1 << 7)
 AUDIO_FEATURE = 1 << 9
 CODEC_FEATURES = (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21)
 OFFER_MASK = MEDIA_FEATURES | AUDIO_FEATURE | CODEC_FEATURES
+HEVC_FEATURE = 1 << 42
+HEVC_SETTINGS = ("auto", "on", "hidden", "restored", "off")
+
+
+def hevc_setting_states(sdk):
+    return ("unsupported_api",) if sdk < 21 else ("unsupported_mode", "manual_only", "automatic")
 
 
 def filenames(scenario):
@@ -30,6 +36,7 @@ def filenames(scenario):
         return ([f"advertisement-{name}.plist" for name in ADVERTISEMENT_NAMES] +
                 [f"advertisement-{name}.rtsp" for name in LATENCY_NAMES] +
                 [f"advertisement-codecs-{name}.{suffix}" for name in CODEC_CASES for suffix in ("dns", "plist")] +
+                [f"advertisement-hevc-{name}.{suffix}" for name in HEVC_SETTINGS for suffix in ("dns", "plist")] +
                 ["advertisement-pcm.bin"])
     raise ValueError("Unknown settings evidence scenario")
 
@@ -108,13 +115,17 @@ def dns_txt(payload):
     return result
 
 
-def feature_bits(value):
+def feature_bits(value, mask=OFFER_MASK):
     if not isinstance(value, bytes) or not re.fullmatch(rb"0x[0-9a-fA-F]{1,8},0x[0-9a-fA-F]{1,8}", value):
         raise ValueError("Malformed DNS feature flags")
-    return int(value.split(b",")[0], 16) & OFFER_MASK
+    low, high = (int(word, 16) for word in value.split(b","))
+    return (low | high << 32) & mask
 
 
-def codec_dns(packet, cn, expected):
+def codec_dns(packet, cn, expected, *, hevc_setting=False):
+    # A discovery response can be split across packets. The audio cases save
+    # the packet containing RAOP, while H.265 controls save the AirPlay TXT.
+    mask = OFFER_MASK | HEVC_FEATURE if hevc_setting else OFFER_MASK
     if not 12 <= len(packet) <= 9000:
         raise ValueError("Invalid DNS evidence size")
     identifier, flags, qd, an, ns, ar = struct.unpack_from("!HHHHHH", packet)
@@ -144,28 +155,28 @@ def codec_dns(packet, cn, expected):
                 if (rrclass & 0x7fff != 1 or record.get(b"cn") != cn.encode("ascii") or
                         record.get(b"md") != b"0,1,2" or record.get(b"sr") != b"44100" or
                         record.get(b"ss") != b"16" or record.get(b"ch") != b"2" or
-                        feature_bits(record.get(b"ft")) != expected):
+                        feature_bits(record.get(b"ft"), mask) != expected):
                     raise ValueError("Wrong RAOP codec, metadata or feature flags on wire")
                 raop = True
         elif name[-3:] == (b"_airplay", b"_tcp", b"local") and kind == 16:
             record = dns_txt(packet[offset:end])
-            if rrclass & 0x7fff != 1 or feature_bits(record.get(b"features")) != expected:
+            if rrclass & 0x7fff != 1 or feature_bits(record.get(b"features"), mask) != expected:
                 raise ValueError("Wrong AirPlay codec feature flags on wire")
             airplay = True
         offset = end
-    if offset != len(packet) or (cn and not raop) or (not cn and not airplay):
+    if offset != len(packet) or not (airplay if hevc_setting or not cn else raop):
         raise ValueError("Missing complete codec TXT response")
-    return {"cn": cn, "raop_txt": raop, "airplay_txt": airplay}
+    return {"cn": cn if raop else "", "raop_txt": raop, "airplay_txt": airplay}
 
 
-def codec_plist(payload, expected):
+def codec_plist(payload, expected, mask=OFFER_MASK):
     if not payload.startswith(b"bplist00") or len(payload) > 262144:
         raise ValueError("Missing native binary codec plist")
     value = plistlib.loads(payload)
     features = value.get("features") if isinstance(value, dict) else None
-    if type(features) is not int or not 0 <= features < 1 << 64 or features & OFFER_MASK != expected:
+    if type(features) is not int or not 0 <= features < 1 << 64 or features & mask != expected:
         raise ValueError("Native /info codec feature flags differ")
-    return features & OFFER_MASK
+    return features & mask
 
 
 def pcm_capture(payload):
@@ -197,7 +208,28 @@ def pcm_capture(payload):
     return {"frames": frame, "sample_rate": 44100, "channels": 2, "blocks": blocks}
 
 
-def evidence(folder, scenario):
+def hevc_advertisements(data, default, state):
+    if state not in ("unsupported_api", "unsupported_mode", "manual_only", "automatic"):
+        raise ValueError("Missing or invalid H.265 setting state")
+    cn, codecs = CODEC_CASES["aac"]
+    cases = {}
+    for name in HEVC_SETTINGS:
+        expected = MEDIA_FEATURES | AUDIO_FEATURE | codecs
+        if name == "hidden":
+            expected &= ~(1 << 7)
+        if ((name == "auto" and state == "automatic") or
+                (name in ("on", "restored") and state in ("manual_only", "automatic"))):
+            expected |= HEVC_FEATURE
+        stem = f"advertisement-hevc-{name}"
+        payload = data[stem + ".plist"]
+        if display(payload) != default:
+            raise ValueError(f"H.265 setting changed the advertised display: {name}")
+        cases[name] = codec_dns(data[stem + ".dns"], cn, expected, hevc_setting=True)
+        cases[name]["native_features"] = codec_plist(payload, expected, OFFER_MASK | HEVC_FEATURE)
+    return {"state": state, "cases": cases}
+
+
+def evidence(folder, scenario, hevc_setting=None):
     data = {name: (folder / name).read_bytes() for name in filenames(scenario)}
     hashes = {name: hashlib.sha256(payload).hexdigest() for name, payload in data.items()}
     if scenario == "orientation":
@@ -224,12 +256,13 @@ def evidence(folder, scenario):
             codecs[name] = codec_dns(data[stem + ".dns"], cn, expected)
             codecs[name]["native_features"] = codec_plist(data[stem + ".plist"], expected)
         result = {"default": default, "overscan": overscan, "latency_samples": samples, "codecs": codecs,
+                  "hevc": hevc_advertisements(data, default, hevc_setting),
                   "pcm_capture": pcm_capture(data["advertisement-pcm.bin"])}
     return {"sha256": hashes, "measurements": result}
 
 
 NATIVE_HEVC_CASES = ("off", "hidden", "requested")
-NATIVE_HEVC_MASK = (1 << 7) | (1 << 42)
+NATIVE_HEVC_MASK = (1 << 7) | HEVC_FEATURE
 
 
 def native_hevc_filenames():
@@ -251,10 +284,7 @@ def native_hevc_evidence(folder, state):
         features = value.get("features") if isinstance(value, dict) else None
         if type(features) is not int or not 0 <= features < 1 << 64 or features & NATIVE_HEVC_MASK != expected:
             raise ValueError(f"Native HEVC /info feature flags differ: {case}")
-        if not re.fullmatch(rb"0x[0-9a-fA-F]{1,8},0x[0-9a-fA-F]{1,8}", txt):
-            raise ValueError("Malformed native HEVC TXT flags")
-        low, high = (int(word, 16) for word in txt.split(b","))
-        if (low | high << 32) & NATIVE_HEVC_MASK != expected:
+        if feature_bits(txt, NATIVE_HEVC_MASK) != expected:
             raise ValueError(f"Native HEVC TXT feature flags differ: {case}")
         if case != "hidden" and display(payload) != {"width": 336, "height": 256, "fps": 30, "overscanned": False}:
             raise ValueError("Native HEVC advertised mode differs")

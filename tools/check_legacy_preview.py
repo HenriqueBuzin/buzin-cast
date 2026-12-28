@@ -7,7 +7,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from check_legacy_wire_settings import evidence as wire_evidence, native_hevc_evidence
+from check_legacy_wire_settings import evidence as wire_evidence, hevc_setting_states, native_hevc_evidence
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
 INSTRUMENTATION = {
@@ -106,7 +106,15 @@ def check(apk, test_apk, package, evidence):
                 if (item.get("test_apk_sha256"), item.get("instrumentation_result")) != (test_hash, scenarios[scenario]):
                     raise ValueError("Wrong instrumentation APK or scenario")
                 if scenario in ("advertisement","orientation"):
-                    if item.get("wire_settings") != wire_evidence(evidence / f"api{api}" / scenario,scenario):
+                    setting = item.get("hevc_setting")
+                    if scenario == "advertisement":
+                        if setting not in hevc_setting_states(api):
+                            raise ValueError("Missing or incompatible H.265 setting state for SDK")
+                        if setting in ("automatic", "manual_only"):
+                            local = json.loads((evidence / f"api{api}" / "media_settings" / "report.json").read_text(encoding="utf-8"))
+                            if local.get("hevc_preview") != "decoded_cropped_main":
+                                raise ValueError("H.265 setting advertised without local decoder evidence")
+                    if item.get("wire_settings") != wire_evidence(evidence / name, scenario, setting):
                         raise ValueError("Wire settings evidence missing or differs from captured response")
                 if scenario == "orientation" and item.get("orientation_runtime") != "pass":
                     raise ValueError("Missing native orientation evidence")
@@ -143,6 +151,15 @@ def check(apk, test_apk, package, evidence):
                     recording="restricted_disabled" if restricted else ("recorded_cropped_main" if capability=="decoded_cropped_main" else capability)
                     if item.get("hevc_recording")!=recording:
                         raise ValueError("Missing or inconsistent HEVC recording evidence")
+                    if recording=="recorded_cropped_main":
+                        offer=json.loads((evidence / f"api{api}" / "advertisement" / "report.json").read_text(encoding="utf-8"))
+                        if offer.get("hevc_setting") not in hevc_setting_states(api):
+                            raise ValueError("Missing or incompatible H.265 setting state for SDK during capture")
+                        expected_path="native_session" if offer["hevc_setting"] in ("automatic","manual_only") else "synthetic_sink"
+                    else:
+                        expected_path=recording
+                    if item.get("hevc_capture_path")!=expected_path:
+                        raise ValueError("HEVC capture path differs from the native offer or edition")
                     path=evidence / name / "synthetic-hevc-recording.mkv"
                     if recording=="recorded_cropped_main":
                         expected={"video_codec":"hevc","width":322,"height":242,"video_packets":60,"audio_codec":"pcm_s16le","sample_rate":44100,"channels":2,"pcm_packets":60,"independent_decode":"pass","sha256":digest(path)}

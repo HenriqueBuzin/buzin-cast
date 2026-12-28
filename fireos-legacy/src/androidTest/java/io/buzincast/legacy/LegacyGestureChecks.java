@@ -69,7 +69,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 LegacyOrientationScenario.check(this,activity);
                 result.putString("orientation","rtsp_display_modes_live_orientation_same_native_receiver_and_surface");
             } else if(advertisement) {
-                LegacyAdvertisementScenario.check(this,activity);
+                result.putString("hevc_setting",LegacyAdvertisementScenario.check(this,activity));
                 result.putString("advertisement","wire_dnssd_and_native_info_advertisement_restart_and_sender_settings");
             } else if(mediaSettings) {
                 LegacyMediaSettingsScenario.check(this,activity);

@@ -13,6 +13,22 @@ public class LegacyMediaSettingsTest {
     private ReceiverOptions read(Map<String,?> settings) {
         return LegacyMediaSettings.options(Collections.unmodifiableMap(settings),aftm,"TV",7000);
     }
+    @Test public void hevcIsPreviewOnlyAndReadingNeverRepairsOrOverwritesMigratedValues() {
+        Map<String,Object> settings=new HashMap<>();
+        assertEquals("off",LegacyMediaSettings.hevcMode(settings));
+        for(Object raw:new Object[]{"on","auto","off","ON","invalid",true,0,null}) {
+            settings.put("h265",raw);
+            settings.put("advertise_mirroring",false);
+            Map<String,Object> before=new HashMap<>(settings);
+            ReceiverOptions base=read(settings);
+            String expected="on".equals(raw)?"on":"auto".equals(raw)?"auto":"off";
+            ReceiverOptions preview=LegacyMediaSettings.applyHevc(base,settings,true);
+            assertEquals(expected,preview.hevcMode);
+            assertFalse(preview.advertiseMirroring);
+            assertEquals("off",LegacyMediaSettings.applyHevc(preview,settings,false).hevcMode);
+            assertEquals(before,settings);
+        }
+    }
     @Test public void symbolicResolutionDoesNotResetOtherMigratedSettings() {
         Map<String,Object> settings=new HashMap<>();
         settings.put("experience_profile","Jogos");
