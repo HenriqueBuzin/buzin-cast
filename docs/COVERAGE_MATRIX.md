@@ -5731,3 +5731,42 @@ rejection. Local result: 136/136 coverage automation tests passed;
 workflow YAML, Bash syntax and diff validation passed. The local
 executor still has no Android SDK; hosted compilation and real
 emulator execution of both new jobs remain pending.
+
+### Mounted playback speed selector and actual player ownership (2026-12-28)
+
+The previous full run 52290263121 on `16e38e8` was still processing
+the remaining DEAT and compatibility replays, with six accepted
+snapshots. No new source revision has been certified; the historical
+Normal report from five APIs is evidence of 97.944% instructions,
+90.581% branches, 99.1855% lines and 99.5624% native branches, not
+current four-edition acceptance.
+
+The prior contracts independently exercised speed preset/step controls
+in a composed host and the bound player's model-level silence-skipping
+command. A new MainActivity instrumentation method closes the gap
+between those layers. With the real receiver and a local 40-second
+video fixture paused, it uses touchscreen input to reveal the actual
+toolbar and open the speed selector. Selecting the 1.5 preset and
+toggling the visible silence-skipping switch must reach the real
+ExoPlayer, the service's observed playback snapshot and the bound
+ViewModel simultaneously, without resuming playback. The switch is
+exercised in both directions and re-enabled. The method then sends a
+single remote Back to dismiss the selector, positively verifies the
+player regains its toolbar/remote interaction, and checks that the
+original playback owner, player, URL and chosen parameters are intact.
+A new real playback of the same URL must create a new session and
+player with normal speed and silence skipping disabled. No fake
+playback, internal direct parameter calls, or relaxed acceptance gate
+are introduced.
+
+The new method is explicitly retained in the standard, compatibility,
+graphics and latest focused cohorts, including the DEAT/API32 and
+Compat-DEAT/API22 diagnostics, as well as every complete sealed replay.
+The nine job inventories are now Normal/API25 203, Compat/API22 83,
+Compat-DEAT/API22 83, Normal/API28 32, Normal/API30 6, Normal/API31 52,
+Normal/API32 52, DEAT/API32 52 and Normal/API37 27 methods (590 selected
+method executions across distinct emulator configurations). All 136
+host automation tests pass, including the source-selection assertion.
+The local executor has no Android SDK, so the new Kotlin method's
+compilation, real Android result and measured coverage delta are
+not yet verified.

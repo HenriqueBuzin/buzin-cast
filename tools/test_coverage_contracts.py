@@ -103,6 +103,8 @@ class FocusedContractTests(unittest.TestCase):
                     (SOURCES / "MainActivityLifecycleContractTest.kt").read_text(), prefix)
                 self.assertIn((BASE + "MainActivityLifecycleContractTest",
                     "senderVolumeInterfaceSendsDacpAndReconcilesWithRealFeedback"), selected)
+                self.assertIn((BASE + "MainActivityLifecycleContractTest",
+                    "videoSpeedSelectorControlsTheRealPlayerAndDoesNotLeakIntoItsReplacement"), selected)
 
     def test_real_audio_progress_and_transport_contracts_run_on_receiver_profiles(self):
         for profile in ("standard", "compat", "graphics", "latest"):

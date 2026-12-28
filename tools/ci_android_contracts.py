@@ -24,7 +24,7 @@ CONTRACTS = (
     ("PhotoViewerContractTest", None),
     ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
     ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
-    ("MainActivityLifecycleContractTest", "senderVolumeInterfaceSendsDacp"),
+    ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer")),
     ("BrandLaunchContractTest", "signalKeepsItsRings"),
     ("PreferenceContractTest", None),
     ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
@@ -50,7 +50,7 @@ CONTRACTS = (
 PROFILES = {
     "standard": CONTRACTS,
     "compat": (
-        ("MainActivityLifecycleContractTest", "senderVolumeInterfaceSendsDacp"),
+        ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer")),
         ("NativeAlacContractTest", None),
         ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
         ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
@@ -90,12 +90,13 @@ PROFILES = {
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
         ("LogsScreenContractTest", None),
         ("MainActivityLifecycleContractTest", ("tappingVideo", "verticalVideoGestures",
-            "approvalDialogAnswers", "remoteSeekAccumulates", "pendingVideoKeeps", "senderVolumeInterfaceSendsDacp")),
+            "approvalDialogAnswers", "remoteSeekAccumulates", "pendingVideoKeeps", "senderVolumeInterfaceSendsDacp",
+            "videoSpeedSelectorControlsTheRealPlayer")),
         ("ToolsScreenStateContractTest", None),
         ("TvSidebarContractTest", None),
     ),
     "latest": (
-        ("MainActivityLifecycleContractTest", "senderVolumeInterfaceSendsDacp"),
+        ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer")),
         ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")),

@@ -1745,6 +1745,131 @@ class MainActivityLifecycleContractTest {
         }
     }
 
+    @Test fun videoSpeedSelectorControlsTheRealPlayerAndDoesNotLeakIntoItsReplacement() {
+        val activity = launch()
+        val file = File.createTempFile("video-speed-selector-", ".mp4", context.cacheDir).also { videoFixture = it }
+        instrumentation.context.assets.open("playback/remote-seek.mp4").use { input ->
+            file.outputStream().use(input::copyTo)
+        }
+        val location = android.net.Uri.fromFile(file).toString()
+        val speedLabel = context.getString(R.string.select_playback_speed)
+        val silenceLabel = context.getString(R.string.skip_silence)
+        val playerField = AirPlayVideoPlayer::class.java.getDeclaredField("player").apply { isAccessible = true }
+        fun player() = playerField.get(service.airPlayVideoPlayer) as? ExoPlayer
+
+        fun matchesSelection(speed: Float, skipSilence: Boolean): Boolean {
+            val actual = player() ?: return false
+            val snapshot = service.videoPlaybackInfo.value
+            val state = model(activity)
+            return actual.playbackState == androidx.media3.common.Player.STATE_READY &&
+                actual.duration == 40_000L && !actual.playWhenReady &&
+                actual.playbackParameters.speed == speed && actual.skipSilenceEnabled == skipSilence &&
+                snapshot.durationMs == 40_000L && !snapshot.playing &&
+                snapshot.speed == speed && snapshot.skipSilence == skipSilence &&
+                state.videoPlaybackActive.value && !state.videoPlaying.value &&
+                state.videoSpeed.value == speed && state.videoSkipSilence.value == skipSilence
+        }
+
+        fun tap(label: String, scroll: Boolean = false) {
+            if (scroll) {
+                // Small TV viewports may place the switch below the visible
+                // presets. Reveal the actual row through its scroll owner.
+                awaitAudioNode(label, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) { node ->
+                    node.isVisibleToUser && node.isEnabled &&
+                        (node.text?.toString() == label || node.contentDescription?.toString() == label)
+                }
+            }
+            val deadline = SystemClock.elapsedRealtime() + 15_000
+            while (SystemClock.elapsedRealtime() < deadline) {
+                val bounds = nodeBounds(label)
+                if (bounds != null) {
+                    pointerGesture(bounds.exactCenterX(), bounds.exactCenterY(), bounds.exactCenterY())
+                    return
+                }
+                Thread.sleep(25)
+            }
+            fail("The speed selector did not expose $label; ${instrumentation.uiAutomation.failureWindowEvidence()}")
+        }
+
+        try {
+            main {
+                service.playLocalVideo(location)
+                service.setVideoPlaying(false)
+            }
+            await("The real paused video and its default parameters were not ready") {
+                matchesSelection(1f, false) && activity.hasWindowFocus() &&
+                    activity.window.decorView.width > activity.window.decorView.height
+            }
+            val token = requireNotNull(service.sessionSnapshot()).token
+            lateinit var firstPlayer: ExoPlayer
+            val viewport = Rect()
+            main {
+                firstPlayer = requireNotNull(player())
+                val decor = activity.window.decorView
+                val origin = IntArray(2).also(decor::getLocationOnScreen)
+                viewport.set(origin[0], origin[1], origin[0] + decor.width, origin[1] + decor.height)
+            }
+            assertFalse(viewport.isEmpty)
+            if (nodeBounds("CC") == null) {
+                pointerGesture(viewport.left + viewport.width() * .25f, viewport.exactCenterY(), viewport.exactCenterY())
+            }
+            tap(speedLabel)
+            tap("1.5")
+            await("The actual speed preset did not reach both player and published snapshot") {
+                matchesSelection(1.5f, false)
+            }
+            tap(silenceLabel, scroll = true)
+            await("The visible silence switch did not enable silence skipping on the real player") {
+                matchesSelection(1.5f, true)
+            }
+            tap(silenceLabel, scroll = true)
+            await("The visible silence switch did not disable silence skipping") {
+                matchesSelection(1.5f, false)
+            }
+            tap(silenceLabel, scroll = true)
+            await("The switch could not enable silence skipping a second time") {
+                matchesSelection(1.5f, true)
+            }
+
+            // A single physical Back must dismiss the panel, not the paused
+            // video underneath. Neither the service owner nor player may change.
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+            val closeDeadline = SystemClock.elapsedRealtime() + 15_000
+            while (nodeBounds(silenceLabel) != null || nodeBounds("1.5") != null) {
+                assertTrue("Back did not close the speed selector", SystemClock.elapsedRealtime() < closeDeadline)
+                Thread.sleep(25)
+            }
+            // Positive evidence after dismissal: the player must regain remote
+            // input and reveal its toolbar without a second Back or an
+            // outside tap that could have silently dismissed the selector.
+            if (nodeBounds("CC") == null) instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_CENTER)
+            val toolbarDeadline = SystemClock.elapsedRealtime() + 15_000
+            while (nodeBounds("CC") == null) {
+                assertTrue("The player did not regain remote focus after Back",
+                    SystemClock.elapsedRealtime() < toolbarDeadline)
+                Thread.sleep(25)
+            }
+            assertNull("The speed selector still exposed its controls", nodeBounds(silenceLabel))
+            main {
+                assertEquals(token, service.sessionSnapshot()?.token)
+                assertSame(firstPlayer, player())
+                assertEquals(location, service.videoLocation.value)
+                assertTrue("Back changed the paused playback parameters", matchesSelection(1.5f, true))
+                // A genuinely new playback of the same URL must not inherit
+                // the previous session's user-selected parameters.
+                service.playLocalVideo(location)
+                service.setVideoPlaying(false)
+            }
+            await("The replacement player retained the previous speed or silence setting") {
+                service.sessionSnapshot()?.token?.let { it != token } == true &&
+                    player() !== firstPlayer && matchesSelection(1f, false)
+            }
+        } finally {
+            main { service.stopVideoPlayback() }
+            finishActivities()
+        }
+    }
+
     @Test fun rotatingThePlayerPreservesThePausedPlaybackSession() {
         val activity = launch()
         val file = File.createTempFile("player-rotation-", ".mp4", context.cacheDir).also { videoFixture = it }
