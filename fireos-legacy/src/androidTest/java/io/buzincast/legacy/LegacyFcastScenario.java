@@ -159,14 +159,17 @@ final class LegacyFcastScenario {
     private static void checkSeek(Instrumentation runner,Activity activity,LegacyReceiverService service,Socket client) throws Exception {
         await(()->pausedAt(state(runner,service),1000));
         long half=state(runner,service).durationMs/2;
-        int[] start=point(runner,activity,"url-seek",.8f),middle=point(runner,activity,"url-seek",.5f);
+        int[] start=point(runner,activity,"url-seek",.8f);
         long down=SystemClock.uptimeMillis();
         pointer(runner,down,start,MotionEvent.ACTION_DOWN);pointer(runner,down,start,MotionEvent.ACTION_CANCEL);
         unchanged(runner,service,1000);
-        down=SystemClock.uptimeMillis();
-        pointer(runner,down,start,MotionEvent.ACTION_DOWN);pointer(runner,down,middle,MotionEvent.ACTION_MOVE);
-        pointer(runner,down,middle,MotionEvent.ACTION_UP);
-        await(()->pausedAt(state(runner,service),half));
+        LegacyGestureChecks.dragToMiddle(runner,activity,"url-seek",.8f);
+        try {await(()->pausedAt(state(runner,service),half));}
+        catch(AssertionError timeout) {
+            LegacyUrlPlayer.State last=state(runner,service);
+            throw new AssertionError("FCast midpoint expected "+half+" ms, got "+(last==null?"no media":
+                last.positionMs+"/"+last.durationMs+" ms, "+last.phase+", playing="+last.playing+", buffering="+last.buffering),timeout);
+        }
         receiveMatching(client,6,body->body.getInt("state")==2 && Math.abs(body.getDouble("time")*1000-half)<=250);
         ui(runner,()-> {
             SeekBar bar=activity.findViewById(android.R.id.content).findViewWithTag("url-seek");

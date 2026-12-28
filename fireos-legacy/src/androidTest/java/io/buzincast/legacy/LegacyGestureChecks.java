@@ -10,6 +10,7 @@ import android.view.MotionEvent;
 import android.view.View;
 import android.widget.Button;
 import android.widget.TextView;
+import android.widget.SeekBar;
 import java.io.ByteArrayOutputStream;
 import java.net.Socket;
 import java.net.SocketException;
@@ -220,13 +221,66 @@ public final class LegacyGestureChecks extends Instrumentation {
         }
         if(matched!=4 || !response.toString("US-ASCII").startsWith("RTSP/1.0 200 OK\r\n"))throw new java.io.IOException("RTSP did not answer OPTIONS");
     }
-    private void ui(Runnable action) {
+    // Both LegacySlider implementations used here have their own touch handler
+    // and no listener. Observe the samples actually delivered by the emulator.
+    static void dragToMiddle(Instrumentation runner,Activity activity,String tag,float from) {
+        int[] start=new int[2],near=new int[2],center=new int[2];
+        StringBuilder samples=new StringBuilder();
+        AtomicReference<SeekBar> captured=new AtomicReference<>();
+        ui(runner,()-> {
+            SeekBar bar=activity.findViewById(android.R.id.content).findViewWithTag(tag);
+            if(bar==null || !bar.isEnabled() || !bar.isShown() || !activity.hasWindowFocus())
+                throw new AssertionError("Slider unavailable: "+tag);
+            int width=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
+            if(width<=0 || bar.getHeight()==0)throw new AssertionError("Missing slider bounds: "+tag);
+            bar.getLocationOnScreen(center);
+            center[0]+=bar.getPaddingLeft()+Math.round(width*.5f);
+            center[1]+=bar.getHeight()/2;
+            int direction=bar.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?-1:1;
+            start[0]=center[0]+direction*Math.round(width*(from-.5f));
+            near[0]=center[0]+direction;
+            start[1]=near[1]=center[1];
+            captured.set(bar);
+            bar.setOnTouchListener((view,event)-> {
+                if(event.getActionMasked()==MotionEvent.ACTION_MOVE) {
+                    samples.append(" x=").append(event.getX()).append(" raw=").append(event.getRawX())
+                        .append(" width=").append(view.getWidth()).append(" padding=")
+                        .append(view.getPaddingLeft()).append('/').append(view.getPaddingRight());
+                }
+                return false;
+            });
+        });
+        long down=SystemClock.uptimeMillis();
+        try {
+            pointer(runner,down,MotionEvent.ACTION_DOWN,start);
+            // Decelerate to a single pixel for the last move. A single long jump
+            // may be resampled past the endpoint before the finger is released.
+            SystemClock.sleep(80);
+            pointer(runner,down,MotionEvent.ACTION_MOVE,near);
+            runner.waitForIdleSync();
+            SystemClock.sleep(60);
+            pointer(runner,down,MotionEvent.ACTION_MOVE,center);
+            runner.waitForIdleSync();
+            ui(runner,()-> {
+                SeekBar bar=captured.get();
+                if(!bar.isPressed() || !bar.isShown() || Math.round(100f*bar.getProgress()/bar.getMax())!=50)
+                    throw new AssertionError(tag+" expected held midpoint, got "+bar.getProgress()+"/"+bar.getMax()
+                        +", pressed="+bar.isPressed()+", injected x="+start[0]+"->"+near[0]+"->"+center[0]+", delivered"+samples);
+            });
+        } finally {
+            try {pointer(runner,down,MotionEvent.ACTION_UP,center);}
+            finally {ui(runner,()->captured.get().setOnTouchListener(null));}
+        }
+    }
+    private void ui(Runnable action) {ui(this,action);}
+    private static void ui(Instrumentation runner,Runnable action) {
         AtomicReference<Throwable> failure=new AtomicReference<>();
-        runOnMainSync(()-> {try {action.run();}catch(Throwable error) {failure.set(error);}});
+        runner.runOnMainSync(()-> {try {action.run();}catch(Throwable error) {failure.set(error);}});
         if(failure.get()!=null)throw new AssertionError(failure.get());
     }
-    private void pointer(long down,int action,int[] point) {
+    private void pointer(long down,int action,int[] point) {pointer(this,down,action,point);}
+    private static void pointer(Instrumentation runner,long down,int action,int[] point) {
         MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,point[0],point[1],0);
-        try {sendPointerSync(event);}finally {event.recycle();}
+        try {runner.sendPointerSync(event);}finally {event.recycle();}
     }
 }

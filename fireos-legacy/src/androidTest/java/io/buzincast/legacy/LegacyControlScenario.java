@@ -222,47 +222,7 @@ final class LegacyControlScenario {
         pointer(runner,down,location,MotionEvent.ACTION_DOWN);
         pointer(runner,down,location,MotionEvent.ACTION_CANCEL);
         peer.expectCount(commands,base+2,"cancelled touch");
-        int[] center=point(runner,activity,"volume-sender");
-        int[] near=center.clone();
-        StringBuilder samples=new StringBuilder();
-        ui(runner,()-> {
-            View bar=find(activity,"volume-sender");
-            int width=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
-            int direction=bar.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?-1:1;
-            location[0]=center[0]+direction*Math.round(width*.2f);
-            location[1]=center[1];
-            near[0]+=direction;
-            bar.setOnTouchListener((view,event)-> {
-                if(event.getActionMasked()==MotionEvent.ACTION_MOVE) {
-                    samples.append(" x=").append(event.getX()).append(" raw=").append(event.getRawX())
-                        .append(" width=").append(view.getWidth()).append(" padding=")
-                        .append(view.getPaddingLeft()).append('/').append(view.getPaddingRight());
-                }
-                return false;
-            });
-        });
-        down=SystemClock.uptimeMillis();
-        try {
-            pointer(runner,down,location,MotionEvent.ACTION_DOWN);
-            // The emulator can resample a single long move past its endpoint.
-            // Decelerate to one pixel for the last move, still holding the same contact.
-            SystemClock.sleep(80);
-            pointer(runner,down,near,MotionEvent.ACTION_MOVE);
-            runner.waitForIdleSync();
-            SystemClock.sleep(60);
-            pointer(runner,down,center,MotionEvent.ACTION_MOVE);
-            runner.waitForIdleSync();
-            ui(runner,()-> {
-                View bar=find(activity,"volume-sender");
-                int preview=level(activity,"volume-sender");
-                if(!bar.isPressed() || preview!=50)
-                    throw new AssertionError("Expected a held 50% drag, got "+preview+"%, pressed="+bar.isPressed()
-                        +", injected x="+location[0]+"->"+near[0]+"->"+center[0]+", delivered"+samples);
-            });
-        } finally {
-            try {pointer(runner,down,center,MotionEvent.ACTION_UP);}
-            finally {ui(runner,()->find(activity,"volume-sender").setOnTouchListener(null));}
-        }
+        LegacyGestureChecks.dragToMiddle(runner,activity,"volume-sender",.7f);
         peer.expect(base+2,"volumedown");
         peer.expectCount(commands,base+3,"released sender drag");
         exchange(connection,"SET_PARAMETER * RTSP/1.0",12,"","volume: -15.0\r\n");

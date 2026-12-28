@@ -499,15 +499,20 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Evidência CI de regressão
 
-Na edição DE/AT do [CI 52352625426](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52352625426)
-de `ae61674`, 26 dos 28 cenários e os 207 testes unitários passaram.
-Em `controls`, as duas APIs observaram 48% com o dedo ainda pressionado
-após o movimento até o centro. Essa medição antecede a resposta RTSP.
-Ela não determina a origem do desvio nem explica sozinha os comandos
-adicionais de execuções anteriores. O teste agora desacelera o arrasto
-com um movimento final de um pixel e inclui as coordenadas recebidas em
-caso de falha. Continua exigindo 50% em tela e a mesma quantidade de
-comandos DACP.
+O [CI 52352625426](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52352625426)
+de `ae61674` aprovou 24 dos 28 cenários da edição geral e 26 de 28 da DE/AT.
+Cada edição passou nos 207 testes unitários. Em `controls`, a geral marcou
+48% na API 17 e 49% na API 22 com a barra pressionada após o movimento até
+o centro. A DE/AT marcou 48% nas duas APIs. A medição antecede a resposta
+RTSP e não explica sozinha os comandos adicionais de execuções anteriores.
+Em `fcast`, a edição geral excedeu o tempo de espera pela posição central
+do vídeo pausado nas duas APIs. O log não registrou a posição atingida.
+
+O gesto de teste nas duas barras agora termina com um movimento de um pixel.
+Antes de soltar, exige 50% na tela e registra as coordenadas se houver desvio.
+O teste de volume mantém a contagem exata de comandos DACP. O teste FCast
+mantém a tolerância de 250 ms na posição do player e na resposta ao emissor,
+com diagnóstico do estado do player em caso de expiração.
 
 O [CI 52310305060](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52310305060)
 de `fb7e6a5` aprovou 26 de 28 cenários da edição geral e 27 de 28 da DE/AT.
