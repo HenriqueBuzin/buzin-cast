@@ -6,6 +6,16 @@ import io.github.jqssun.airplay.renderer.VideoRenderer
 import java.util.concurrent.ArrayBlockingQueue
 import java.util.concurrent.TimeUnit
 
+/** If native AudioTrack.play() fails, release its allocation and preserve the original error. */
+internal fun startRelayAudioOutput(play: () -> Unit, release: () -> Unit) {
+    try {
+        play()
+    } catch (failure: Exception) {
+        runCatching { release() }
+        throw failure
+    }
+}
+
 class RelayPlayback internal constructor(
     private val renderer: VideoRenderer,
     private val openAudio: () -> AudioOutput,
@@ -120,13 +130,8 @@ class RelayPlayback internal constructor(
                 AudioFormat.Builder().setEncoding(AudioFormat.ENCODING_PCM_16BIT).setSampleRate(44100).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO).build(),
                 maxOf(minimum * 4, 32768), AudioTrack.MODE_STREAM, AudioManager.AUDIO_SESSION_ID_GENERATE
             )
-            try {
-                track.play()
-                return AndroidAudioOutput(track)
-            } catch (failure: Exception) {
-                runCatching { track.release() }
-                throw failure
-            }
+            startRelayAudioOutput(track::play, track::release)
+            return AndroidAudioOutput(track)
         }
     }
 }

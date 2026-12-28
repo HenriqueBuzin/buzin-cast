@@ -3,6 +3,7 @@ package io.github.jqssun.airplay
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.NetworkRequest
+import android.os.Build
 import android.os.SystemClock
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
@@ -101,6 +102,57 @@ class NetworkRecoveryContractTest {
                 } finally {
                     recovery.close()
                 }
+            }
+        }
+    }
+
+    @Test fun realPlatformRegistrationInitializesAndReopensWithFreshCallbackOwners() {
+        val recovery = NetworkRecovery(context) { }
+        val registrations = NetworkRecovery::class.java.getDeclaredField("registrations").apply { isAccessible = true }
+        val initialized = NetworkRecovery::class.java.getDeclaredField("initialized").apply { isAccessible = true }
+        val fingerprint = NetworkRecovery::class.java.getDeclaredField("fingerprint").apply { isAccessible = true }
+        val expected = if (Build.VERSION.SDK_INT in 24..27) 2 else 1
+        fun callbacks(): List<*> = (registrations.get(recovery) as List<*>).toList()
+        fun routeInitialized(): Boolean {
+            var ready = false
+            main {
+                val manager = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                val network = manager.currentNetworkCompat()
+                val addresses = network?.let(manager::getLinkProperties)?.linkAddresses
+                    ?.mapNotNull { it.address.hostAddress }.orEmpty().sorted()
+                ready = initialized.getBoolean(recovery) && network != null && addresses.isNotEmpty() &&
+                    fingerprint.get(recovery) == "$network:${addresses.joinToString()}"
+            }
+            return ready
+        }
+        try {
+            lateinit var first: List<*>
+            main {
+                // This uses the public constructor and actual Android
+                // ConnectivityManager, not the policy-test backend.
+                recovery.start()
+                first = callbacks()
+                assertEquals("Android registration failed on API ${Build.VERSION.SDK_INT}", expected, first.size)
+                assertEquals(expected, first.distinct().size)
+                recovery.start()
+                assertEquals(first, callbacks())
+            }
+            await("The real network registration never initialized its route", ::routeInitialized)
+            main {
+                // routeInitialized() already compared the private fingerprint
+                // against the actual network and link-address inventory.
+                recovery.close()
+                assertTrue(callbacks().isEmpty())
+                recovery.start()
+                val replacement = callbacks()
+                assertEquals(expected, replacement.size)
+                assertTrue("Platform callbacks were reused after close", replacement.none { it in first })
+            }
+            await("The reopened Android network observer never initialized", ::routeInitialized)
+        } finally {
+            main {
+                recovery.close()
+                assertTrue("Real registration owners survived close", callbacks().isEmpty())
             }
         }
     }

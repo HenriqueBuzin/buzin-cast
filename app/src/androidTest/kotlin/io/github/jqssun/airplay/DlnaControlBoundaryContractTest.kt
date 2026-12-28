@@ -21,6 +21,7 @@ import java.net.ServerSocket
 import java.net.SocketAddress
 import java.net.Socket
 import java.net.SocketException
+import java.net.SocketTimeoutException
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.ThreadPoolExecutor
 import java.util.concurrent.TimeUnit
@@ -121,6 +122,26 @@ class DlnaControlBoundaryContractTest {
         assertTrue(response, "<friendlyName>Buzin HTTP boundary</friendlyName>" in response)
     }
 
+    @Test fun defaultControlAuthorizationAllowsAValidLoopbackStatusRequest() {
+        val events = SubscriptionRegistry()
+        val session = CastSession(TestPlayer())
+        // Exercise the public constructor's default authorization on actual
+        // POST admission through the isolated emulator's loopback interface.
+        val server = ControlServer(0, ::description, SoapRouter(session), events, { "" }, "BuzinCast-Test")
+        try {
+            server.start()
+            val response = soap(server, "GetTransportInfo", "<InstanceID>0</InstanceID>")
+            assertStatus(200, response)
+            assertTrue(response, "GetTransportInfoResponse" in response)
+            assertTrue(response, "NO_MEDIA_PRESENT" in response)
+            assertNull(session.currentUri)
+            assertEquals(TransportState.NO_MEDIA_PRESENT, session.state)
+        } finally {
+            server.stop()
+            events.shutdown()
+        }
+    }
+
     @Test fun rejectsUnsupportedBodyFramingWithoutReachingPlayback() {
         val approvals = AtomicInteger()
         withServer(authorize = { approvals.incrementAndGet(); true }) { server, session ->
@@ -197,6 +218,47 @@ class DlnaControlBoundaryContractTest {
             assertThrows(ConnectException::class.java) {
                 probe.connect(InetSocketAddress("127.0.0.1", initial), 5_000)
             }
+        }
+    }
+
+    @Test fun idleAcceptTimeoutKeepsTheRealListenerAliveAndReleasesItsPortOnStop() {
+        val timedOut = CountDownLatch(1)
+        val listener = object : ServerSocket() {
+            override fun accept(): Socket = try {
+                super.accept()
+            } catch (failure: SocketTimeoutException) {
+                timedOut.countDown()
+                throw failure
+            }
+        }
+        val events = SubscriptionRegistry()
+        val server = ControlServer(0, ::description, SoapRouter(CastSession(TestPlayer())),
+            events, { "" }, "BuzinCast-Test", { true }, { listener })
+        try {
+            server.start()
+            val port = server.boundPort
+            assertTrue("The real idle listener never reached its bounded accept timeout",
+                timedOut.await(5, TimeUnit.SECONDS))
+            assertEquals(port, server.boundPort)
+            assertFalse(listener.isClosed)
+            assertDescriptionAvailable(server)
+            val acceptor = ControlServer::class.java.getDeclaredField("acceptThread").apply { isAccessible = true }
+                .get(server) as Thread
+            server.stop()
+            assertTrue(listener.isClosed)
+            assertFalse("The idle accept loop survived shutdown", acceptor.isAlive)
+            assertEquals(0, server.boundPort)
+            // Rebind a genuinely independent socket rather than relying on
+            // the bookkeeping field alone to establish release of the port.
+            ServerSocket().use { successor ->
+                successor.reuseAddress = true
+                successor.bind(InetSocketAddress(port))
+                assertEquals(port, successor.localPort)
+            }
+        } finally {
+            server.stop()
+            listener.close()
+            events.shutdown()
         }
     }
 

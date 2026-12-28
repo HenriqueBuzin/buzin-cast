@@ -686,6 +686,67 @@ class VideoPipelineContractTest {
         }
     }
 
+    @Test fun pipelineLifecycleDropsAFrameWhenAllRealCodecInputBuffersAreOwnedAndRecovers() {
+        val context = InstrumentationRegistry.getInstrumentation().targetContext
+        val renderer = VideoRenderer(context)
+        val codecField = VideoRenderer::class.java.getDeclaredField("codec").apply { isAccessible = true }
+        val queued = VideoRenderer::class.java.getDeclaredField("firstFrameQueued").apply { isAccessible = true }
+        val drain = VideoRenderer::class.java.getDeclaredMethod("drainOutput").apply { isAccessible = true }
+        val legacy = Build.VERSION.SDK_INT < 26
+        val width = if (legacy) 32 else 64
+        val height = if (legacy) 32 else 48
+        val (keyframe, reference) = avcFrames(legacy)
+        try {
+            renderer.selectDecoders(width, height, fps = 10, h265 = false)
+            renderer.setResolution(width, height)
+            renderer.startSession()
+            renderer.feedFrame(keyframe, 100_000_000L, isH265 = false)
+            val codec = requireNotNull(codecField.get(renderer) as? MediaCodec)
+            assertTrue("Initial keyframe never reached the real codec", queued.getBoolean(renderer))
+            val held = linkedSetOf<Int>()
+            val deadline = SystemClock.elapsedRealtime() + 10_000
+            var quietSince = SystemClock.elapsedRealtime()
+            // Hold the *actual* synchronous decoder input indices instead of
+            // faking dequeueInputBuffer() to report backpressure. The pool's
+            // capacity is vendor-defined (the deprecated inputBuffers array
+            // need not describe the number of simultaneously available slots).
+            // Require sustained exhaustion, not a transient TRY_AGAIN_LATER.
+            while (SystemClock.elapsedRealtime() < deadline &&
+                (held.isEmpty() || SystemClock.elapsedRealtime() - quietSince < 600)) {
+                drain.invoke(renderer)
+                val index = codec.dequeueInputBuffer(20_000)
+                if (index >= 0) {
+                    assertTrue("Decoder returned an already-owned input index", held.add(index))
+                    assertTrue("Decoder allocated an unbounded number of input indices", held.size <= 128)
+                    quietSince = SystemClock.elapsedRealtime()
+                } else {
+                    assertEquals(MediaCodec.INFO_TRY_AGAIN_LATER, index)
+                }
+            }
+            assertTrue("No real input buffer was acquired", held.isNotEmpty())
+            assertTrue("The codec did not reach sustained input exhaustion", SystemClock.elapsedRealtime() - quietSince >= 600)
+            assertEquals(MediaCodec.INFO_TRY_AGAIN_LATER, codec.dequeueInputBuffer(20_000))
+            assertEquals(0L, renderer.droppedFrames)
+            renderer.feedFrame(reference, 200_000_000L, isH265 = false)
+            assertSame("Backpressure retired an otherwise live decoder", codec, codecField.get(renderer))
+            assertEquals("An exhausted input pool did not account for the dropped reference frame", 1L, renderer.droppedFrames)
+            assertEquals(2L, renderer.frameCount)
+
+            // Stopping the old decoder relinquishes the held native indices.
+            // The next session must accept a new actual keyframe.
+            renderer.stopSession()
+            assertNull(codecField.get(renderer))
+            renderer.startSession()
+            renderer.feedFrame(keyframe, 300_000_000L, isH265 = false)
+            assertNotSame(codec, requireNotNull(codecField.get(renderer)))
+            assertTrue(queued.getBoolean(renderer))
+            assertEquals(0L, renderer.droppedFrames)
+            assertEquals(1L, renderer.frameCount)
+        } finally {
+            renderer.release()
+        }
+    }
+
     @Test fun invalidSelectedCodecAdvertisesSafeBoundsAndRecoversThroughSoftware() {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val renderer = VideoRenderer(context)

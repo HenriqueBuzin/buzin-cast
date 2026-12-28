@@ -4990,3 +4990,58 @@ race now coordinates a concurrent stop and requires retirement without
 deadlock. Hosted builds/replays are needed to verify the fix. The local
 coverage automation suite passes 111/111; no Android SDK is present
 in this local workspace.
+
+### Further JVM boundary coverage — 2026-12-28
+
+While workflow 52290588779 for `d1e97e57fb0b2d336f47ffe88c03aabc3ee5c4c3`
+was executing, the API22, 25 and 31 jobs completed compilation and entered
+runtime. Neither their results nor new metric values were available yet.
+The last verified full-matrix report therefore remains 52037336644
+(8/28 successful replays; exact counters above).
+
+The normal JaCoCo XML in that report identified unexecuted instructions in
+VideoRenderer's exhausted input queue (lines 173–177), RelayPlayback's
+AudioTrack startup failure (126–128), the unexpected USB mDNS worker error
+(93–94), NetworkRecovery's real Android request registration (46), and
+Display's legacy/missing-display branches (12–18). It also showed the
+default ControlServer authorization callback and old download publication
+paths had not been measured by the five successful normal replays.
+
+Seven new instrumentation methods address those boundaries:
+
+- The real MediaCodec input pool is held until it reports sustained
+  exhaustion, and a subsequent reference frame must increment the drop
+  counter exactly once without retiring the live codec. A new session
+  must accept a real keyframe with reset statistics. The test does not
+  replace the codec or assume a vendor-specific pool size.
+- Relay audio startup now explicitly releases the native allocation on
+  failed play while preserving the original failure, even if release
+  also throws. The boundary contract checks both failures and the normal
+  start path alongside the existing real AudioTrack playback contracts.
+- The USB mDNS worker now keeps only one active thread, clears any retired
+  link after failure, and permits retry on the same actual interface
+  until stopped. A real loopback multicast socket is opened, a controlled
+  enumeration failure retires it, and the retry must own a different,
+  live socket. The final stop must close the replacement.
+- A real NetworkRecovery public-constructor contract requires the actual
+  platform registrations to initialize a fingerprint matching the
+  current network and sorted link addresses, then verifies closure and
+  initialization with distinct callback identities after reopening.
+- The display contract compares real public output against the actual
+  display mode or older getRealSize API and verifies the resource
+  fallback using an actually absent display ID.
+- A real idle HTTP listener must survive a bounded accept timeout and
+  continue answering, then retire and allow an independent socket to
+  bind the same port. The accept timeout bounds asynchronous Android
+  descriptor closure, complementing the previous accept-thread join.
+- A public-constructor loopback SOAP status request verifies the actual
+  default authorization callback and unchanged idle session state.
+
+API22 partial measurement now also selects four existing pre-Q
+download-publication contracts: exact copying, existing-name preservation,
+missing/unwritable storage and removal of an incomplete copy on missing
+source. These complement rather than replace any sealed full replay.
+The focused cohorts now select 174 API25, 60 API22, 45 each API31/32 and
+19 API37 methods. All 111 local coverage-automation regressions pass.
+There is no local Android SDK; new instrumentation build, execution and
+coverage changes are pending hosted verification.

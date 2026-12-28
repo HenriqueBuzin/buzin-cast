@@ -13,6 +13,7 @@ import java.io.OutputStream
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -123,6 +124,9 @@ class ControlServer internal constructor(
                 pending = it
                 it.reuseAddress = true
                 it.bind(InetSocketAddress(candidate), BACKLOG)
+                // Some Android implementations keep the native listener
+                // descriptor alive until a blocked accept() returns.
+                it.soTimeout = ACCEPT_TIMEOUT_MS
             }
         } catch (e: Exception) {
             // A bind failure does not close the newly allocated ServerSocket.
@@ -136,6 +140,8 @@ class ControlServer internal constructor(
         while (running) {
             val client = try {
                 server.accept()
+            } catch (_: SocketTimeoutException) {
+                continue
             } catch (e: Exception) {
                 if (running) {
                     Log.w(TAG, "accept failed: ${e.javaClass.simpleName}")
@@ -425,6 +431,7 @@ class ControlServer internal constructor(
         private const val XML = "text/xml; charset=\"utf-8\""
         private const val TEXT = "text/plain; charset=\"utf-8\""
         private const val BACKLOG = 20
+        private const val ACCEPT_TIMEOUT_MS = 500
         private const val MAX_HEAD = 16 * 1024
         private const val MAX_BODY = 256 * 1024
         private const val SOCKET_TIMEOUT_MS = 10_000

@@ -56,11 +56,14 @@ class UsbMdnsAdvertiser internal constructor(
     private var announced = 0
     private var nextAnnounce = 0L
 
-    fun start() {
-        thread = Thread(::_loop, "usb-mdns").apply { isDaemon = true; start() }
+    @Synchronized fun start() {
+        if (!running || thread?.isAlive == true) return
+        val worker = Thread(::_loop, "usb-mdns").apply { isDaemon = true }
+        thread = worker
+        worker.start()
     }
 
-    fun stop() {
+    @Synchronized fun stop() {
         stopped.countDown()
         thread?.join(STOP_TIMEOUT_MS)
         thread = null
@@ -93,9 +96,12 @@ class UsbMdnsAdvertiser internal constructor(
         } catch (e: Exception) {
             Log.w(TAG, "USB mDNS loop failed", e)
         } finally {
-            link?.let {
-                _close(it)
-                _report(null)
+            // A failed receive/scan must not retain a closed link. A retry
+            // must open a fresh socket even if the interface is unchanged.
+            val retired = link
+            link = null
+            retired?.let {
+                try { _close(it) } finally { _report(null) }
             }
         }
     }

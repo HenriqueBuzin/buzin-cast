@@ -30,6 +30,7 @@ CONTRACTS = (
     ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
     ("DecoderSelectorContractTest", None),
     ("NetworkRecoveryContractTest", None),
+    ("DisplayContractTest", None),
     ("NsdServiceManagerContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
                                       "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers")),
@@ -43,6 +44,10 @@ PROFILES = {
     "compat": (
         ("NativeAlacContractTest", None),
         ("NativeDnsContractTest", None),
+        ("NetworkRecoveryContractTest", "realPlatformRegistration"),
+        ("DisplayContractTest", None),
+        ("DownloadPublicationContractTest", ("publicationCopiesExactBytes", "aLegacyDownloadKeeps",
+                                              "missingAndUnwritableDestinations", "sourceRemovedDuringPublication")),
         ("NativeAudioContractTest", None),
         ("NativeOutputContractTest", None),
         ("DecoderSelectorContractTest", None),

@@ -8,6 +8,10 @@ import android.view.Display
 // physical panel resolution
 fun Context.realDisplaySize(): Pair<Int, Int> {
     val display = (getSystemService(Context.DISPLAY_SERVICE) as DisplayManager).getDisplay(Display.DEFAULT_DISPLAY)
+    return realDisplaySize(display)
+}
+
+internal fun Context.realDisplaySize(display: Display?): Pair<Int, Int> {
     if (android.os.Build.VERSION.SDK_INT >= 23) display?.mode?.let { return it.physicalWidth to it.physicalHeight }
     if (display != null) {
         val size = android.graphics.Point()

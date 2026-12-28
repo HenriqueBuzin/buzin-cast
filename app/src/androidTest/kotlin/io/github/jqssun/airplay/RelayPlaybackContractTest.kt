@@ -10,6 +10,7 @@ import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import io.buzincast.media.MirrorPacket
 import io.github.jqssun.airplay.media.RelayPlayback
+import io.github.jqssun.airplay.media.startRelayAudioOutput
 import io.github.jqssun.airplay.renderer.DecoderSelector
 import io.github.jqssun.airplay.renderer.VideoRenderer
 import org.junit.After
@@ -79,6 +80,27 @@ class RelayPlaybackContractTest {
         assertNull(field<Any?>(retired, "output"))
         assertTrue(field<ArrayBlockingQueue<MirrorPacket.Audio>>(retired, "queue").isEmpty())
         if (oldTrack != null) assertEquals("Stopped relay did not release its AudioTrack", AudioTrack.STATE_UNINITIALIZED, oldTrack.state)
+    }
+
+    @Test fun audioTrackStartFailureReleasesItsAllocationWithoutMaskingTheOriginalError() {
+        for (cleanupFails in listOf(false, true)) {
+            val operations = mutableListOf<String>()
+            val original = IllegalStateException("Native track failed to start")
+            val reported = assertThrows(IllegalStateException::class.java) {
+                startRelayAudioOutput(play = {
+                    operations += "play"
+                    throw original
+                }, release = {
+                    operations += "release"
+                    if (cleanupFails) throw IllegalStateException("Native release also failed")
+                })
+            }
+            assertSame(original, reported)
+            assertEquals(listOf("play", "release"), operations)
+        }
+        val operations = mutableListOf<String>()
+        startRelayAudioOutput({ operations += "play" }, { operations += "release" })
+        assertEquals("Successful startup released its live output", listOf("play"), operations)
     }
 
     @Test fun silentAudioReleasesItsTrackAndWorkerAndRestartsWithNewOwners() {

@@ -330,6 +330,68 @@ class UsbMdnsResponderContractTest {
         }
     }
 
+    @Test fun failedDiscoveryWorkerWithdrawsItsRealSocketAndCanRetryTheSameInterface() {
+        val network = requireNotNull(NetworkInterface.getByInetAddress(address))
+        val candidate = network.interfaceAddresses.single { it.address == address }
+        val failScan = java.util.concurrent.atomic.AtomicBoolean(false)
+        val ready = java.util.concurrent.CountDownLatch(1)
+        val detached = java.util.concurrent.CountDownLatch(1)
+        val replacementReady = java.util.concurrent.CountDownLatch(1)
+        val reports = java.util.concurrent.CopyOnWriteArrayList<Pair<String?, Inet4Address?>>()
+        val fixture = Fixture(CapturedSocket(), { name, ip ->
+            reports += name to ip
+            when {
+                name == null -> detached.countDown()
+                reports.size == 1 -> ready.countDown()
+                else -> replacementReady.countDown()
+            }
+        }, bindPort = 0) {
+            check(!failScan.get()) { "Unexpected platform enumeration failure" }
+            network to candidate
+        }.also { fixtures += it }
+        val advertiser = fixture.advertiser
+        val threadField = advertiser.javaClass.getDeclaredField("thread").apply { isAccessible = true }
+        val linkField = advertiser.javaClass.getDeclaredField("link").apply { isAccessible = true }
+        fun activeSocket(): MulticastSocket {
+            val link = requireNotNull(linkField.get(advertiser))
+            return link.javaClass.getDeclaredField("socket").apply { isAccessible = true }
+                .get(link) as MulticastSocket
+        }
+        try {
+            advertiser.start()
+            assertTrue(ready.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            val original = threadField.get(advertiser) as Thread
+            val oldSocket = activeSocket()
+            assertTrue(oldSocket.isBound && !oldSocket.isClosed)
+            advertiser.start()
+            assertSame("Repeated start created a second discovery worker", original, threadField.get(advertiser))
+            failScan.set(true)
+            assertTrue("Failed scan did not withdraw the link", detached.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            original.join(5_000)
+            assertFalse("Failed multicast worker survived its error", original.isAlive)
+            assertTrue("Failed worker leaked its real multicast socket", oldSocket.isClosed)
+            assertNull("Failed worker retained a closed link", linkField.get(advertiser))
+
+            failScan.set(false)
+            advertiser.start()
+            assertTrue("The unchanged interface could not register after failure",
+                replacementReady.await(10, java.util.concurrent.TimeUnit.SECONDS))
+            val replacement = threadField.get(advertiser) as Thread
+            val newSocket = activeSocket()
+            assertNotSame(original, replacement)
+            assertNotSame(oldSocket, newSocket)
+            assertTrue(newSocket.isBound && !newSocket.isClosed)
+            assertEquals(listOf(network.name to address, null to null, network.name to address), reports.toList())
+            advertiser.stop()
+            assertTrue(newSocket.isClosed)
+            assertFalse(replacement.isAlive)
+            advertiser.start()
+            assertNull("A stopped advertiser was reopened", threadField.get(advertiser))
+        } finally {
+            advertiser.stop()
+        }
+    }
+
     @Test fun losingAnAdvertisedLinkWithdrawsItAndNotifiesTheServiceOnce() {
         val instrumentation = InstrumentationRegistry.getInstrumentation()
         val interfaces = NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
