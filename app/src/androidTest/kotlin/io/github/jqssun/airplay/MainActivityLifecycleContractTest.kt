@@ -1951,6 +1951,135 @@ class MainActivityLifecycleContractTest {
         }
     }
 
+    @Test fun senderVolumeInterfaceSendsDacpAndReconcilesWithRealFeedback() {
+        val sync = Prefs.SYNC_CLIENT_VOLUME
+        original[sync.key] = if (preferences.contains(sync.key)) sync.read(preferences) else null
+        set(sync, false)
+        val syncState = AirPlayService::class.java.getDeclaredField("_syncClientVol").apply { isAccessible = true }
+        await("The receiver did not switch to independent volume") { !syncState.getBoolean(service) }
+
+        val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val stream = AudioManager.STREAM_MUSIC
+        val previousVolume = audio.getStreamVolume(stream)
+        val maximum = audio.getStreamMaxVolume(stream)
+        assertTrue("Expected adjustable receiver volume with distinct slider percentages", maximum > 2 && !audio.isVolumeFixed)
+        val receiverVolume = (maximum / 5).coerceAtLeast(1)
+        val activity = launch()
+        start(activity)
+        val previous = service.dacpController
+        DacpHttpContractTest.Sender().use { sender ->
+            val dacp = DacpController { _, listener ->
+                listener.onServiceResolved(NsdServiceInfo().apply {
+                    host = InetAddress.getByName("127.0.0.1")
+                    port = sender.port
+                })
+            }
+            fun commands() = sender.requests.map { it.first().split(' ')[1].substringAfterLast('/') }
+            fun feedback(fraction: Float) {
+                main { service.onClientVolume(fraction * 30f - 30f) }
+                await("Activity did not observe sender feedback $fraction") {
+                    kotlin.math.abs(model(activity).clientVolume.value - fraction) < 0.001f
+                }
+            }
+            // Read the real slider's adjacent displayed percentage, not a
+            // test-only copy of the optimistic volume or the service's target.
+            fun displayed(vararg percentages: Int): Int {
+                val labels = percentages.associateBy { context.getString(R.string.volume_value, it) }
+                var actual: Int? = null
+                awaitAudioNode("sender percentage in ${percentages.toList()}", null) { node ->
+                    if (node.isVisibleToUser) actual = node.text?.toString()?.let(labels::get)
+                    actual != null
+                }
+                return requireNotNull(actual)
+            }
+            try {
+                main {
+                    audio.setStreamVolume(stream, receiverVolume, 0)
+                    service.dacpController = dacp
+                    service.onConnectionInit()
+                    service.onAudioFormat(2, 352, false)
+                    service.onDacpId("volume-ui-fixture", "volume-ui-contract")
+                }
+                feedback(0.5f)
+                await("The activity did not enable independent sender volume") {
+                    model(activity).clientVolumeAdjustable.value && audio.getStreamVolume(stream) == receiverVolume
+                }
+                val bounds = Rect()
+                var stableSince = 0L
+                awaitVolumeControl(R.string.volume_client, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) { node ->
+                    val current = Rect().also(node::getBoundsInScreen)
+                    if (!node.isEnabled || !node.isVisibleToUser || current.isEmpty || current != bounds) {
+                        bounds.set(current)
+                        stableSince = SystemClock.elapsedRealtime()
+                        return@awaitVolumeControl false
+                    }
+                    SystemClock.elapsedRealtime() - stableSince >= 150L
+                }
+                displayed(50)
+                val time = SystemClock.uptimeMillis()
+                fun send(action: Int, fraction: Float) {
+                    val event = fingerEvent(time, action, bounds.left + bounds.width() * fraction, bounds.exactCenterY())
+                    try { sendTouch(event) } finally { event.recycle() }
+                }
+                var optimistic = 0
+                send(MotionEvent.ACTION_DOWN, 0.5f)
+                try {
+                    for (i in 1..5) {
+                        Thread.sleep(16)
+                        send(MotionEvent.ACTION_MOVE, 0.5f + 0.3f * i / 5f)
+                    }
+                    await("Dragging the actual sender slider did not send volumeup") {
+                        commands() == listOf("volumeup")
+                    }
+                    awaitAudioGesture("sender-volume", activity, bounds) {
+                        // The sender has not acknowledged the change yet. Only
+                        // the displayed drag target may follow the finger.
+                        optimistic = displayed(*(72..88).toList().toIntArray())
+                        assertEquals(0.5f, service.clientVolume(), 0.001f)
+                    }
+                } finally {
+                    send(MotionEvent.ACTION_UP, 0.8f)
+                }
+                displayed(50)
+                val acknowledged = optimistic / 100f
+                feedback(acknowledged)
+                displayed(optimistic)
+
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+                await("Remote Left did not send volumedown from the sender slider") {
+                    commands() == listOf("volumeup", "volumedown")
+                }
+                val lower = acknowledged - 1f / 16f
+                feedback(lower)
+                displayed((lower * 100f + 0.5f).toInt())
+                instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+                await("Remote Right did not send volumeup from the sender slider") {
+                    commands() == listOf("volumeup", "volumedown", "volumeup")
+                }
+                feedback(acknowledged)
+                displayed(optimistic)
+
+                // Drain the HTTP executor, proving there was no extra volume
+                // adjustment after the sender confirmed each target.
+                dacp.playResume().get(5, TimeUnit.SECONDS)
+                assertEquals(listOf("volumeup", "volumedown", "volumeup", "playresume"), commands())
+                assertTrue(sender.requests.all { request ->
+                    request.any { it.equals("Active-Remote: volume-ui-contract", ignoreCase = true) }
+                })
+                assertEquals("Independent sender controls changed the Android receiver volume",
+                    receiverVolume, audio.getStreamVolume(stream))
+            } finally {
+                main {
+                    if (service.connectionCount.value > 0) service.onConnectionDestroy()
+                    service.dacpController = previous
+                    dacp.release()
+                    audio.setStreamVolume(stream, previousVolume, 0)
+                }
+                finishActivities()
+            }
+        }
+    }
+
     @Test fun independentSenderVolumeDrivesBothDirectionsAndStopsAtTheReportedTarget() {
         val sync = Prefs.SYNC_CLIENT_VOLUME
         original[sync.key] = if (preferences.contains(sync.key)) sync.read(preferences) else null

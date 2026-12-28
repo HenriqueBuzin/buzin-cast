@@ -89,6 +89,16 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertEqual({(BASE + "MainScreenStateContractTest",
                     "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput")}, selected)
 
+    def test_real_main_activity_sender_volume_reaches_loopback_across_receiver_profiles(self):
+        for profile in ("standard", "compat", "graphics", "latest"):
+            with self.subTest(profile=profile):
+                prefix = next(prefix for name, prefix in PROFILES[profile]
+                              if name == "MainActivityLifecycleContractTest")
+                _, selected = contract_selection("MainActivityLifecycleContractTest",
+                    (SOURCES / "MainActivityLifecycleContractTest.kt").read_text(), prefix)
+                self.assertIn((BASE + "MainActivityLifecycleContractTest",
+                    "senderVolumeInterfaceSendsDacpAndReconcilesWithRealFeedback"), selected)
+
     def test_android_30_focused_profile_keeps_the_real_form_and_keyboard_contracts(self):
         prefix = next(prefix for name, prefix in PROFILES["touch"]
                       if name == "ToolsScreenStateContractTest")

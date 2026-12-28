@@ -25,6 +25,7 @@ CONTRACTS = (
     ("PhotoViewerContractTest", None),
     ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
     ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
+    ("MainActivityLifecycleContractTest", "senderVolumeInterfaceSendsDacp"),
     ("BrandLaunchContractTest", "signalKeepsItsRings"),
     ("PreferenceContractTest", None),
     ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
@@ -50,6 +51,7 @@ CONTRACTS = (
 PROFILES = {
     "standard": CONTRACTS,
     "compat": (
+        ("MainActivityLifecycleContractTest", "senderVolumeInterfaceSendsDacp"),
         ("NativeAlacContractTest", None),
         ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
         ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
@@ -89,11 +91,12 @@ PROFILES = {
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
         ("LogsScreenContractTest", None),
         ("MainActivityLifecycleContractTest", ("tappingVideo", "verticalVideoGestures",
-            "approvalDialogAnswers", "remoteSeekAccumulates", "pendingVideoKeeps")),
+            "approvalDialogAnswers", "remoteSeekAccumulates", "pendingVideoKeeps", "senderVolumeInterfaceSendsDacp")),
         ("ToolsScreenStateContractTest", None),
         ("TvSidebarContractTest", None),
     ),
     "latest": (
+        ("MainActivityLifecycleContractTest", "senderVolumeInterfaceSendsDacp"),
         ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")),

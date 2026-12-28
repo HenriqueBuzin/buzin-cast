@@ -5464,3 +5464,50 @@ Later commits bound the accept timeout, join the retiring accept thread and
 assert termination with real sockets. These changes must still be verified
 in the full normal/API36 replay. The failed replay has no accepted runtime
 evidence; its native and Android method counts are not coverage percentages.
+
+### Actual sender UI-to-DACP volume path and settled signal frames (2026-12-28)
+
+The new MainActivity lifecycle contract uses the real started receiver,
+activity, displayed slider, pointer/key input, live loopback DACP HTTP
+endpoint and production sender feedback callback. It observes independent
+receiver volume, a visibly optimistic drag before sender acknowledgement,
+restoration to the last acknowledged percentage on release, then real
+feedback and Left/Right remote steps. It verifies exact HTTP command order,
+Active-Remote header, no extra adjustment after acknowledgement and no
+change to Android media volume. The test restores service, controller,
+preferences and media-volume ownership. Focused profiles select it on
+API22/25/31/32/37; the sealed replays still run all tests. Totals now:
+API22 80, API25 200, API28 32, API30 6, API31/32 50 each, API37 25.
+Local automation passed 125/125; Android compilation/runtime pending.
+
+Run 52299632112 on `bc1087d`: API25 completed all 198/198 focused methods
+including the actual settings rebinding, both relay TV contracts and
+running/stopped signal images; artifact 18053660177 (SHA-256
+`28e74dae4d4e23eda314641e4c2517bdb3c72a31e6328087f8ac83910919053f`).
+API22 finished 77/78; artifact 18052696894, SHA-256
+`885c2a1e9ecbce7283b2b06b17b6ff8e1e92bb8c7941194594388405ba2b54ab`.
+Its only method failure was the Signal static-ring comparison. The log
+contains active=true, active=false, active=false, with no intervening
+restart; the cleanup assertion masked the original first-stop failure.
+The contract now observes the actual snapshot composition commit before
+sampling, captures the baseline only after two identical static frame
+samples, retains exact Bitmap.sameAs comparison on both subsequent stops,
+and includes peak/mismatch/dimensions in a failed assertion without
+overwriting the primary exception. No design or pixel acceptance criteria
+were relaxed. The exact API22 cause remains unconfirmed until hosted rerun.
+
+The older sealed run 52290263121 (`16e38e8`) has a second accepted replay:
+Normal/API34, 585/585 instrumentation and 21/21 native methods, all 23
+shards and replay gates. Runtime artifact 18052362037 (SHA-256
+`732a47e664f817b342b0b4ae3a4d4790f0073aecc4f1d4512c1f4cc7a7a95ecd`)
+and emulator artifact 18052023838 (SHA-256
+`c516355d0cf116b4156cfdae5db9225a02e75b27acf8614ff7a390f8f6f791e8`).
+Normal DE/AT/API25 from the same run passed 584/585 instrumentation,
+21/21 native and 22/23 shards; artifact 18052336705, SHA-256
+`635a7679bc9a46553ca30ddef9f074a1d200d5f4e5d1e04254be64508d5ffb54`.
+Its sole failure was the old settings fixture's global touch-mode
+assertion after a shell tap; newer code uses real window-local touch
+and observes editor/row focus directly, including the passing API25
+diagnostic above. The regional sealed replay still must be revalidated.
+Do not aggregate across source revisions or claim coverage acceptance
+from any focused result.

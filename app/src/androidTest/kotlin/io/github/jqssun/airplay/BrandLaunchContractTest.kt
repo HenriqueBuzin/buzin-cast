@@ -160,19 +160,24 @@ class BrandLaunchContractTest {
         // receiver first and never ask it to wait for idleness while an
         // infinite animation is running.
         val active = mutableStateOf(false)
+        val committedActive = AtomicReference<Boolean>()
         val bounds = AtomicReference<Rect>()
         val disposed = AtomicInteger()
         val main = Handler(Looper.getMainLooper())
         scenario.onActivity { target -> target.setContent {
             DisposableEffect(Unit) { onDispose { disposed.incrementAndGet() } }
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
+                val composedActive = active.value
+                SideEffect { committedActive.set(composedActive) }
                 BuzinSignal(
                     Modifier.size(200.dp).onGloballyPositioned { bounds.set(it.boundsInWindow()) },
-                    active = active.value
+                    active = composedActive
                 )
             }
         } }
-        await("Signal did not lay out") { bounds.get() != null }
+        await("Signal did not commit its initial stopped composition") {
+            bounds.get() != null && committedActive.get() == false
+        }
 
         fun setActive(value: Boolean) {
             val changed = CountDownLatch(1)
@@ -181,7 +186,11 @@ class BrandLaunchContractTest {
                 changed.countDown()
             })
             assertTrue("Main thread did not accept signal state $value", changed.await(5, TimeUnit.SECONDS))
-            Log.i("BrandLaunchContract", "Signal active=$value")
+            // Posting a snapshot change is not a rendered/composed state,
+            // especially on the older GLES/Compose emulator. Observe the
+            // actual composition committing that value before reading pixels.
+            await("Signal did not commit active=$value") { committedActive.get() == value }
+            Log.i("BrandLaunchContract", "Signal committed active=$value")
         }
 
         fun greenPixels(bitmap: Bitmap): IntArray {
@@ -200,18 +209,58 @@ class BrandLaunchContractTest {
                 green.indices.filterTo(mutableSetOf()) { green[it] >= 40 }
             } finally { bitmap.recycle() }
         }
-        fun awaitStatic(message: String, expected: Bitmap? = null) {
-            await(message) {
-                val bitmap = shot(bounds.get())
-                try {
-                    val peak = greenPixels(bitmap).maxOrNull() ?: 0
-                    peak in 6..30 && (expected == null || expected.sameAs(bitmap))
-                } finally { bitmap.recycle() }
+        fun awaitStatic(message: String, expected: Bitmap? = null): Bitmap {
+            var candidate: Bitmap? = null
+            var captured: Bitmap? = null
+            var diagnostic = "no frame sampled"
+            try {
+                await(message) {
+                    val bitmap = shot(bounds.get())
+                    var keep = false
+                    try {
+                        val peak = greenPixels(bitmap).maxOrNull() ?: 0
+                        val reference = expected ?: candidate
+                        val identical = reference?.sameAs(bitmap) == true
+                        diagnostic = "peakGreen=$peak size=${bitmap.width}x${bitmap.height} " +
+                            "committedActive=${committedActive.get()} exactMatch=$identical"
+                        if (reference != null) {
+                            if (reference.width == bitmap.width && reference.height == bitmap.height) {
+                                val actual = greenPixels(bitmap)
+                                val original = greenPixels(reference)
+                                diagnostic += " changedGreenPixels=${actual.indices.count { actual[it] != original[it] }}" +
+                                    " maxGreenDelta=${actual.indices.maxOf { abs(actual[it] - original[it]) }}"
+                            } else diagnostic += " referenceSize=${reference.width}x${reference.height}"
+                        }
+                        if (peak !in 6..30) {
+                            candidate?.recycle()
+                            candidate = null
+                            return@await false
+                        }
+                        // Use two identical settled static samples for the
+                        // baseline itself, not a separate unverified screenshot.
+                        if (identical) {
+                            captured = bitmap
+                            keep = true
+                            return@await true
+                        }
+                        if (expected == null) {
+                            candidate?.recycle()
+                            candidate = bitmap
+                            keep = true
+                        }
+                        false
+                    } finally { if (!keep) bitmap.recycle() }
+                }
+                return requireNotNull(captured)
+            } catch (failure: AssertionError) {
+                throw AssertionError("${failure.message}; $diagnostic", failure)
+            } finally {
+                candidate?.recycle()
             }
         }
 
-        awaitStatic("Initially stopped receiver did not draw faint rings")
-        val initial = shot(bounds.get())
+        val initial = awaitStatic("Initially stopped receiver did not draw stable faint rings")
+        var primaryFailure: Throwable? = null
         try {
             setActive(true)
             await("Running receiver did not draw orbiting lights") { peakGreen() >= 40 }
@@ -225,15 +274,23 @@ class BrandLaunchContractTest {
                 current.isNotEmpty() && (current - firstLights).size >= 5
             }
             setActive(false)
-            awaitStatic("Stopped receiver should show the original faint rings without lights", initial)
+            awaitStatic("Stopped receiver should show the original faint rings without lights", initial).recycle()
             setActive(true)
             await("Orbiting lights did not return after restarting the receiver") { peakGreen() >= 40 }
+        } catch (failure: Throwable) {
+            primaryFailure = failure
+            throw failure
         } finally {
-            // Quiesce the actual animation even when an assertion fails,
-            // before ActivityScenario synchronizes and destroys the host.
+            // Quiesce even after a failure, but do not overwrite the exact
+            // stage/pixel evidence of the original assertion during cleanup.
             try {
-                setActive(false)
-                awaitStatic("The restarted receiver did not return to the original static rings", initial)
+                if (committedActive.get() != false || active.value) setActive(false)
+                if (primaryFailure == null) {
+                    awaitStatic("The restarted receiver did not return to the original static rings", initial).recycle()
+                }
+            } catch (cleanupFailure: Throwable) {
+                val primary = primaryFailure
+                if (primary != null) primary.addSuppressed(cleanupFailure) else throw cleanupFailure
             } finally { initial.recycle() }
         }
         scenario.close()
