@@ -54,7 +54,10 @@ class LogsScreenContractTest {
             choosers += Intent(intent)
         }
     }
+    private var previousContractWindowFlags: Int? = null
+
     @Before fun setup() {
+        previousContractWindowFlags = instrumentation.uiAutomation.enableContractWindowInspection()
         // Resolve provider roots from the real app context before introducing
         // isolated cache directories; FileProvider caches this metadata per process.
         FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(context.cacheDir, "logs-contract-root-check"))
@@ -74,6 +77,7 @@ class LogsScreenContractTest {
         assertTrue(logs.flush())
     }
     @After fun cleanup() {
+        previousContractWindowFlags?.let { instrumentation.uiAutomation.restoreContractWindowInspection(it) }
         if (!workerClosed) assertTrue(logs.flush())
         val worker = logs
         instrumentation.runOnMainSync { store.clear() }
@@ -93,7 +97,7 @@ class LogsScreenContractTest {
     private data class Node(val text: String, val description: String, val visible: Boolean, val clickable: Boolean)
     @Suppress("DEPRECATION")
     private fun snapshot(): List<Node>? {
-        val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+        val tree = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return null
         try {
             if (tree.packageName?.toString() != context.packageName || tree.childCount == 0) return null
             val result = mutableListOf<Node>()
@@ -111,7 +115,7 @@ class LogsScreenContractTest {
     private fun click(description: String) {
         var accepted = false
         try { await("Missing actionable log control: $description") {
-            val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
+            val tree = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return@await false
             try {
                 if (tree.packageName?.toString() != context.packageName) return@await false
                 fun visit(node: AccessibilityNodeInfo): Boolean {

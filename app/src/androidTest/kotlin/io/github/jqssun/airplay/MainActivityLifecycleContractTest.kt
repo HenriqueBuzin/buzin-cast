@@ -136,7 +136,10 @@ class MainActivityLifecycleContractTest {
         assertEquals("Requested PiP policy did not take effect", expected, effectivePipMode())
     }
 
+    private var previousContractWindowFlags: Int? = null
+
     @Before fun bindReceiverWithoutStartingIt() {
+        previousContractWindowFlags = instrumentation.uiAutomation.enableContractWindowInspection()
         for ((pref, value) in listOf(Prefs.AUTO_START to false, Prefs.RUN_IN_BACKGROUND to false,
                 Prefs.LAUNCH_ON_CONNECT to false, Prefs.KEEP_SCREEN_ON to true)) {
             original[pref.key] = if (preferences.contains(pref.key)) pref.read(preferences) else null
@@ -620,6 +623,7 @@ class MainActivityLifecycleContractTest {
 
     @After fun cleanup() {
         try {
+            previousContractWindowFlags?.let { instrumentation.uiAutomation.restoreContractWindowInspection(it) }
             finishActivities()
             if (::service.isInitialized) main {
                 service.logCallback = null; service.pinCallback = null
@@ -1322,7 +1326,7 @@ class MainActivityLifecycleContractTest {
                 nodeBounds(label)?.let { return it }
                 Thread.sleep(30)
             }
-            throw AssertionError("Approval dialog did not show $label")
+            throw AssertionError("Approval dialog did not show $label; ${instrumentation.uiAutomation.failureWindowEvidence()}")
         }
 
         try {
@@ -1517,9 +1521,7 @@ class MainActivityLifecycleContractTest {
     }
 
     private fun nodeBounds(label: String): Rect? {
-        val automation = instrumentation.uiAutomation
-        automation.invalidateContractCache()
-        val root = automation.rootInActiveWindow ?: return null
+        val root = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return null
         fun visit(node: AccessibilityNodeInfo): Rect? {
             if (node.isVisibleToUser && (node.text?.toString() == label ||
                     node.contentDescription?.toString() == label)) {

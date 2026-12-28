@@ -2,6 +2,7 @@
 import argparse
 import hashlib
 import json
+import os
 import re
 import shlex
 import subprocess
@@ -22,7 +23,8 @@ CONTRACTS = (
     ("UsbMdnsResponderContractTest", None),
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
-    ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2")),
+    ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
+        "fcastPendingApproval", "fcastIdleListener", "fcastWriteWatchdog", "fcastErrorBackpressure")),
     ("DlnaControlBoundaryContractTest", None),
     ("CastCommandContractTest", None),
     ("VideoPipelineContractTest", ("pipelineLifecycle", "aFrameReceivedBeforeVideoSize", "aKnownWidthDoesNotRender")),
@@ -50,6 +52,8 @@ PROFILES = {
                                               "missingAndUnwritableDestinations", "sourceRemovedDuringPublication")),
         ("NativeAudioContractTest", None),
         ("NativeOutputContractTest", None),
+        ("ReceiverIntegrationTest", ("castV2KeyManager", "castV2TlsHeartbeat",
+                                     "castV2DeclinesAnUnapprovedSocket")),
         ("DecoderSelectorContractTest", None),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
@@ -65,7 +69,7 @@ PROFILES = {
         ("TvSidebarContractTest", None),
     ),
     "latest": (
-        ("ReceiverIntegrationTest", "castV2"),
+        ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
     ),
@@ -96,6 +100,85 @@ def verify_contracts(expected, transcript):
     return len(executed)
 
 
+def diagnostic_outcomes(expected, output):
+    """Classify exact method identities, even after a failed or interrupted run.
+
+    These are observed terminal statuses, not a replacement for verify_contracts.
+    A duplicate, unexpected identity or malformed status invalidates the ledger.
+    """
+    fields = {}
+    started = set()
+    finished = {}
+    for line in output.splitlines():
+        for key in ("class", "test"):
+            prefix = f"INSTRUMENTATION_STATUS: {key}="
+            if line.startswith(prefix):
+                if key in fields:
+                    raise ValueError(f"Repeated instrumentation field: {key}")
+                fields[key] = line.removeprefix(prefix)
+        if not line.startswith("INSTRUMENTATION_STATUS_CODE:"):
+            continue
+        case = (fields.get("class"), fields.get("test"))
+        code = line.split(":", 1)[1].strip()
+        fields.clear()
+        if case not in expected:
+            raise ValueError(f"Unexpected or missing instrumentation identity: {case}")
+        if code == "1":
+            if case in started or case in finished:
+                raise ValueError(f"Duplicate instrumentation start: {case}")
+            started.add(case)
+        elif code in {"0", "-1", "-2", "-3", "-4"}:
+            # AndroidJUnitRunner can report an ignored test without starting it.
+            if case in finished or (case not in started and code != "-3"):
+                raise ValueError(f"Unmatched or duplicate instrumentation completion: {case}")
+            finished[case] = ("passed" if code == "0" else
+                              "skipped" if code in {"-3", "-4"} else "failed")
+        else:
+            raise ValueError(f"Unknown instrumentation status: {code}")
+    if fields:
+        # A process can die halfway through a status bundle. The terminal
+        # status is absent, so its test cannot be counted as completed.
+        identity = (fields.get("class"), fields.get("test"))
+        if all(identity) and identity not in expected:
+            raise ValueError(f"Unexpected unfinished instrumentation identity: {identity}")
+    outcomes = {key: [] for key in ("passed", "failed", "skipped", "incomplete", "not_run")}
+    for case in sorted(expected):
+        outcome = finished.get(case, "incomplete" if case in started else "not_run")
+        outcomes[outcome].append("#".join(case))
+    return outcomes
+
+
+def diagnostic_summary(results):
+    lines = ["**Focused Android method outcomes (not full coverage acceptance)**", "",
+             "| Class | Selected | Passed | Failed | Skipped | Incomplete | Not run | Group verdict |",
+             "|---|---:|---:|---:|---:|---:|---:|---|"]
+    keys = ("passed", "failed", "skipped", "incomplete", "not_run")
+    totals = dict.fromkeys(keys, 0)
+    selected = 0
+    unresolved = 0
+    for entry in results:
+        selected += entry["expected"]
+        group = entry["class"].rsplit(".", 1)[-1]
+        verdict = "PASS" if entry["passed"] else "FAIL"
+        if "outcomes" not in entry:
+            unresolved += entry["expected"]
+            lines.append(f"| {group} | {entry['expected']} | — | — | — | — | — | {verdict}: invalid evidence |")
+            continue
+        counts = [len(entry["outcomes"][key]) for key in keys]
+        for key, count in zip(keys, counts):
+            totals[key] += count
+        lines.append(f"| {group} | {entry['expected']} | " +
+                     " | ".join(map(str, counts)) + f" | {verdict} |")
+    lines.append(f"| **Total** | {selected} | " +
+                 " | ".join(str(totals[key]) for key in keys) +
+                 f" | {'PASS' if all(entry['passed'] for entry in results) else 'FAIL'} |")
+    if unresolved:
+        lines.append(f"\n{unresolved} selected methods have invalid/unclassified evidence; they are not counted as passed.")
+    lines.append("\nA group is green only after strict complete-transcript validation and, where required, fresh raw profiles. "
+                 "Method terminal statuses in a failed group do not certify the group or permit a partial sealed replay.")
+    return "\n".join(lines) + "\n"
+
+
 def collect_file(command, destination, timeout=45):
     """Capture bounded diagnostic evidence, treating missing output as a failure."""
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -114,7 +197,9 @@ def run_contract_group(serial, output, class_name, prefix, coverage=False):
     command = adb + ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selector), RUNNER]
     entry = {"class": BASE + class_name, "expected": len(expected), "passed": False}
     fresh = False
+    transcript_started = False
     try:
+        transcript.unlink(missing_ok=True)
         if coverage:
             # Each instrumentation invocation creates an independent process.
             # Do not attribute a previous process's profile to this class.
@@ -122,12 +207,19 @@ def run_contract_group(serial, output, class_name, prefix, coverage=False):
                            [f"files/coverage/{name}" for name in profiles], check=True, timeout=45)
             fresh = True
         with transcript.open("wb") as log:
+            transcript_started = True
             subprocess.run(command, stdout=log, stderr=subprocess.STDOUT, timeout=900, check=True)
         entry["executed"] = verify_contracts(expected, transcript.read_text(errors="replace"))
         entry["passed"] = True
     except Exception as failure:
         entry["error"] = str(failure)
     finally:
+        try:
+            entry["outcomes"] = diagnostic_outcomes(
+                expected, transcript.read_text(errors="replace") if transcript_started else "")
+        except (ValueError, OSError) as failure:
+            entry["outcome_error"] = str(failure)
+            entry["passed"] = False
         # Retain per-class logcat before subsequent UI suites overwrite the
         # ring buffer. Diagnostics are not a substitute for a passing transcript.
         try:
@@ -166,6 +258,11 @@ def main():
         results.append(run_contract_group(args.serial, args.output, class_name, prefix,
                                           coverage=args.profile == "compat"))
         (args.output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
+    summary = diagnostic_summary(results)
+    (args.output / "summary.md").write_text(summary)
+    if os.environ.get("GITHUB_STEP_SUMMARY"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as destination:
+            destination.write(summary)
     if not all(entry["passed"] for entry in results):
         raise SystemExit(1)
     print(f"PASS: {sum(entry['executed'] for entry in results)} focused Android contracts", flush=True)

@@ -78,7 +78,10 @@ class ToolsScreenStateContractTest {
     private data class Node(val text: String, val description: String, val bounds: Rect, val selected: Boolean,
         val clickable: Boolean, val enabled: Boolean, val className: String)
 
+    private var previousContractWindowFlags: Int? = null
+
     @Before fun setup() {
+        previousContractWindowFlags = instrumentation.uiAutomation.enableContractWindowInspection()
         originalLocale = Locale.getDefault()
         Locale.setDefault(Locale.US)
         preferenceName = "tools-screen-${System.nanoTime()}"
@@ -96,6 +99,7 @@ class ToolsScreenStateContractTest {
         }
     }
     @After fun cleanup() {
+        previousContractWindowFlags?.let { instrumentation.uiAutomation.restoreContractWindowInspection(it) }
         Locale.setDefault(originalLocale)
         assertTrue(logs.flush())
         instrumentation.runOnMainSync { store.clear() }
@@ -117,22 +121,13 @@ class ToolsScreenStateContractTest {
             Thread.sleep(30)
         }
         snapshot()
-        fail("$message; visible nodes=$lastNodes")
+        fail("$message; visible nodes=$lastNodes; ${instrumentation.uiAutomation.failureWindowEvidence()}")
     }
     @Suppress("DEPRECATION")
     private fun snapshot(requireFocusedWindow: Boolean = false): List<Node>? {
-        val automation = instrumentation.uiAutomation
-        automation.invalidateContractCache()
-        val tree = automation.rootInActiveWindow ?: return null
+        val tree = instrumentation.uiAutomation.foregroundContractRoot(
+            context.packageName, requireActiveAndFocused = requireFocusedWindow) ?: return null
         try {
-            if (!tree.refresh() || tree.packageName?.toString() != context.packageName || tree.childCount == 0) return null
-            if (requireFocusedWindow) {
-                val windows = automation.windows
-                val focused = try {
-                    windows.any { it.id == tree.windowId && it.isActive && it.isFocused }
-                } finally { windows.forEach { it.recycle() } }
-                if (!focused) return null
-            }
             val result = mutableListOf<Node>()
             fun visit(node: AccessibilityNodeInfo) {
                 if (node.isVisibleToUser) {
@@ -152,8 +147,7 @@ class ToolsScreenStateContractTest {
     private fun has(value: String) = snapshot()?.any { it.text == value || it.description == value } == true
     @Suppress("DEPRECATION")
     private fun control(label: String, selected: Boolean = false, action: Int? = null): Boolean {
-        instrumentation.uiAutomation.invalidateContractCache()
-        val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return false
+        val tree = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return false
         try {
             if (tree.packageName?.toString() != context.packageName || tree.childCount == 0) return false
             return controlInWindow(tree, label, selected, action)
@@ -241,8 +235,7 @@ class ToolsScreenStateContractTest {
 
     @Suppress("DEPRECATION")
     private fun buttonEnabled(label: String): Boolean? {
-        instrumentation.uiAutomation.invalidateContractCache()
-        val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return null
+        val tree = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return null
         try {
             if (tree.packageName?.toString() != context.packageName || tree.childCount == 0) return null
             fun visit(node: AccessibilityNodeInfo): Boolean? {

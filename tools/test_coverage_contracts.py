@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, run_contract_group, verify_contracts
+from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, diagnostic_outcomes, diagnostic_summary, run_contract_group, verify_contracts
 
 
 def transcript(*cases):
@@ -42,7 +42,16 @@ class FocusedContractTests(unittest.TestCase):
         self.assertEqual(CONTRACTS, PROFILES["standard"])
         self.assertIn(("VideoPipelineContractTest", None), PROFILES["graphics"])
         self.assertIn(("NativeAlacContractTest", None), PROFILES["compat"])
-        self.assertIn(("ReceiverIntegrationTest", "castV2"), PROFILES["latest"])
+        self.assertIn(("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")), PROFILES["latest"])
+        for profile in ("standard", "latest"):
+            with self.subTest(profile=profile):
+                receiver_prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ReceiverIntegrationTest")
+                _, selected = contract_selection("ReceiverIntegrationTest",
+                    (SOURCES / "ReceiverIntegrationTest.kt").read_text(), receiver_prefix)
+                self.assertIn((BASE + "ReceiverIntegrationTest",
+                    "fcastPendingApprovalNeverReceivesStatusOrPlaybackErrorsBeforeHandshake"), selected)
+                self.assertIn((BASE + "ReceiverIntegrationTest",
+                    "fcastIdleListenerAcceptsAfterTimeoutAndReleasesItsPortOnShutdown"), selected)
 
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
@@ -66,6 +75,57 @@ class FocusedContractTests(unittest.TestCase):
                     transcript(*sorted(cases)).replace("STATUS_CODE: 0", "STATUS_CODE: -3", 1)]:
             with self.assertRaises(AssertionError):
                 verify_contracts(cases, bad)
+
+    def test_diagnostic_ledger_classifies_partial_failed_and_skipped_methods(self):
+        qualified = BASE + "Fixture"
+        expected = {(qualified, name) for name in
+                    ("green", "red", "error", "ignored", "assumption", "interrupted", "missing")}
+        def bundle(name, code):
+            return (f"INSTRUMENTATION_STATUS: class={qualified}\n"
+                    f"INSTRUMENTATION_STATUS: test={name}\nINSTRUMENTATION_STATUS_CODE: {code}\n")
+        output = ("".join(bundle(name, 1) + bundle(name, code) for name, code in
+                          (("green", 0), ("red", -2), ("error", -1), ("assumption", -4))) +
+                  bundle("ignored", -3) + bundle("interrupted", 1))
+        result = diagnostic_outcomes(expected, output)
+        self.assertEqual([qualified + "#green"], result["passed"])
+        self.assertEqual([qualified + "#error", qualified + "#red"], result["failed"])
+        self.assertEqual([qualified + "#assumption", qualified + "#ignored"], result["skipped"])
+        self.assertEqual([qualified + "#interrupted"], result["incomplete"])
+        self.assertEqual([qualified + "#missing"], result["not_run"])
+        self.assertIn("| Fixture | 7 | 1 | 2 | 2 | 1 | 1 | FAIL |", diagnostic_summary([
+            {"class": qualified, "expected": 7, "passed": False, "outcomes": result}]))
+        with self.assertRaises(AssertionError):
+            verify_contracts(expected, output)
+
+    def test_diagnostic_ledger_rejects_untrusted_terminal_evidence(self):
+        case = (BASE + "Fixture", "green")
+        valid = transcript(case)
+        for bad in (valid + valid, valid.replace("STATUS_CODE: 0", "STATUS_CODE: 99"),
+                    valid.replace("test=green", "test=unexpected"),
+                    valid[valid.index("INSTRUMENTATION_STATUS:", 1):],
+                    valid.replace("STATUS_CODE: 1", "STATUS_CODE: 0")):
+            with self.subTest(bad=bad), self.assertRaises(ValueError):
+                diagnostic_outcomes({case}, bad)
+        self.assertIn("1 selected methods have invalid/unclassified evidence",
+                      diagnostic_summary([{"class": case[0], "expected": 1, "passed": False}]))
+
+    def test_failed_profile_reset_cannot_attribute_a_stale_transcript_to_the_new_run(self):
+        name = "NativeAlacContractTest"
+        _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        def emulator(command, **kwargs):
+            if "rm" in command:
+                raise subprocess.CalledProcessError(1, command)
+            kwargs["stdout"].write(b"logcat")
+            return subprocess.CompletedProcess(command, 0)
+        with TemporaryDirectory() as directory, patch("ci_android_contracts.subprocess.run", side_effect=emulator):
+            output = Path(directory)
+            (output / f"{name}.txt").write_text(transcript(*sorted(expected)))
+            result = run_contract_group("emulator-5554", output, name, None, coverage=True)
+            self.assertFalse(result["passed"])
+            self.assertFalse(result["outcomes"]["passed"])
+            self.assertEqual(len(expected), len(result["outcomes"]["not_run"]))
+            self.assertNotIn("profiles", result)
+            self.assertFalse((output / f"{name}.txt").exists())
 
     def test_compat_profiles_are_captured_before_next_process_even_on_failed_method(self):
         name = "NativeAlacContractTest"

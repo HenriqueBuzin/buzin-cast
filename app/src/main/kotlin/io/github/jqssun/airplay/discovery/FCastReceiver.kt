@@ -10,6 +10,7 @@ import org.json.JSONObject
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.net.URI
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
@@ -22,6 +23,9 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
     @Volatile private var closed = false
     @Volatile private var listener: ServerSocket? = null
     @Volatile private var client: Socket? = null
+    // Reservation and authorization are separate: while the approval dialog
+    // is open, no status or playback errors may be sent to that peer.
+    @Volatile private var readyClient: Socket? = null
     @Volatile private var listenerThread: Thread? = null
     @Volatile private var clientThread: Thread? = null
     internal val listeningPort: Int get() = listener?.localPort?.takeIf { it > 0 } ?: 0
@@ -58,6 +62,8 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
             val server = ServerSocket().apply { reuseAddress = true }
             listener = server
             server.bind(InetSocketAddress(ip, requestedPort), 1)
+            // Bound the lifetime of Android's native accept descriptor on close.
+            server.soTimeout = 500
             val port = server.localPort
             discovery = NsdServiceManager(context).also {
                 it.acquireMulticastLock()
@@ -65,7 +71,7 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
             }
             main.post(update)
             ticker.scheduleAtFixedRate({
-                client?.let { socket ->
+                readyClient?.let { socket ->
                     runCatching {
                         send(socket, state)
                         send(socket, FCastFrame(7, JSONObject().put("generationTime", System.currentTimeMillis()).put("volume", volume).toString()))
@@ -74,7 +80,9 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
             }, 1, 1, TimeUnit.SECONDS)
             Thread({
                 while (!closed) {
-                    val socket = try { server.accept() } catch (_: Exception) { break }
+                    val socket = try { server.accept() }
+                    catch (_: SocketTimeoutException) { continue }
+                    catch (_: Exception) { break }
                     if (closed || !socket.inetAddress.isSiteLocalAddress || client != null) { socket.close(); continue }
                     client = socket
                     Thread({ session(socket) }, "buzin-fcast-client").also {
@@ -95,8 +103,9 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
     private fun session(socket: Socket) {
         try {
             socket.tcpNoDelay = true
-            if (!playback.authorize("FCast", socket.inetAddress.hostAddress.orEmpty())) return
+            if (closed || !playback.authorize("FCast", socket.inetAddress.hostAddress.orEmpty()) || closed) return
             send(socket, FCastFrame(11, "{\"version\":2}"))
+            readyClient = socket
             var window = System.currentTimeMillis(); var count = 0
             while (!closed && !socket.isClosed) {
                 socket.soTimeout = 0 // Idle connections remain valid; partial frames have a deadline.
@@ -120,7 +129,11 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
                 }
             }
         } catch (e: Exception) { if (!closed) log("FCast connection closed: ${e.javaClass.simpleName}") }
-        finally { runCatching { socket.close() }; if (client === socket) client = null }
+        finally {
+            if (readyClient === socket) readyClient = null
+            runCatching { socket.close() }
+            if (client === socket) client = null
+        }
     }
 
     private fun error(socket: Socket, message: String) {
@@ -133,7 +146,7 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
             finally { pendingErrors.decrementAndGet() }
         } }.onFailure { pendingErrors.decrementAndGet() }
     }
-    fun playbackError(message: String) { client?.let { error(it, message) } }
+    fun playbackError(message: String) { readyClient?.let { error(it, message) } }
     private fun number(body: JSONObject, key: String, min: Double, max: Double): Double =
         body.getDouble(key).also { require(it.isFinite() && it in min..max) { "Invalid $key" } }
 
@@ -178,6 +191,7 @@ class FCastReceiver(private val context: Context, private val playback: Receiver
 
     @Synchronized override fun close() {
         closed = true
+        readyClient = null
         runCatching { listener?.close() }; listener = null
         runCatching { client?.close() }
         ticker.shutdownNow()

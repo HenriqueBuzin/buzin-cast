@@ -5076,3 +5076,70 @@ contract now requires the row to gain focus without toggling its setting,
 in addition to the original focus release, persistence and model-routing
 assertions. This follow-up is not yet hosted-validated; the preceding
 API25 pass cannot validate the new source revision.
+
+### Completed focused GPU evidence and foreground-window/FCast follow-up
+
+The remaining three artifacts from workflow 52290588779 on
+`d1e97e57fb0b2d336f47ffe88c03aabc3ee5c4c3` were downloaded and verified
+against their GitHub SHA-256 digests:
+
+| API | Successful / selected | Artifact and SHA-256 |
+|---|---:|---|
+| 31 normal | 44/44 | 18048018161 / `1edbae18f9b43e6cf37d0a5cf07782c87e1f9f3b5e73316a5fcd9114222ae614` |
+| 32 normal | 31/44 | 18049162863 / `01f449cc2003b1168a3d8098b93d30c0bc680c2d6d564352e1b44fac1c55d971` |
+| 37 normal | 19/19 | 18048379233 / `8450a41688b50505a751b3f8c7771e49f02de50d0e18010e9456aacf8efa61be` |
+
+All 21 real video methods passed on **both API31 and API32**, including
+the independent GPU consumer, real codec frames, lifecycle, color and
+geometry checks. API32 still fails precisely 13 non-video methods:
+2 Logs, 4 MainActivity and 7 Tools; Gesture, Settings, Sidebar and
+the remaining methods passed. Its logcat records system renderer frames
+lasting up to 107 seconds, while the preview activity itself is reported
+displayed and its accessibility root exists. This establishes a graphics
+improvement, not a full UI or performance fix. The completed selected
+cohort is 314/328 passing (including 53/54 API22 and 167/167 API25);
+see the individual terminal counts below; these are focused results,
+not coverage percentages. The last sealed acceptance is still 8/28.
+
+The successful Settings and Gesture fixtures already explicitly enable
+interactive-window inspection. Logs, Tools and MainActivity now do the
+same, restoring the original accessibility flags after each method.
+Their node lookups query a refreshed actual active/focused app window
+first, with active-root fallback, and still require real visible labels
+and accepted actions. Tools touch selection still requires the window
+to be simultaneously active and focused. On failure, a bounded tree
+description records descendant visibility, geometry and hierarchy in
+addition to the foreground window identity; it does not return synthetic
+nodes or change a timeout. Hosted execution will determine whether this
+resolves the remaining UI failures.
+
+Two new FCast runtime contracts use real LAN TCP sockets. A delayed
+approval test holds the actual authorize call across at least two
+scheduled status deadlines and posts a playback error on main. A
+pending peer must receive no data; denial must end its socket without a
+handshake, and acceptance must begin with the actual v2 handshake,
+then deliver status, authorized errors and ping replies. Production now
+distinguishes the reserved socket from the handshake-completed socket;
+the periodic state and playback-error writers only use the latter.
+The idle-listener contract verifies that real 500ms accept deadlines
+do not retire the listener, then requires a handshake/ping and shutdown
+of the accept worker with independent reuse of its bound port. These
+are selected alongside the existing FCast watchdog/backpressure
+regressions on API25 and the two new methods on API37. Three existing
+Cast V2 TLS/key-manager/denial contracts are also selected on API22
+to obtain real pre-23 key generation/transport evidence.
+
+Focused diagnostics now retain an exact method ledger including passes,
+failures, skips, incomplete starts and never-run methods. Invalid,
+unexpected or duplicate identities invalidate the ledger; an old
+transcript cannot be counted after a failed fresh-profile reset.
+The report is written to the artifact and GitHub job summary, including
+failed groups. Strict complete-transcript validation and raw-profile
+verification are unchanged. We tested the new parser against all five
+verified artifacts and the exact historical source-selected methods:
+53, 167, 44, 31 and 19 passes respectively, 14 failures, no skips or
+unfinished methods (314/328 selected). The Android percent is therefore
+95.73% for this focused cohort; neither this nor the group summary is a
+sealed coverage certificate. The local automation suite passes 114/114;
+the edited workflow parses, and the new Android code requires hosted
+build and execution.

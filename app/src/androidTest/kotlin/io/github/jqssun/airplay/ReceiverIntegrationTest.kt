@@ -404,6 +404,95 @@ class ReceiverIntegrationTest {
         }
     }
 
+    @Test fun fcastPendingApprovalNeverReceivesStatusOrPlaybackErrorsBeforeHandshake() {
+        for (allowed in listOf(false, true)) {
+            val approving = CountDownLatch(1)
+            val release = CountDownLatch(1)
+            val playback = Playback {
+                approving.countDown()
+                check(release.await(15, TimeUnit.SECONDS)) { "Test did not resolve FCast approval" }
+            }.apply { this.allowed = allowed }
+            val diagnostics = CopyOnWriteArrayList<String>()
+            FCastReceiver(context, playback, "Buzin delayed approval", { diagnostics += it }, requestedPort = 0).use { receiver ->
+                receiver.start()
+                assertTrue(diagnostics.toString(), receiver.listeningPort > 0)
+                Socket(ip, receiver.listeningPort).use { socket ->
+                    try {
+                        assertTrue("The client did not request approval", approving.await(5, TimeUnit.SECONDS))
+                        InstrumentationRegistry.getInstrumentation().runOnMainSync {
+                            receiver.playbackError("Private playback state before approval")
+                        }
+                        // A marker on the real ticker, after two status deadlines,
+                        // proves the scheduled writer actually ran while authorization waited.
+                        val ticker = FCastReceiver::class.java.getDeclaredField("ticker")
+                            .apply { isAccessible = true }.get(receiver) as ScheduledExecutorService
+                        ticker.schedule(Runnable {}, 2_100, TimeUnit.MILLISECONDS).get(8, TimeUnit.SECONDS)
+                        socket.soTimeout = 300
+                        try {
+                            val first = socket.getInputStream().read()
+                            fail("Pending FCast peer received a byte or disconnect before decision: $first")
+                        } catch (_: SocketTimeoutException) {
+                            // No handshake, state, volume, or error reached the wire.
+                        }
+                        assertEquals(listOf("authorize:FCast"), playback.events.toList())
+                        assertTrue(playback.requests.isEmpty())
+
+                        release.countDown()
+                        socket.soTimeout = 5_000
+                        if (allowed) {
+                            val first = requireNotNull(FCastFrame.readFrom(socket.getInputStream()))
+                            assertEquals("Handshake must be the first frame", 11, first.opcode)
+                            assertEquals(2, JSONObject(first.body).getInt("version"))
+                            assertEquals(0, JSONObject(frame(socket, 6).body).getInt("state"))
+                            receiver.playbackError("Authorized playback failure")
+                            assertEquals("Authorized playback failure", JSONObject(frame(socket, 9).body).getString("message"))
+                            FCastFrame(12).writeTo(socket.getOutputStream())
+                            assertEquals(13, frame(socket, 13).opcode)
+                        } else {
+                            assertEquals("Denied peer must receive no protocol data", -1, socket.getInputStream().read())
+                        }
+                        assertTrue(playback.requests.isEmpty())
+                    } finally {
+                        release.countDown()
+                    }
+                }
+            }
+        }
+    }
+
+    @Test fun fcastIdleListenerAcceptsAfterTimeoutAndReleasesItsPortOnShutdown() {
+        val diagnostics = CopyOnWriteArrayList<String>()
+        FCastReceiver(context, Playback(), "Buzin idle FCast listener", { diagnostics += it }, requestedPort = 0).use { receiver ->
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(diagnostics.toString(), port > 0)
+            val worker = FCastReceiver::class.java.getDeclaredField("listenerThread")
+                .apply { isAccessible = true }.get(receiver) as Thread
+            val server = FCastReceiver::class.java.getDeclaredField("listener")
+                .apply { isAccessible = true }.get(receiver) as ServerSocket
+            assertEquals(500, server.soTimeout)
+            SystemClock.sleep(1_100) // At least two idle accept deadlines.
+            assertTrue("Idle listener retired instead of retrying accept", worker.isAlive)
+            Socket(ip, port).use { socket ->
+                socket.soTimeout = 5_000
+                assertEquals(11, frame(socket, 11).opcode)
+                FCastFrame(12).writeTo(socket.getOutputStream())
+                assertEquals(13, frame(socket, 13).opcode)
+            }
+            val client = FCastReceiver::class.java.getDeclaredField("client").apply { isAccessible = true }
+            eventually { client.get(receiver) == null }
+            receiver.close()
+            assertFalse("Idle accept worker survived shutdown: $diagnostics", worker.isAlive)
+            assertTrue(server.isClosed)
+            assertEquals(0, receiver.listeningPort)
+            ServerSocket().use { replacement ->
+                replacement.reuseAddress = true
+                replacement.bind(InetSocketAddress(ip, port))
+                assertEquals(port, replacement.localPort)
+            }
+        }
+    }
+
     @Test fun fcastKeepsTheActiveClientWhenAnotherClientConnects() {
         val playback = Playback()
         FCastReceiver(context, playback, "Buzin integration", {}, requestedPort = 0).use { receiver ->
