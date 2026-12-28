@@ -1,17 +1,27 @@
 #!/usr/bin/env bash
 # Focused runtime diagnostic; never used as sealed matrix coverage evidence.
 set -euo pipefail
-out=build/android-contracts
-mkdir -p "$out"
-serial=emulator-5554
-adb_command=(adb -s "$serial")
 api=${CONTRACT_API:-25}
 profile=${CONTRACT_PROFILE:-standard}
 legacy=${CONTRACT_LEGACY:-false}
 case "$api:$profile:$legacy" in
-    25:standard:false|22:compat:true|31:graphics:false|32:graphics:false|37:latest:false) ;;
+    25:standard:false|22:compat:true|28:graphics_legacy:false|30:touch:false|31:graphics:false|32:graphics:false|37:latest:false) ;;
     *) echo "Unsupported focused contract platform: $api/$profile/$legacy" >&2; exit 1 ;;
 esac
+# Check the matrix tuple before installing the SDK or starting an emulator.
+# The normal execution path repeats the exact same validation.
+if [[ "${1:-}" == --validate-platform && "$#" == 1 ]]; then
+    printf 'Validated focused contract platform: %s/%s/%s\n' "$api" "$profile" "$legacy"
+    exit 0
+fi
+if (( $# != 0 )); then
+    echo "Usage: $0 [--validate-platform]" >&2
+    exit 2
+fi
+out=build/android-contracts
+mkdir -p "$out"
+serial=emulator-5554
+adb_command=(adb -s "$serial")
 trap '"${adb_command[@]}" logcat -d -t 1500 > "$out/logcat.txt" || true' EXIT
 "${adb_command[@]}" wait-for-device
 observed_api=$("${adb_command[@]}" shell getprop ro.build.version.sdk | tr -d '\r')

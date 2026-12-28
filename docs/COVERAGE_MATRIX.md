@@ -5432,3 +5432,35 @@ additional diagnostic context are not yet confirmed on API32. Across all
 five completed focused jobs from the identical source, 365/367 methods
 passed (99.46%); no partial run certifies any of the 48 full metrics or
 28 sealed replay requirements.
+
+### Focused platform dispatch repair (2026-12-28)
+
+Run 52299632112 on `bc1087d`, Android 28 diagnostic job 161743783362,
+compiled both debug APKs successfully and completed emulator boot.
+The runner then rejected its own workflow tuple with
+`Unsupported focused contract platform: 28/graphics_legacy/false`.
+Artifact 18053090237 (SHA-256
+`767dab2f99d18d4bcc9f3350a0177cac70e37a062619b78ed13f2fbf215a6e8d`)
+contains the build log only; there are zero observed Android method
+outcomes, not an app test failure or coverage evidence. Static inspection
+found the same omission for API30/touch/false. The shell now accepts both
+explicit tuples and still rejects all unsupported API/profile/legacy
+combinations. The workflow invokes the same shell validation before SDK
+setup/compilation. The local regression executes the real shell for every
+actual workflow matrix row with isolated host/ADB fixtures, verifies the
+correct APK paths, profile, permission flags, legacy root behavior and
+hash output, and rejects an incorrect observed API before installation.
+All 124 local automation tests passed; Bash syntax, YAML and diff checks
+passed. Real hosted execution on API28/30 is still pending.
+
+The older sealed normal/API36 replay from run 52290263121 (source
+`16e38e8`) finished 584/585 Android methods, 21/21 native tests and 22/23
+instrumentation shards. Artifact 18050933034, SHA-256
+`6d15083b6fe6970d6b9f14a210e95a2182da2aa5ddc55df1653552078625e432`.
+Its only Android failure was
+`DlnaControlBoundaryContractTest#repeatedStartKeepsOneListenerAndStopCannotReopenAClosedPool`:
+a real socket could still connect immediately after listener shutdown.
+Later commits bound the accept timeout, join the retiring accept thread and
+assert termination with real sockets. These changes must still be verified
+in the full normal/API36 replay. The failed replay has no accepted runtime
+evidence; its native and Android method counts are not coverage percentages.
