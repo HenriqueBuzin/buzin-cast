@@ -24,6 +24,7 @@ CONTRACTS = (
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
     ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+    ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
     ("BrandLaunchContractTest", "signalKeepsItsRings"),
     ("PreferenceContractTest", None),
     ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
@@ -51,6 +52,7 @@ PROFILES = {
     "compat": (
         ("NativeAlacContractTest", None),
         ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+        ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("BrandLaunchContractTest", "signalKeepsItsRings"),
         ("PreferenceContractTest", None),
         ("PhotoViewerContractTest", "urlLessIntentsPreserve"),
@@ -70,15 +72,18 @@ PROFILES = {
         ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated")),
     ),
     "graphics_legacy": (
+        ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("BrandLaunchContractTest", None),
         ("VideoPipelineContractTest", None),
     ),
     "touch": (
+        ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ToolsScreenStateContractTest", ("relayTouchFormRejects", "relayTouchKeyboardMoves")),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
     ),
     "graphics": (
+        ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("VideoPipelineContractTest", None),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
@@ -89,6 +94,7 @@ PROFILES = {
         ("TvSidebarContractTest", None),
     ),
     "latest": (
+        ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),

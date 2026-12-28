@@ -5405,3 +5405,30 @@ With the previously verified API22/25/31 artifacts from the same run,
 319/320 completed targeted methods are passing; API32 is still
 running. These are not full four-edition metrics. All 48 metric
 thresholds and 28 replay acceptance requirements remain intact.
+
+### Sender volume cancellation and remote input (2026-12-28)
+
+The real VolumeSlider previously guarded touch input and Material slider
+interaction with its enabled state but its custom DPAD callbacks were
+unconditional. Left/right remote steps now obey sender adjustability even if
+TV focus stays on that control. The new instrumentation method dispatches
+real horizontal touch moves and ACTION_CANCEL, checks a single completion
+after cancellation and again after a normal release, verifies both DPAD
+directions on the focused enabled control, observes the actual disabled
+accessibility semantics and asserts no touch/remote callbacks, then re-enables
+the same mounted slider and verifies recovery. No app coverage filters or
+thresholds were changed. Every focused runtime profile includes this method:
+API22 79, API25 199, API28 32, API30 6, API31/32 49 each, API37 24.
+Local automation: 121/121 passed; hosted Android compilation/runtime pending.
+
+Run 52295917211 (source `f0985dc`) also finished API32: 46/47 methods,
+all 24 VideoPipeline and all 11 Tools methods passed. Artifact 18052965260,
+SHA-256 `1c2131e72a04ac7f178c7df074e6609a0596556328372086fe036f9219a55032`.
+The only API32 failure was
+`SettingsScreenStateContractTest#rebindingSettingsUpdatesDisplayedValuesAndRoutesEditsToTheCurrentModel`:
+the Developer options row could not be located after observed IME focus
+transfer. The later accessibility traversal changes in `4680baa` and the
+additional diagnostic context are not yet confirmed on API32. Across all
+five completed focused jobs from the identical source, 365/367 methods
+passed (99.46%); no partial run certifies any of the 48 full metrics or
+28 sealed replay requirements.

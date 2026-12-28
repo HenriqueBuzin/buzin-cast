@@ -1174,7 +1174,12 @@ internal fun VolumeSlider(
                             }
                         }
                     }
-                    .dpadAdjust(onLeft = { onStep(-1) }, onRight = { onStep(1) })
+                    // A sender without DACP volume control must reject remote steps
+                    // as well as touch input, even if the slider retains TV focus.
+                    .dpadAdjust(
+                        onLeft = { if (enabled) onStep(-1) },
+                        onRight = { if (enabled) onStep(1) }
+                    )
             )
         }
         Spacer(Modifier.width(12.dp))

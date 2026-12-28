@@ -80,6 +80,15 @@ class FocusedContractTests(unittest.TestCase):
                     (SOURCES / f"{class_name}.kt").read_text(), prefix)
                 self.assertIn((BASE + class_name, method), selected)
 
+    def test_sender_volume_gestures_and_disabled_remote_input_run_on_all_profiles(self):
+        for profile, suites in PROFILES.items():
+            with self.subTest(profile=profile):
+                prefix = next(prefix for name, prefix in suites if name == "MainScreenStateContractTest")
+                _, selected = contract_selection("MainScreenStateContractTest",
+                    (SOURCES / "MainScreenStateContractTest.kt").read_text(), prefix)
+                self.assertEqual({(BASE + "MainScreenStateContractTest",
+                    "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput")}, selected)
+
     def test_android_30_focused_profile_keeps_the_real_form_and_keyboard_contracts(self):
         prefix = next(prefix for name, prefix in PROFILES["touch"]
                       if name == "ToolsScreenStateContractTest")
@@ -109,8 +118,8 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertIn((BASE + "ToolsScreenStateContractTest", method), selected)
 
     def test_android_28_graphics_profile_replays_all_brand_and_video_contracts(self):
-        self.assertEqual((("BrandLaunchContractTest", None), ("VideoPipelineContractTest", None)),
-                         PROFILES["graphics_legacy"])
+        self.assertIn(("BrandLaunchContractTest", None), PROFILES["graphics_legacy"])
+        self.assertIn(("VideoPipelineContractTest", None), PROFILES["graphics_legacy"])
         for profile in ("standard", "compat", "graphics_legacy"):
             prefix = next(prefix for name, prefix in PROFILES[profile] if name == "BrandLaunchContractTest")
             _, selected = contract_selection("BrandLaunchContractTest",

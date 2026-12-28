@@ -95,7 +95,8 @@ class MainScreenStateContractTest {
     private var originalLocale: Locale = Locale.ROOT
     private var originalAccessibilityFlags: Int? = null
     private class TestApplication(base: Context) : Application() { init { attachBaseContext(base) } }
-    private data class Node(val text: String, val description: String, val bounds: Rect, val selected: Boolean, val clickable: Boolean)
+    private data class Node(val text: String, val description: String, val bounds: Rect, val selected: Boolean,
+        val clickable: Boolean, val enabled: Boolean)
 
     @Before fun setup() {
         val serviceInfo = requireNotNull(instrumentation.uiAutomation.serviceInfo)
@@ -197,7 +198,8 @@ class MainScreenStateContractTest {
                 if (!readCurrent(node)) return
                 if (node.isVisibleToUser) {
                     val bounds = Rect(); node.getBoundsInScreen(bounds)
-                    result += Node(node.text?.toString().orEmpty(), node.contentDescription?.toString().orEmpty(), bounds, node.isSelected, node.isClickable)
+                    result += Node(node.text?.toString().orEmpty(), node.contentDescription?.toString().orEmpty(), bounds,
+                        node.isSelected, node.isClickable, node.isEnabled)
                 }
                 repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
                     try { visit(child) } finally { child.recycle() }
@@ -1081,6 +1083,119 @@ class MainScreenStateContractTest {
             drag(startFraction = 0.5f, horizontalFraction = 0.32f, verticalPixels = 0f)
             await("Dragging right in a right-to-left layout did not reduce receiver volume") {
                 requested.get() in 0.1f..0.3f
+            }
+        }
+    }
+
+    @Test fun senderVolumeFinishesCancelledGestureAndRejectsDisabledInput() {
+        val volume = mutableStateOf(0.5f)
+        val enabled = mutableStateOf(true)
+        val requested = AtomicReference(0.5f)
+        val changes = AtomicInteger()
+        val finishes = AtomicInteger()
+        val steps = CopyOnWriteArrayList<Int>()
+        val label = text(R.string.volume_client)
+        ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java)
+            .putExtra("screen", "contract_host")).use { scenario ->
+            scenario.onActivity { activity ->
+                activity.setContent {
+                    AirPlayTheme {
+                        CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                                VolumeSlider(painterResource(R.drawable.ic_upload), label, volume.value,
+                                    enabled = enabled.value,
+                                    onValueChange = {
+                                        volume.value = it
+                                        requested.set(it)
+                                        changes.incrementAndGet()
+                                    },
+                                    onStep = { steps.add(it) },
+                                    onValueChangeFinished = { finishes.incrementAndGet() })
+                            }
+                        }
+                    }
+                }
+            }
+            var bounds: Rect? = null
+            await("The sender volume slider did not appear") {
+                bounds = snapshot()?.firstOrNull { it.description == label && !it.bounds.isEmpty }?.bounds
+                bounds != null
+            }
+            val slider = requireNotNull(bounds)
+            val origin = IntArray(2)
+            scenario.onActivity { it.window.decorView.getLocationOnScreen(origin) }
+            slider.offset(-origin[0], -origin[1])
+            val finger = MotionEvent.PointerProperties().apply {
+                id = 0
+                toolType = MotionEvent.TOOL_TYPE_FINGER
+            }
+            val coordinates = MotionEvent.PointerCoords().apply {
+                y = slider.exactCenterY()
+                pressure = 1f
+                size = 1f
+            }
+            fun drag(from: Float, to: Float, endAction: Int, beforeEnd: () -> Unit = {}) {
+                val down = SystemClock.uptimeMillis()
+                fun dispatch(action: Int, fraction: Float) {
+                    coordinates.x = slider.left + slider.width() * fraction
+                    val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1,
+                        arrayOf(finger), arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0,
+                        InputDevice.SOURCE_TOUCHSCREEN, 0)
+                    try {
+                        scenario.onActivity { it.window.decorView.dispatchTouchEvent(event) }
+                    } finally { event.recycle() }
+                }
+                dispatch(MotionEvent.ACTION_DOWN, from)
+                for (index in 1..5) dispatch(MotionEvent.ACTION_MOVE, from + (to - from) * index / 5f)
+                try { beforeEnd() }
+                finally {
+                    dispatch(endAction, to)
+                    instrumentation.waitForIdleSync()
+                }
+            }
+
+            // A real cancelled touch must release the transient drag state.
+            drag(0.5f, 0.82f, MotionEvent.ACTION_CANCEL) {
+                await("The sender did not receive the active drag") { requested.get() in 0.72f..0.94f }
+                assertEquals("Drag finished before cancel", 0, finishes.get())
+            }
+            await("Cancellation did not finish the sender drag") { finishes.get() == 1 }
+
+            // The next gesture must work normally and deliver a new completion.
+            drag(0.82f, 0.18f, MotionEvent.ACTION_UP) {
+                await("The sender did not receive the second drag") { requested.get() in 0.06f..0.3f }
+                assertEquals("Second drag finished before release", 1, finishes.get())
+            }
+            await("Release did not finish the second sender drag") { finishes.get() == 2 }
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            await("The focused sender slider did not deliver both remote steps") {
+                steps.toList() == listOf(1, -1)
+            }
+
+            // Sender adjustability may disappear while the same UI remains mounted.
+            val priorChanges = changes.get()
+            val priorVolume = requested.get()
+            main { enabled.value = false }
+            await("The mounted sender slider did not become disabled") {
+                snapshot()?.any { it.description == label && !it.enabled } == true
+            }
+            drag(0.18f, 0.85f, MotionEvent.ACTION_UP)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
+            instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
+            instrumentation.waitForIdleSync()
+            assertEquals("Disabled sender was changed by touch", priorChanges, changes.get())
+            assertEquals("Disabled sender received a completion", 2, finishes.get())
+            assertEquals("Disabled sender received remote steps", listOf(1, -1), steps.toList())
+            assertEquals(priorVolume, requested.get(), 0.001f)
+
+            main { enabled.value = true }
+            await("The mounted sender slider did not become enabled again") {
+                snapshot()?.any { it.description == label && it.enabled } == true
+            }
+            drag(0.18f, 0.66f, MotionEvent.ACTION_UP)
+            await("Re-enabled sender did not receive a fresh drag and completion") {
+                requested.get() in 0.54f..0.78f && finishes.get() == 3
             }
         }
     }
