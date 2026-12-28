@@ -43,6 +43,7 @@ import kotlin.Unit;
 public final class LegacyReceiverService extends Service {
     static final String OPEN="open",START="start",STOP="stop",RESTART="restart",CONFIGURE="configure",BOOT="boot",RELAY="relay";
     private static final int NOTIFICATION=17001;
+    static final String STOP_CAPTURE="io.buzincast.legacy.STOP_CAPTURE";
     private static final String CHANNEL="buzin-legacy-receiver";
     interface Observer { void changed(State state); }
     static final class State {
@@ -126,6 +127,8 @@ public final class LegacyReceiverService extends Service {
     private LegacyNetwork selectedNetwork;
     private boolean recovering;
     private String notificationText;
+    private LegacyMirrorCapture.State notifiedCapture;
+    private PendingIntent captureStop;
     private final Runnable retry=this::reconcile;
     private final Runnable stable=()-> {if(this.running && !this.stopping)reconnect.resetRetries();};
     private boolean desired,running,busy,video,visible,opened,bootSession,promoted;
@@ -346,6 +349,13 @@ public final class LegacyReceiverService extends Service {
         if(!urlRequested || urlStopping || urlPlayer==null)return null;
         LegacyUrlPlayer.State state=urlPlayer.state();return state.generation==urlGeneration?state:null;
     }
+    void scrubUrl(Object owner,LegacyUrlPlayer.State expected,long positionMs) {
+        if(destroyed || !visible || client!=owner || pendingUrl!=null || expected==null)return;
+        LegacyUrlPlayer.State current=urlState();
+        if(current==null || !current.seekable || current.itemId!=expected.itemId ||
+                current.durationMs!=expected.durationMs)return;
+        urlPlayer.scrub(expected,positionMs);
+    }
     long subtitleSession() {return urlRequested && !urlStopping?urlRequestEpoch:0;}
     void beginSubtitlePicker(long expected) {
         if(expected==0 || expected!=subtitleSession())return;
@@ -441,8 +451,18 @@ public final class LegacyReceiverService extends Service {
     }
     @Override public IBinder onBind(Intent intent) {return binder;}
     @Override public int onStartCommand(Intent intent,int flags,int startId) {
+        // A stale notification can start a new service process. Never open a
+        // receiver or change its saved start policy in response to a stop tap.
+        String action=intent==null?null:intent.getAction();
+        if(STOP_CAPTURE.equals(action) || intent!=null && "buzin-capture".equals(intent.getScheme())) {
+            if(!promoted)stopSelfResult(startId);
+            else if(BuildConfig.RECORDING_ENABLED && STOP_CAPTURE.equals(action) && notifiedCapture!=null &&
+                    captureUri(notifiedCapture).equals(intent.getData()))
+                capture.stopIfArmed(notifiedCapture.armId);
+            return desired && (prefs.background() || bootSession)?START_STICKY:START_NOT_STICKY;
+        }
         // Fulfil startForegroundService's deadline before doing network work.
-        promote();String action=intent==null?null:intent.getAction();
+        promote();
         if(action==null) {if(!opened) {desired=prefs.serviceRequested();bootSession=prefs.bootAutoStart();opened=true;}}
         else if(OPEN.equals(action)) {if(!opened) {desired=prefs.autoStart();opened=true;}}
         else if(RELAY.equals(action)) {opened=true;}
@@ -968,8 +988,11 @@ public final class LegacyReceiverService extends Service {
         boolean relayReceiving=relay.receiving();
         systemMedia.update(relayReceiving?LegacyMedia.inactive():mediaState(),relayReceiving?LegacyDacp.inactive():controlState(),relayReceiving || url!=null || running && !stopping && session!=null,
             relayReceiving || !urlRequested && session!=null && session.mirroring(),relayReceiving || session!=null && session.audioActive(),url);
-        if(promoted && !notificationBody().equals(notificationText))
-            ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION,notification());
+        if(promoted) {
+            LegacyMirrorCapture.State armed=armedCapture();
+            if(armed!=notifiedCapture || !notificationBody(armed).equals(notificationText))
+                ((NotificationManager)getSystemService(NOTIFICATION_SERVICE)).notify(NOTIFICATION,notification(armed));
+        }
         if(observer!=null)observer.changed(new State(this));
         scheduleDiagnostics();
     }
@@ -986,7 +1009,20 @@ public final class LegacyReceiverService extends Service {
         }
         if(!wakeLock.isHeld())wakeLock.acquire();
     }
-    private String notificationBody() {
+    private LegacyMirrorCapture.State armedCapture() {
+        LegacyMirrorCapture.State state=capture.state();
+        return BuildConfig.RECORDING_ENABLED && state.armed?state:null;
+    }
+    private static android.net.Uri captureUri(LegacyMirrorCapture.State state) {
+        // Intent extras alone do not distinguish PendingIntents.
+        return android.net.Uri.fromParts("buzin-capture",state.armId,null);
+    }
+    private void clearCaptureAction() {
+        if(captureStop!=null)captureStop.cancel();
+        captureStop=null;notifiedCapture=null;
+    }
+    private String notificationBody(LegacyMirrorCapture.State armed) {
+        if(armed!=null)return armed.message;
         if(pinCode!=null)return getString(R.string.notification_pin_text,pinCode);
         if(relay!=null && relay.engaged() && !relay.message().isEmpty())return relay.message();
         if(wanted() && reconnect.initialized() && !reconnect.online())return getString(R.string.network_waiting);
@@ -1000,21 +1036,31 @@ public final class LegacyReceiverService extends Service {
         }
         return getString(busy || !reconnect.initialized()?R.string.waiting_for_connection:R.string.notification_text);
     }
-    private Notification notification() {
+    private Notification notification(LegacyMirrorCapture.State armed) {
         Intent open=new Intent(this,LegacyActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP|Intent.FLAG_ACTIVITY_SINGLE_TOP);
         int flags=PendingIntent.FLAG_UPDATE_CURRENT|(Build.VERSION.SDK_INT>=23?PendingIntent.FLAG_IMMUTABLE:0);
         PendingIntent content=PendingIntent.getActivity(this,0,open,flags);
         Notification.Builder builder=Build.VERSION.SDK_INT>=26?Api26.builder(this):new Notification.Builder(this);
-        notificationText=notificationBody();
-        return builder.setSmallIcon(R.mipmap.buzin_launcher).setContentTitle(getString(pinCode==null?R.string.notification_title:R.string.notification_pin_title))
+        if(notifiedCapture!=null && (armed==null || !notifiedCapture.armId.equals(armed.armId)))clearCaptureAction();
+        notifiedCapture=armed;
+        if(armed!=null) {
+            if(captureStop==null) {
+                Intent stop=new Intent(this,LegacyReceiverService.class).setAction(STOP_CAPTURE).setData(captureUri(armed));
+                captureStop=PendingIntent.getService(this,0,stop,flags);
+            }
+            builder.addAction(android.R.drawable.ic_media_pause,getString(R.string.tools_record_stop),captureStop);
+        }
+        notificationText=notificationBody(armed);
+        int title=armed!=null?R.string.tools_record_title:pinCode==null?R.string.notification_title:R.string.notification_pin_title;
+        return builder.setSmallIcon(R.mipmap.buzin_launcher).setContentTitle(getString(title))
             .setContentText(notificationText).setContentIntent(content).setOngoing(true).build();
     }
     private void promote() {
-        if(promoted)return;Notification notification=notification();
+        if(promoted)return;Notification notification=notification(armedCapture());
         if(Build.VERSION.SDK_INT>=29)Api29.foreground(this,notification);else startForeground(NOTIFICATION,notification);
         promoted=true;
     }
-    private void demote() {if(promoted) {stopForeground(true);promoted=false;}}
+    private void demote() {clearCaptureAction();if(promoted) {stopForeground(true);promoted=false;}}
     @Override public void onDestroy() {
         LegacySettingChanges.unregister(settingsListener);
         destroyed=true;main.removeCallbacks(diagnosticsTick);diagnosticsScheduled=false;endVolume();++outputEpoch;client=null;observer=null;target=null;closeWatcher();

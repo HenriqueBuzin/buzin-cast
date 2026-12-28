@@ -150,6 +150,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing receiver and sender volume slider evidence")
                 if scenario == "fcast" and item.get("url_title") != "fcast_embedded_title_and_untitled_replacement":
                     raise ValueError("Missing URL title and untitled replacement evidence")
+                if scenario == "fcast" and item.get("url_seek") != "paused_drag_dpad_clock_cancel_and_replacement":
+                    raise ValueError("Missing paused URL seek and replacement evidence")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario == "metadata":
@@ -204,6 +206,9 @@ def check(apk, test_apk, package, evidence):
                     elif path.exists() or "hevc_recording_check" in item:
                         raise ValueError("Unavailable or restricted edition produced an HEVC recording")
                 if scenario == "recording":
+                    action = "restricted_disabled" if restricted else "armed_recording_stop_and_stale_action_retirement"
+                    if item.get("recording_notification") != action:
+                        raise ValueError("Recording notification action differs from selected edition")
                     if restricted:
                         if (evidence / name / "synthetic-recording.mkv").exists():
                             raise ValueError("Restricted edition produced a recording")

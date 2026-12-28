@@ -158,6 +158,10 @@ class PreviewGateTest(unittest.TestCase):
                     data["ui_render_sha256"] = digest(render)
                 if scenario == "fcast":
                     data["url_title"] = "fcast_embedded_title_and_untitled_replacement"
+                    data["url_seek"] = "paused_drag_dpad_clock_cancel_and_replacement"
+                if scenario == "recording":
+                    data["recording_notification"] = ("restricted_disabled" if regional else
+                                                     "armed_recording_stop_and_stale_action_retirement")
                 if scenario == "media_settings":
                     data["media_settings_runtime"] = "pass"
                     data["hevc_preview"] = "unsupported_api" if api<21 else "decoded_cropped_main"
@@ -240,6 +244,19 @@ class PreviewGateTest(unittest.TestCase):
                 evidence["observations"][-1][key] = "d"*64
                 self.modify(api, "settings", settings=evidence)
                 self.modify(api, "controls", sender_scan=None)
+            result = self.gate(package)
+            self.assertEqual(4, len(result["errors"]))
+            self.assertEqual(REPORTS_PER_EDITION - 4, len(result["verified"]))
+
+    def test_requires_seek_and_edition_specific_recording_action(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            other_action = ("restricted_disabled" if package == PACKAGES[0] else
+                            "armed_recording_stop_and_stale_action_retirement")
+            self.modify(17, "recording", recording_notification=other_action)
+            self.modify(22, "recording", recording_notification=None)
+            self.modify(17, "fcast", url_seek="pass")
+            self.modify(22, "fcast", url_seek=None)
             result = self.gate(package)
             self.assertEqual(4, len(result["errors"]))
             self.assertEqual(REPORTS_PER_EDITION - 4, len(result["verified"]))

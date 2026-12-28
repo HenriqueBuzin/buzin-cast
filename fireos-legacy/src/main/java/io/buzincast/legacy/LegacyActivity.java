@@ -57,6 +57,9 @@ public final class LegacyActivity extends Activity {
     private LegacyUrlPlayer.State urlState;
     private LinearLayout urlControls;
     private TextView urlTime,urlTitle;
+    private final LegacyVideoTimeline timeline=new LegacyVideoTimeline();
+    private LegacySlider urlSeek;
+    private boolean showRemaining;
     private TextView urlCaption;
     private long subtitleRequest;
     private static final int SUBTITLE_FILE=6509;
@@ -128,6 +131,7 @@ public final class LegacyActivity extends Activity {
         prefs=new LegacyPreferences(this); shownName=prefs.name();
         desired=state==null?prefs.autoStart():state.getBoolean("desired");
         subtitleRequest=state==null?0:state.getLong("subtitle_request");
+        showRemaining=state!=null && state.getBoolean("url_remaining");
         root=new FrameLayout(this);root.setBackgroundColor(BG);
         // Keep one attached TextureView for the entire Activity: entering and
         // leaving fullscreen only moves/resizes its root-level layer.
@@ -167,6 +171,8 @@ public final class LegacyActivity extends Activity {
     }
     @Override protected void onStop() {
         cancelVolumeGestures();
+        if(urlSeek!=null)urlSeek.cancel();
+        timeline.cancel();
         foreground=false;if(approvalModal!=null)approvalModal.dismiss();if(pinModal!=null)pinModal.dismiss();root.removeCallbacks(mediaTick);if(service!=null)service.detach(serviceOwner);video=false;updateAwake();super.onStop();
     }
     @Override protected void onDestroy() {
@@ -178,6 +184,7 @@ public final class LegacyActivity extends Activity {
     }
     @Override protected void onSaveInstanceState(Bundle state) {
         state.putBoolean("desired",desired);
+        state.putBoolean("url_remaining",showRemaining);
         state.putLong("subtitle_request",subtitleRequest);
         if(calibration!=null)state.putInt("calibration_margin",calibration.margin());
         super.onSaveInstanceState(state);
@@ -310,16 +317,53 @@ public final class LegacyActivity extends Activity {
         return error!=null?error:getString(busy?R.string.waiting_for_connection:running?R.string.buzin_ready:R.string.buzin_stopped);
     }
     private boolean senderPlaying() {return (urlState==null?controlState.playing:urlState.playing) && !audioSuppressed;}
+    private void drawUrlTime() {
+        String time=timeline.time(showRemaining);
+        if(!time.contentEquals(urlTime.getText()))urlTime.setText(time);
+        int level=timeline.progress();
+        if(level!=urlSeek.getProgress())urlSeek.setProgress(level);
+    }
+    private void scrub(long target) {
+        if(target<0)return;
+        if(foreground && service!=null && modals.isEmpty())service.scrubUrl(serviceOwner,urlState,target);
+        else timeline.cancel();
+        drawUrlTime();
+    }
+    private void syncUrlTime() {
+        LegacyUrlPlayer.State item=urlState;
+        boolean reset=item==null?timeline.update(null,0,0,false,0):
+            timeline.update(item.itemId,item.durationMs,item.positionMs,item.seekable,android.os.SystemClock.elapsedRealtime());
+        if(reset)urlSeek.cancel();
+        if(item!=null && !timeline.enabled() && urlSeek.hasFocus())urlToggle.requestFocus();
+        urlSeek.setEnabled(timeline.enabled());
+        urlSeek.setAlpha(timeline.enabled()?1f:.55f);
+        urlTime.setEnabled(item!=null && item.durationMs>0);
+        drawUrlTime();
+    }
     private void refreshUrlUi() {
         if(urlControls==null) {
             urlControls=column(this);urlControls.setTag("url-controls");
             urlControls.setPadding(dp(this,16),dp(this,8),dp(this,16),dp(this,8));urlControls.setBackgroundColor(0xee111e2a);
             LinearLayout summary=new LinearLayout(this);summary.setGravity(Gravity.CENTER_VERTICAL);urlControls.addView(summary);
-            urlTime=text(this,"",13,WHITE,false);urlTime.setTag("url-time");summary.addView(urlTime);
+            urlTime=text(this,"",13,WHITE,false);urlTime.setTag("url-time");focus(urlTime,false);
+            urlTime.setPadding(dp(this,12),0,dp(this,12),0);urlTime.setGravity(Gravity.CENTER);
+            urlTime.setOnClickListener(view->{showRemaining=!showRemaining;drawUrlTime();});
+            summary.addView(urlTime,new LinearLayout.LayoutParams(-2,dp(this,44)));
             urlTitle=text(this,"",13,WHITE,true);urlTitle.setTag("url-title");
             urlTitle.setSingleLine();urlTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams titleSize=new LinearLayout.LayoutParams(0,-2,1);
             titleSize.setMarginStart(dp(this,16));summary.addView(urlTitle,titleSize);
+            urlSeek=new LegacySlider(this,LegacyVideoTimeline.MAX) {
+                @Override void change(float fraction) {scrub(timeline.move(fraction));}
+                @Override void step(int direction) {scrub(timeline.step(direction,android.os.SystemClock.elapsedRealtime()));}
+                @Override void finished(boolean committed) {
+                    if(committed)timeline.release(android.os.SystemClock.elapsedRealtime());else timeline.cancel();
+                    drawUrlTime();
+                }
+                @Override CharSequence label() {return urlTime.getText();}
+            };
+            urlSeek.setTag("url-seek");urlSeek.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
+            urlControls.addView(urlSeek,new LinearLayout.LayoutParams(-1,dp(this,44)));
             LinearLayout buttons=new LinearLayout(this);urlControls.addView(buttons);
             urlRewind=button(this,R.string.cd_rewind,false,()->senderCommand(LegacyDacp.Command.REWIND));urlRewind.setTag("url-rewind");
             urlToggle=button(this,R.string.cd_play_pause,false,()->senderCommand(senderPlaying()?LegacyDacp.Command.PAUSE:LegacyDacp.Command.PLAY));urlToggle.setTag("url-toggle");
@@ -338,9 +382,14 @@ public final class LegacyActivity extends Activity {
             urlControls.setVisibility(View.GONE);
             urlCaption=text(this,"",22,WHITE,true);urlCaption.setTag("url-caption");urlCaption.setGravity(Gravity.CENTER);
             urlCaption.setPadding(dp(this,12),dp(this,8),dp(this,12),dp(this,8));urlCaption.setBackground(shape(this,0xbf000000,0,0,8));
-            FrameLayout.LayoutParams captionParams=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);captionParams.setMargins(dp(this,48),0,dp(this,48),dp(this,124));root.addView(urlCaption,captionParams);
+            FrameLayout.LayoutParams captionParams=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);captionParams.setMargins(dp(this,48),0,dp(this,48),dp(this,180));root.addView(urlCaption,captionParams);
+            urlControls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)-> {
+                int margin=b-t+dp(this,28);
+                if(captionParams.bottomMargin!=margin) {captionParams.bottomMargin=margin;urlCaption.setLayoutParams(captionParams);}
+            });
             urlCaption.setVisibility(View.GONE);
         }
+        syncUrlTime();
         boolean wasVisible=urlControls.getVisibility()==View.VISIBLE;
         if(urlState==null) {
             urlTitle.setText("");urlTitle.setVisibility(View.GONE);
@@ -355,7 +404,6 @@ public final class LegacyActivity extends Activity {
         urlControls.findViewWithTag("url-subtitles").setSelected(urlState.externalSubtitle);
         urlRewind.setText(R.string.cd_rewind);urlForward.setText(R.string.cd_fast_forward);
         ((Button)urlControls.findViewWithTag("url-stop")).setText(R.string.btn_stop);
-        urlTime.setText("\u202a"+clock(urlState.positionMs)+" / "+clock(urlState.durationMs)+"\u202c");
         urlToggle.setText(senderPlaying()?"Ⅱ":"▶");urlToggle.setContentDescription(getString(R.string.cd_play_pause));
         urlSpeed.setText(String.format(Locale.getDefault(),"%.2f×",urlState.speed));urlSpeed.setContentDescription(getString(R.string.select_playback_speed));
         boolean ready=urlState.phase==LegacyUrlPlayer.Phase.READY;
@@ -365,7 +413,7 @@ public final class LegacyActivity extends Activity {
             urlDownload.setText(downloading?progress!=null && progress.progress>=0?progress.progress+"%":"■":"↓");
             urlDownload.setContentDescription(getString(downloading?R.string.cd_cancel_download:R.string.cd_download));
         }
-        urlToggle.setEnabled(ready);urlRewind.setEnabled(ready && urlState.durationMs>0);urlForward.setEnabled(ready && urlState.durationMs>0);
+        urlToggle.setEnabled(ready);urlRewind.setEnabled(urlState.seekable);urlForward.setEnabled(urlState.seekable);
         if(!wasVisible) {
             if(ready)urlToggle.requestFocus();else urlControls.findViewWithTag("url-stop").requestFocus();
         }

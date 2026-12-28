@@ -147,8 +147,8 @@ x86 (17 e 22).
 | `media_settings`, `orientation` | Vídeo e áudio, calibração, diagnósticos, decodificação HEVC e modos de exibição anunciados |
 | `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
-| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica o título na tela e no Android ao trocar para mídia sem título |
-| `recording`, `download` | Gravação, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
+| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica título, busca por toque e direcional, tempo restante e troca de mídia durante o gesto |
+| `recording`, `download` | Gravação, parada pela notificação, rejeição de ações antigas, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
 O comando `tools/check_legacy_preview.py` exige 28 relatórios por edição,
 56 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,

@@ -339,6 +339,32 @@ reais nas duas versões e nos dispositivos-alvo.
   na tela e em `RemoteControlClient`. A validação com emissores e aparelhos
   físicos continua pendente.
 
+### Busca por posição em vídeo
+
+- A barra de vídeo aceita arrasto e saltos de dez segundos com o direcional.
+  O relógio alterna entre tempo decorrido e restante, com horas para vídeos
+  longos. A escala vai da esquerda para a direita em todos os idiomas.
+  Sem duração conhecida ou permissão de busca no Media3, a barra fica inativa.
+- O player mantém o alvo durante o arrasto e, ao soltar, espera a confirmação
+  por até três segundos, com tolerância de dois segundos. O serviço confere
+  a tela ativa e a mídia de origem. A fila do player descarta movimentos
+  substituídos e verifica novamente a duração e a disponibilidade de busca.
+- Em `fcast`, o teste move um vídeo pausado para o meio e de volta ao início,
+  confere a posição comunicada ao emissor e alterna o relógio. Um toque
+  cancelado e outro iniciado antes da troca de vídeo não devem reposicionar
+  a mídia. A troca utiliza dois arquivos de duração idêntica.
+
+### Parar a gravação pela notificação
+
+- A edição geral mostra o estado da gravação na notificação do receptor.
+  O botão de parada pertence a uma única gravação e continua válido quando
+  chega o primeiro quadro. Encerrar ou substituir a gravação invalida a ação.
+  A edição DE/AT mantém a gravação indisponível.
+- O cenário `recording` testa a parada pelo sistema, a continuidade do
+  receptor e a rejeição de uma ação antiga. Na API 22, também confere o
+  título, a mensagem e as ações da notificação gerada. A exibição na
+  interface de um Fire TV físico ainda precisa ser verificada.
+
 ### Transição de áudio nativo para URL/gravação e posição DLNA
 
 - Antes de iniciar a mídia URL (inclusive reprodução local de gravações) o

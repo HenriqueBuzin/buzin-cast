@@ -14,9 +14,9 @@ import java.util.UUID;
 final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
     static final int MAX_BYTES=8*1024*1024,MAX_PACKETS=120;
     static final class State {
-        final boolean armed,recording,finishing;final String message;
-        State(boolean armed,boolean recording,boolean finishing,String message) {
-            this.armed=armed;this.recording=recording;this.finishing=finishing;this.message=message;
+        final boolean armed,recording,finishing;final String message,armId;
+        State(String armId,boolean recording,boolean finishing,String message) {
+            this.armId=armId;this.armed=armId!=null;this.recording=recording;this.finishing=finishing;this.message=message;
         }
     }
     private static final class Entry {
@@ -29,7 +29,7 @@ final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
     private final boolean enabled;
     private final ArrayDeque<Entry> queue=new ArrayDeque<>();
     private int bytes;
-    private volatile State state=new State(false,false,false,"");
+    private volatile State state=new State(null,false,false,"");
     private Thread worker;
     private boolean accepting,closed;
     private String terminal;
@@ -48,10 +48,10 @@ final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
         if(!enabled || closed || worker!=null)return;
         File directory=directory();
         if((!directory.isDirectory() && !directory.mkdirs()) || directory.getUsableSpace()<128L*1024*1024) {
-            state=new State(false,false,false,context.getString(R.string.capture_need_space));changed.run();return;
+            state=new State(null,false,false,context.getString(R.string.capture_need_space));changed.run();return;
         }
         queue.clear();bytes=0;terminal=null;accepting=true;
-        state=new State(true,false,false,context.getString(R.string.capture_waiting_keyframe));
+        state=new State(UUID.randomUUID().toString(),false,false,context.getString(R.string.capture_waiting_keyframe));
         File file=new File(directory,"Buzin-"+System.currentTimeMillis()+"-"+UUID.randomUUID().toString().substring(0,8)+".mkv");
         worker=new Thread(()->write(file),"buzin-legacy-recorder");worker.start();changed.run();
     }
@@ -67,7 +67,7 @@ final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
                 }
                 recorder.write(entry.packet);
                 if(recorder.getVideoFrames()>0 && !state.recording) {
-                    synchronized(this) {state=new State(accepting,true,!accepting,context.getString(R.string.capture_recording_file,file.getName()));}
+                    synchronized(this) {state=new State(state.armId,true,!accepting,context.getString(R.string.capture_recording_file,file.getName()));}
                     changed.run();
                 }
                 if(System.nanoTime()-lastSpace>3_000_000_000L) {
@@ -83,7 +83,7 @@ final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
             synchronized(this) {
                 accepting=false;queue.clear();bytes=0;worker=null;
                 String message=saved?context.getString(R.string.capture_saved_file,file.getName()):context.getString(R.string.capture_no_keyframe);
-                state=new State(false,false,false,failure!=null?failure:terminal!=null?terminal:message);notifyAll();
+                state=new State(null,false,false,failure!=null?failure:terminal!=null?terminal:message);notifyAll();
             }
             changed.run();
         }
@@ -107,9 +107,13 @@ final class LegacyMirrorCapture implements LegacyReceiverSession.Capture {
         byte[] data=new byte[count*2];for(int i=0;i<count;i++) {short value=pcm[offset+i];data[i*2]=(byte)value;data[i*2+1]=(byte)(value>>8);}
         offer(new MirrorPacket.Audio(data,pts,44100,2),data.length);
     }
+    // A queued tap may arrive after the writer closed and a new capture started.
+    synchronized void stopIfArmed(String armId) {
+        if(enabled && accepting && armId!=null && armId.equals(state.armId))stop();
+    }
     synchronized void stop() {
         accepting=false;
-        if(worker!=null)state=new State(false,state.recording,true,context.getString(R.string.capture_finishing));
+        if(worker!=null)state=new State(null,state.recording,true,context.getString(R.string.capture_finishing));
         notifyAll();changed.run();
     }
     @Override public void ended() {stop();}

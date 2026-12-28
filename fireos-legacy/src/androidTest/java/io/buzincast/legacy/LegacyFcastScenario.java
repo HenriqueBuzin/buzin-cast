@@ -6,7 +6,10 @@ import android.content.Intent;
 import android.media.MediaMetadataRetriever;
 import android.os.Bundle;
 import android.os.SystemClock;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.View;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import io.buzincast.fireos3probe.LegacyNetwork;
 import io.buzincast.fireos3probe.LegacyReceiverSession;
@@ -108,6 +111,74 @@ final class LegacyFcastScenario {
             return metadata!=null && title.equals(metadata.getString(Integer.toString(MediaMetadataRetriever.METADATA_KEY_TITLE)));
         });
     }
+    private static int[] point(Instrumentation runner,Activity activity,String tag,float fraction) throws Exception {
+        int[] xy=new int[2];
+        await(()-> {
+            AtomicReference<Boolean> ready=new AtomicReference<>(false);
+            ui(runner,()-> {
+                View target=activity.findViewById(android.R.id.content).findViewWithTag(tag);
+                if(!activity.hasWindowFocus() || target==null || !target.isShown() || !target.isEnabled())return;
+                int width=target.getWidth()-target.getPaddingLeft()-target.getPaddingRight();
+                if(width<=0 || target.getHeight()<=0)return;
+                target.getLocationOnScreen(xy);
+                xy[0]+=target.getPaddingLeft()+Math.round(width*fraction);xy[1]+=target.getHeight()/2;
+                ready.set(true);
+            });
+            return ready.get();
+        });
+        return xy;
+    }
+    private static void pointer(Instrumentation runner,long down,int[] xy,int action) {
+        MotionEvent event=MotionEvent.obtain(down,SystemClock.uptimeMillis(),action,xy[0],xy[1],0);
+        try {runner.sendPointerSync(event);}finally {event.recycle();}
+    }
+    private static boolean pausedAt(LegacyUrlPlayer.State value,long expected) {
+        return value!=null && value.phase==LegacyUrlPlayer.Phase.READY && !value.playing &&
+            !value.buffering && Math.abs(value.positionMs-expected)<=250;
+    }
+    private static void unchanged(Instrumentation runner,LegacyReceiverService service,long expected) throws Exception {
+        // Wait for a fresh player snapshot, not just the UI input queue.
+        runner.waitForIdleSync();
+        LegacyUrlPlayer.State previous=state(runner,service);
+        await(()->state(runner,service)!=previous);
+        if(!pausedAt(state(runner,service),expected))throw new AssertionError("Cancelled or stale touch moved paused media");
+    }
+    private static void toggleTime(Instrumentation runner,Activity activity,boolean remaining) throws Exception {
+        int[] xy=point(runner,activity,"url-time",.5f);
+        long down=SystemClock.uptimeMillis();
+        pointer(runner,down,xy,MotionEvent.ACTION_DOWN);pointer(runner,down,xy,MotionEvent.ACTION_UP);
+        runner.waitForIdleSync();
+        ui(runner,()-> {
+            TextView clock=activity.findViewById(android.R.id.content).findViewWithTag("url-time");
+            String time=clock.getText().toString().replaceAll("\\p{Cf}","");
+            int split=time.indexOf(" / ");
+            if(split<=0 || time.startsWith("-")!=remaining)
+                throw new AssertionError("URL elapsed/remaining time toggle failed: "+time);
+        });
+    }
+    private static void checkSeek(Instrumentation runner,Activity activity,LegacyReceiverService service,Socket client) throws Exception {
+        await(()->pausedAt(state(runner,service),1000));
+        long half=state(runner,service).durationMs/2;
+        int[] start=point(runner,activity,"url-seek",.8f),middle=point(runner,activity,"url-seek",.5f);
+        long down=SystemClock.uptimeMillis();
+        pointer(runner,down,start,MotionEvent.ACTION_DOWN);pointer(runner,down,start,MotionEvent.ACTION_CANCEL);
+        unchanged(runner,service,1000);
+        down=SystemClock.uptimeMillis();
+        pointer(runner,down,start,MotionEvent.ACTION_DOWN);pointer(runner,down,middle,MotionEvent.ACTION_MOVE);
+        pointer(runner,down,middle,MotionEvent.ACTION_UP);
+        await(()->pausedAt(state(runner,service),half));
+        receiveMatching(client,6,body->body.getInt("state")==2 && Math.abs(body.getDouble("time")*1000-half)<=250);
+        ui(runner,()-> {
+            SeekBar bar=activity.findViewById(android.R.id.content).findViewWithTag("url-seek");
+            if(bar.getMax()!=10000 || Math.abs(bar.getProgress()-5000)>350 ||
+                    bar.getLayoutDirection()!=View.LAYOUT_DIRECTION_LTR || !bar.requestFocusFromTouch())
+                throw new AssertionError("Paused URL seek bar does not reflect the midpoint or accept remote focus");
+        });
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        await(()->pausedAt(state(runner,service),0));
+        receiveMatching(client,6,body->body.getInt("state")==2 && body.getDouble("time")<=.25);
+        toggleTime(runner,activity,true);toggleTime(runner,activity,false);
+    }
     static void check(Instrumentation runner,Activity activity) throws Exception {
         AtomicReference<LegacyReceiverService> owner=new AtomicReference<>();
         await(()-> {owner.set((LegacyReceiverService)read(runner,activity,"service"));return owner.get()!=null;});
@@ -164,6 +235,7 @@ final class LegacyFcastScenario {
                 receiveMatching(client,7,body->Math.abs(body.getDouble("volume")-.35)<.001);
                 JSONObject update=receiveMatching(client,6,body->body.getInt("state")==2);
                 if(update.getDouble("duration")<3)throw new AssertionError("FCast did not report media duration");
+                checkSeek(runner,activity,service,client);
                 frame(client,3,"");await(()->state(runner,service).playing);
                 frame(client,2,"");await(()->!state(runner,service).playing);
                 frame(client,4,"");
@@ -182,11 +254,22 @@ final class LegacyFcastScenario {
                 // Consecutive wire commands also have to survive an in-flight
                 // Stop/Play replacement; do not wait for a new native listener.
                 SystemClock.sleep(550); // Respect FCast's 500 ms new-item rate limit.
-                frame(client,4,"");frame(client,1,request.toString());frame(client,2,"");
-                frame(client,5,"{\"time\":2}");frame(client,8,"{\"volume\":0.4}");frame(client,10,"{\"speed\":0.75}");
-                await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.phase==LegacyUrlPlayer.Phase.READY && !value.playing && value.speed==.75f && Math.abs(value.positionMs-2000)<100;});
-                receiveMatching(client,7,body->Math.abs(body.getDouble("volume")-.4)<.001);
-                expectTitle(runner,activity,service,"");
+                int[] held=point(runner,activity,"url-seek",.8f);
+                LegacyUrlPlayer.State outgoing=state(runner,service);
+                long down=SystemClock.uptimeMillis();
+                pointer(runner,down,held,MotionEvent.ACTION_DOWN);
+                try {
+                    frame(client,4,"");frame(client,1,request.toString());frame(client,2,"");
+                    frame(client,5,"{\"time\":2}");frame(client,8,"{\"volume\":0.4}");frame(client,10,"{\"speed\":0.75}");
+                    await(()-> {
+                        LegacyUrlPlayer.State value=state(runner,service);
+                        return pausedAt(value,2000) && value.speed==.75f && Math.abs(value.positionMs-2000)<100 &&
+                            value.seekable && value.itemId!=outgoing.itemId && value.durationMs==outgoing.durationMs;
+                    });
+                    receiveMatching(client,7,body->Math.abs(body.getDouble("volume")-.4)<.001);
+                    expectTitle(runner,activity,service,"");
+                } finally {pointer(runner,down,held,MotionEvent.ACTION_UP);}
+                unchanged(runner,service,2000);
                 frame(client,4,"");
                 await(()-> {LegacyReceiverSession session=(LegacyReceiverSession)read(runner,service,"session");return state(runner,service)==null && session!=null && session.listeningPort()>0;});
                 configure(runner,activity,false);disabled(runner,service);

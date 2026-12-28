@@ -2,6 +2,9 @@ package io.buzincast.legacy;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.app.Notification;
+import android.app.PendingIntent;
+import android.content.Intent;
 import android.os.SystemClock;
 import android.media.MediaExtractor;
 import android.media.MediaFormat;
@@ -33,16 +36,52 @@ final class LegacyRecordingScenario {
         View control=activity.findViewById(android.R.id.content).findViewWithTag(tag);
         if(control==null || !control.isEnabled())throw new AssertionError("Missing recording control "+tag);control.performClick();
     }
+    private static PendingIntent notificationAction(Instrumentation runner,LegacyReceiverService service,
+            LegacyMirrorCapture.State armed) throws Exception {
+        AtomicReference<PendingIntent> action=new AtomicReference<>();
+        await(()-> {
+            AtomicReference<Boolean> ready=new AtomicReference<>(false);
+            ui(runner,()-> {
+                try {
+                    if(field(service,"notifiedCapture")!=armed)return;
+                    PendingIntent stop=(PendingIntent)field(service,"captureStop");
+                    if(armed!=null && (stop==null || !armed.message.equals(field(service,"notificationText"))))return;
+                    if(armed==null && stop!=null)throw new AssertionError("Inactive capture still has a stop action");
+                    if(android.os.Build.VERSION.SDK_INT>=19)Api19.verify(service,armed,stop);
+                    action.set(stop);ready.set(true);
+                } catch(Exception error) {throw new AssertionError(error);}
+            });
+            return ready.get();
+        });
+        return action.get();
+    }
+    @android.annotation.TargetApi(19) private static final class Api19 {
+        static void verify(LegacyReceiverService service,LegacyMirrorCapture.State armed,PendingIntent stop) throws Exception {
+            Method build=LegacyReceiverService.class.getDeclaredMethod("notification",LegacyMirrorCapture.State.class);
+            build.setAccessible(true);Notification item=(Notification)build.invoke(service,armed);
+            int count=item.actions==null?0:item.actions.length;
+            if(armed==null) {
+                if(count!=0)throw new AssertionError("Unexpected recording action without an armed capture");
+            } else if(count!=1 || !stop.equals(item.actions[0].actionIntent) ||
+                    !service.getString(R.string.tools_record_stop).contentEquals(item.actions[0].title) ||
+                    !service.getString(R.string.tools_record_title).contentEquals(item.extras.getCharSequence(Notification.EXTRA_TITLE)) ||
+                    !armed.message.contentEquals(item.extras.getCharSequence(Notification.EXTRA_TEXT)))
+                throw new AssertionError("Recording notification title, status or stop action differs");
+        }
+    }
     static void check(Instrumentation runner,Activity activity) throws Exception {
         LegacyReceiverService service=(LegacyReceiverService)field(activity,"service");
         LegacyMirrorCapture capture=service.capture();
         ui(runner,()->click(activity,"nav-tools"));
         if(!BuildConfig.RECORDING_ENABLED) {
             if(activity.findViewById(android.R.id.content).findViewWithTag("capture-toggle")!=null)throw new AssertionError("Restricted edition exposed recording");
-            capture.start();if(capture.active() || capture.busy() || capture.files().length!=0)throw new AssertionError("Restricted recording was not disabled");return;
+            capture.start();if(capture.active() || capture.busy() || capture.files().length!=0)throw new AssertionError("Restricted recording was not disabled");
+            notificationAction(runner,service,null);return;
         }
         ui(runner,()->click(activity,"capture-toggle"));
         if(!capture.active())throw new AssertionError("Recording did not arm");
+        LegacyMirrorCapture.State first=capture.state();
+        PendingIntent originalStop=notificationAction(runner,service,first);
         LegacyReceiverSession session=(LegacyReceiverSession)field(service,"session");
         Method video=session.getClass().getDeclaredMethod("replay",byte[].class,long.class);video.setAccessible(true);
         Method audio=session.getClass().getDeclaredMethod("replayAudio",byte[].class,int.class,int.class,long.class,float.class,boolean.class,boolean.class);audio.setAccessible(true);
@@ -68,11 +107,14 @@ final class LegacyRecordingScenario {
         if(!await(60000, () -> capture.state().recording || !capture.active()) || !capture.state().recording) {
             throw new AssertionError("Recording did not receive a writable keyframe: " + capture.state().message);
         }
+        if(!originalStop.equals(notificationAction(runner,service,capture.state())))
+            throw new AssertionError("The first keyframe invalidated the active stop action");
         ui(runner,()-> {activity.onBackPressed();click(activity,"nav-tools");click(activity,"capture-toggle");});
         if(capture.active())throw new AssertionError("The stop control left recording armed: "+capture.state().message);
         if(!await(60000, () -> !capture.busy())) {
             throw new AssertionError("Recording writer did not finish: " + capture.state().message);
         }
+        notificationAction(runner,service,null);
         File[] files=capture.files();if(files.length!=1 || files[0].length()<1024)throw new AssertionError("Native recording was not saved");
         String name=files[0].getName();
         // Retain only this synthetic artifact, including on a later assertion failure.
@@ -101,7 +143,21 @@ final class LegacyRecordingScenario {
         try {capture.file("../"+name);throw new AssertionError("Recording traversal was accepted");}catch(IOException expected) { }
         ui(runner,()->click(activity,"capture-toggle"));
         try {capture.delete(name);throw new AssertionError("Deleted a recording while capturing");}catch(IOException expected) { }
-        ui(runner,()->click(activity,"capture-toggle"));await(()->!capture.busy());
+        PendingIntent nextStop=notificationAction(runner,service,capture.state());
+        try {originalStop.send();throw new AssertionError("Retired stop action was not cancelled");}
+        catch(PendingIntent.CanceledException expected) { }
+        // Also exercise a tap already dispatched before cancellation and an
+        // unrelated command bearing the new capture's URI.
+        ui(runner,()-> {
+            Intent stop=new Intent(activity,LegacyReceiverService.class).setAction(LegacyReceiverService.STOP_CAPTURE);
+            service.onStartCommand(stop.setData(android.net.Uri.fromParts("buzin-capture",first.armId,null)),0,0);
+            service.onStartCommand(stop.setData(android.net.Uri.fromParts("buzin-capture",capture.state().armId,null))
+                .setAction("unknown"),0,0);
+        });
+        if(!capture.active())throw new AssertionError("A stale or unrelated action stopped the next capture");
+        nextStop.send();await(()->!capture.busy());
+        notificationAction(runner,service,null);
+        if(field(service,"session")!=session || session.isClosed())throw new AssertionError("Stop recording retired the receiver");
         if(capture.files().length!=1)throw new AssertionError("Empty capture left a file");
         capture.start();capture.video(new byte[LegacyMirrorCapture.MAX_BYTES+1],base,160,90,false);
         await(()->!capture.busy());

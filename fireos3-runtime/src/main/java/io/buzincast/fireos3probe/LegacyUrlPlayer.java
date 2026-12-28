@@ -37,13 +37,16 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     public static final class State {
         public final Phase phase;
         public final long generation,positionMs,durationMs;
-        public final boolean playing,buffering;
+        public final boolean playing,buffering,seekable;
+        // Opaque per-load token. A fresh player may reuse a previous generation number.
+        public final Object itemId;
         public final float speed;
         public final int width,height;
         public final Exception failure;
         public final String caption,title;
         public final boolean externalSubtitle;
-        State(Phase phase,long generation,long positionMs,long durationMs,boolean playing,boolean buffering,float speed,int width,int height,Exception failure,String caption,boolean externalSubtitle,String title) {
+        State(Phase phase,long generation,long positionMs,long durationMs,boolean playing,boolean buffering,float speed,int width,int height,Exception failure,String caption,boolean externalSubtitle,String title,Object itemId,boolean seekable) {
+            this.itemId=itemId;this.seekable=seekable;
             this.phase=phase;this.generation=generation;this.positionMs=positionMs;this.durationMs=durationMs;
             this.playing=playing;this.buffering=buffering;this.speed=speed;this.width=width;this.height=height;this.failure=failure;
             this.caption=caption;this.externalSubtitle=externalSubtitle;this.title=title;
@@ -55,7 +58,8 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     private final HandlerThread thread=new HandlerThread("buzin-legacy-url-player");
     private final Handler worker;
     private final AtomicBoolean closing=new AtomicBoolean();
-    private final AtomicLong commands=new AtomicLong();
+    private final AtomicLong commands=new AtomicLong(),scrubs=new AtomicLong();
+    private Object itemId;
     private final CountDownLatch closed=new CountDownLatch(1);
     private final OwnedTargetSlot<Surface> targets=new OwnedTargetSlot<>();
     private OwnedTargetSlot.Target<Surface> target;
@@ -70,7 +74,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     private float gain=1,focusGain,speed=1;
     private int width,height;
     private Phase phase=Phase.IDLE;
-    private volatile State state=new State(Phase.IDLE,0,0,0,false,false,1,0,0,null,"",false,"");
+    private volatile State state=new State(Phase.IDLE,0,0,0,false,false,1,0,0,null,"",false,"",null,false);
     private final Runnable tick=new Runnable() {
         @Override public void run() {if(closing.get())return;if(player!=null) {publish(null);worker.postDelayed(this,250);}}
     };
@@ -88,7 +92,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
         long owner=commands.incrementAndGet();
         post(()-> {
             if(owner!=commands.get())return;
-            releasePlayer();generation=owner;buffering=true;speed=1;width=height=0;
+            releasePlayer();itemId=new Object();generation=owner;buffering=true;speed=1;width=height=0;
             phase=Phase.LOADING;publish(null);
             // HTTP-only sources also apply to manifest/segment URIs. Never route
             // a sender-provided child URI through file/content/asset data sources.
@@ -178,11 +182,27 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     });}
     public void seek(long positionMs) {
         if(positionMs<0 || positionMs>LegacyUrlRequest.MAX_POSITION_MS)throw new IllegalArgumentException("Unsupported media position");
-        post(()-> {if(player!=null) {
-            long duration=player.getDuration();player.seekTo(duration>0?Math.min(positionMs,duration):positionMs);
-            if(phase==Phase.ENDED)phase=Phase.READY;
-            worker.removeCallbacks(tick);worker.post(tick);publish(null);
-        }});
+        scrubs.incrementAndGet();
+        post(()-> {if(player!=null)seekOnWorker(positionMs);});
+    }
+    private void seekOnWorker(long positionMs) {
+        long duration=player.getDuration();player.seekTo(duration>0?Math.min(positionMs,duration):positionMs);
+        if(phase==Phase.ENDED)phase=Phase.READY;
+        worker.removeCallbacks(tick);worker.post(tick);publish(null);
+    }
+    private boolean seekable(long duration) {
+        return phase==Phase.READY && duration>0 && duration<=LegacyUrlRequest.MAX_POSITION_MS &&
+            player.isCurrentMediaItemSeekable() && player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM);
+    }
+    /** Coalesce pointer moves on the player thread and retire them on a new load or remote seek. */
+    public void scrub(State expected,long positionMs) {
+        if(expected==null || !expected.seekable || positionMs<0 || positionMs>expected.durationMs)return;
+        long revision=scrubs.incrementAndGet();
+        post(()-> {
+            if(revision!=scrubs.get() || player==null || !current(player) || itemId!=expected.itemId ||
+                    expected.durationMs!=player.getDuration() || !seekable(expected.durationMs))return;
+            seekOnWorker(positionMs);
+        });
     }
     public void speed(float speed) {
         if(Float.isNaN(speed) || Float.isInfinite(speed) || speed<.25f || speed>4)throw new IllegalArgumentException("Invalid playback speed");
@@ -209,18 +229,19 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
         if(owner!=commands.get())return;generation=owner;releasePlayer();buffering=false;speed=1;width=height=0;phase=Phase.IDLE;publish(null);
     });}
     private void publish(Exception error) {
-        long position=0,duration=0;boolean playing=false;
+        long position=0,duration=0;boolean playing=false,canSeek=false;
         try {if(player!=null) {
             position=Math.max(0,player.getCurrentPosition());duration=Math.max(0,player.getDuration());playing=player.isPlaying();
-            speed=player.getPlaybackParameters().speed;
+            speed=player.getPlaybackParameters().speed;canSeek=seekable(duration);
         }}catch(RuntimeException invalid) {fail(invalid);return;}
-        state=new State(phase,generation,position,duration,playing,buffering,speed,width,height,error,caption,subtitle!=null,title);listener.changed(state);
+        state=new State(phase,generation,position,duration,playing,buffering,speed,width,height,error,caption,subtitle!=null,title,itemId,canSeek);listener.changed(state);
     }
     private void fail(Exception error) {
         try {releasePlayer();}catch(RuntimeException release) {error.addSuppressed(release);}
         buffering=false;phase=Phase.FAILED;publish(error);
     }
     private void releasePlayer() {
+        itemId=null;
         worker.removeCallbacks(tick);ExoPlayer previous=player;player=null;
         sources=null;item=null;subtitle=null;subtitleMime=null;caption="";title="";
         if(previous!=null)previous.release();
