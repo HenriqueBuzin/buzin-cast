@@ -77,6 +77,11 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Configurações de mídia e apresentação
 
+- A margem da TV e o limite de FPS usam os padrões da versão atual
+  quando a preferência está ausente, tem tipo incorreto ou está fora do
+  intervalo. A margem padrão é de 2% e o limite padrão é de 30 FPS.
+  Selecionar um perfil grava explicitamente a taxa escolhida. A leitura
+  não regrava os valores e o limite do aparelho afeta apenas a taxa efetiva.
 - Resolução explícita e FPS persistem e chegam à configuração nativa após
   reiniciar o receptor. A tela distingue o valor solicitado do modo efetivo
   quando a capacidade detectada do dispositivo limita a escolha. Os valores

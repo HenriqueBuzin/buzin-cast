@@ -42,7 +42,7 @@ final class LegacyPreferences {
         if(!LegacyMediaSettings.validResolution(value))throw new IllegalArgumentException("Invalid resolution");
         preferences.edit().putString("resolution",value).apply();
     }
-    int maxFps() {return Math.max(1,LegacyMediaSettings.integer(preferences.getAll(),"max_fps",options().fps));}
+    int maxFps() {return LegacyMediaSettings.maxFps(preferences.getAll());}
     void maxFps(int value) {
         if(value<1)throw new IllegalArgumentException("Invalid FPS");
         preferences.edit().putInt("max_fps",value).apply();
@@ -125,7 +125,7 @@ final class LegacyPreferences {
     boolean idlePreview() {return LegacyMediaSettings.bool(preferences.getAll(),"idle_preview",false);}
     boolean debugEnabled() {return LegacyMediaSettings.bool(preferences.getAll(),"debug_enabled",false);}
     boolean benchmarkLog() {return LegacyMediaSettings.bool(preferences.getAll(),"benchmark_log",false);}
-    int margin() { return Math.max(0,Math.min(10,LegacyMediaSettings.integer(preferences.getAll(),"tv_margin",2))); }
+    int margin() {return LegacyMediaSettings.margin(preferences.getAll());}
     void margin(int value) {
         if(value<0 || value>10)throw new IllegalArgumentException("Invalid TV margin");
         preferences.edit().putInt("tv_margin",value).apply();

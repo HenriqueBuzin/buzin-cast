@@ -67,6 +67,37 @@ public class LegacyMediaSettingsTest {
         settings.put("resolution","1920x1080");settings.put("max_fps",Integer.MAX_VALUE);
         assertEquals(1920,read(settings).width);assertEquals(30,read(settings).fps);
     }
+    @Test public void invalidDisplayValuesUseModernDefaultsWithoutChangingTheStoredProfile() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("experience_profile","Jogos");
+        settings.put("resolution","1280x720");
+        assertEquals(30,read(settings).fps);
+        assertEquals(2,LegacyMediaSettings.margin(settings));
+        for(Object raw:new Object[]{Integer.MIN_VALUE,-1,"60",true,60L,null}) {
+            settings.put("max_fps",raw);
+            settings.put("tv_margin",raw);
+            Map<String,Object> before=new HashMap<>(settings);
+            assertEquals(30,LegacyMediaSettings.maxFps(settings));
+            assertEquals(30,read(settings).fps);
+            assertEquals(2,LegacyMediaSettings.margin(settings));
+            assertEquals(before,settings);
+        }
+        settings.put("max_fps",0);
+        settings.put("tv_margin",11);
+        assertEquals(30,read(settings).fps);
+        assertEquals(2,LegacyMediaSettings.margin(settings));
+    }
+    @Test public void validDisplayRequestsStayDistinctFromHardwareLimits() {
+        Map<String,Object> settings=new HashMap<>();
+        settings.put("resolution","1280x720");
+        for(int margin:new int[]{0,5,10})for(int fps:new int[]{1,30,60,Integer.MAX_VALUE}) {
+            settings.put("max_fps",fps);
+            settings.put("tv_margin",margin);
+            assertEquals(margin,LegacyMediaSettings.margin(settings));
+            assertEquals(Math.min(fps,60),read(settings).fps);
+            assertEquals(fps,LegacyMediaSettings.maxFps(settings));
+        }
+    }
     @Test public void corruptFieldsFallBackIndependently() {
         Map<String,Object> settings=new HashMap<>();
         settings.put("experience_profile","Cinema");settings.put("audio_auto_buffer",false);

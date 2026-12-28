@@ -25,7 +25,7 @@ final class LegacyMediaSettings {
                     mode=candidate;
             }
         }
-        int requestedFps=Math.max(1,integer(settings,"max_fps",plan.getMode().getFps()));
+        int requestedFps=maxFps(settings);
         int fps=Math.min(mode.getFps(),requestedFps);
         int width=mode.getWidth(),height=mode.getHeight();
         if(panel!=null && LegacyDisplayPolicy.symbolic(resolution)) {
@@ -49,6 +49,14 @@ final class LegacyMediaSettings {
             bool(settings,"alac_enabled",false),bool(settings,"aac_enabled",true),
             bounded(settings,"oboe_buffer_frames",0,0,io.buzincast.fireos3probe.LegacyAudioOutputPolicy.MAX_REQUESTED_FRAMES),
             bool(settings,"scheduled_output_buffer_release",false),audioDecoderPolicy(settings),videoDecoderPolicy(settings));
+    }
+    // Match Prefs.MAX_FPS and TV_MARGIN. A profile writes its FPS explicitly.
+    // Apply hardware limits only to the effective mode, never to the stored request.
+    static int maxFps(Map<String,?> settings) {
+        return bounded(settings,"max_fps",30,1,Integer.MAX_VALUE);
+    }
+    static int margin(Map<String,?> settings) {
+        return bounded(settings,"tv_margin",2,0,10);
     }
     static String hevcMode(Map<String,?> settings) {
         String requested=string(settings,"h265","off");
