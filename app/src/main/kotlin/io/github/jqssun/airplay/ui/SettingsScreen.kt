@@ -44,6 +44,7 @@ import io.github.jqssun.airplay.viewmodel.MainViewModel
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 @Composable
@@ -751,6 +752,22 @@ private fun SettingTextField(
                 // text input session which may already have been replaced.
                 if (hostView.isAttachedToWindow) {
                     ViewCompat.getWindowInsetsController(hostView)?.hide(WindowInsetsCompat.Type.ime())
+                }
+                if (landed && Build.VERSION.SDK_INT in 31..32) {
+                    // Android 12 can complete a previously queued IME show
+                    // after the non-editable row has acquired focus and
+                    // after hide() was issued. Observe the attached window
+                    // for that late arrival, rather than assuming the first
+                    // hide succeeded. Stop immediately when this row loses
+                    // focus so a subsequent editor is free to open its IME.
+                    repeat(30) {
+                        delay(100)
+                        if (!doneFocused() || !hostView.isAttachedToWindow) return@launch
+                        val insets = ViewCompat.getRootWindowInsets(hostView)
+                        if (insets?.isVisible(WindowInsetsCompat.Type.ime()) == true) {
+                            ViewCompat.getWindowInsetsController(hostView)?.hide(WindowInsetsCompat.Type.ime())
+                        }
+                    }
                 }
             }
         },

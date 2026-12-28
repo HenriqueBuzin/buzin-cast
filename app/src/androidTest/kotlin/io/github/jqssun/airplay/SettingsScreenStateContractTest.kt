@@ -657,8 +657,17 @@ class SettingsScreenStateContractTest {
                 // original bounds even at max scroll. Require the original
                 // unpanned viewport and hidden IME before inspecting the
                 // bottom developer controls; never dismiss it from the test.
+                var restoredSince = 0L
+                val settleMs = if (Build.VERSION.SDK_INT in 31..32) 2_000L else 300L
                 await("IME Done left the keyboard open or the settings window panned") {
-                    settingsViewport() == originalViewport
+                    val now = SystemClock.elapsedRealtime()
+                    if (settingsViewport() != originalViewport) {
+                        restoredSince = 0L
+                        false
+                    } else {
+                        if (restoredSince == 0L) restoredSince = now
+                        now - restoredSince >= settleMs
+                    }
                 }
                 Log.i("SettingsViewport", "restored=${settingsViewport()}")
                 reveal("Renamed receiver")

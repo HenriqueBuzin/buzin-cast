@@ -5876,3 +5876,66 @@ All 136 local coverage-automation tests passed, including the explicit
 profile inventory assertion. No production code or coverage gates were
 changed. Local Android compilation and the new real runtime result
 still require the hosted SDK/emulators.
+
+### API28 pipeline recovered; range accessibility and delayed IME (2026-12-28)
+
+Six completed jobs of diagnostic run
+[52352827495](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52352827495)
+at `af49e64` had the following fully verified method outcomes when
+their ZIP digests and summaries were reviewed:
+
+| Edition/API | Passed | Failed | Selected | Artifact ID |
+|---|---:|---:|---:|---:|
+| Normal/25 | 202 | 1 | 203 | 18075995371 |
+| Compat/22 | 82 | 1 | 83 | 18074117798 |
+| Compat-DEAT/22 | 82 | 1 | 83 | 18074726845 |
+| Normal/28 | 31 | 1 | 32 | 18074213405 |
+| Normal/30 | 5 | 1 | 6 | 18075706128 |
+| Normal/31 | 50 | 2 | 52 | 18074709381 |
+| Total completed | 452 | 7 | 459 | |
+
+There were no incomplete or unexecuted methods in those six jobs.
+**All 24 real VideoPipelineContractTest methods passed on API28**, where
+the previous run crashed before completing its first method. All seven
+API28 brand methods passed too, and both API22 compatibility editions
+passed the stopped-ring test, DNS and ALAC contract groups. This is
+actual runtime evidence for the repaired test paths, not a complete
+coverage report or sealed replay.
+
+The remaining common failure's newest accessibility tree shows a
+disabled range owner and a separate content-description node with the
+same bounds that still reports enabled. Compose can expose such a
+description as a display-only child of the merged control; asserting
+its enabled flag does not establish whether the real slider is enabled.
+The instrumentation now resolves the exact label to a visible range
+owner in its actual ancestor chain (with enclosing bounds), rejects
+independent adjustment actions on the display-only label, and requires
+the owner to expose the correct enabled state. For the disabled control,
+it requires zero advertised adjustment actions and directly attempts
+both accessibility scroll directions and, on API24+, set-progress:
+each must be rejected. The original real cancelled drag, second drag,
+touch, D-pad, unchanged volume/callback counts and re-enable assertions
+remain. When re-enabled, the range must again be adjustable; on
+API24+ an actual adjustment action must be advertised. Diagnostic
+snapshots now include range and adjustment action information for
+troubleshooting, including the known degenerate reported range on API22.
+
+The API31 settings rebind test also regressed intermittently. It
+committed the edit and moved focus to the correct non-editor, but the
+Android 12 IME issued a delayed show after dismissal (the root was
+panned up by 202 pixels). Production now observes the attached window
+for up to three seconds on Android 12/12L after successful Done focus
+transfer and reissues an insets hide only if the IME actually becomes
+visible. It stops on row focus loss or window detachment, leaving a
+subsequent editor's keyboard alone. The instrumentation additionally
+requires the original unpanned, hidden-IME viewport to stay stable
+for two seconds on these APIs, not just a transient sampled frame.
+On other APIs it requires 300ms of stability. The test never dismisses
+the keyboard itself.
+
+The last three diagnostic configurations were still running when this
+evidence was reviewed. The previous full matrix's 12/28 replays and
+18/48 exact counters remain historical partial evidence; no new
+four-edition coverage certification has been established. Local host
+automation passed 136/136; the new Kotlin revision still requires
+hosted Android compilation and runtime validation.

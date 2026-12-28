@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.Rect
 import android.net.Uri
 import android.os.Build
+import android.os.Bundle
 import android.os.IBinder
 import android.os.SystemClock
 import android.util.Log
@@ -96,7 +97,8 @@ class MainScreenStateContractTest {
     private var originalAccessibilityFlags: Int? = null
     private class TestApplication(base: Context) : Application() { init { attachBaseContext(base) } }
     private data class Node(val text: String, val description: String, val bounds: Rect, val selected: Boolean,
-        val clickable: Boolean, val enabled: Boolean)
+        val clickable: Boolean, val enabled: Boolean, val range: String? = null,
+        val adjustmentActions: Set<Int> = emptySet())
 
     @Before fun setup() {
         val serviceInfo = requireNotNull(instrumentation.uiAutomation.serviceInfo)
@@ -199,7 +201,8 @@ class MainScreenStateContractTest {
                 if (node.isVisibleToUser) {
                     val bounds = Rect(); node.getBoundsInScreen(bounds)
                     result += Node(node.text?.toString().orEmpty(), node.contentDescription?.toString().orEmpty(), bounds,
-                        node.isSelected, node.isClickable, node.isEnabled)
+                        node.isSelected, node.isClickable, node.isEnabled,
+                        node.rangeInfo?.let { "${it.current}/${it.min}..${it.max}" }, adjustmentActions(node))
                 }
                 repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
                     try { visit(child) } finally { child.recycle() }
@@ -253,6 +256,61 @@ class MainScreenStateContractTest {
         } finally { tree.recycle() }
     }
     private fun click(label: String) { await("No actionable control: $label") { control(label, click = true) } }
+
+    /**
+     * Compose may expose a content description as a separate, non-actionable
+     * child of a merged slider. Resolve that label to its actual range control,
+     * not to an arbitrary disabled node or to the decorative label itself.
+     */
+    @Suppress("DEPRECATION")
+    private fun <T> withLabeledSlider(label: String, action: (AccessibilityNodeInfo) -> T): T? {
+        val tree = appRoot() ?: return null
+        try {
+            fun visit(node: AccessibilityNodeInfo): T? {
+                if (!readCurrent(node)) return null
+                if (node.isVisibleToUser && node.contentDescription?.toString() == label) {
+                    val labelBounds = Rect().also(node::getBoundsInScreen)
+                    var owner: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
+                    try {
+                        var depth = 0
+                        while (owner != null && owner.packageName?.toString() == context.packageName) {
+                            check(depth++ < 64) { "Slider label parent chain exceeded its bound" }
+                            if (!readCurrent(owner)) return null
+                            val bounds = Rect().also(owner::getBoundsInScreen)
+                            if (owner.isVisibleToUser && owner.rangeInfo != null && !bounds.isEmpty &&
+                                !labelBounds.isEmpty && bounds.contains(labelBounds)) {
+                                // API22 may report a degenerate range, but still
+                                // exposes the real range node and enabled state.
+                                if (owner != node && node.rangeInfo == null) {
+                                    assertFalse("The slider label is an independent clickable control", node.isClickable)
+                                    assertTrue("The slider label advertises an independent adjustment action",
+                                        adjustmentActions(node).isEmpty())
+                                }
+                                return action(owner)
+                            }
+                            val parent = owner.parent
+                            owner.recycle()
+                            owner = parent
+                        }
+                    } finally { owner?.recycle() }
+                }
+                repeat(node.childCount) { index ->
+                    node.getChild(index)?.let { child ->
+                        try { visit(child)?.let { return it } } finally { child.recycle() }
+                    }
+                }
+                return null
+            }
+            return visit(tree)
+        } finally { tree.recycle() }
+    }
+
+    private fun adjustmentActions(node: AccessibilityNodeInfo): Set<Int> {
+        val actions = setOf(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD) +
+            if (Build.VERSION.SDK_INT >= 24) setOf(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id)
+            else emptySet()
+        return node.actionList.map { it.id }.filter { it in actions }.toSet()
+    }
     private fun screen(
         resultOwner: ActivityResultRegistryOwner? = null,
         allowVideo: Boolean = false,
@@ -1171,9 +1229,13 @@ class MainScreenStateContractTest {
                 }
             }
             var bounds: Rect? = null
-            await("The sender volume slider did not appear") {
-                bounds = snapshot()?.firstOrNull { it.description == label && !it.bounds.isEmpty }?.bounds
-                bounds != null
+            await("The enabled, labeled sender range did not appear") {
+                withLabeledSlider(label) { node ->
+                    if (!node.isEnabled) return@withLabeledSlider false
+                    if (Build.VERSION.SDK_INT >= 24 && adjustmentActions(node).isEmpty()) return@withLabeledSlider false
+                    bounds = Rect().also(node::getBoundsInScreen)
+                    true
+                } == true
             }
             val slider = requireNotNull(bounds)
             val origin = IntArray(2)
@@ -1231,9 +1293,26 @@ class MainScreenStateContractTest {
             val priorChanges = changes.get()
             val priorVolume = requested.get()
             main { enabled.value = false }
-            await("The mounted sender slider did not become disabled") {
-                snapshot()?.any { it.description == label && !it.enabled } == true
+            await("The labeled sender range did not become disabled and non-adjustable") {
+                withLabeledSlider(label) { node ->
+                    !node.isEnabled && adjustmentActions(node).isEmpty()
+                } == true
             }
+            val rejected = withLabeledSlider(label) { node ->
+                assertFalse("A disabled range accepted accessibility increase",
+                    node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_FORWARD))
+                assertFalse("A disabled range accepted accessibility decrease",
+                    node.performAction(AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD))
+                if (Build.VERSION.SDK_INT >= 24) {
+                    val arguments = Bundle().apply {
+                        putFloat(AccessibilityNodeInfo.ACTION_ARGUMENT_PROGRESS_VALUE, 0.95f)
+                    }
+                    assertFalse("A disabled range accepted accessibility set progress",
+                        node.performAction(AccessibilityNodeInfo.AccessibilityAction.ACTION_SET_PROGRESS.id, arguments))
+                }
+                true
+            }
+            assertEquals("The disabled labeled range vanished", true, rejected)
             drag(0.18f, 0.85f, MotionEvent.ACTION_UP)
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT)
             instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT)
@@ -1244,8 +1323,10 @@ class MainScreenStateContractTest {
             assertEquals(priorVolume, requested.get(), 0.001f)
 
             main { enabled.value = true }
-            await("The mounted sender slider did not become enabled again") {
-                snapshot()?.any { it.description == label && it.enabled } == true
+            await("The labeled sender range did not become adjustable again") {
+                withLabeledSlider(label) { node ->
+                    node.isEnabled && (Build.VERSION.SDK_INT < 24 || adjustmentActions(node).isNotEmpty())
+                } == true
             }
             drag(0.18f, 0.66f, MotionEvent.ACTION_UP)
             await("Re-enabled sender did not receive a fresh drag and completion") {
