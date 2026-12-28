@@ -24,6 +24,8 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.input.InputMode
+import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -94,6 +96,12 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
         Prefs.OFF to stringResource(R.string.chip_off),
     )
 
+    // Phone-style settings also support a hardware keyboard. If IME Done
+    // clears the root's focus in keyboard mode, older devices may immediately
+    // restore focus to the same editor. Hand it to a real non-editable row.
+    val serverDoneFocus = remember { FocusRequester() }
+    val advancedDoneFocus = remember { FocusRequester() }
+
     Column(
         modifier = Modifier
             .fillMaxSize()
@@ -115,21 +123,24 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
         SettingTextField(
             label = stringResource(R.string.setting_server_name),
             value = serverName,
-            onCommit = { viewModel.set(Prefs.SERVER_NAME, it.trim()) }
+            onCommit = { viewModel.set(Prefs.SERVER_NAME, it.trim()) },
+            doneFocus = serverDoneFocus
         )
 
         SettingTextField(
             label = stringResource(R.string.setting_server_port),
             value = serverPort.toString(),
             onCommit = { viewModel.set(Prefs.SERVER_PORT, it.toInt()) },
-            range = Prefs.SERVER_PORT.range
+            range = Prefs.SERVER_PORT.range,
+            doneFocus = serverDoneFocus
         )
 
         SettingSwitch(
             title = stringResource(R.string.setting_boot_auto_start),
             description = stringResource(R.string.setting_boot_auto_start_desc),
             checked = bootAutoStart,
-            onCheckedChange = { viewModel.set(Prefs.BOOT_AUTO_START, it) }
+            onCheckedChange = { viewModel.set(Prefs.BOOT_AUTO_START, it) },
+            modifier = Modifier.focusRequester(serverDoneFocus)
         )
 
         SettingSwitch(
@@ -487,7 +498,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                     value = audioCushionMs.toString(),
                     onCommit = { viewModel.set(Prefs.AUDIO_CUSHION_MS, it.toInt()) },
                     description = stringResource(R.string.setting_audio_cushion_ms_desc),
-                    range = Prefs.AUDIO_CUSHION_MS.range
+                    range = Prefs.AUDIO_CUSHION_MS.range,
+                    doneFocus = advancedDoneFocus
                 )
             }
 
@@ -496,7 +508,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                 value = oboeBufferFrames.toString(),
                 onCommit = { viewModel.set(Prefs.OBOE_BUFFER_FRAMES, it.toInt()) },
                 description = stringResource(R.string.setting_oboe_buffer_frames_desc),
-                range = Prefs.OBOE_BUFFER_FRAMES.range
+                range = Prefs.OBOE_BUFFER_FRAMES.range,
+                doneFocus = advancedDoneFocus
             )
 
 
@@ -504,7 +517,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                 title = stringResource(R.string.setting_debug_overlay),
                 description = stringResource(R.string.setting_debug_overlay_desc),
                 checked = debugEnabled,
-                onCheckedChange = { viewModel.set(Prefs.DEBUG_ENABLED, it) }
+                onCheckedChange = { viewModel.set(Prefs.DEBUG_ENABLED, it) },
+                modifier = Modifier.focusRequester(advancedDoneFocus)
             )
 
             SettingSwitch(
@@ -670,7 +684,8 @@ private fun SettingTextField(
     value: String,
     onCommit: (String) -> Unit,
     description: String? = null,
-    range: IntRange? = null
+    range: IntRange? = null,
+    doneFocus: FocusRequester
 ) {
     if (isTv()) {
         TvEditField(label, value, onCommit,
@@ -682,6 +697,7 @@ private fun SettingTextField(
         return
     }
     val focusManager = LocalFocusManager.current
+    val inputMode = LocalInputModeManager.current
     var text by remember(value) { mutableStateOf(value) }
     fun isValid(input: String) = range == null || input.toIntOrNull()?.let { it in range } == true
     val valid = isValid(text)
@@ -707,7 +723,11 @@ private fun SettingTextField(
             // Finishing a touch edit must release the editor before the user
             // scrolls elsewhere; otherwise its bring-into-view request can
             // drag the settings list back as the IME closes.
-            focusManager.clearFocus(force = true)
+            if (inputMode.inputMode == InputMode.Touch) {
+                focusManager.clearFocus(force = true)
+            } else {
+                doneFocus.requestFocus()
+            }
         },
         modifier = Modifier
             .fillMaxWidth()
@@ -853,10 +873,11 @@ private fun SettingSwitch(
     title: String,
     description: String,
     checked: Boolean,
-    onCheckedChange: (Boolean) -> Unit
+    onCheckedChange: (Boolean) -> Unit,
+    modifier: Modifier = Modifier
 ) {
     ListItem(
-        modifier = Modifier
+        modifier = modifier
             .dpadFocus(RectangleShape)
             .toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
         headlineContent = { Text(title) },

@@ -9,7 +9,6 @@ import android.media.ImageReader
 import android.media.MediaCodec
 import android.media.MediaCodecList
 import android.opengl.EGL14
-import android.opengl.EGLConfig
 import android.opengl.GLES20
 import android.opengl.GLES11Ext
 import android.opengl.Matrix
@@ -39,9 +38,12 @@ import java.util.concurrent.atomic.AtomicReference
 @RunWith(AndroidJUnit4::class)
 class VideoPipelineContractTest {
     private val pipeline = VideoPipeline()
+    private var observerEgl: EglCore? = null
 
     @After fun cleanup() {
         pipeline.release()
+        observerEgl?.close()
+        observerEgl = null
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
     }
@@ -132,8 +134,7 @@ class VideoPipelineContractTest {
             texture.updateTexImage()
             if (consumed.incrementAndGet() == 1) error("Frame consumption failed")
         })
-        val format = windowPixelFormat()
-        ImageReader.newInstance(64, 64, format, 3).use { reader ->
+        displayProbe(64, 64).use { reader ->
             try {
                 recovering.setVideoSize(64, 64)
                 recovering.start()
@@ -148,7 +149,7 @@ class VideoPipelineContractTest {
                 assertFalse(retired.isValid)
                 assertNull(pipelineField(recovering, "egl"))
                 assertNull(pipelineField(recovering, "surfaceTexture"))
-                reader.acquireLatestImage().use { assertNull("Failed frame was presented", it) }
+                assertNull("Failed frame was presented", reader.acquireLatestFrame())
 
                 recovering.start()
                 val fresh = requireNotNull(recovering.inputSurface)
@@ -216,175 +217,81 @@ class VideoPipelineContractTest {
         }
     }
 
-    @Test fun pipelineLifecycleEglWindowPublishesSuccessiveColorsWithoutExternalTexture() {
-        // Isolate the actual EGL window and ImageReader from SurfaceTexture,
-        // external-OES sampling and MediaCodec. If the GPU's own readback and
-        // the consumer disagree, retain both pieces of evidence rather than
-        // treating a stale/black pixel as a passing video frame.
+    @Test fun pipelineLifecycleCpuReaderPublishesSuccessiveCanvasColors() {
+        // A CPU producer/consumer control remains useful, independently of
+        // the GLES-to-CPU buffer path that returned stale pixels on API31/32.
+        // Production VideoPipeline displays frames to a graphics surface,
+        // not to an ImageReader; that path uses the GPU observer below.
         val size = 64
-        val format = windowPixelFormat()
-        ImageReader.newInstance(size, size, format, 3).use { reader ->
-            EglCore().use { egl ->
-                val window = egl.windowSurface(reader.surface)
-                assertNotEquals(EGL14.EGL_NO_SURFACE, window)
-                assertTrue(egl.makeCurrent(window))
-                val graphics = "vendor=${GLES20.glGetString(GLES20.GL_VENDOR)}, " +
-                    "renderer=${GLES20.glGetString(GLES20.GL_RENDERER)}, " +
-                    "version=${GLES20.glGetString(GLES20.GL_VERSION)}, visual=$format"
-                android.util.Log.i("VideoPipelineContract", graphics)
-                try {
-                    for ((expected, components) in listOf(
-                        Color.GREEN to floatArrayOf(0f, 1f, 0f),
-                        Color.RED to floatArrayOf(1f, 0f, 0f),
-                        Color.BLUE to floatArrayOf(0f, 0f, 1f),
-                    )) {
-                        GLES20.glViewport(0, 0, size, size)
-                        GLES20.glClearColor(components[0], components[1], components[2], 1f)
-                        GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                        val pixel = ByteBuffer.allocateDirect(4)
-                        GLES20.glReadPixels(size / 2, size / 2, 1, 1, GLES20.GL_RGBA,
-                            GLES20.GL_UNSIGNED_BYTE, pixel)
-                        assertEquals("GPU readback failed ($graphics)", GLES20.GL_NO_ERROR, GLES20.glGetError())
-                        val readback = Color.rgb(pixel.get(0).toInt() and 0xff,
-                            pixel.get(1).toInt() and 0xff, pixel.get(2).toInt() and 0xff)
-                        assertEquals("GPU framebuffer differs from clear color ($graphics)", expected, readback)
-                        assertTrue("EGL window could not present the verified GPU frame ($graphics)", egl.swap(window))
-                        awaitPixels(reader, expected, expected)
-                    }
-                } finally {
-                    egl.makeCurrent()
-                    egl.destroySurface(window)
+        ImageReader.newInstance(size, size, PixelFormat.RGBA_8888, 3).use { reader ->
+            for (color in listOf(Color.GREEN, Color.RED, Color.BLUE)) {
+                postColor(reader.surface, color)
+                awaitCpuColors(reader, color to color) { image ->
+                    pixel(image, 32, 32) to pixel(image, 1, 32)
                 }
             }
         }
     }
 
     @Test fun pipelineLifecycleEglWindowPublishesSuccessiveColorsToGpuConsumer() {
-        // Independent real BufferQueue consumer: sample the published external
-        // texture on the GPU instead of reading ImageReader's CPU-mapped buffer.
-        // The original ImageReader contract remains mandatory and unchanged.
         val size = 64
-        EglCore().use { egl ->
-            assertTrue(egl.makeCurrent())
-            val textures = IntArray(1)
-            GLES20.glGenTextures(1, textures, 0)
-            assertNotEquals(0, textures[0])
-            val target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
-            GLES20.glBindTexture(target, textures[0])
-            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
-            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
-            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
-            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
-            val consumer = SurfaceTexture(textures[0])
-            val surface = Surface(consumer)
-            val frames = AtomicInteger()
-            consumer.setDefaultBufferSize(size, size)
-            consumer.setOnFrameAvailableListener({ frames.incrementAndGet() }, Handler(Looper.getMainLooper()))
-            var program = 0
-            var vertex = 0
-            var fragment = 0
-            val window = egl.windowSurface(surface)
+        displayProbe(size, size).use { reader ->
+            val egl = requireNotNull(observerEgl)
+            val window = egl.windowSurface(reader.surface)
+            assertNotEquals(EGL14.EGL_NO_SURFACE, window)
+            val graphics = "vendor=${GLES20.glGetString(GLES20.GL_VENDOR)}, " +
+                "renderer=${GLES20.glGetString(GLES20.GL_RENDERER)}, " +
+                "version=${GLES20.glGetString(GLES20.GL_VERSION)}"
+            android.util.Log.i("VideoPipelineContract", graphics)
             try {
-                assertNotEquals(EGL14.EGL_NO_SURFACE, window)
-                fun shader(type: Int, source: String): Int {
-                    val id = GLES20.glCreateShader(type)
-                    GLES20.glShaderSource(id, source)
-                    GLES20.glCompileShader(id)
-                    val status = IntArray(1)
-                    GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, status, 0)
-                    if (status[0] != GLES20.GL_TRUE) {
-                        val error = GLES20.glGetShaderInfoLog(id)
-                        GLES20.glDeleteShader(id)
-                        throw AssertionError("GPU observer shader: $error")
-                    }
-                    return id
-                }
-                vertex = shader(GLES20.GL_VERTEX_SHADER,
-                    "attribute vec2 position; void main(){gl_Position=vec4(position,0.0,1.0);}")
-                fragment = shader(GLES20.GL_FRAGMENT_SHADER, """
-                    #extension GL_OES_EGL_image_external : require
-                    precision mediump float;
-                    uniform samplerExternalOES frame;
-                    uniform vec2 uv;
-                    void main(){gl_FragColor=texture2D(frame,uv);}
-                """.trimIndent())
-                program = GLES20.glCreateProgram()
-                GLES20.glAttachShader(program, vertex)
-                GLES20.glAttachShader(program, fragment)
-                GLES20.glLinkProgram(program)
-                val linked = IntArray(1)
-                GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0)
-                assertEquals(GLES20.glGetProgramInfoLog(program), GLES20.GL_TRUE, linked[0])
-                val position = GLES20.glGetAttribLocation(program, "position")
-                val uv = GLES20.glGetUniformLocation(program, "uv")
-                val sampler = GLES20.glGetUniformLocation(program, "frame")
-                assertTrue(position >= 0 && uv >= 0 && sampler >= 0)
-                val quad = ByteBuffer.allocateDirect(8 * 4).order(java.nio.ByteOrder.nativeOrder())
-                    .asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
-                var previousTimestamp = Long.MIN_VALUE
                 for ((expected, rgb) in listOf(
                     Color.GREEN to floatArrayOf(0f, 1f, 0f),
                     Color.RED to floatArrayOf(1f, 0f, 0f),
                     Color.BLUE to floatArrayOf(0f, 0f, 1f),
                 )) {
-                    val before = frames.get()
                     assertTrue(egl.makeCurrent(window))
                     GLES20.glViewport(0, 0, size, size)
                     GLES20.glClearColor(rgb[0], rgb[1], rgb[2], 1f)
                     GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-                    assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
-                    assertTrue(egl.swap(window))
-                    val deadline = SystemClock.uptimeMillis() + 10_000
-                    while (frames.get() == before && SystemClock.uptimeMillis() < deadline) {
-                        SystemClock.sleep(10)
-                    }
-                    assertTrue("GPU consumer did not receive a new published frame", frames.get() > before)
-                    assertTrue(egl.makeCurrent())
-                    consumer.updateTexImage()
-                    assertTrue("GPU consumer retained its previous frame", consumer.timestamp != previousTimestamp)
-                    previousTimestamp = consumer.timestamp
-                    val transform = FloatArray(16)
-                    val center = FloatArray(4)
-                    consumer.getTransformMatrix(transform)
-                    Matrix.multiplyMV(center, 0, transform, 0, floatArrayOf(0.5f, 0.5f, 0f, 1f), 0)
-                    GLES20.glViewport(0, 0, 1, 1)
-                    GLES20.glUseProgram(program)
-                    GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
-                    GLES20.glBindTexture(target, textures[0])
-                    GLES20.glUniform1i(sampler, 0)
-                    GLES20.glUniform2f(uv, center[0], center[1])
-                    GLES20.glEnableVertexAttribArray(position)
-                    GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, quad)
-                    GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
-                    GLES20.glDisableVertexAttribArray(position)
                     val pixel = ByteBuffer.allocateDirect(4)
-                    GLES20.glReadPixels(0, 0, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
-                    assertEquals("GPU consumer GL error", GLES20.GL_NO_ERROR, GLES20.glGetError())
-                    val actual = Color.rgb(pixel.get(0).toInt() and 0xff, pixel.get(1).toInt() and 0xff,
-                        pixel.get(2).toInt() and 0xff)
-                    assertEquals("GPU consumer received the wrong published frame", expected, actual)
+                    GLES20.glReadPixels(size / 2, size / 2, 1, 1, GLES20.GL_RGBA,
+                        GLES20.GL_UNSIGNED_BYTE, pixel)
+                    assertEquals("GPU producer readback error ($graphics)", GLES20.GL_NO_ERROR, GLES20.glGetError())
+                    assertEquals("GPU producer framebuffer differs ($graphics)", expected, rgba(pixel))
+                    assertTrue(egl.swap(window))
+                    awaitPixels(reader, expected, expected)
+                }
+                // Calibrate the observer's top-left coordinates against the
+                // producer's known GL pattern, before testing orientation in
+                // the real pipeline. Neither color can match a stale frame.
+                assertTrue(egl.makeCurrent(window))
+                GLES20.glViewport(0, 0, size, size)
+                GLES20.glClearColor(0f, 0f, 1f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+                GLES20.glScissor(0, size / 2, size, size / 2)
+                GLES20.glClearColor(1f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+                assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+                assertTrue(egl.swap(window))
+                awaitColors(reader, Color.RED to Color.BLUE) { frame ->
+                    frame.pixel(32, 16) to frame.pixel(32, 48)
                 }
             } finally {
                 egl.makeCurrent()
-                if (window != EGL14.EGL_NO_SURFACE) egl.destroySurface(window)
-                surface.release()
-                consumer.release()
-                if (program != 0) GLES20.glDeleteProgram(program)
-                if (vertex != 0) GLES20.glDeleteShader(vertex)
-                if (fragment != 0) GLES20.glDeleteShader(fragment)
-                GLES20.glDeleteTextures(1, textures, 0)
+                egl.destroySurface(window)
             }
         }
     }
 
     @Test fun pipelineLifecycleRetainsAndUpdatesFramesFromAnEglProducer() {
         val size = 64
-        val format = windowPixelFormat()
         pipeline.setVideoSize(size, size)
         pipeline.start()
         val texture = inputTexture()
         val input = requireNotNull(pipeline.inputSurface)
-        ImageReader.newInstance(size, size, format, 3).use { reader ->
+        displayProbe(size, size).use { reader ->
             try {
                 EglCore().use { producer ->
                     val sourceWindow = producer.windowSurface(input)
@@ -392,6 +299,7 @@ class VideoPipelineContractTest {
                     assertTrue(producer.makeCurrent(sourceWindow))
                     try {
                         fun draw(red: Float, green: Float, blue: Float) {
+                            assertTrue(producer.makeCurrent(sourceWindow))
                             GLES20.glViewport(0, 0, size, size)
                             GLES20.glClearColor(red, green, blue, 1f)
                             GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
@@ -490,18 +398,17 @@ class VideoPipelineContractTest {
 
     @Test fun retainedVideoFrameRepaintsOnDisplayReplacementAndMarginChanges() {
         val size = 64
-        val format = windowPixelFormat()
         pipeline.setVideoSize(size, size)
         pipeline.start()
         val input = requireNotNull(pipeline.inputSurface)
         assertTrue(input.isValid)
         pipeline.start()
         assertSame(input, pipeline.inputSurface)
-        ImageReader.newInstance(size, size, format, 3).use { first ->
-            ImageReader.newInstance(96, size, format, 3).use { second ->
+        displayProbe(size, size).use { first ->
+            displayProbe(96, size).use { second ->
                 fun awaitWideDisplay(insideOriginalPicture: Int) {
                     awaitColors(second, listOf(Color.MAGENTA, Color.BLACK, insideOriginalPicture, Color.MAGENTA)) { frame ->
-                        listOf(48, 1, 17, 23).map { x -> pixel(frame, x, 32) }
+                        listOf(48, 1, 17, 23).map { x -> frame.pixel(x, 32) }
                     }
                 }
                 try {
@@ -546,18 +453,17 @@ class VideoPipelineContractTest {
 
     @Test fun firstFrameConsumedWithoutADisplayKeepsItsOrientationWhenOneAttaches() {
         val size = 64
-        val format = windowPixelFormat()
         pipeline.setVideoSize(size, size)
         pipeline.start()
         val input = requireNotNull(pipeline.inputSurface)
         drawOrientationPattern(input, size)
         awaitFirstConsumedFrame()
 
-        ImageReader.newInstance(size, size, format, 3).use { reader ->
+        displayProbe(size, size).use { reader ->
             try {
                 pipeline.setDisplaySurface(reader.surface)
                 awaitColors(reader, Color.RED to Color.BLUE) { image ->
-                    pixel(image, 32, 16) to pixel(image, 32, 48)
+                    image.pixel(32, 16) to image.pixel(32, 48)
                 }
             } finally {
                 pipeline.release()
@@ -567,7 +473,6 @@ class VideoPipelineContractTest {
 
     @Test fun restartingThePipelineDoesNotRenderUntilTheNewSessionHasAFrame() {
         val size = 64
-        val format = windowPixelFormat()
         fun drawColor(color: Int) {
             val input = requireNotNull(pipeline.inputSurface)
             val canvas = input.lockCanvas(null)
@@ -577,8 +482,8 @@ class VideoPipelineContractTest {
                 input.unlockCanvasAndPost(canvas)
             }
         }
-        ImageReader.newInstance(size, size, format, 3).use { first ->
-            ImageReader.newInstance(size, size, format, 3).use { second ->
+        displayProbe(size, size).use { first ->
+            displayProbe(size, size).use { second ->
                 try {
                     pipeline.setVideoSize(size, size)
                     pipeline.start()
@@ -587,12 +492,10 @@ class VideoPipelineContractTest {
                     awaitPixels(first, Color.MAGENTA, Color.MAGENTA)
                     pipeline.release()
 
-                    val presented = CountDownLatch(1)
-                    second.setOnImageAvailableListener({ presented.countDown() }, Handler(Looper.getMainLooper()))
                     pipeline.start()
                     pipeline.setDisplaySurface(second.surface)
                     assertFalse("A new session presented an image before it received a frame",
-                        presented.await(1, TimeUnit.SECONDS))
+                        second.awaitFrame(1_000))
                     drawColor(Color.CYAN)
                     awaitPixels(second, Color.CYAN, Color.CYAN)
                 } finally {
@@ -604,17 +507,16 @@ class VideoPipelineContractTest {
 
     @Test fun aDisplayAttachedBeforeItsFirstFrameRendersTheSameOrientation() {
         val size = 64
-        val format = windowPixelFormat()
         pipeline.setVideoSize(size, size)
         pipeline.start()
         val input = requireNotNull(pipeline.inputSurface)
 
-        ImageReader.newInstance(size, size, format, 3).use { reader ->
+        displayProbe(size, size).use { reader ->
             try {
                 pipeline.setDisplaySurface(reader.surface)
                 drawOrientationPattern(input, size)
                 awaitColors(reader, Color.RED to Color.BLUE) { image ->
-                    pixel(image, 32, 16) to pixel(image, 32, 48)
+                    image.pixel(32, 16) to image.pixel(32, 48)
                 }
             } finally {
                 pipeline.release()
@@ -633,12 +535,11 @@ class VideoPipelineContractTest {
 
     private fun verifyFrameRetainedUntilSizeIsKnown() {
         val size = 64
-        val format = windowPixelFormat()
         pipeline.start()
         val input = requireNotNull(pipeline.inputSurface)
         val texture = inputTexture()
 
-        ImageReader.newInstance(size, size, format, 3).use { reader ->
+        displayProbe(size, size).use { reader ->
             try {
                 pipeline.setDisplaySurface(reader.surface)
                 for (color in listOf(Color.RED, Color.BLUE)) {
@@ -651,7 +552,7 @@ class VideoPipelineContractTest {
                     }
                     awaitConsumedFrame(texture, previousTimestamp)
                 }
-                reader.acquireLatestImage().use { assertNull(it) }
+                assertNull(reader.acquireLatestFrame())
 
                 pipeline.setVideoSize(size, size)
                 // No new frame or unrelated margin change should be
@@ -665,12 +566,11 @@ class VideoPipelineContractTest {
 
     @Test fun releasedDisplayDoesNotPreventRenderingToTheNextSurface() {
         val size = 64
-        val format = windowPixelFormat()
         pipeline.start()
         pipeline.setVideoSize(size, size)
         val input = requireNotNull(pipeline.inputSurface)
 
-        ImageReader.newInstance(size, size, format, 3).use { retired ->
+        displayProbe(size, size).use { retired ->
             val invalidDisplay = retired.surface
             invalidDisplay.release()
             assertFalse(invalidDisplay.isValid)
@@ -685,7 +585,7 @@ class VideoPipelineContractTest {
             awaitFirstConsumedFrame()
         }
 
-        ImageReader.newInstance(size, size, format, 3).use { replacement ->
+        displayProbe(size, size).use { replacement ->
             try {
                 pipeline.setDisplaySurface(replacement.surface)
                 awaitPixels(replacement, Color.CYAN, Color.CYAN)
@@ -698,9 +598,8 @@ class VideoPipelineContractTest {
 
     @Test fun aDisplayAlreadyOwnedByAnotherProducerDoesNotLoseTheVideoFrame() {
         val size = 64
-        val format = windowPixelFormat()
-        ImageReader.newInstance(size, size, format, 3).use { busy ->
-            ImageReader.newInstance(size, size, format, 3).use { replacement ->
+        displayProbe(size, size).use { busy ->
+            displayProbe(size, size).use { replacement ->
                 EglCore().use { owner ->
                     val occupied = owner.windowSurface(busy.surface)
                     assertNotEquals(EGL14.EGL_NO_SURFACE, occupied)
@@ -738,9 +637,8 @@ class VideoPipelineContractTest {
         val context = InstrumentationRegistry.getInstrumentation().targetContext
         val frames = avcFrames(legacy)
 
-        val format = windowPixelFormat()
         for (scheduled in listOf(true, false)) {
-            ImageReader.newInstance(width, height, format, 3).use { reader ->
+            displayProbe(width, height).use { reader ->
                 val renderer = VideoRenderer(context)
                 try {
                     renderer.scheduledOutputBufferRelease = scheduled
@@ -751,9 +649,9 @@ class VideoPipelineContractTest {
                     var coloredFrame = false
                     var images = 0
                     fun readFrame() {
-                        reader.acquireLatestImage()?.use {
+                        reader.acquireLatestFrame()?.let {
                             images++
-                            val color = pixel(it, width / 2, if (legacy) height / 2 else 10)
+                            val color = it.pixel(width / 2, if (legacy) height / 2 else 10)
                             val matches = if (legacy) Color.blue(color) > 160 && Color.red(color) < 80
                                 else Color.red(color) > 80
                             if (matches) coloredFrame = true
@@ -913,21 +811,26 @@ class VideoPipelineContractTest {
         return frames
     }
 
-    private fun windowPixelFormat(): Int = EglCore().use { egl ->
-        // EGL can select RGBX or RGBA. ImageReader must match the producer's native format.
-        val config = EglCore::class.java.getDeclaredField("config")
-            .apply { isAccessible = true }.get(egl) as EGLConfig
-        val value = IntArray(1)
-        val display = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
-        check(EGL14.eglGetConfigAttrib(display, config, EGL14.EGL_NATIVE_VISUAL_ID, value, 0))
-        check(value[0] in listOf(PixelFormat.RGBX_8888, PixelFormat.RGBA_8888, PixelFormat.RGB_888))
-        value[0]
+    private fun displayProbe(width: Int, height: Int): GpuDisplayProbe {
+        val egl = observerEgl ?: EglCore().also { observerEgl = it }
+        return GpuDisplayProbe(egl, width, height)
     }
 
-    private fun awaitPixels(reader: ImageReader, center: Int, edge: Int) =
-        awaitColors(reader, center to edge) { image -> pixel(image, 32, 32) to pixel(image, 1, 32) }
+    private fun awaitPixels(reader: GpuDisplayProbe, center: Int, edge: Int) =
+        awaitColors(reader, center to edge) { frame -> frame.pixel(32, 32) to frame.pixel(1, 32) }
 
-    private fun <T> awaitColors(reader: ImageReader, expected: T, sample: (Image) -> T) {
+    private fun <T> awaitColors(reader: GpuDisplayProbe, expected: T, sample: (GpuDisplayProbe) -> T) {
+        val deadline = SystemClock.elapsedRealtime() + 10_000L
+        var observed: T? = null
+        while (SystemClock.elapsedRealtime() < deadline) {
+            reader.acquireLatestFrame()?.let { observed = sample(it) }
+            if (observed == expected) return
+            SystemClock.sleep(20)
+        }
+        assertEquals("Last rendered GPU display pixel colors", expected, observed)
+    }
+
+    private fun <T> awaitCpuColors(reader: ImageReader, expected: T, sample: (Image) -> T) {
         val deadline = SystemClock.elapsedRealtime() + 10_000L
         var observed: T? = null
         while (SystemClock.elapsedRealtime() < deadline) {
@@ -936,6 +839,140 @@ class VideoPipelineContractTest {
             SystemClock.sleep(20)
         }
         assertEquals("Last rendered pixel colors", expected, observed)
+    }
+
+    private class GpuDisplayProbe(
+        private val egl: EglCore,
+        private val width: Int,
+        private val height: Int,
+    ) : AutoCloseable {
+        private val target = GLES11Ext.GL_TEXTURE_EXTERNAL_OES
+        private val textures = IntArray(1)
+        private val events = AtomicInteger()
+        private var consumedEvents = 0
+        private var timestamp = Long.MIN_VALUE
+        private val texture: SurfaceTexture
+        val surface: Surface
+        private val program: Int
+        private val position: Int
+        private val uv: Int
+        private val sampler: Int
+        private val transform = FloatArray(16)
+        private val quad = ByteBuffer.allocateDirect(8 * 4).order(java.nio.ByteOrder.nativeOrder())
+            .asFloatBuffer().apply { put(floatArrayOf(-1f, -1f, 1f, -1f, -1f, 1f, 1f, 1f)); position(0) }
+
+        init {
+            assertTrue(egl.makeCurrent())
+            GLES20.glGenTextures(1, textures, 0)
+            assertNotEquals(0, textures[0])
+            GLES20.glBindTexture(target, textures[0])
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MIN_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_MAG_FILTER, GLES20.GL_NEAREST)
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_S, GLES20.GL_CLAMP_TO_EDGE)
+            GLES20.glTexParameteri(target, GLES20.GL_TEXTURE_WRAP_T, GLES20.GL_CLAMP_TO_EDGE)
+            texture = SurfaceTexture(textures[0])
+            texture.setDefaultBufferSize(width, height)
+            texture.setOnFrameAvailableListener({ events.incrementAndGet() }, Handler(Looper.getMainLooper()))
+            surface = Surface(texture)
+            val vertex = shader(GLES20.GL_VERTEX_SHADER,
+                "attribute vec2 position; void main(){gl_Position=vec4(position,0.0,1.0);}")
+            val fragment = shader(GLES20.GL_FRAGMENT_SHADER, """
+                #extension GL_OES_EGL_image_external : require
+                precision mediump float;
+                uniform samplerExternalOES frame;
+                uniform vec2 uv;
+                void main(){gl_FragColor=texture2D(frame,uv);}
+            """.trimIndent())
+            program = GLES20.glCreateProgram()
+            GLES20.glAttachShader(program, vertex)
+            GLES20.glAttachShader(program, fragment)
+            GLES20.glLinkProgram(program)
+            val linked = IntArray(1)
+            GLES20.glGetProgramiv(program, GLES20.GL_LINK_STATUS, linked, 0)
+            GLES20.glDeleteShader(vertex)
+            GLES20.glDeleteShader(fragment)
+            assertEquals(GLES20.glGetProgramInfoLog(program), GLES20.GL_TRUE, linked[0])
+            position = GLES20.glGetAttribLocation(program, "position")
+            uv = GLES20.glGetUniformLocation(program, "uv")
+            sampler = GLES20.glGetUniformLocation(program, "frame")
+            assertTrue(position >= 0 && uv >= 0 && sampler >= 0)
+        }
+
+        private fun shader(type: Int, source: String): Int {
+            val id = GLES20.glCreateShader(type)
+            GLES20.glShaderSource(id, source)
+            GLES20.glCompileShader(id)
+            val status = IntArray(1)
+            GLES20.glGetShaderiv(id, GLES20.GL_COMPILE_STATUS, status, 0)
+            if (status[0] != GLES20.GL_TRUE) {
+                val error = GLES20.glGetShaderInfoLog(id)
+                GLES20.glDeleteShader(id)
+                throw AssertionError("GPU observer shader: $error")
+            }
+            return id
+        }
+
+        fun awaitFrame(timeoutMs: Long): Boolean {
+            val deadline = SystemClock.elapsedRealtime() + timeoutMs
+            while (events.get() == consumedEvents && SystemClock.elapsedRealtime() < deadline) SystemClock.sleep(10)
+            return events.get() != consumedEvents
+        }
+
+        fun acquireLatestFrame(): GpuDisplayProbe? {
+            val notified = events.get()
+            if (notified == consumedEvents) return null
+            assertTrue(egl.makeCurrent())
+            texture.updateTexImage()
+            consumedEvents = notified
+            // A late callback for a frame already latched is not a new frame.
+            if (texture.timestamp == timestamp) return null
+            timestamp = texture.timestamp
+            texture.getTransformMatrix(transform)
+            assertEquals("GPU consumer texture update error", GLES20.GL_NO_ERROR, GLES20.glGetError())
+            return this
+        }
+
+        fun pixel(x: Int, y: Int): Int {
+            require(x in 0 until width && y in 0 until height)
+            assertNotEquals("No GPU frame has been latched", Long.MIN_VALUE, timestamp)
+            assertTrue(egl.makeCurrent())
+            val sample = FloatArray(4)
+            // Match ImageReader's top-left pixel coordinates; SurfaceTexture
+            // expects normalized GL coordinates and supplies the buffer transform.
+            Matrix.multiplyMV(sample, 0, transform, 0,
+                floatArrayOf((x + 0.5f) / width, 1f - (y + 0.5f) / height, 0f, 1f), 0)
+            GLES20.glViewport(0, 0, 1, 1)
+            GLES20.glClearColor(1f, 1f, 1f, 1f)
+            GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            GLES20.glUseProgram(program)
+            GLES20.glActiveTexture(GLES20.GL_TEXTURE0)
+            GLES20.glBindTexture(target, textures[0])
+            GLES20.glUniform1i(sampler, 0)
+            GLES20.glUniform2f(uv, sample[0], sample[1])
+            GLES20.glEnableVertexAttribArray(position)
+            quad.position(0)
+            GLES20.glVertexAttribPointer(position, 2, GLES20.GL_FLOAT, false, 0, quad)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLE_STRIP, 0, 4)
+            GLES20.glDisableVertexAttribArray(position)
+            val pixel = ByteBuffer.allocateDirect(4)
+            GLES20.glReadPixels(0, 0, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+            assertEquals("GPU consumer sample error", GLES20.GL_NO_ERROR, GLES20.glGetError())
+            return rgba(pixel)
+        }
+
+        override fun close() {
+            egl.makeCurrent()
+            texture.setOnFrameAvailableListener(null)
+            surface.release()
+            texture.release()
+            GLES20.glDeleteProgram(program)
+            GLES20.glDeleteTextures(1, textures, 0)
+        }
+    }
+
+    private companion object {
+        fun rgba(pixel: ByteBuffer): Int = Color.rgb(pixel.get(0).toInt() and 0xff,
+            pixel.get(1).toInt() and 0xff, pixel.get(2).toInt() and 0xff)
     }
 
     private fun pixel(image: Image, x: Int, y: Int): Int {

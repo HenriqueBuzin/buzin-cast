@@ -4893,3 +4893,100 @@ changed. The artifact has an explicit non-certification manifest; the native
 unit test executable and the complete 28 replays are still only part of the
 strict matrix. Local coverage-automation tests: 111/111. Hosted compilation
 and the new partial measurements are pending.
+
+### 2026-12-28 — completed replay evidence and next fixes
+
+All five focused artifacts from workflow 52014525557 on
+`d33fc0b82713f40ae3188d04fe5dba32bb66eaa0` were independently verified:
+
+| API | Successful / selected | Artifact and SHA-256 |
+|---|---:|---|
+| 22 compat | 51/52 | 17938795325 / `08aecf5e41b38c2202392da4d21d45a014493e14cd3c4e9c634e57fa4ce89f05` |
+| 25 normal | 166/167 | 17937583066 / `fe7652d25c04c41617b42d41bf75b9677e0c93e7abf48d0cb310295bbb4a9865` |
+| 31 normal | 34/44 | 17938425971 / `4776d8cf21a59b2c6d50624ab10d93e2b20fdfc6fcbe94e900ce4835464fb9e3` |
+| 32 normal | 21/44 | 17938318589 / `8d65a3d73d91f049814c9a8ee9599633272afed4cce050728317a13cde9cd890` |
+| 37 normal | 19/19 | 17938563327 / `7486f3971765ad42e2b6d101aab9adde9e04572441e1444734c6c8538e54e7ff` |
+
+The GPU SurfaceTexture consumer passed independently on **all three**
+platforms where selected (25, 31, 32). Both 31/32 still failed the original
+EGL-to-ImageReader calibration and nine production display pixel checks;
+API32 additionally failed 13 UI methods. The focused compat report
+successfully measured five passing class groups plus JVM module unit
+tests; its 12 counters are real but intentionally partial (for example
+1,276/8,963 JVM lines, 820/1,754 native lines).
+
+More importantly, full workflow 52037336644 on
+`31294cd4c2de60c549f8c904e1f34d4845f97f0b` passed the APK check and all
+four seals. Eight of 28 replay artifacts were accepted. Its four final
+reports were independently downloaded and checksum-verified:
+
+| Edition | Completed APIs | Report artifact SHA-256 |
+|---|---|---|
+| normal | 33,34,35,36,37 | 17954427644 / `d0712882a67b0c63f6340f43286b229db4b1b38d70bd17ea52e6d6562f852b5f` |
+| deat | 33,34 | 17954906450 / `fb8846c5a7fe87ce64494c59ca6540947fc3e17cf2f49b50dd67077bad90b601` |
+| compat | 37 | 17955110088 / `3d0e9cf55743a99a690e92ad7c0f88a6ec79a59cc19139bb8348c96131189b8b` |
+| compat-deat | none | 17954607498 / `ea66a4fcb56062397a1396698b69152ced60a6b012a1445567dfa7f73659a044` |
+
+Exact covered/total metrics (partial replay evidence, no certificates):
+
+| Metric | normal | deat | compat |
+|---|---:|---:|---:|
+| JVM instructions | 87608/89447 | 85998/88610 | 87491/89425 |
+| JVM branches | 5597/6179 | 5487/6101 | 5577/6177 |
+| JVM lines | 8890/8963 | 8830/8927 | 8882/8963 |
+| JVM complexity | 4883/5373 | 4805/5338 | 4863/5372 |
+| JVM methods | 2432/2481 | 2408/2481 | 2425/2481 |
+| JVM classes | 325/325 | 325/325 | 325/325 |
+| Native branches | 910/914 | 910/914 | 911/918 |
+| Native functions | 204/204 | 204/204 | 204/204 |
+| Native instantiations | 206/206 | 206/206 | 206/206 |
+| Native lines | 1748/1748 | 1748/1748 | 1751/1754 |
+| Native MC/DC | 171/171 | 171/171 | 171/171 |
+| Native regions | 1499/1504 | 1499/1504 | 1501/1510 |
+
+The regional compatibility edition still has **no measured counters** from
+this full run; no other edition's values are substituted.
+
+The independent GPU consumer success justifies changing the *test display
+sink*, universally rather than skipping problematic Android versions.
+The production video pipeline displays to a graphics Surface, not a CPU
+ImageReader. Its rendering contracts now use a real SurfaceTexture consumer,
+require frame notification and fresh timestamp, and sample the exact
+same coordinates, colors, aspect margins, orientation, preview/restart
+and decoder output via GLES. The direct GPU calibration checks exact
+producer framebuffer colors and exact consumer colors and now calibrates
+the top/bottom coordinates with a real split-color producer. A separate
+real CPU ImageReader/Canvas control retains three exact CPU-readback
+color checks. The previous EGL-to-ImageReader failure remains recorded
+above; the CPU path is not claimed fixed. No Android replay or production
+coverage counter was removed. The new sink still needs hosted verification
+with actual VideoPipeline/MediaCodec producers.
+
+The API22/25 real shell touch could shift the viewport or fail to change
+framework touch mode. The rebind fixture returns to an actual consumed
+touch on its owned window, and continues to require real editor focus,
+IME Done, observable focus release, persistence and routing. On the
+production phone-style screen, keyboard-mode Done transfers focus to an
+existing non-editor control in the same section instead of allowing the
+framework to restore focus to the edit field. Touch mode still clears
+focus; the television dialog is unchanged.
+
+Normal and DE/AT native maps have only four uncovered branches and five
+regions, all in the compressed codec TXT selection at line 320 of
+android_dnssd_shim.c. The real DNS-SD JNI contract now asserts the
+emitted codec lists for all four ALAC/AAC combinations, including empty,
+and the absence of raw PCM or premature metadata. The focused API22
+cohort now executes both NativeDns contracts. The remaining compat-only
+native gaps are the old API <23 platform decoder branch; they require
+successful older-runtime evidence.
+
+Regional API36 and regional compat API37 failed the same real TCP
+listener-stop contract: connect succeeded after close. The control
+server now waits briefly for its accept thread to retire outside the
+synchronization lock, avoids self-join, and preserves an interrupt.
+The actual loopback contract additionally verifies the accept thread is
+dead and still requires connection refusal; the controlled accepted-peer
+race now coordinates a concurrent stop and requires retirement without
+deadlock. Hosted builds/replays are needed to verify the fix. The local
+coverage automation suite passes 111/111; no Android SDK is present
+in this local workspace.

@@ -2,6 +2,7 @@
 #include <jni.h>
 #include <algorithm>
 #include <array>
+#include <tuple>
 #include <cerrno>
 #include <condition_variable>
 #include <cstdarg>
@@ -1133,6 +1134,18 @@ Java_io_github_jqssun_airplay_DebugCoverage_nativeDnsContracts(JNIEnv *env, jobj
         DNS_CONTRACT(dnssd_register_raop(service.get(), 7000) == 0 && dnssd_register_airplay(service.get(), 7000) == 0);
         DNS_CONTRACT(records(service.get(), true, raop) && records(service.get(), false, airplay));
         DNS_CONTRACT(raop["cn"] == "1,2,3" && !raop.contains("md") && !raop.contains("pk") && !airplay.contains("pk"));
+        // The compressed-only shim is also shared with the older receivers.
+        // Check each independent codec configuration against the emitted TXT
+        // records, not merely that the conditional expression was executed.
+        for (const auto &[alac, aac, expected] : std::array<std::tuple<int, int, const char *>, 4>{{
+                {0, 0, ""}, {0, 1, "2,3"}, {1, 0, "1"}, {1, 1, "1,2,3"}}}) {
+            android_dnssd_set_compressed_codecs(service.get(), alac, aac);
+            DNS_CONTRACT(dnssd_register_raop(service.get(), 7000) == 0);
+            DNS_CONTRACT(dnssd_register_airplay(service.get(), 7000) == 0);
+            DNS_CONTRACT(records(service.get(), true, raop) && records(service.get(), false, airplay));
+            DNS_CONTRACT(raop.contains("cn") && raop.at("cn") == expected);
+            DNS_CONTRACT(!raop.contains("md") && !raop.contains("pk") && !airplay.contains("pk"));
+        }
         const auto beforeMetadata = dnssd_get_airplay_features(service.get());
         android_dnssd_enable_metadata(service.get());
         DNS_CONTRACT(dnssd_get_airplay_features(service.get()) == (beforeMetadata | (uint64_t{7} << 15)));

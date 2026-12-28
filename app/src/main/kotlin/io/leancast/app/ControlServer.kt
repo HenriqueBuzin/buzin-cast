@@ -52,6 +52,7 @@ class ControlServer internal constructor(
     @Volatile private var socket: ServerSocket? = null
     @Volatile private var running = false
     private var stopped = false
+    private var acceptThread: Thread? = null
     // Track accepted sockets before submitting their workers. A queued request
     // has no running finally block when shutdownNow() discards it.
     private val clients: MutableMap<Socket, Boolean> = ConcurrentHashMap()
@@ -74,7 +75,9 @@ class ControlServer internal constructor(
         boundPort = bound.localPort
         running = true
         try {
-            Thread({ acceptLoop(bound) }, "leancast-http").apply { isDaemon = true }.start()
+            val thread = Thread({ acceptLoop(bound) }, "leancast-http").apply { isDaemon = true }
+            acceptThread = thread
+            thread.start()
         } catch (failure: Throwable) {
             stop()
             throw failure
@@ -82,15 +85,30 @@ class ControlServer internal constructor(
         Log.i(TAG, "control server listening on $boundPort")
     }
 
-    @Synchronized fun stop() {
-        if (stopped) return
-        stopped = true
-        running = false
-        runCatching { socket?.close() }
-        socket = null
-        boundPort = 0
-        workers.shutdownNow()
-        clients.keys.forEach(::closeClient)
+    fun stop() {
+        val acceptor = synchronized(this) {
+            if (!stopped) {
+                stopped = true
+                running = false
+                runCatching { socket?.close() }
+                socket = null
+                boundPort = 0
+                workers.shutdownNow()
+                clients.keys.forEach(::closeClient)
+            }
+            acceptThread
+        }
+        // Android's asynchronous socket close may unblock accept() after
+        // close() returns. Wait outside the lock so an accept failure can
+        // concurrently call stop() without deadlocking, including self-stop.
+        if (acceptor != null && acceptor != Thread.currentThread()) {
+            try {
+                acceptor.join(1_000)
+                if (acceptor.isAlive) Log.w(TAG, "Control listener is still retiring")
+            } catch (_: InterruptedException) {
+                Thread.currentThread().interrupt()
+            }
+        }
     }
 
     private fun closeClient(client: Socket) {

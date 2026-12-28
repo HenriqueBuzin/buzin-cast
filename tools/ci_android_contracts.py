@@ -42,6 +42,7 @@ PROFILES = {
     "standard": CONTRACTS,
     "compat": (
         ("NativeAlacContractTest", None),
+        ("NativeDnsContractTest", None),
         ("NativeAudioContractTest", None),
         ("NativeOutputContractTest", None),
         ("DecoderSelectorContractTest", None),

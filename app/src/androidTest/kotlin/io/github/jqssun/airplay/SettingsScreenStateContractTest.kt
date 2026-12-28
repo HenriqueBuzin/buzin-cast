@@ -317,38 +317,6 @@ class SettingsScreenStateContractTest {
         }
     }
 
-    private fun tapEditorThroughInputDispatcher(bounds: Rect) {
-        // Direct dispatch and Instrumentation.setInTouchMode() do not reliably
-        // propagate framework touch mode on old TV images. Use a real shell
-        // pointer event, only after confirming the target app owns the focused
-        // window and that the point lies inside this fixture's decor.
-        val automation = instrumentation.uiAutomation
-        await("Settings editor window is not ready for its touch") {
-            var inside = false
-            instrumentation.runOnMainSync {
-                val decor = requireNotNull(activity).window.decorView
-                val origin = IntArray(2).also(decor::getLocationOnScreen)
-                val x = bounds.centerX() - origin[0]
-                val y = bounds.centerY() - origin[1]
-                inside = decor.hasWindowFocus() && x in 0 until decor.width && y in 0 until decor.height
-            }
-            inside && tree { root ->
-                val windows = automation.windows
-                try {
-                    windows.any { it.id == root.windowId && it.isActive && it.isFocused }
-                } finally { windows.forEach { it.recycle() } }
-            } == true
-        }
-        val output = ParcelFileDescriptor.AutoCloseInputStream(automation.executeShellCommand(
-            "input tap ${bounds.centerX()} ${bounds.centerY()}")).bufferedReader().use { it.readText() }
-        assertTrue("Shell touch failed: $output", output.isBlank())
-        await("The physical touch did not enter Android touch mode") {
-            var touch = false
-            instrumentation.runOnMainSync { touch = requireNotNull(activity).window.decorView.isInTouchMode }
-            touch
-        }
-    }
-
     @Suppress("DEPRECATION")
     private fun withEditor(value: String, action: (AccessibilityNodeInfo) -> Boolean): Boolean =
         tree { root ->
@@ -379,7 +347,7 @@ class SettingsScreenStateContractTest {
                     !requireNotNull(bounds).isEmpty
                 }
             }
-            tapEditorThroughInputDispatcher(requireNotNull(bounds))
+            tapOnSettingsWindow(requireNotNull(bounds))
             await("Touch did not focus the actual receiver editor: $value") {
                 withEditor(value) { it.isFocused }
             }
@@ -566,7 +534,6 @@ class SettingsScreenStateContractTest {
         wrapContext: (Context) -> Context = { it },
         viewModel: () -> MainViewModel = { model },
         currentScroll: State<ScrollState>? = null,
-        restoreTouchMode: Boolean = false,
         block: () -> Unit,
     ) {
         val baseContext = if (tv) isolated.createConfigurationContext(Configuration(isolated.resources.configuration).apply {
@@ -596,24 +563,12 @@ class SettingsScreenStateContractTest {
                     }
                 } }
             }
-            var originalTouchMode: Boolean? = null
             try {
-                if (restoreTouchMode) {
-                    instrumentation.runOnMainSync {
-                        originalTouchMode = requireNotNull(activity).window.decorView.isInTouchMode
-                    }
-                }
                 await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
                 block()
             } finally {
-                try {
-                    originalTouchMode?.let {
-                        instrumentation.setInTouchMode(it)
-                    }
-                } finally {
-                    scenario.onActivity { it.window.callback = it }
-                    activity = null
-                }
+                scenario.onActivity { it.window.callback = it }
+                activity = null
             }
         }
     }
@@ -678,7 +633,7 @@ class SettingsScreenStateContractTest {
                 .apply { isAccessible = true }.get(replacement) as AsyncLogStore
         }
         try {
-            screen(viewModel = { current.value }, restoreTouchMode = true) {
+            screen(viewModel = { current.value }) {
                 reveal("First receiver")
                 instrumentation.runOnMainSync { current.value = replacement }
                 reveal("Second receiver")
@@ -687,6 +642,7 @@ class SettingsScreenStateContractTest {
                 await("The receiver edit did not reach the replacement model") {
                     Prefs.SERVER_NAME.read(replacementPrefs) == "Renamed receiver"
                 }
+                reveal("Renamed receiver")
                 await("IME Done retained focus on the receiver editor") {
                     withEditor("Renamed receiver") { !it.isFocused }
                 }

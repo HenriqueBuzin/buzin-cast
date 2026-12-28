@@ -186,8 +186,11 @@ class DlnaControlBoundaryContractTest {
         Socket().use { probe ->
             probe.bind(InetSocketAddress("127.0.0.1", 0))
             assertNotEquals(initial, probe.localPort)
+            val acceptor = ControlServer::class.java.getDeclaredField("acceptThread").apply { isAccessible = true }
+                .get(server) as Thread
             server.stop()
             assertEquals(0, server.boundPort)
+            assertFalse("The real listener's accept loop survived stop", acceptor.isAlive)
             server.stop()
             server.start()
             assertEquals(0, server.boundPort)
@@ -268,10 +271,20 @@ class DlnaControlBoundaryContractTest {
             Socket("127.0.0.1", server.boundPort).use { peer ->
                 peer.soTimeout = 5_000
                 assertTrue("The listener did not accept the real TCP peer", accepted.await(5, TimeUnit.SECONDS))
-                server.stop()
-                assertTrue(listener.isClosed)
-                assertEquals(0, server.boundPort)
-                releaseAccept.countDown()
+                val stopper = Thread { server.stop() }
+                stopper.start()
+                try {
+                    val deadline = SystemClock.elapsedRealtime() + 5_000
+                    while (!listener.isClosed || server.boundPort != 0) {
+                        assertTrue("Stop did not close the real listener", SystemClock.elapsedRealtime() < deadline)
+                        SystemClock.sleep(5)
+                    }
+                    assertEquals(0, server.boundPort)
+                } finally {
+                    releaseAccept.countDown()
+                    stopper.join(5_000)
+                }
+                assertFalse("Stop did not return after its accepted peer retired", stopper.isAlive)
                 assertTrue(finished.await(5, TimeUnit.SECONDS))
                 try {
                     assertEquals("The accepted but unpublished peer survived stop", -1, peer.getInputStream().read())

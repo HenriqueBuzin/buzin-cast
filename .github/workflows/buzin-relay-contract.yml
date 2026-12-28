@@ -31,6 +31,8 @@ on:
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/GestureIndicatorContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/SettingsScreenStateContractTest.kt
       - 'app/src/androidTest/kotlin/io/github/jqssun/airplay/Native*ContractTest.kt'
+      - app/src/main/cpp/coverage_bridge.cpp
+      - app/src/main/cpp/android_dnssd_shim.c
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/LogsScreenContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/MainActivityLifecycleContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/ToolsScreenStateContractTest.kt
