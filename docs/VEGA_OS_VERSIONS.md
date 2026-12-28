@@ -34,6 +34,38 @@ três VVDs e na DE/AT do 2.0. Os ensaios verificaram o ajuste do rascunho, o
 cancelamento, a gravação ao soltar OK, o retorno do foco a Configurações e a
 reprodução local após a calibração.
 
+## Gestos em tela cheia no build 72
+
+As edições geral e DE/AT passaram nos seis testes de reprodução no
+simulador ARM64. O teste começou com o vídeo pausado aos 3 segundos.
+Os dois toques avançaram ou voltaram 10 segundos e um arrasto de 160 pixels
+deslocou o vídeo em 8 segundos. A tabela mostra a posição do player em
+segundos após cada gesto. O relógio do player e o do emissor AirPlay de
+teste ficaram a menos de 0,4 segundo de cada destino.
+
+| Vega OS | Edição | Toque bloqueado | Dois toques à direita | Dois à esquerda | Arrastar à direita | Arrastar à esquerda |
+| --- | --- | --- | --- | --- | --- | --- |
+| 1.1 | Geral | 2,99 | 12,99 | 2,99 | 10,99 | 2,99 |
+| 1.1 | DE/AT | 2,99 | 12,99 | 2,99 | 10,99 | 2,99 |
+| 1.2 | Geral | 2,99 | 12,99 | 2,99 | 10,99 | 2,99 |
+| 1.2 | DE/AT | 2,99 | 12,99 | 2,99 | 10,99 | 2,99 |
+| 2.0 | Geral | 2,98 | 12,98 | 2,98 | 10,88 | 2,98 |
+| 2.0 | DE/AT | 2,98 | 12,98 | 2,98 | 10,88 | 2,98 |
+
+O toque duplo no centro retomou e pausou o vídeo. Nas seis execuções,
+o arrasto vertical reduziu o brilho do vídeo e o volume local de 100% para
+90% e restaurou ambos. A conferência usou as cores da imagem e o ganho
+registrado pelo player. O vídeo era silencioso. A saída de áudio e a
+sincronia em uma Fire TV física ainda precisam de validação.
+
+O roteiro usou HLS local no 1.1 e 1.2 e MP4 no 2.0. No 1.1, a pinça
+permite reduzir a imagem e voltar ao tamanho da janela. O modo Esticar
+e a ampliação além desse limite estão disponíveis no 1.2 e no 2.0.
+
+[Como repetir o teste](../vega/README.md#enquadramento-e-zoom-no-vídeo) ·
+[Código do build 72](https://github.com/HenriqueBuzin/buzin-cast/commit/2303ae911b29c5552da75439ac991c508d20dbdf) ·
+[Verificação no GitHub](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52377040555)
+
 ## Por que são duas linhas
 
 - O runtime React Native 0.83 só existe a partir do OS 1.2. Um app 0.83 não pode
