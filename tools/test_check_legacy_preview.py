@@ -33,6 +33,7 @@ def url_log(scenario):
             "native_fcup=reverse_upgrade_playlists_local_hls_playback_and_controls",
             "native_url_audio=active_track_parked_during_url_restored_on_stop",
             "video_controls=loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position",
+            "video_scale=centered_fit_stretch_crop_original_pinch_reset_and_timeout",
         ],
     }[scenario]
     return "".join(f"INSTRUMENTATION_RESULT: {entry}\r\n" for entry in markers+["status=pass"]) + "INSTRUMENTATION_CODE: -1\r\n"
@@ -316,6 +317,17 @@ class PreviewGateTest(unittest.TestCase):
             result = self.gate(package)
             self.assertEqual(4, len(result["errors"]))
             self.assertEqual(REPORTS_PER_EDITION - 4, len(result["verified"]))
+
+    def test_native_scale_requires_its_own_instrumentation_evidence(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            for api in (17,22):
+                log = self.path(api, "native_url").parent / "instrumentation.txt"
+                log.write_bytes(url_log("native_url").replace("video_scale=", "missing=").encode())
+                self.modify(api, "native_url", url_instrumentation_sha256=digest(log))
+            result = self.gate(package)
+            self.assertEqual(2, len(result["errors"]))
+            self.assertEqual(REPORTS_PER_EDITION - 2, len(result["verified"]))
 
     def test_url_logs_reject_incomplete_duplicate_or_failed_results_even_with_matching_hash(self):
         for package in PACKAGES:

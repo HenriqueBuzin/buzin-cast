@@ -63,6 +63,7 @@ public final class LegacyActivity extends Activity {
     private final LegacyVideoTimeline timeline=new LegacyVideoTimeline();
     private LegacySlider urlSeek;
     private final LegacyVideoOverlay overlay=new LegacyVideoOverlay();
+    private final LegacyVideoScale videoScale=new LegacyVideoScale();
     private final Runnable overlayTick=this::drawOverlay;
     private LegacyVideoTouch videoTouch;
     private TextView seekFeedback;
@@ -73,7 +74,7 @@ public final class LegacyActivity extends Activity {
     private TextView urlCaption;
     private long subtitleRequest;
     private static final int SUBTITLE_FILE=6509;
-    private Button urlToggle,urlRewind,urlForward,urlSpeed;
+    private Button urlToggle,urlRewind,urlForward,urlSpeed,urlScale;
     private SpeedPanel speedPanel;
     private Button captureToggle;
     private TextView captureStatus;
@@ -147,7 +148,9 @@ public final class LegacyActivity extends Activity {
         // Keep one attached TextureView for the entire Activity: entering and
         // leaving fullscreen only moves/resizes its root-level layer.
         videoLayer=new FrameLayout(this);videoLayer.setBackgroundColor(0xff000000);
-        texture=new TextureView(this);videoLayer.addView(texture,new FrameLayout.LayoutParams(-1,-1));
+        texture=new TextureView(this);texture.setTag("url-video-surface");
+        // Fit, original size and pinch can leave part of the black layer uncovered.
+        texture.setOpaque(false);videoLayer.addView(texture,new FrameLayout.LayoutParams(-1,-1));
         // Never expose a retained frame from a previous sender during the
         // connecting state. The original decoder Surface remains attached.
         idleCover=text(this,getString(R.string.waiting_for_playback),14,MUTED,false);
@@ -378,6 +381,21 @@ public final class LegacyActivity extends Activity {
     private void toggleUrlPlayback() {
         if(videoInteractive())service.toggleUrl(serviceOwner,urlState,!senderPlaying());
     }
+    private int scaleLabel() {
+        switch(videoScale.mode()) {
+            case STRETCH:return R.string.scale_stretch;
+            case CROP:return R.string.scale_crop;
+            case HUNDRED_PERCENT:return R.string.scale_hundred_percent;
+            default:return R.string.scale_best_fit;
+        }
+    }
+    private void nextVideoScale() {
+        if(!videoInteractive())return;
+        videoTouch.cancel();
+        long now=SystemClock.uptimeMillis();
+        videoScale.next(now);overlay.reveal(now);
+        urlScale.setText(scaleLabel());fitVideo();drawOverlay();
+    }
     private void videoStep(int direction,boolean tap) {
         if(!videoInteractive() || !timeline.enabled())return;
         long now=SystemClock.uptimeMillis();
@@ -411,6 +429,12 @@ public final class LegacyActivity extends Activity {
                 else {timeline.cancel();overlay.clearFeedback();}
                 drawUrlTime();drawOverlay();
             }
+            @Override public void zoom(float factor) {
+                if(!videoInteractive())return;
+                videoScale.zoom(factor,urlState.durationMs);
+                if(videoScale.zooming()) {overlay.clearFeedback();fitVideo();drawOverlay();}
+            }
+            @Override public void finishZoom() {videoScale.finishZoom();drawOverlay();}
         });
         videoTouch.setTag("url-video-touch");
         videoTouch.setContentDescription(getString(R.string.legacy_video_controls));
@@ -445,7 +469,7 @@ public final class LegacyActivity extends Activity {
         root.removeCallbacks(overlayTick);
         long now=SystemClock.uptimeMillis();
         boolean picture=urlState!=null && video && urlState.phase==LegacyUrlPlayer.Phase.READY;
-        boolean busy=!modals.isEmpty() || videoTouch.dragging() || urlSeek.dragging ||
+        boolean busy=!modals.isEmpty() || videoTouch.dragging() || videoScale.zooming() || urlSeek.dragging ||
             urlDownload!=null && service!=null && service.downloads().busy();
         overlay.update(urlState==null?null:urlState.itemId,picture,picture && urlState.playing,busy,now);
         boolean wasVisible=urlControls.getVisibility()==View.VISIBLE;
@@ -460,14 +484,18 @@ public final class LegacyActivity extends Activity {
                 if(urlToggle.isEnabled())urlToggle.requestFocus();else urlControls.findViewWithTag("url-stop").requestFocus();
             } else if(!visible && picture && !videoTouch.hasFocus())videoTouch.requestFocus();
         }
-        boolean feedback=picture && overlay.feedback() && modals.isEmpty();
-        if(feedback) {
+        long scaleDeadline=videoScale.deadline(now);
+        boolean feedback=picture && (overlay.feedback() || scaleDeadline!=0 || videoScale.zooming()) && modals.isEmpty();
+        if(feedback && videoScale.zooming())seekFeedback.setText(videoScale.percent()+"%");
+        else if(feedback && !overlay.feedback())seekFeedback.setText(scaleLabel());
+        else if(feedback) {
             long seconds=overlay.offset()/1000;
             String label="\u202a"+(seconds>0?"+":"")+seconds+" s · "+LegacyVideoTimeline.clock(overlay.target())+"\u202c";
             if(!label.contentEquals(seekFeedback.getText()))seekFeedback.setText(label);
         }
         seekFeedback.setVisibility(feedback?View.VISIBLE:View.GONE);
         long deadline=overlay.nextDeadline();
+        if(scaleDeadline!=0 && (deadline==0 || scaleDeadline<deadline))deadline=scaleDeadline;
         if(deadline!=0 && foreground)root.postDelayed(overlayTick,Math.max(1,deadline-now));
     }
     private void drawUrlTime() {
@@ -506,6 +534,9 @@ public final class LegacyActivity extends Activity {
             urlTitle.setSingleLine();urlTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams titleSize=new LinearLayout.LayoutParams(0,-2,1);
             titleSize.setMarginStart(dp(this,16));summary.addView(urlTitle,titleSize);
+            urlScale=button(this,R.string.scale_best_fit,false,this::nextVideoScale);
+            urlScale.setTag("url-scale");urlScale.setSingleLine();urlScale.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            summary.addView(urlScale,new LinearLayout.LayoutParams(-2,dp(this,44)));
             urlSeek=new LegacySlider(this,LegacyVideoTimeline.MAX) {
                 @Override void change(float fraction) {scrub(timeline.move(fraction));}
                 @Override void step(int direction) {scrub(timeline.step(direction,android.os.SystemClock.elapsedRealtime()));}
@@ -539,6 +570,7 @@ public final class LegacyActivity extends Activity {
             urlControls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->captionMargin());
             urlCaption.setVisibility(View.GONE);
         }
+        videoScale.update(urlState==null?null:urlState.itemId);
         syncUrlTime();
         if(speedPanel!=null)speedPanel.sync();
         if(urlState==null) {
@@ -556,6 +588,9 @@ public final class LegacyActivity extends Activity {
         urlToggle.setText(senderPlaying()?"Ⅱ":"▶");urlToggle.setContentDescription(getString(R.string.cd_play_pause));
         urlSpeed.setText(String.format(Locale.getDefault(),"%.2f×",urlState.speed));urlSpeed.setContentDescription(getString(R.string.select_playback_speed));
         boolean ready=urlState.phase==LegacyUrlPlayer.Phase.READY;
+        urlScale.setVisibility(ready && video?View.VISIBLE:View.GONE);
+        String mode=getString(scaleLabel());
+        if(!mode.contentEquals(urlScale.getText()))urlScale.setText(mode);
         if(urlDownload!=null && service!=null) {
             boolean downloading=service.downloads().busy();io.buzincast.fireos3probe.LegacyUrlDownload.State progress=service.downloads().state();
             urlDownload.setEnabled(downloading || ready && service.canDownload());
@@ -840,9 +875,16 @@ public final class LegacyActivity extends Activity {
     }
     private void fitVideo() {
         int w=texture.getWidth(),h=texture.getHeight();if(w==0||h==0||videoWidth==0||videoHeight==0)return;
-        DisplayFit.Viewport viewport=DisplayFit.INSTANCE.viewport(w,h,videoWidth,videoHeight,prefs.margin());
-        Matrix fit=new Matrix();fit.setRectToRect(new RectF(0,0,w,h),
-                new RectF(viewport.getX(),viewport.getY(),viewport.getX()+viewport.getWidth(),viewport.getY()+viewport.getHeight()),Matrix.ScaleToFit.FILL);
+        RectF destination;
+        if(urlState!=null) {
+            LegacyVideoScale.Frame frame=videoScale.frame(w,h,videoWidth,videoHeight);
+            if(frame==null)return;
+            destination=new RectF(frame.x,frame.y,frame.x+frame.width,frame.y+frame.height);
+        } else {
+            DisplayFit.Viewport viewport=DisplayFit.INSTANCE.viewport(w,h,videoWidth,videoHeight,prefs.margin());
+            destination=new RectF(viewport.getX(),viewport.getY(),viewport.getX()+viewport.getWidth(),viewport.getY()+viewport.getHeight());
+        }
+        Matrix fit=new Matrix();fit.setRectToRect(new RectF(0,0,w,h),destination,Matrix.ScaleToFit.FILL);
         texture.setTransform(fit);
     }
     private void record(String value) { if(events.size()==100)events.removeFirst();events.addLast(value); }

@@ -129,6 +129,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 result.putString("native_fcup","reverse_upgrade_playlists_local_hls_playback_and_controls");
                 result.putString("native_url_audio","active_track_parked_during_url_restored_on_stop");
                 result.putString("video_controls","loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position");
+                result.putString("video_scale","centered_fit_stretch_crop_original_pinch_reset_and_timeout");
             } else if(dlna) {
                 LegacyDlnaScenario.check(this,activity);
                 result.putString("dlna","shared_soap_playback_photos_and_lifecycle");

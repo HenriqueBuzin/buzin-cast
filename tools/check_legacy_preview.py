@@ -52,6 +52,7 @@ def check_url_output(scenario, item, folder):
             "native_fcup": "reverse_upgrade_playlists_local_hls_playback_and_controls",
             "native_url_audio": "active_track_parked_during_url_restored_on_stop",
             "video_controls": "loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position",
+            "video_scale": "centered_fit_stretch_crop_original_pinch_reset_and_timeout",
         },
     }[scenario]
     evidence[scenario] = INSTRUMENTATION[scenario].split("=", 1)[1]

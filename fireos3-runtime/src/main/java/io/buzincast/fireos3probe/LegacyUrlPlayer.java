@@ -133,7 +133,13 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
                 @Override public void onPositionDiscontinuity(Player.PositionInfo previous,Player.PositionInfo position,int reason) {
                     if(current(next))publish(null);
                 }
-                @Override public void onVideoSizeChanged(VideoSize size) {if(current(next)) {width=size.width;height=size.height;publish(null);}}
+                @Override public void onVideoSizeChanged(VideoSize size) {
+                    if(!current(next))return;
+                    // Use display pixels, as in AirPlayVideoPlayer, for non-square source pixels.
+                    float displayWidth=size.width*size.pixelWidthHeightRatio;
+                    width=displayWidth>=1 && displayWidth<Integer.MAX_VALUE?(int)displayWidth:size.width;
+                    height=size.height;publish(null);
+                }
                 @Override public void onPlayerError(PlaybackException error) {if(current(next))fail(error);}
                 @Override public void onCues(CueGroup cues) {
                     if(!current(next))return;

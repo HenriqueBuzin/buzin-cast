@@ -149,7 +149,7 @@ x86 (17 e 22).
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
 | `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica título, busca por toque e direcional, tempo restante, velocidade, salto de silêncio e troca de mídia durante o gesto ou com o seletor aberto |
 | `url_service` | HTTP, foco e seleção de velocidade em pausa, legendas SRT e WebVTT, fechamento após Voltar, erro HTTP e Stop, conexão RTSP preservada e retomada de áudio nativo |
-| `native_url` | AirPlay por HTTP, passagem de áudio ALAC ativo para o player de vídeo, MP4, HLS, AAC, listas FCUP pelo canal reverso, gestos, foco e ocultação dos controles, confirmação da posição e encerramento |
+| `native_url` | AirPlay por HTTP, passagem de áudio ALAC ativo para o player de vídeo, MP4, HLS, AAC, listas FCUP pelo canal reverso, gestos, foco e ocultação dos controles, quatro modos de exibição, zoom por pinça, confirmação da posição e encerramento |
 | `recording`, `download` | Gravação, parada pela notificação, rejeição de ações antigas, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
 O comando `tools/check_legacy_preview.py` exige 32 relatórios por edição,

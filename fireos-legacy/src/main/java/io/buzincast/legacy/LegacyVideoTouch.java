@@ -1,7 +1,9 @@
 package io.buzincast.legacy;
 
 import android.content.Context;
+import android.os.Build;
 import android.view.MotionEvent;
+import android.view.ScaleGestureDetector;
 import android.view.View;
 import android.view.ViewConfiguration;
 
@@ -12,12 +14,15 @@ final class LegacyVideoTouch extends View {
         void doubleTap(int direction);
         void drag(float dx);
         void finishDrag(boolean committed);
+        void zoom(float factor);
+        void finishZoom();
     }
     private final Sink sink;
+    private final ScaleGestureDetector scale;
     private final int slop,doubleSlop;
     private float startX,startY,lastDx;
     private long firstUp;
-    private boolean touching,dragging,pending,second;
+    private boolean touching,dragging,pending,second,pinching;
     private final Runnable confirmTap=()-> {
         if(!pending)return;
         pending=false;
@@ -29,12 +34,26 @@ final class LegacyVideoTouch extends View {
         this.sink=sink;
         ViewConfiguration config=ViewConfiguration.get(context);
         slop=config.getScaledTouchSlop();doubleSlop=config.getScaledDoubleTapSlop();
+        scale=new ScaleGestureDetector(context,new ScaleGestureDetector.SimpleOnScaleGestureListener() {
+            @Override public boolean onScale(ScaleGestureDetector detector) {
+                float factor=detector.getScaleFactor();
+                if(pinching && factor>0 && factor!=1 && !Float.isInfinite(factor))sink.zoom(factor);
+                return true;
+            }
+        });
+        // A double tap is a playback action. Zoom requires exactly two fingers.
+        if(Build.VERSION.SDK_INT>=19)scale.setQuickScaleEnabled(false);
         setClickable(true);
     }
-    boolean dragging() {return dragging;}
+    boolean dragging() {return dragging || pinching;}
     void cancel() {
         if(pending) {removeCallbacks(confirmTap);pending=false;}
         finish(false);
+        if(pinching) {
+            pinching=false;
+            if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(false);
+            sink.finishZoom();
+        }
     }
     private void finish(boolean committed) {
         boolean wasDragging=dragging;
@@ -53,7 +72,7 @@ final class LegacyVideoTouch extends View {
     @Override public boolean onTouchEvent(MotionEvent event) {
         if(!isEnabled() || !isShown() || !hasWindowFocus()) {cancel();return false;}
         int action=event.getActionMasked();
-        if(action==MotionEvent.ACTION_CANCEL || event.getPointerCount()!=1) {cancel();return true;}
+        if(action==MotionEvent.ACTION_CANCEL || event.getPointerCount()>2) {cancel();return true;}
         float x=event.getX(),y=event.getY(),dx=x-startX,dy=y-startY;
         if(action==MotionEvent.ACTION_DOWN) {
             // startX/startY still identify the first tap until the next down.
@@ -63,9 +82,25 @@ final class LegacyVideoTouch extends View {
             boolean confirmPrevious=pending && !pair;
             cancel();
             touching=true;second=pair;startX=x;startY=y;lastDx=Float.NaN;
+            scale.onTouchEvent(event);
             if(confirmPrevious)performClick();
             return true;
         }
+        if(action==MotionEvent.ACTION_POINTER_DOWN) {
+            // A horizontal seek that already crossed slop owns this gesture.
+            if(!touching || dragging || event.getPointerCount()!=2) {cancel();return true;}
+            finish(false);
+            pinching=true;
+            if(getParent()!=null)getParent().requestDisallowInterceptTouchEvent(true);
+        }
+        if(pinching) {
+            if(event.getPointerCount()!=2) {cancel();return true;}
+            scale.onTouchEvent(event);
+            // The remaining finger cannot start a new gesture without another DOWN.
+            if(action==MotionEvent.ACTION_POINTER_UP)cancel();
+            return true;
+        }
+        if(event.getPointerCount()!=1) {cancel();return true;}
         if(!touching || (action!=MotionEvent.ACTION_MOVE && action!=MotionEvent.ACTION_UP))return true;
         if(Math.abs(dy)>slop && Math.abs(dy)>=Math.abs(dx)) {cancel();return true;}
         if(!dragging && Math.abs(dx)>slop) {

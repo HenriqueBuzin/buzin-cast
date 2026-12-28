@@ -376,6 +376,15 @@ reais nas duas versões e nos dispositivos-alvo.
   o foco e a ocultação, além da posição de pausa em `/playback-info`.
   Os testes `url_service` e `fcast` verificam a abertura da faixa e a
   substituição da mídia. A navegação com controles físicos segue pendente.
+- O botão de tamanho do vídeo alterna entre ajuste proporcional, esticar,
+  preencher com corte e 100% em pixels de exibição. Cada toque reinicia a
+  indicação central por um segundo e restaura o zoom. A pinça permite de
+  25% a 400% quando a duração já está disponível. Cada mídia nova volta ao
+  ajuste proporcional. A margem configurada da TV continua no espelhamento.
+- Em `native_url`, o vídeo quadrado de 64 × 64 pixels permite conferir a
+  matriz da textura nos quatro modos, o aumento por pinça simulada e a
+  posição de pausa pela interface AirPlay. A renderização em aparelhos
+  Fire OS e a interação em uma tela multitoque física continuam pendentes.
 
 ### Velocidade de reprodução e silêncio
 

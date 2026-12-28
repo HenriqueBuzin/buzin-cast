@@ -456,6 +456,7 @@ def main():
             instrumentation_value(result,'native_fcup',('reverse_upgrade_playlists_local_hls_playback_and_controls',))
             instrumentation_value(result,'native_url_audio',('active_track_parked_during_url_restored_on_stop',))
             instrumentation_value(result,'video_controls',('loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position',))
+            instrumentation_value(result,'video_scale',('centered_fit_stretch_crop_original_pinch_reset_and_timeout',))
             report['native_fcup']='PTTH upgrade, real reverse /event requests, binary /action master/media playlists, local native HLS proxy, remote segments and playback controls'
         if args.url_service:
             instrumentation_value(result,'native_output',('same_receiver_rtsp_surface_gate_and_native_audio_takeover',))

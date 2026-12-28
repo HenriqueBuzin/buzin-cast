@@ -157,6 +157,9 @@ final class LegacyOverlayScenario {
         // Cross the four-second playback timeout while paused, with no further input.
         SystemClock.sleep(4400);
         await(runner,"Paused controls expired or video resumed",500,()->controls(activity,true) && paused(service,owner,position));
+        LegacyVideoScaleScenario.check(runner,activity);
+        await(runner,"Changing video size altered playback",500,()->controls(activity,true) && paused(service,owner,position));
+        snapshot.check(position);
         tap(runner,activity,1);hidden(runner,activity);
         tap(runner,activity,1);visible(runner,activity);
         for(int key:new int[]{KeyEvent.KEYCODE_DPAD_UP,KeyEvent.KEYCODE_DPAD_DOWN,KeyEvent.KEYCODE_ENTER,KeyEvent.KEYCODE_DPAD_CENTER}) {
