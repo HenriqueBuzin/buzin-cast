@@ -68,11 +68,23 @@ private data class AudioControlState(val playing: Boolean, val position: Long, v
 }
 @Composable internal fun AudioProgressSlider(player: Player) {
     val state = audioState(player)
-    var draft by remember(player) { mutableStateOf<Float?>(null) }
     val duration = state.duration.coerceAtLeast(0)
+    // A drag belongs to the duration that was displayed when it began.
+    // When that duration changes, discard the old tentative position.
+    var draft by remember(player, duration) { mutableStateOf<Float?>(null) }
     Slider(value = draft ?: if (duration > 0) (state.position.toDouble()/duration).toFloat().coerceIn(0f,1f) else 0f,
         onValueChange = { draft = it },
-        onValueChangeFinished = { draft?.let { player.seekTo((it*duration).toLong()) }; draft = null },
+        onValueChangeFinished = {
+            val position = draft
+            draft = null
+            // The media can disappear between pointer down and release, before
+            // the disabled slider or the replacement duration is recomposed.
+            if (position != null && duration > 0 &&
+                player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM) &&
+                player.duration == duration) {
+                player.seekTo((position * duration).toLong())
+            }
+        },
         enabled = duration > 0 && state.commands.contains(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
 }
 @Composable internal fun AudioMiniRow(player: Player, title: String, onClick: () -> Unit) {

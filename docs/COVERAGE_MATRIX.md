@@ -5635,3 +5635,52 @@ and refusal to measure non-terminal groups. All 130 local coverage
 automation tests pass. GitHub execution and actual APK coverage remain
 unverified for this revision; the local executor does not have the
 Android SDK.
+
+### Real audio seek retirement and DEAT replay follow-up (2026-12-28)
+
+Focused run 52302617604 on `5bfdf85` also failed compilation on API37
+(artifact 18054326247, SHA-256
+`43c99701a6a744a5599aae57e6ce4201c6b8e69e1a7c856fd2b37bea0caa906d`),
+with the same two inaccessible DACP setter assignments. Consequently all
+seven diagnostic jobs in this older run failed before instrumentation.
+
+The full run 52290263121 on `16e38e8` accepted DEAT/API29, with all
+585 Android methods, 21 native cases and 15 required runtime result
+groups passing. Runtime artifact 18054791450 has SHA-256
+`3089407692e712f3f0e9f5ab3f7c7328dd86676a171e3b30f244f81930fe1fae`.
+Its DEAT manifest records APK
+`7f9a6abca174485b28b3a6210e45ab0fd927992d5991489a5cc0d303dc241cf4`
+and test APK
+`d4f49b6e633b21b9245d2d3f2e8ba2bebd48d5a49695cd73d5b431d5d6f793e1`.
+The same-source accepted replay count is now 6/28 (Normal APIs
+29, 33, 34, 35, 37 and DEAT/API29).
+The remaining newly downloaded DEAT runtime failures are not accepted:
+
+| API | Passed Android methods | Failure evidence | Artifact / SHA-256 |
+|---|---:|---|---|
+| 28 | 582/585 | BrandLaunch shard interrupted at signal stop (one active, two not started); timed out | 18053474344 / `c1bce5f5a9d73490a278aba25f782d460a3f9d727cc9a899cf5536be668f1b11` |
+| 31 | 577/585 | Eight old video pixel observation failures | 18054680975 / `dbfe29d8c3862d427f10b931fda85f141ee5eb7d56fb65cc063d0edf9f18643a` |
+| 32 | 563/585 | Nine video pixel observations and thirteen foreground UI failures | 18053424906 / `82312e1fc1c6e9812e2cf7dfbfc2cfc8eaf26357f96f8019e8cd7ac01b3b44e5` |
+
+All three failed DEAT replays passed 21/21 native unit cases. Their
+observations predate the GPU consumer, foreground-window inspection and
+inactive signal fixes; the same older failures also occurred in the
+Normal edition. Do not infer DEAT success from Normal-only focused
+diagnostics.
+
+The mounted AudioProgressSlider contract now verifies a real ExoPlayer
+with a 120-second silent source, a midpoint seek, removal of all media
+between a consumed DOWN and the corresponding UP, a visible disabled
+seek bar, a disabled touch that cannot change the empty player's
+position, and restoration of seekability with a new 40-second source
+and its actual 20-second midpoint. The slider resets its tentative
+position when duration changes and verifies the live seek command and
+the captured duration before committing, rather than trusting stale
+composition state. No separate fake player or fabricated measurement
+is introduced. This extends the existing instrumentation method,
+including it in the standard, compatibility, graphics and latest
+focused cohorts (not a replacement for the full replay). The focused
+inventory is API25 201, API22 81, API28 32, API30 6, API31/32 51 each,
+API37 26 methods. All 131 host coverage automation tests pass.
+Android Kotlin compilation, runtime evidence and all coverage figures
+for this revision remain pending; the executor lacks the Android SDK.

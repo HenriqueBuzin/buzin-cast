@@ -100,6 +100,17 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertIn((BASE + "MainActivityLifecycleContractTest",
                     "senderVolumeInterfaceSendsDacpAndReconcilesWithRealFeedback"), selected)
 
+    def test_real_audio_progress_and_transport_contracts_run_on_receiver_profiles(self):
+        for profile in ("standard", "compat", "graphics", "latest"):
+            with self.subTest(profile=profile):
+                name = "GestureIndicatorContractTest"
+                prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                self.assertEqual({
+                    (BASE + name, "audioProgressUpdatesThePlayerOnlyWhenThereIsSeekableMedia"),
+                    (BASE + name, "audioMiniPlayerControlsNavigateTheRealPlaylistWithoutOpeningTheRow"),
+                }, selected)
+
     def test_android_30_focused_profile_keeps_the_real_form_and_keyboard_contracts(self):
         prefix = next(prefix for name, prefix in PROFILES["touch"]
                       if name == "ToolsScreenStateContractTest")

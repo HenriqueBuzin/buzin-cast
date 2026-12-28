@@ -233,6 +233,8 @@ class GestureIndicatorContractTest {
         scenario: ActivityScenario<DebugTvPreviewActivity>,
         label: String,
         horizontalFraction: Float = 0.5f,
+        requireConsumed: Boolean = true,
+        beforeRelease: (() -> Unit)? = null,
         matches: (AccessibilityNodeInfo) -> Boolean,
     ) {
         val bounds = PixelRect()
@@ -249,11 +251,16 @@ class GestureIndicatorContractTest {
             val down = SystemClock.uptimeMillis()
             val x = bounds.left + bounds.width() * horizontalFraction - origin[0]
             for (action in listOf(MotionEvent.ACTION_DOWN, MotionEvent.ACTION_UP)) {
+                if (action == MotionEvent.ACTION_UP) beforeRelease?.invoke()
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action,
                     x, bounds.exactCenterY() - origin[1], 0)
                 try {
                     event.source = InputDevice.SOURCE_TOUCHSCREEN
-                    assertTrue("Playback window did not consume touch for $label", decor.dispatchTouchEvent(event))
+                    val consumed = decor.dispatchTouchEvent(event)
+                    // An explicitly retired gesture may no longer own its UP,
+                    // but must still have delivered DOWN to the live control.
+                    if (requireConsumed && (action == MotionEvent.ACTION_DOWN || beforeRelease == null))
+                        assertTrue("Playback window did not consume touch for $label", consumed)
                 } finally { event.recycle() }
             }
         }
@@ -622,6 +629,41 @@ class GestureIndicatorContractTest {
                 assertTrue(player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
                 assertTrue("Unexpected position ${player.currentPosition}",
                     player.currentPosition in 59_000L..61_000L)
+            }
+            // Clear the real timeline between the physical DOWN and UP,
+            // before the next frame is able to recompose the disabled slider.
+            // Do not inject another enabled click or recreate the composition.
+            var clearedPosition = -1L
+            tapPlayerNode(scenario, "audio gesture interrupted by media removal",
+                horizontalFraction = 0.9f, beforeRelease = {
+                    player.clearMediaItems()
+                    assertEquals(0, player.mediaItemCount)
+                    assertFalse(player.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM))
+                    clearedPosition = player.currentPosition
+                }, matches = slider)
+            await("Removing the playlist did not disable the actual progress control") {
+                textVisible("--:--") && withNode(slider) { !it.isEnabled } == true
+            }
+            tapPlayerNode(scenario, "disabled audio progress slider", horizontalFraction = 0.75f,
+                requireConsumed = false, matches = slider)
+            instrumentation.waitForIdleSync()
+            scenario.onActivity {
+                assertEquals("An unavailable seek changed the empty player's position",
+                    clearedPosition, player.currentPosition)
+                player.setMediaSource(SilenceMediaSource.Factory().setDurationUs(40_000_000L).createMediaSource())
+                player.prepare()
+            }
+            await("The replacement duration did not restore the same seek control") {
+                textVisible("00:40") && textVisible("00:00") && withNode(slider) { it.isEnabled } == true
+            }
+            tapPlayerNode(scenario, "replacement audio progress slider", matches = slider)
+            await("The replacement slider used the previous media's duration") {
+                textVisible("00:20") || textVisible("00:19")
+            }
+            scenario.onActivity {
+                assertEquals(40_000L, player.duration)
+                assertTrue("Unexpected replacement position ${player.currentPosition}",
+                    player.currentPosition in 19_000L..21_000L)
             }
         } finally {
             scenario.onActivity {
