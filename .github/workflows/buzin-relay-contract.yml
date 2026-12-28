@@ -15,9 +15,11 @@ on:
       - tools/ci_contract_report.py
       - tools/test_coverage_contract_report.py
       - tools/ci_android_contracts.py
+      - tools/run_android_coverage.py
       - tools/test_coverage_contracts.py
       - tools/test_coverage_contract_platform.py
       - tools/test_emulator.py
+      - app/build.gradle.kts
       - app/src/main/kotlin/io/github/jqssun/airplay/media/MirrorRelay.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/MirrorRelayContractTest.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/media/MirrorCapture.kt
@@ -98,41 +100,59 @@ jobs:
           - api: 25
             profile: standard
             legacy: false
+            variant: normal
             gpu: swiftshader_indirect
           - api: 22
             profile: compat
             legacy: true
+            variant: compat
+            gpu: swiftshader_indirect
+          - api: 22
+            profile: compat
+            legacy: true
+            variant: compat-deat
             gpu: swiftshader_indirect
           - api: 28
             profile: graphics_legacy
             legacy: false
+            variant: normal
             gpu: swiftshader_indirect
           - api: 30
             profile: touch
             legacy: false
+            variant: normal
             gpu: swiftshader_indirect
           - api: 31
             profile: graphics
             legacy: false
+            variant: normal
             gpu: swiftshader
           - api: 32
             profile: graphics
             legacy: false
+            variant: normal
+            gpu: swiftshader
+          - api: 32
+            profile: graphics
+            legacy: false
+            variant: deat
             gpu: swiftshader
           - api: 37
             profile: latest
             legacy: false
+            variant: normal
             gpu: swiftshader_indirect
     env:
       CONTRACT_API: ${{ matrix.api }}
       CONTRACT_PROFILE: ${{ matrix.profile }}
       CONTRACT_LEGACY: ${{ matrix.legacy }}
+      CONTRACT_VARIANT: ${{ matrix.variant }}
     steps:
       - uses: actions/checkout@v7.0.1
         with:
           submodules: recursive
       - name: Inventory selected methods before preparing the Android host
-        run: python3 tools/ci_android_contracts.py --serial emulator-5554 --output build/android-contracts --profile "$CONTRACT_PROFILE" --initialize-report
+        run: python3 tools/ci_android_contracts.py --serial emulator-5554 --output build/android-contracts --profile "$CONTRACT_PROFILE" --variant "$CONTRACT_VARIANT" --initialize-report
       - name: Verify the focused platform before compilation
         run: bash tools/ci_relay_contract.sh --validate-platform
       - uses: actions/setup-java@v6.1.0
@@ -155,20 +175,13 @@ jobs:
           sdkmanager "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
       - name: Compile the selected debug APK and instrumentation tests
         id: compile
-        run: |
-          mkdir -p build/android-contracts
-          set -o pipefail
-          flags=(-PbuzinAbis=x86_64 "-PbuzinLegacy=$CONTRACT_LEGACY")
-          # Native JNI contracts must run the actual coverage-enabled
-          # compatibility build, not be skipped on an ordinary debug APK.
-          if [[ "$CONTRACT_PROFILE" == compat ]]; then flags+=(-PbuzinCoverage=true); fi
-          bash ./gradlew "${flags[@]}" :app:assembleDebug :app:assembleDebugAndroidTest --console=plain 2>&1 | tee build/android-contracts/build.log
+        run: python3 tools/ci_android_contracts.py --serial emulator-5554 --output build/android-contracts --profile "$CONTRACT_PROFILE" --variant "$CONTRACT_VARIANT" --compile-apks
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
-      - name: Execute focused Android runtime contracts on API ${{ matrix.api }}
+      - name: Execute focused ${{ matrix.variant }} Android runtime contracts on API ${{ matrix.api }}
         uses: reactivecircus/android-emulator-runner@v2.38.0
         with:
           api-level: ${{ matrix.api == 37 && '37.0' || matrix.api }}
@@ -181,7 +194,7 @@ jobs:
           script: bash tools/ci_relay_contract.sh
       - name: Measure successful compat groups (diagnostic only)
         if: always() && matrix.profile == 'compat' && steps.compile.outcome == 'success'
-        run: python3 tools/ci_contract_report.py measure --output build/android-contracts
+        run: python3 tools/ci_contract_report.py measure --output build/android-contracts --variant "$CONTRACT_VARIANT"
       - name: Publish the focused method ledger even after setup or runtime failure
         if: always()
         run: |
@@ -193,7 +206,7 @@ jobs:
       - uses: actions/upload-artifact@v7.0.2
         if: always()
         with:
-          name: android-contracts-api-${{ matrix.api }}
+          name: android-contracts-${{ matrix.variant }}-api-${{ matrix.api }}
           path: build/android-contracts/
           if-no-files-found: warn
           retention-days: 7

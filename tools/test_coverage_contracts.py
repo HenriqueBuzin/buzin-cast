@@ -1,11 +1,15 @@
 import json
+import os
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, diagnostic_outcomes, diagnostic_summary, main, planned_results, run_contract_group, verify_contracts
+from ci_android_contracts import (BASE, CONTRACTS, PROFILES, SOURCES, contract_selection,
+                                  diagnostic_outcomes, diagnostic_summary, main, planned_results,
+                                  run_contract_group, verify_contracts, compile_apks, focused_build_directory,
+                                  variant_package)
 
 
 def transcript(*cases):
@@ -136,7 +140,8 @@ class FocusedContractTests(unittest.TestCase):
             _, selected = contract_selection("ToolsScreenStateContractTest",
                 (SOURCES / "ToolsScreenStateContractTest.kt").read_text(), prefix)
             for method in ("relayTvFormKeepsAcceptedValuesAndDiscardsEditsOnBack",
-                           "relayTvFormRepeatedBackAndRemoteOkReturnsToAddress"):
+                           "relayTvFormRepeatedBackAndRemoteOkReturnsToAddress",
+                           "recordingPolicyMatchesEditionAndLiveCaptureStatus"):
                 self.assertIn((BASE + "ToolsScreenStateContractTest", method), selected)
 
     def test_android_28_graphics_profile_replays_all_brand_and_video_contracts(self):
@@ -234,7 +239,7 @@ class FocusedContractTests(unittest.TestCase):
                                    "--profile", "touch"]):
             output = Path(directory)
             count = 0
-            def run(serial, target, name, prefix, coverage=False):
+            def run(serial, target, name, prefix, coverage=False, variant="normal"):
                 nonlocal count
                 self.assertEqual(output, target)
                 snapshot = json.loads((output / "results.json").read_text())
@@ -265,7 +270,7 @@ class FocusedContractTests(unittest.TestCase):
         with TemporaryDirectory() as directory, \
                 patch("sys.argv", ["contracts", "--serial", "emulator-5554", "--output", directory,
                                    "--profile", "touch"]):
-            def run(serial, output, name, prefix, coverage=False):
+            def run(serial, output, name, prefix, coverage=False, variant="normal"):
                 _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 valid = transcript(*sorted(expected))
                 passed = name != suites[1][0]
@@ -284,6 +289,63 @@ class FocusedContractTests(unittest.TestCase):
             total = sum(entry["expected"] for entry in results)
             self.assertIn(f"| **Total** | {total} | {total - 1} | 1 | 0 | 0 | 0 | FAIL |",
                           (Path(directory) / "summary.md").read_text())
+
+    def test_all_four_focused_builds_use_explicit_edition_flags_and_public_fixture(self):
+        for variant, legacy, regional in (("normal", False, False), ("compat", True, False),
+                                          ("deat", False, True), ("compat-deat", True, True)):
+            with self.subTest(variant=variant), TemporaryDirectory() as directory, \
+                    patch.dict(os.environ, {"ORG_GRADLE_PROJECT_buzinRegionalAppstoreAssets": "/external",
+                                            "ORG_GRADLE_PROJECT_buzinNoDownload": "true"}), \
+                    patch("ci_android_contracts.run_gradle_build") as build:
+                root = Path(directory)
+                key = root / "app/src/main/assets/AppstoreAuthenticationKey.pem"
+                key.parent.mkdir(parents=True)
+                key.write_bytes(b"test public key")
+                output = root / "diagnostic"
+                compile_apks(output, variant, root)
+                command, log = build.call_args.args
+                kwargs = build.call_args.kwargs
+                self.assertEqual(output / "build.log", log)
+                self.assertEqual(root, kwargs["cwd"])
+                self.assertNotIn("ORG_GRADLE_PROJECT_buzinRegionalAppstoreAssets", kwargs["env"])
+                self.assertNotIn("ORG_GRADLE_PROJECT_buzinNoDownload", kwargs["env"])
+                for name, value in (("Legacy", legacy), ("NoDownload", regional), ("Coverage", legacy)):
+                    self.assertIn(f"-Pbuzin{name}={str(value).lower()}", command)
+                self.assertIn(":app:assembleDebug", command)
+                self.assertIn(":app:assembleDebugAndroidTest", command)
+                assets = [arg.split("=", 1)[1] for arg in command if arg.startswith("-PbuzinRegionalAppstoreAssets=")]
+                self.assertEqual(regional, bool(assets))
+                if regional:
+                    fixture = Path(assets[0])
+                    self.assertEqual(root / "build/regional-debug-assets", fixture.parent)
+                    self.assertEqual(key.read_bytes(), (fixture / key.name).read_bytes())
+                suffix = ("-legacy" if legacy else "") + ("-nodownload" if regional else "") + ("-coverage" if legacy else "")
+                self.assertEqual(root / ("app/build" + suffix), focused_build_directory(root, variant))
+
+    def test_regional_native_profiles_use_only_their_own_runner_and_run_as_package(self):
+        name = "NativeAlacContractTest"
+        _, cases = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        commands = []
+        def emulator(command, **kwargs):
+            commands.append(command)
+            if "instrument" in command:
+                kwargs["stdout"].write(transcript(*sorted(cases)).encode())
+            elif "stdout" in kwargs:
+                kwargs["stdout"].write(b"regional raw evidence")
+            return subprocess.CompletedProcess(command, 0)
+        with TemporaryDirectory() as directory, patch("ci_android_contracts.subprocess.run", side_effect=emulator):
+            result = run_contract_group("emulator-5554", Path(directory), name, None,
+                                        coverage=True, variant="compat-deat")
+        self.assertTrue(result["passed"])
+        package = variant_package("compat-deat")
+        self.assertEqual("com.buzincast.tv.deat", package)
+        instrument = next(command for command in commands if "instrument" in command)
+        self.assertEqual(package + ".test/androidx.test.runner.AndroidJUnitRunner", instrument[-1])
+        self.assertEqual(3, sum("run-as" in command for command in commands))
+        for command in commands:
+            if "run-as" in command:
+                self.assertEqual(package, command[command.index("run-as") + 1])
+        self.assertFalse(any("com.buzincast.tv" in command for command in commands))
 
     def test_failed_profile_reset_cannot_attribute_a_stale_transcript_to_the_new_run(self):
         name = "NativeAlacContractTest"

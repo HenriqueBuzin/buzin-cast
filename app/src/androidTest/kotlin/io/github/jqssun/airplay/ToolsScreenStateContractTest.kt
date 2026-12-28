@@ -1145,6 +1145,12 @@ class ToolsScreenStateContractTest {
     }
 
     @Test fun recordingPolicyMatchesEditionAndLiveCaptureStatus() = screen {
+        // Branching only on BuildConfig would let a broken DE/AT build
+        // exercise the recording-enabled path and still appear green.
+        if (context.packageName == "com.buzincast.tv.deat") {
+            assertFalse("The DE/AT package must never enable recording", BuildConfig.RECORDING_ENABLED)
+            assertFalse("The DE/AT package must never enable downloads", BuildConfig.VIDEO_DOWNLOAD_ENABLED)
+        }
         val prepare = text(R.string.tools_record_prepare)
         val stop = text(R.string.tools_record_stop)
         if (BuildConfig.RECORDING_ENABLED) {

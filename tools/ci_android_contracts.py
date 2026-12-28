@@ -8,10 +8,10 @@ import subprocess
 from pathlib import Path
 
 from test_emulator import BASE, instrumentation_cases
+from run_android_coverage import VARIANTS, coverage_subprocess_environment, regional_debug_assets, run_gradle_build
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "app/src/androidTest/kotlin/io/github/jqssun/airplay"
-RUNNER = "com.buzincast.tv.test/androidx.test.runner.AndroidJUnitRunner"
 # Full contract classes plus selected real SSDP and Cast V2 regressions from
 # the larger receiver class. The four-edition sealed matrix still runs every test.
 CONTRACTS = (
@@ -34,7 +34,7 @@ CONTRACTS = (
     ("VideoPipelineContractTest", ("pipelineLifecycle", "aFailedEglStartup", "aFrameReceivedBeforeVideoSize", "aKnownWidthDoesNotRender")),
     ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
     ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
-    ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated")),
+    ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated", "recordingPolicyMatchesEdition")),
     ("DecoderSelectorContractTest", None),
     ("ExperienceProfilesContractTest", None),
     ("NetworkRecoveryContractTest", None),
@@ -70,7 +70,7 @@ PROFILES = {
         ("ExperienceProfilesContractTest", ("unavailableAndNonVideo", "aMissingOrUnavailableAvc", "implicitProfileUses")),
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
-        ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated")),
+        ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated", "recordingPolicyMatchesEdition")),
     ),
     "graphics_legacy": (
         ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
@@ -233,6 +233,41 @@ def write_diagnostic_report(output, results):
         temporary.replace(output / name)
 
 
+def variant_package(variant):
+    return "com.buzincast.tv.deat" if VARIANTS[variant][1] else "com.buzincast.tv"
+
+
+def focused_build_directory(root, variant):
+    legacy, regional = VARIANTS[variant]
+    suffix = ("-legacy" if legacy else "") + ("-nodownload" if regional else "") + ("-coverage" if legacy else "")
+    return root / ("app/build" + suffix)
+
+
+def focused_gradle_flags(root, variant):
+    legacy, regional = VARIANTS[variant]
+    flags = ["-PbuzinAbis=x86_64", f"-PbuzinLegacy={str(legacy).lower()}",
+             f"-PbuzinNoDownload={str(regional).lower()}", f"-PbuzinCoverage={str(legacy).lower()}"]
+    if regional:
+        # Same public-key debug fixture as the sealed matrix; never use a
+        # release key or an inherited external asset directory.
+        flags.append("-PbuzinRegionalAppstoreAssets=" + str(regional_debug_assets(root)))
+    return flags
+
+
+def focused_build_environment():
+    env = coverage_subprocess_environment()
+    for name in ("buzinLegacy", "buzinNoDownload", "buzinRegionalAppstoreAssets", "buzinCoverage"):
+        env.pop("ORG_GRADLE_PROJECT_" + name, None)
+    return env
+
+
+def compile_apks(output, variant, root=ROOT):
+    output.mkdir(parents=True, exist_ok=True)
+    command = ["bash", str(root / "gradlew"), *focused_gradle_flags(root, variant),
+               ":app:assembleDebug", ":app:assembleDebugAndroidTest", "--console=plain"]
+    run_gradle_build(command, output.resolve() / "build.log", cwd=root, env=focused_build_environment())
+
+
 def collect_file(command, destination, timeout=45):
     """Capture bounded diagnostic evidence, treating missing output as a failure."""
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -242,13 +277,15 @@ def collect_file(command, destination, timeout=45):
         raise ValueError(f"Empty evidence: {destination.name}")
 
 
-def run_contract_group(serial, output, class_name, prefix, coverage=False):
+def run_contract_group(serial, output, class_name, prefix, coverage=False, variant="normal"):
     selector, expected = contract_selection(class_name, (SOURCES / f"{class_name}.kt").read_text(), prefix)
     transcript = output / f"{class_name}.txt"
     adb = ["adb", "-s", serial]
-    run_as = ["run-as", "com.buzincast.tv"]
+    package = variant_package(variant)
+    run_as = ["run-as", package]
     profiles = ("android.ec", "native.profraw")
-    command = adb + ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selector), RUNNER]
+    runner = package + ".test/androidx.test.runner.AndroidJUnitRunner"
+    command = adb + ["shell", "am", "instrument", "-w", "-r", "-e", "class", shlex.quote(selector), runner]
     entry = {"class": BASE + class_name, "expected": len(expected), "passed": False}
     fresh = False
     transcript_started = False
@@ -304,10 +341,19 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--profile", choices=PROFILES, default="standard")
-    parser.add_argument("--initialize-report", action="store_true",
-                        help="Write the source-selected NOT RUN inventory without contacting an emulator")
+    parser.add_argument("--variant", choices=VARIANTS)
+    mode = parser.add_mutually_exclusive_group()
+    mode.add_argument("--initialize-report", action="store_true",
+                      help="Write the source-selected NOT RUN inventory without contacting an emulator")
+    mode.add_argument("--compile-apks", action="store_true", help="Compile the selected debug edition and its test APK")
     args = parser.parse_args()
     assert re.fullmatch(r"emulator-\d+", args.serial), "Only an isolated emulator is allowed"
+    variant = args.variant or ("compat" if args.profile == "compat" else "normal")
+    if VARIANTS[variant][0] != (args.profile == "compat"):
+        parser.error("Compatibility diagnostics require the matching legacy edition")
+    if args.compile_apks:
+        compile_apks(args.output, variant)
+        return
     suites = PROFILES[args.profile]
     results = planned_results(suites)
     write_diagnostic_report(args.output, results)
@@ -321,7 +367,7 @@ def main():
         results[index].pop("outcomes")
         write_diagnostic_report(args.output, results)
         results[index] = run_contract_group(args.serial, args.output, class_name, prefix,
-                                            coverage=args.profile == "compat")
+                                            coverage=args.profile == "compat", variant=variant)
         write_diagnostic_report(args.output, results)
     if not all(entry["passed"] for entry in results):
         raise SystemExit(1)

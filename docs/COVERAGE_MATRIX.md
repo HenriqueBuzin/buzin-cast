@@ -5684,3 +5684,50 @@ inventory is API25 201, API22 81, API28 32, API30 6, API31/32 51 each,
 API37 26 methods. All 131 host coverage automation tests pass.
 Android Kotlin compilation, runtime evidence and all coverage figures
 for this revision remain pending; the executor lacks the Android SDK.
+
+### Independent diagnostics for all four official editions (2026-12-28)
+
+The seven previous focused configurations only installed the Normal or
+Compat package; a green Normal/API32 diagnostic does not establish a
+passing DEAT/API32 result. The old full revision `16e38e8`, run
+52290263121, remained at six accepted sealed replays when checked;
+its DEAT/API31 and API32 failures still require edition-specific
+confirmation. The newer full and focused runs were queued, not certified.
+
+The focused workflow now contains nine jobs and explicitly declares the
+edition as part of each supported platform tuple. It retains the seven
+previous jobs and adds DEAT/API32 (51 selected methods, including the
+real pixel and foreground UI contracts) and Compat-DEAT/API22 (82
+methods including native JNI and real UI). Normal/API25 and Compat/API22
+also select the actual recording-policy contract (now 202 and 82
+methods respectively); the graphics profiles already run it. The
+recording-policy instrumentation asserts both restricted build flags
+are false when the actual package is `com.buzincast.tv.deat`, rather than
+allowing a broken regional build to choose the recording-enabled branch.
+
+All four builds use explicit edition flags and separate output
+directories; regional debug builds reuse the existing hashed public-key
+fixture from the sealed matrix, never production regional credentials.
+The host validates the API/profile/legacy/edition tuple before compiling,
+and records the exact APK and test APK hashes, SDK, variant and actual
+installed instrumentation target. The runtime rejects a mismatched
+application identity before dispatching any methods. The DEAT runner
+and raw-profile reset/readback use only its own package and sandbox.
+Artifact names include the edition as well as the API.
+
+Compat and Compat-DEAT diagnostic reports are independently measured
+against their own APK, test APK, source and binary identity. Regional
+JaCoCo and LLVM reporting retain the correct restricted-edition flags,
+and mismatched edition, instrumentation, paths, or hashes cannot
+establish an accepted partial report. An old partial report is removed
+before any retry can fail origin verification. All partial reports
+remain explicitly uncertified, not a substitute for the 28 sealed
+replays or the 48 required coverage metrics.
+
+Host regression tests exercise every actual shell matrix row and build
+flag combination, the regional instrumentation and raw-profile protocol,
+wrong package rejection, both report pipelines and stale-report
+rejection. Local result: 136/136 coverage automation tests passed;
+workflow YAML, Bash syntax and diff validation passed. The local
+executor still has no Android SDK; hosted compilation and real
+emulator execution of both new jobs remain pending.
