@@ -28,6 +28,7 @@ export default function ReceiverWelcome({status, pin, failed, approving}: {
         <Text style={styles.eyebrow}>{t('receiverLabel')}</Text>
         <Text style={styles.name} numberOfLines={2} adjustsFontSizeToFit>{name}</Text>
         {available && <Text style={styles.services}>{ready.map(id => protocolNames[id]).join('  ·  ')}</Text>}
+        {status.mirror === 'ready' && !approving && <Text style={styles.audio}>{t('audioInstructions')}</Text>}
         {status.mirror === 'ready' && !!pin && <Text style={styles.pin}>PIN  {pin}</Text>}
         {available && unavailable.length > 0 &&
           <Text style={styles.warning} aria-live="polite">
@@ -60,6 +61,7 @@ const styles = StyleSheet.create({
   eyebrow: {fontSize: 14, color: '#B7C9DD', fontWeight: 'bold'},
   name: {fontSize: 38, fontWeight: 'bold', color: 'white', marginVertical: 8, maxWidth: '100%'},
   services: {fontSize: 17, color: '#98DEFB'},
+  audio: {fontSize: 17, lineHeight: 22, color: '#DFECFA', marginTop: 16},
   pin: {fontSize: 34, color: 'white', fontWeight: 'bold', marginTop: 18},
   warning: {fontSize: 16, color: '#FF906D', marginTop: 14},
   steps: {flex: 1, borderRadius: 20, padding: 24, gap: 18, backgroundColor: '#10253D'},

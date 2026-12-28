@@ -1,4 +1,14 @@
-# Retomada — 19 de novembro de 2026
+# Retomada — 28 de dezembro de 2026
+
+## Receptor AirPlay no Vega
+
+A opção **Iniciar · Buzin Cast** recebe música e espelhamento com o mesmo
+nome e PIN. O build 56 passou pela validação de pacotes ARM64 nas edições
+geral e DE/AT para Vega OS 1.1, 1.2 e 2.0. Passaram 149 testes Jest,
+TypeScript, lint e os testes nativos de roteamento e execução do áudio.
+Os testes de reprodução do VVD usam amostras locais. A validação com um
+emissor Apple em uma TV física continua pendente.
+Veja [Retomada Vega](VEGA_HANDOFF.md#música-e-espelhamento-no-receptor-principal).
 
 ## Idioma da interface no Vega
 

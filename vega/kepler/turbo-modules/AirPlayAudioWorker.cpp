@@ -38,7 +38,19 @@ struct AirPlayAudioWorker::Impl {
     try {
       std::lock_guard lock(mutex);
       if (closing || !observation.error.empty()) return;
-      if (reset) {++generation; queue.clear(); observation.queuedBytes = 0;}
+      if (reset) {
+        ++generation;
+        // SETUP replaces the whole queue, so an unprocessed format is always
+        // first. FLUSH discards old samples but the decoder still needs to
+        // validate and apply that format before the next sample.
+        if (event.kind == Kind::Flush && !queue.empty() && queue.front().kind == Kind::Format) {
+          queue.resize(1);
+          queue.front().generation = generation;
+        } else {
+          queue.clear();
+        }
+        observation.queuedBytes = 0;
+      }
       if (event.kind == Kind::Volume) desiredVolumeDb = event.volume;
       event.generation = generation;
       if (queue.size() >= 256 || observation.queuedBytes + event.bytes.size() > 8 * 1024 * 1024) {

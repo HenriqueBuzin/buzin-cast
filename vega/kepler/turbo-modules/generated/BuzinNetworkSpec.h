@@ -54,6 +54,7 @@ public:
   virtual double getVideoMargin() = 0;
   virtual void setVideoMargin(double percent) = 0;
   virtual double startAirPlayVideo(double width, double height, double fps) = 0;
+  virtual double startAirPlayCombined(double width, double height, double fps) = 0;
   virtual std::string startRelayReceiver() = 0;
   virtual std::string getRelayReceiverState() = 0;
   virtual std::string pollRelayCommand() = 0;

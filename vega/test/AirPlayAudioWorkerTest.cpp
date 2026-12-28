@@ -1,8 +1,10 @@
 #include "../kepler/turbo-modules/AirPlayAudioWorker.h"
+#include "../kepler/turbo-modules/AirPlayAudioRoute.h"
 #include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cmath>
+#include <latch>
 #include <mutex>
 #include <thread>
 
@@ -11,7 +13,7 @@ struct Trace {
   int starts = 0, stops = 0, attempts = 0;
   double seconds = 0, gain = 0;
   std::vector<int64_t> pts;
-  std::vector<std::vector<uint8_t>> configs;
+  std::vector<std::vector<uint8_t>> configs, packets;
   std::atomic<bool> blocked{false};
   std::atomic<bool> releaseFails{false};
 };
@@ -32,6 +34,7 @@ struct Sink : AudioSampleSink {
     assert(active && !bytes.empty() && duration >= 7 && duration <= 24);
     std::lock_guard lock(trace->mutex); ++trace->attempts;
     if (trace->blocked) return false;
+    trace->packets.push_back(bytes);
     trace->pts.push_back(pts); trace->seconds = (pts + duration) / 1000.0; return true;
   }
   double position() override {std::lock_guard lock(trace->mutex); return trace->seconds;}
@@ -49,10 +52,123 @@ template<class Predicate> void waitFor(Predicate predicate) {
     std::this_thread::sleep_for(std::chrono::milliseconds(2));
   }
 }
-int main() {
+
+void testRoutedPlayback() {
+  using namespace std::chrono_literals;
+  // FFmpeg anullsrc, 44.1 kHz stereo. One raw AAC-LC access unit without
+  // ADTS headers and one 352-frame ALAC packet encoded from s16p.
+  const std::vector<uint8_t> aac{0x21,0x10,0,0,0,0x1c};
+  const std::vector<uint8_t> alac{0x20,0,0x10,0,0,2,0xc0,0,0,0x0f,8,1,0,0,0,0,0,0,
+                               0,0x0f,8,1,0,0,0,0,0,0,0,0xff,0x80,0xaf,0xbf,0xe0,0x2b,0xfc};
+  struct Mirror {
+    const std::vector<uint8_t>& expected;
+    bool configured = false;
+    uint64_t last = 0;
+    void audioFormat(int codec, int spf) {assert(codec == 4 && spf == 1024); configured = true;}
+    void audioSample(const uint8_t* data, size_t size, int codec, uint64_t ntp) {
+      assert(configured && codec == 4 && ntp > last);
+      assert(std::vector<uint8_t>(data,data+size) == expected);
+      last = ntp;
+    }
+    void disconnect() {assert(configured); configured = false;}
+    void flush() {}
+  } mirror{aac};
   auto trace = std::make_shared<Trace>();
   AirPlayAudioWorker worker([=] {return std::make_unique<Sink>(trace);});
+  AirPlayAudioRoute route(worker, mirror);
+  worker.start();
+  const auto start = std::chrono::steady_clock::time_point{} + 1s;
+  auto send = [&](uint32_t index) {
+    route.sample(aac.data(),aac.size(),4,1000000000ULL+index*23219954ULL,index*1024,start+index*23ms);
+  };
+  route.format(4,1024,false,false,start);
+  send(0); send(1);
+  assert(!route.musicActive(start+199ms) && !worker.state().accepted);
+  assert(route.musicActive(start+200ms));
+  waitFor([&] {return worker.state().accepted == 2;});
+
+  // While the music sink is backpressured, race an RTP burst against the
+  // mirror starting. Neither in-flight nor queued packets may resume on music.
+  trace->blocked = true;
+  send(10);
+  waitFor([&] {std::lock_guard lock(trace->mutex); return trace->attempts > 2;});
+  std::latch race(2);
+  std::thread receiver([&] {
+    race.arrive_and_wait();
+    for (uint32_t i = 11; i < 40; ++i) send(i);
+  });
+  race.arrive_and_wait();
+  route.mirrorRunning(true);
+  receiver.join();
+  send(40);
+  waitFor([&] {return worker.state().flushes == 1;});
+  trace->blocked = false;
+  assert(worker.state().released && worker.state().accepted == 2);
+  assert(mirror.last == 1000000000ULL+40*23219954ULL);
+
+  route.mirrorRunning(false);
+  send(41);
+  route.metadata();
+  worker.volume(-18);
+  waitFor([&] {return worker.state().volumeDb == -18;});
+  assert(!mirror.configured && !route.musicActive(start+1s) && worker.state().released);
+  // A new music source starts a fresh clock, including RTP rollover. Late
+  // AAC packets cannot enter the ALAC decoder or restart it after teardown.
+  route.format(2,352,false,true,start+1s);
+  send(44);
+  for (uint32_t i = 0; i < 3; ++i)
+    route.sample(alac.data(),alac.size(),2,0,0xffffff00U+i*352,start+2s);
+  waitFor([&] {return worker.state().accepted == 5;});
+  route.endAudio();
+  waitFor([&] {return worker.state().flushes == 2;});
+  // Wait for the worker to process a later command before stopping it. A
+  // shutdown that discarded late packets would mask a routing regression.
+  route.sample(alac.data(),alac.size(),2,0,1000,start+3s);
+  worker.volume(-12);
+  waitFor([&] {return worker.state().volumeDb == -12;});
+  assert(!route.musicActive(start+3s) && worker.state().released);
+  worker.stop();
+  assert(worker.healthy() && trace->starts == 2 && trace->stops == 2);
+  assert(trace->configs == std::vector<std::vector<uint8_t>>({{0x12,0x10},{2}}));
+  assert(trace->packets == std::vector<std::vector<uint8_t>>({aac,aac,alac,alac,alac}));
+  assert(trace->pts == std::vector<int64_t>({0,23,0,7,15}));
+}
+
+int main() {
+  testRoutedPlayback();
   const uint8_t data[] = {1,2,3};
+  // Hold sink creation so SETUP and FLUSH are guaranteed to be queued together.
+  // Keep the newest format, including invalid values that must fail validation.
+  for (const auto& [codec, spf] : {std::pair{8,480}, std::pair{4,480}, std::pair{0,0}}) {
+    std::latch ready(1);
+    auto trace = std::make_shared<Trace>();
+    AirPlayAudioWorker worker([&] {ready.wait(); return std::make_unique<Sink>(trace);});
+    worker.start();
+    worker.format(2,352);
+    worker.format(codec,spf);
+    worker.sample(data,3,codec,100,0);
+    worker.volume(-144);
+    worker.flush(); worker.flush();
+    assert(worker.state().queuedBytes == 0);
+    worker.sample(data,3,codec,200,480);
+    ready.count_down();
+    waitFor([&] {return !worker.healthy() || worker.state().accepted == 1;});
+    worker.stop();
+    const auto state = worker.state();
+    if (codec == 8) {
+      assert(state.error.empty() && state.accepted == 1 && state.flushes == 1);
+      assert(trace->gain == 0 && trace->pts == std::vector<int64_t>{0});
+      assert(trace->configs == std::vector<std::vector<uint8_t>>({{0xf8,0xe8,0x50,0}}));
+      worker.start(); worker.flush(); worker.sample(data,3,codec,300,960);
+      waitFor([&] {return !worker.healthy();});
+      assert(worker.state().error == "audioBeforeFormat");
+      worker.stop();
+    } else {
+      assert(state.error == "unsupportedAudioFormat" && !state.accepted && !trace->starts);
+    }
+  }
+  auto trace = std::make_shared<Trace>();
+  AirPlayAudioWorker worker([=] {return std::make_unique<Sink>(trace);});
   worker.start(); worker.format(4,1024); worker.volume(-18);
   worker.sample(data,3,4,1000000000000ULL,0xfffffe00);
   worker.sample(data,3,4,1000023219954ULL,0x200);

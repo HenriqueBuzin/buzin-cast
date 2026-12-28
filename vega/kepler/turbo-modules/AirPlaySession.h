@@ -45,6 +45,7 @@ public:
   void answerApproval(double requestId, bool allow);
   bool poll(AirPlayEvent& event);
   double volumeDb() const;
+  bool musicActive() const;
   bool healthy() const;
   bool advertising() const noexcept;
   void updatePlayback(double position, double duration, double rate, bool ready);

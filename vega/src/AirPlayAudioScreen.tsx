@@ -1,5 +1,5 @@
 import React, {useEffect, useMemo, useRef, useState} from 'react';
-import {AppState, Image, StyleSheet, Text, View} from 'react-native';
+import {AppState, StyleSheet, Text, View} from 'react-native';
 // eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Available in both Vega React Native runtimes.
 import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
@@ -10,30 +10,8 @@ import type {ConnectionApprovalRequest} from './connectionApproval';
 import {updateNowPlaying} from './airPlayNowPlaying';
 import type {NowPlaying} from './airPlayNowPlaying';
 import {createAirPlayMediaControls} from './airPlayMediaControls';
-import type {AirPlayAudioPhase} from './airPlayMediaControls';
-
-type Snapshot = {
-  phase: AirPlayAudioPhase;
-  seconds: number;
-  advertising?: boolean;
-  remoteReady?: boolean;
-  remoteSession?: number;
-  remoteFailed?: boolean;
-};
-
-const controls = [
-  {action: 'previtem', label: 'audioPrevious'},
-  {action: 'play', label: 'play'},
-  {action: 'pause', label: 'pause'},
-  {action: 'nextitem', label: 'audioNext'},
-  {action: 'volumedown', symbol: '−', label: 'volumeDown'},
-  {action: 'volumeup', symbol: '+', label: 'volumeUp'},
-] as const;
-
-function clock(value: number) {
-  const seconds = Math.floor(value);
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
-}
+import AirPlayAudioPanel from './AirPlayAudioPanel';
+import type {AirPlayAudioSnapshot} from './AirPlayAudioPanel';
 
 export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const t = useText();
@@ -43,10 +21,8 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const [backgroundEnabled] = useState(() => {
     try {return Network.getAirPlayAudioBackground();} catch {return false;}
   });
-  const [snapshot, setSnapshot] = useState<Snapshot>({phase: 'waiting', seconds: 0});
+  const [snapshot, setSnapshot] = useState<AirPlayAudioSnapshot>({phase: 'waiting', seconds: 0});
   const [track, setTrack] = useState<NowPlaying>({});
-  const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
-  const [queueFailed, setQueueFailed] = useState(false);
   const component = useRef(useComponentInstance()).current;
   const mediaControls = useMemo(() => createAirPlayMediaControls(component), [component]);
   useEffect(() => {
@@ -68,11 +44,10 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
         try {
           const inbox = Network.pollAirPlayApproval();
           if (inbox) {setApproval(JSON.parse(inbox).approval as ConnectionApprovalRequest | null);}
-          const state = JSON.parse(Network.getAirPlayAudioState()) as Snapshot;
+          const state = JSON.parse(Network.getAirPlayAudioState()) as AirPlayAudioSnapshot;
           if (!['waiting', 'preparing', 'playing', 'stopped', 'error'].includes(state.phase) ||
               !Number.isFinite(state.seconds) || state.seconds < 0) {throw new Error('Invalid audio observation');}
           setSnapshot(state);
-          if (!state.remoteReady) {setQueueFailed(false); setRemoteFocus(null);}
           if (state.phase === 'error') {setApproval(null); stop(); return;}
           const update = Network.pollAirPlayNowPlaying();
           if (update) {setTrack(current => updateNowPlaying(current, update));}
@@ -102,7 +77,6 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
       try {stop();} catch { /* native error is observable in the sandbox report */ }
     };
   }, [backgroundEnabled, onBack]);
-  const trackVisible = snapshot.phase !== 'error' && !!(track.title || track.artist || track.album || track.artwork || track.progress);
   const remoteVisible = snapshot.remoteReady === true && !approval && snapshot.phase !== 'error';
   const mediaSession = remoteVisible ? snapshot.remoteSession : undefined;
   useEffect(() => () => mediaControls.clear(), [mediaControls]);
@@ -119,43 +93,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
             : t('audioManual', port)}
         </Text>
       )}
-      {!trackVisible && <Text style={styles.details}>{t('audioCodecs')}</Text>}
-      {trackVisible && (
-        <View style={styles.nowPlaying}>
-          {track.artwork && <Image source={track.artwork} style={styles.artwork} resizeMode="contain" aria-label={t('audioCover')} />}
-          <View style={styles.track}>
-            <Text style={styles.trackTitle} numberOfLines={2}>{track.title || t('audioUnknown')}</Text>
-            {!!track.artist && <Text style={styles.details} numberOfLines={1}>{track.artist}</Text>}
-            {!!track.album && <Text style={styles.details} numberOfLines={1}>{track.album}</Text>}
-            {track.progress && <Text style={styles.details}>{clock(track.progress.elapsed)} / {clock(track.progress.duration)}</Text>}
-          </View>
-        </View>
-      )}
-      <Text style={styles.status} aria-live="polite">
-        {snapshot.phase === 'error' ? t('audioError')
-          : snapshot.phase === 'playing' ? t('audioPlaying', snapshot.seconds.toFixed(1))
-          : snapshot.phase === 'preparing' ? t('audioPreparing') : t('audioWaiting')}
-      </Text>
-      {remoteVisible && (
-        <View style={styles.controls}>
-          {controls.map(control => (
-            <TvButton key={control.action} role="button"
-              accessibilityLabel={t(control.label)}
-              onFocus={() => setRemoteFocus(control.action)}
-              onBlur={() => setRemoteFocus(current => current === control.action ? null : current)}
-              onPress={() => {
-                try {setQueueFailed(!Network.sendAirPlayAudioCommand(control.action));}
-                catch {setQueueFailed(true);}
-              }}
-              style={[styles.control, remoteFocus === control.action && styles.focused]}>
-              <Text style={styles.controlLabel}>{'symbol' in control ? `${t('volume')} ${control.symbol}` : t(control.label)}</Text>
-            </TvButton>
-          ))}
-        </View>
-      )}
-      {remoteVisible && (snapshot.remoteFailed || queueFailed) && (
-        <Text style={styles.details} aria-live="polite">{t('audioControlFailed')}</Text>
-      )}
+      <AirPlayAudioPanel snapshot={snapshot} track={track} blocked={!!approval} />
       {approval && (
         <ConnectionApprovalPrompt key={approval.id} request={approval} protocol="AirPlay"
           onAnswer={(id, allow) => Network.answerAirPlayApproval(id, allow)} />
@@ -173,14 +111,6 @@ const styles = StyleSheet.create({
   withControls: {gap: 10},
   title: {fontSize: 28, color: 'white'},
   details: {fontSize: 20, color: '#B7C9DD', textAlign: 'center', maxWidth: 900},
-  nowPlaying: {flexDirection: 'row', alignItems: 'center', gap: 28, width: '80%', maxWidth: 760},
-  artwork: {width: 144, height: 144, borderRadius: 10, backgroundColor: '#18334F'},
-  track: {flex: 1, gap: 8, alignItems: 'center'},
-  trackTitle: {fontSize: 30, color: 'white', fontWeight: '600', textAlign: 'center'},
-  status: {fontSize: 24, color: 'white', marginVertical: 24},
-  controls: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8},
-  control: {paddingVertical: 10, paddingHorizontal: 14, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
-  controlLabel: {fontSize: 18, color: 'white'},
   button: {paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
   focused: {borderColor: '#69D8FF'}, label: {fontSize: 24, color: 'white'},
 });

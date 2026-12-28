@@ -2,7 +2,6 @@ import TvButton from './TvButton';
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 // eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Supported by both Vega React Native runtimes.
 import {UserInputEventName, useAddUserInputListenerCallback} from '@amazon-devices/react-native-kepler';
-import {readReceiverProtocols} from './receiverProtocols';
 import Network from './turbo-modules/BuzinNetwork';
 import {getMediaReport} from './mediaCapabilities';
 import PlaybackScreen from './PlaybackScreen';
@@ -55,8 +54,7 @@ function AppNavigation() {
       if (Network.shouldRestoreAirPlayAudio()) {return 'airplayAudio';}
     } catch { /* Fall back to the configured startup page. */ }
     try {
-      if (!Network.getAirPlayAutoStart()) {return 'home';}
-      return readReceiverProtocols() ? 'hub' : 'airplayVideo';
+      return Network.getAirPlayAutoStart() ? 'hub' : 'home';
     } catch {return 'home';}
   });
   const goHome = useCallback(() => setPage('home'), []);
@@ -79,7 +77,7 @@ function AppNavigation() {
   const goReceivers = useCallback(() => setPage('receivers'), []);
   const [savedVideo, setSavedVideo] = useState<{title: string; url: string}>();
   const [selected, setSelected] = useState('receivers');
-  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>(page === 'airplayAudio' || page === 'airplayVideo' ? page : 'hub');
+  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>(page === 'airplayAudio' ? page : 'hub');
   const [focused, setFocused] = useState('receivers');
   const [report, setReport] = useState<Record<typeof networkFields[number], boolean> | 'error' | null>(null);
   const [mediaReport, setMediaReport] = useState<Record<typeof codecFields[number][1], number> | 'error' | null>(null);

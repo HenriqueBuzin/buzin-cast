@@ -14,7 +14,7 @@ jest.mock('../src/dlnaPhoto', () => ({...jest.requireActual('../src/dlnaPhoto'),
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   getReceiverProtocols: jest.fn(() => 7), getVegaOsVersion: jest.fn(() => '2.0'),
   getExperienceProfile: jest.fn(() => 'default'),
-  startAirPlayVideo: jest.fn(() => 7000), stopAirPlayUrl: jest.fn(), pollAirPlayCommand: jest.fn(),
+  startAirPlayCombined: jest.fn(() => 7000), stopAirPlayUrl: jest.fn(), pollAirPlayCommand: jest.fn(),
   updateAirPlayState: jest.fn(), pollAirPlayApproval: jest.fn(), answerAirPlayApproval: jest.fn(),
   startFCast: jest.fn(() => 46899), stopFCast: jest.fn(), pollFCastCommand: jest.fn(),
   answerFCastApproval: jest.fn(), updateFCastState: jest.fn(), isFCastClient: jest.fn(() => true),
@@ -35,7 +35,7 @@ afterEach(() => {
 
 function setup() {
   const events = {status: jest.fn(), active: jest.fn(), ready: jest.fn(), change: jest.fn(),
-    photo: jest.fn(), pin: jest.fn(), approval: jest.fn(), failure: jest.fn()};
+    photo: jest.fn(), pin: jest.fn(), music: jest.fn(), approval: jest.fn(), failure: jest.fn()};
   const player = {duration: 30, playbackRate: 1, volume: 1, pause: jest.fn()};
   const session = {
     load: jest.fn(() => Promise.resolve()), clearSource: jest.fn(), setVolume: jest.fn(),
@@ -81,7 +81,7 @@ test.each([0, 1, 2, 4, 7, -1, 8, 1.5])('só abre os protocolos habilitados na m�
   jest.mocked(Network.getReceiverProtocols).mockReturnValueOnce(mask);
   const {hub, session, connect} = setup();
   await connect();
-  expect(Network.startAirPlayVideo).toHaveBeenCalledTimes(1);
+  expect(Network.startAirPlayCombined).toHaveBeenCalledTimes(1);
   expect(Network.startDlna).toHaveBeenCalledTimes([1, 7].includes(mask) ? 1 : 0);
   expect(Network.startFCast).toHaveBeenCalledTimes([2, 7].includes(mask) ? 1 : 0);
   expect(Network.startCastV2).toHaveBeenCalledTimes([4, 7].includes(mask) ? 1 : 0);
@@ -112,7 +112,7 @@ test('a inicialização cancelada ou sem resposta não abre portas depois de sai
   await connect();
   expect(events.failure).toHaveBeenCalledTimes(1);
   expect(session.stop).toHaveBeenCalledTimes(1);
-  expect(Network.startAirPlayVideo).not.toHaveBeenCalled();
+  expect(Network.startAirPlayCombined).not.toHaveBeenCalled();
 });
 
 test('duas permissões com o mesmo ID são respondidas na ordem certa e uma resposta atrasada é ignorada', async () => {
@@ -178,6 +178,32 @@ test('só mídia espelhada assume a tela, mantendo o volume, superfícies e cont
   expect(events.active).toHaveBeenLastCalledWith(null);
   fcast();
   expect(session.setVolume).toHaveBeenLastCalledWith(1);
+  hub.stop();
+});
+
+test('a música libera o vídeo, ignora o fim atrasado do espelhamento e devolve a tela ao terminar', async () => {
+  const {hub, events, session, connect} = setup();
+  await connect();
+  airplay('mirror');
+  airplay('music', 1);
+  const music = events.music.mock.calls.at(-1)![0];
+  expect(music).toEqual(expect.any(Number));
+  expect(events.ready).toHaveBeenLastCalledWith(null);
+  expect(session.clearSource).toHaveBeenCalled();
+  airplay('stop');
+  fcast();
+  expect(Network.fcastError).toHaveBeenCalledWith(1, 'Receiver busy');
+  expect(events.music).toHaveBeenLastCalledWith(music);
+  expect(session.load).toHaveBeenCalledTimes(1);
+  airplay('music', 0);
+  expect(events.music).toHaveBeenLastCalledWith(null);
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  fcast();
+  airplay('music', 0);
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  expect(session.load).toHaveBeenCalledTimes(2);
+  expect(createPlaybackSession).toHaveBeenCalledTimes(1);
+  expect(Network.startAirPlayCombined).toHaveBeenCalledTimes(1);
   hub.stop();
 });
 

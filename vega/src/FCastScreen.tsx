@@ -1,5 +1,6 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system video surface. */
 import {createReceiverHub, HubApproval, HubProtocol, HubStatus, protocolNames} from './receiverHub';
+import AirPlayHubMusic from './AirPlayHubMusic';
 import ReceiverWelcome from './ReceiverWelcome';
 import TvButton from './TvButton';
 import RecordingButton from './RecordingButton';
@@ -31,6 +32,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   exitFullscreenRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const t = useText();
+  const [music, setMusic] = useState<number | null>(null);
   const [active, setActive] = useState<HubProtocol | null>(null);
   const [status, setStatus] = useState<HubStatus>({});
   const [pending, setPending] = useState<HubApproval | null>(null);
@@ -78,8 +80,8 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
     (snapshot?.state === 'playing' || snapshot?.state === 'paused');
   const mirrorPlaying = protocol === 'mirror' && playingVideo;
   const fullscreen = playingVideo && !approval && token === fullscreenToken;
-  const pinToken = photo ? -photo.token : token;
-  const showPinControl = listening && pin !== '' && !approval && (mirrorPlaying && allowNewSender ||
+  const pinToken = photo ? -photo.token : music ?? token;
+  const showPinControl = listening && pin !== '' && !approval && ((mirrorPlaying || music !== null) && allowNewSender ||
     combined && protocol !== 'mirror' && pinToken !== null);
   const showActivePin = showPinControl && pinToken === visiblePinToken;
   const exitFullscreen = useCallback(() => setFullscreenToken(null), []);
@@ -105,7 +107,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
       receiver.current = requested === 'hub'
         ? createReceiverHub({
           status: setStatus, active: setActive, ready: setToken, change: setSnapshot,
-          photo: setPhoto, pin: setPin, approval: setPending, failure: onFailure,
+          photo: setPhoto, pin: setPin, approval: setPending, failure: onFailure, music: setMusic,
         }, component)
         : requested === 'fcast'
         ? createFCastReceiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
@@ -128,7 +130,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
       receiver.current = null;
     };
   }, [component, onBack, requested]);
-  const welcome = combined && !photo && token === null;
+  const welcome = combined && !photo && token === null && music === null;
   const fullscreenButton = playingVideo && !approval && !fullscreen && (
     <TvButton role="button" onPress={() => setFullscreenToken(token)}
       onFocus={() => setFocus('fullscreen')} onBlur={() => setFocus('')}
@@ -138,8 +140,12 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   );
   return (
     <View style={[styles.screen, fullscreen && styles.fullscreenScreen]}>
-      {!fullscreen && !welcome && <Text style={styles.title}>{titles[protocol]}</Text>}
-      {photo ? (
+      {!fullscreen && !welcome && <Text style={styles.title}>
+        {music !== null ? t('airplayAudio') : titles[protocol]}
+      </Text>}
+      {music !== null ? (
+        <AirPlayHubMusic key={music} component={component} blocked={!!approval} />
+      ) : photo ? (
         <DlnaPhotoViewer
           photo={photo}
           state={snapshot?.state}
@@ -207,7 +213,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
           } : undefined}
         />
       )}
-      {!photo && !fullscreen && !welcome && <Text style={styles.details}>
+      {music === null && !photo && !fullscreen && !welcome && <Text style={styles.details}>
         {snapshot
           ? `${
               snapshot.retryAttempt
@@ -239,7 +245,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
         <View style={fullscreen && styles.hidden}>
           {showActivePin && <Text style={styles.activePin}>PIN {pin}</Text>}
           <View style={[styles.actions, styles.mirrorActions]}>
-            {protocol === 'mirror' && !welcome && <RelaySenderControls disabled={!!approval} />}
+            {protocol === 'mirror' && music === null && !welcome && <RelaySenderControls disabled={!!approval} />}
             {showPinControl && (
               <TvButton role="button" onPress={() => setVisiblePinToken(showActivePin ? null : pinToken)}
                 onFocus={() => setFocus('showPin')} onBlur={() => setFocus('')}
@@ -253,7 +259,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
       {!fullscreen && subtitleMedia !== null && <SubtitleNotice link={subtitles.link} message={subtitles.message} />}
       <View style={[styles.actions, fullscreen && styles.hidden]}>
         {welcome && listening && !failed && !approval && <RelaySenderControls disabled={false} />}
-        {mediaSaving && protocol === 'mirror' && listening && !failed && <RecordingButton disabled={!!approval} />}
+        {music === null && mediaSaving && protocol === 'mirror' && listening && !failed && <RecordingButton disabled={!!approval} />}
         {mediaSaving && protocol === 'airplay' && listening && !failed && (
           <DownloadButton
             blocked={!!approval}

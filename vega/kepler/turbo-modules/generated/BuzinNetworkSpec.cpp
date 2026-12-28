@@ -40,6 +40,7 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("getVideoMargin", &BuzinNetworkSpec::getVideoMargin);
   methodAggregator.addMethod("setVideoMargin", &BuzinNetworkSpec::setVideoMargin);
   methodAggregator.addMethod("startAirPlayVideo", &BuzinNetworkSpec::startAirPlayVideo);
+  methodAggregator.addMethod("startAirPlayCombined", &BuzinNetworkSpec::startAirPlayCombined);
   methodAggregator.addMethod("startRelayReceiver", &BuzinNetworkSpec::startRelayReceiver);
   methodAggregator.addMethod("getRelayReceiverState", &BuzinNetworkSpec::getRelayReceiverState);
   methodAggregator.addMethod("pollRelayCommand", &BuzinNetworkSpec::pollRelayCommand);

@@ -3,41 +3,53 @@
 Port separado com SDK oficial 2.0.13986, React Native 0.83 e integrações C++23.
 As duas edições exigem Vega OS 2.0 no build padrão.
 Identidade geral `com.buzincast.tv`, com logo e ícone aprovados.
+
 ## Iniciar o receptor
 
-Em **Receber → Iniciar · Buzin Cast**, a TV mostra o nome do receptor e os
-passos para espelhar por AirPlay. **Parar** ou **Voltar** fecha todos os
+Em **Receber → Iniciar · Buzin Cast**, a TV recebe música e espelhamento
+AirPlay com o mesmo nome, porta e PIN. No dispositivo de origem, selecione
+a TV na saída de áudio ou em **Espelhar a Tela**. Durante a música, a TV
+mostra a faixa, a capa e o progresso quando o emissor envia esses dados.
+Os botões de reprodução e volume aparecem quando o emissor oferece controle por DACP.
+Ao encerrar a música, a TV volta a aguardar a próxima transmissão.
+
+**Parar** ou **Voltar** fecha todos os
 serviços da sessão e devolve o foco à opção escolhida. Se o vídeo estiver em
 tela cheia, o primeiro **Voltar** sai da tela cheia.
 
 Em **Configurações → Receber transmissão**, ative os protocolos opcionais que desejar
-usar junto com o espelhamento. DLNA, FCast e Cast V2 começam desligados.
+usar junto com o AirPlay. DLNA, FCast e Cast V2 começam desligados.
 A seleção fica salva neste dispositivo e vale a partir da próxima sessão.
 Se a inicialização automática estiver ligada, abrir o app inicia também os
 protocolos selecionados. A retomada de áudio em segundo plano tem prioridade.
 
-O PIN do AirPlay protege somente o espelhamento. Use uma rede de confiança
+O PIN do AirPlay protege a música e o espelhamento nessa tela. DLNA, FCast
+e Cast V2 têm controles de acesso próprios. Use uma rede de confiança
 e habilite a aprovação de conexões para decidir quais emissores podem
 conectar. O app identifica cada pedido pelo protocolo e pelo emissor.
 A tela de espera informa quais serviços iniciaram e quais falharam.
 
 Os receptores compartilham um reprodutor. Ao iniciar outro vídeo ou foto
 por DLNA, FCast ou Cast V2, o controle anterior perde acesso à reprodução.
-Um espelhamento AirPlay em andamento tem prioridade. A consulta de um
+Música e espelhamento AirPlay em andamento têm prioridade. A consulta de um
 dispositivo à TV e a exibição do PIN não interrompem um vídeo.
 
-Os atalhos individuais continuam disponíveis. Para áudio AirPlay avulso,
+Os atalhos individuais continuam disponíveis. Para áudio AirPlay em segundo plano,
 AirPlay por URL ou recepção de uma Retransmissão Buzin, use o atalho
 correspondente em **Receber**. A edição DE/AT não oferece gravação.
 
 Para conferir a sessão conjunta em um VVD isolado, execute os comandos
-na raiz do projeto. O segundo teste usa Appium. Para a edição DE/AT,
-passe o pacote regional e acrescente `--edition deat` aos dois comandos.
+na raiz do projeto. Os dois últimos testes usam Appium com o driver Kepler.
+Inclua a pasta de `vda` no PATH do servidor e desative o registro das respostas
+para manter o PIN em memória. O último teste requer o pacote Python
+`cryptography`. Para a edição DE/AT, passe o pacote regional e acrescente
+`--edition deat` aos três comandos.
 
 ```sh
 VPKG=vega/build/aarch64-release/buzincast_aarch64.vpkg
 python3 tools/test_vega_receiver_hub.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
 python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --receivers
+python3 tools/test_vega_hub_audio.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
 ```
 
 O teste conjunto verifica os quatro serviços no mesmo processo, a troca
@@ -45,7 +57,18 @@ de FCast para Cast V2, a rejeição da pausa pelo controlador anterior e o
 encerramento pelo controle. Use o pacote e o valor de `--expect-os`
 correspondentes à imagem do simulador.
 
-No Vega OS 2.0, o teste usa o MP4 de demonstração do app. As imagens 1.1 e
+O teste de música confere a exigência de PIN, a negociação ALAC, o volume,
+a troca de títulos DMAP, o retorno à espera e a conexão de áudio para
+espelhamento na mesma porta. Use `--auto-start` para testar a abertura
+automática e `--dacp-probe vega/build/aarch64-release/bin/buzin-dacp-sender-probe`
+para conferir o toque em Próxima e a tecla de reproduzir ou pausar no controle.
+
+Para conferir o envio de pacotes e o relógio
+do reprodutor nativo, execute `tools/test_vega_msse.py` com `--rtp` e o
+executável `buzin-msse-probe` da mesma compilação. A validação com um
+emissor Apple e uma TV física continua separada.
+
+No Vega OS 2.0, o teste de FCast e Cast V2 usa o MP4 de demonstração do app. As imagens 1.1 e
 1.2 recusam MP4 por HTTP local, então o teste usa FFmpeg para empacotar
 o mesmo vídeo em HLS sem recodificação. Os dois controladores recebem URLs
 distintas. O teste exige que cada um carregue sua própria lista e o primeiro

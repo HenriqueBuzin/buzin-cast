@@ -23,7 +23,11 @@ jest.mock('@amazon-devices/react-native-kepler', () => ({
   useAddUserInputListenerCallback: () => () => ({remove: jest.fn()}),
   useComponentInstance: () => undefined}));
 jest.mock('../src/playbackSession', () => ({MEDIA_SEEK_STEP_SECONDS: 10, MAX_NETWORK_RETRIES: 3}));
+jest.mock('../src/airPlayMediaControls', () => ({
+  createAirPlayMediaControls: () => ({update: jest.fn(), clear: jest.fn()}),
+}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
+  getAirPlayAudioState: jest.fn(), pollAirPlayNowPlaying: jest.fn(), sendAirPlayMediaCommand: jest.fn(() => true),
   supportsMediaSaving: jest.fn(),
   getAirPlayAutoFullscreen: jest.fn(() => true),
   getAllowNewAirPlaySender: jest.fn(() => true),
@@ -195,6 +199,28 @@ test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autori
     events.active(null);
     events.change(null);
   });
+  jest.mocked(Network.getAirPlayAudioState).mockReturnValue(JSON.stringify({
+    musicActive: true, phase: 'playing', seconds: 1, remoteReady: true, remoteSession: 23,
+  }));
+  jest.mocked(Network.pollAirPlayNowPlaying).mockReturnValueOnce('{"progress":[44100,88200]}');
+  act(() => {
+    events.active('mirror');
+    events.music(2);
+  });
+  expect(screen.getByText('0:01 / 0:02')).toBeTruthy();
+  expect(screen.queryByText('Retransmitir')).toBeNull();
+  expect(screen.queryByText('Iniciar gravação')).toBeNull();
+  fireEvent.press(screen.getByRole('button', {name: 'Próxima'}));
+  expect(Network.sendAirPlayMediaCommand).toHaveBeenCalledWith('nextitem', 23);
+  act(() => events.approval(request));
+  expect(screen.queryByRole('button', {name: 'Próxima'})).toBeNull();
+  act(() => {
+    events.approval(null);
+    events.music(null);
+    events.active(null);
+  });
+  expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+  expect(screen.queryByText('0:01 / 0:02')).toBeNull();
   expect(createReceiverHub).toHaveBeenCalledTimes(1);
   fireEvent.press(screen.getByRole('button', {name: 'Parar'}));
   expect(onBack).toHaveBeenCalledTimes(1);

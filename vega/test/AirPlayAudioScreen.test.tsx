@@ -3,6 +3,7 @@ import {act, fireEvent, render} from '@testing-library/react-native';
 import {AppState, AppStateStatus} from 'react-native';
 import {encode} from 'base-64';
 import AirPlayAudioScreen from '../src/AirPlayAudioScreen';
+import AirPlayAudioPanel from '../src/AirPlayAudioPanel';
 import Network from '../src/turbo-modules/BuzinNetwork';
 jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: () => undefined}));
 jest.mock('../src/airPlayMediaControls', () => ({
@@ -13,6 +14,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default
   getAirPlayAudioBackground: jest.fn(() => false), setAirPlayAudioForeground: jest.fn(),
   getAirPlayAudioState: jest.fn(() => '{"phase":"waiting","seconds":0}'),
   sendAirPlayAudioCommand: jest.fn(() => true),
+  sendAirPlayMediaCommand: jest.fn(() => true),
   pollAirPlayNowPlaying: jest.fn(() => ''),
   pollAirPlayApproval: jest.fn(() => ''), answerAirPlayApproval: jest.fn(),
 }}));
@@ -151,4 +153,47 @@ test('mostra dados da faixa e limpa a apresentação ao encerrar a sessão de á
   expect(screen.queryByText('Canção')).toBeNull();
   expect(screen.queryByLabelText('Capa do álbum')).toBeNull();
   expect(screen.queryByText('1:03 / 2:00')).toBeNull();
+});
+
+test('o painel compacto cede os controles à aprovação sem abrir ou fechar um receptor', () => {
+  const snapshot = {phase: 'playing', seconds: 2.1, musicActive: true, remoteReady: true, remoteSession: 11} as const;
+  const track = {title: 'Faixa', artist: 'Artista', progress: {elapsed: 3, duration: 75}};
+  const panel = (blocked: boolean) => <AirPlayAudioPanel compact track={track} snapshot={snapshot} blocked={blocked} />;
+  const screen = render(panel(false));
+  expect(screen.getByText('Faixa')).toBeTruthy();
+  expect(screen.getByText('Artista')).toBeTruthy();
+  expect(screen.getByText('0:03 / 1:15')).toBeTruthy();
+  expect(screen.getByText('Reproduzindo áudio • 2.1 s')).toBeTruthy();
+  const controls = screen.getAllByRole('button');
+  expect(controls).toHaveLength(6);
+  expect(controls.every(item => !item.props.hasTVPreferredFocus)).toBe(true);
+  screen.rerender(panel(true));
+  expect(screen.queryAllByRole('button')).toHaveLength(0);
+  expect(screen.getByText('Faixa')).toBeTruthy();
+  screen.rerender(panel(false));
+  expect(screen.getAllByRole('button')).toHaveLength(6);
+  act(() => jest.advanceTimersByTime(500));
+  screen.unmount();
+  expect(Network.startAirPlayAudio).not.toHaveBeenCalled();
+  expect(Network.getAirPlayAudioState).not.toHaveBeenCalled();
+  expect(Network.pollAirPlayNowPlaying).not.toHaveBeenCalled();
+  expect(Network.stopAirPlayAudio).not.toHaveBeenCalled();
+});
+
+test('comandos do painel levam a geração do emissor e uma recusa não afeta o próximo', () => {
+  const panel = (remoteSession: number) => (
+    <AirPlayAudioPanel compact blocked={false} track={{}}
+      snapshot={{phase: 'playing', seconds: 1, musicActive: true, remoteReady: true, remoteSession}} />
+  );
+  const screen = render(panel(7));
+  const failure = 'O comando não foi confirmado pelo emissor.';
+  jest.mocked(Network.sendAirPlayMediaCommand).mockReturnValueOnce(false);
+  fireEvent.press(screen.getByRole('button', {name: 'Pausar'}));
+  expect(Network.sendAirPlayMediaCommand).toHaveBeenCalledWith('pause', 7);
+  expect(screen.getByText(failure)).toBeTruthy();
+  screen.rerender(panel(8));
+  expect(screen.queryByText(failure)).toBeNull();
+  fireEvent.press(screen.getByRole('button', {name: 'Aumentar volume'}));
+  expect(Network.sendAirPlayMediaCommand).toHaveBeenCalledWith('volumeup', 8);
+  expect(Network.sendAirPlayAudioCommand).not.toHaveBeenCalled();
 });

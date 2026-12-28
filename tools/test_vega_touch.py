@@ -13,6 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_FLAG = '/tmp/automation-toolkit.enable'
 
 
+def save_observation(destination, app):
+    # A waiting receiver can expose the live pairing code in text and labels.
+    xml = ET.tostring(app, encoding='unicode')
+    destination.write_text(re.sub(r'\bPIN\s*[0-9]{4}\b', 'PIN ****', xml), encoding='utf-8')
+
+
 def center(button):
     x, y, width, height = (int(button[key]) for key in ('x', 'y', 'width', 'height'))
     if min(width, height) <= 0:
@@ -70,12 +76,12 @@ def main():
                 for element in app.findall(".//*[@role='button']") if element.findtext('.//text')
             }
             if app is not None and predicate(buttons, app):
-                (args.output / f'{step}.xml').write_text(ET.tostring(app, encoding='unicode'))
+                save_observation(args.output / f'{step}.xml', app)
                 report['checks'][step] = True
                 return buttons
             if time.monotonic() >= deadline:
                 if app is not None:
-                    (args.output / 'last-observation.xml').write_text(ET.tostring(app, encoding='unicode'))
+                    save_observation(args.output / 'last-observation.xml', app)
                 raise RuntimeError(f'App did not reach the expected screen or focus state for {step}')
             time.sleep(0.2)
 

@@ -22,6 +22,7 @@ export function createAirPlayReceiver(
   onRelay?: (status: RelayView) => void,
   component?: IComponentInstance,
   slot?: ReceiverSlot,
+  onMusic?: () => void,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -30,6 +31,7 @@ export function createAirPlayReceiver(
   let closed = false;
   let legacyMirrorPlayback = false;
   let ownsMedia = false;
+  let music = false;
   let downloadUrl = '';
   let snapshot: PlaybackSnapshot | null = null;
   let lastPlay = -Infinity;
@@ -40,6 +42,7 @@ export function createAirPlayReceiver(
   function endMedia() {
     ++token;
     const hadMedia = ownsMedia;
+    music = false;
     ownsMedia = false;
     downloadUrl = '';
     snapshot = null;
@@ -104,7 +107,8 @@ export function createAirPlayReceiver(
         const selected = Network.getExperienceProfile();
         mirrorMode = chooseMirrorVideoMode(isExperienceProfile(selected) ? selected : 'default', readMirrorVideoOverride());
         const {width, height, fps} = mirrorMode;
-        port = Network.startAirPlayVideo(width, height, fps);
+        port = onMusic ? Network.startAirPlayCombined(width, height, fps)
+          : Network.startAirPlayVideo(width, height, fps);
       } else {
         port = Network.startAirPlayUrl();
       }
@@ -157,7 +161,17 @@ export function createAirPlayReceiver(
           }
           if (mode === 'url') {downloadUrl = request.url;}
           onReady(token);
-        } else if (event.kind === 'stop') {
+        } else if (event.kind === 'music' && onMusic) {
+          const started = number(event, 'value', 0, 1) === 1;
+          if (started && !music) {
+            endMedia();
+            slot?.claim();
+            music = true;
+            onMusic();
+          } else if (!started && music) {
+            endMedia();
+          }
+        } else if (event.kind === 'stop' && !music) {
           endMedia(); publish();
         } else if (event.kind === 'volume') {
           session?.setVolume(number(event, 'value', 0, 1));

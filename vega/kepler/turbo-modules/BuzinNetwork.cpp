@@ -102,13 +102,19 @@ void BuzinNetwork::setMirrorVideoOverride(double width, double height, double fp
 double BuzinNetwork::getVideoMargin() {return readVideoMargin("/data/video-margin");}
 void BuzinNetwork::setVideoMargin(double percent) {writeVideoMargin("/data/video-margin", percent);}
 double BuzinNetwork::startAirPlayVideo(double width, double height, double fps) {
+  return startMirror(width, height, fps, false);
+}
+double BuzinNetwork::startAirPlayCombined(double width, double height, double fps) {
+  return startMirror(width, height, fps, true);
+}
+double BuzinNetwork::startMirror(double width, double height, double fps, bool music) {
   if (!width || !height || !fps || !validMirrorVideoOverride(width, height, fps))
     throw std::invalid_argument("Invalid AirPlay mirror mode");
   const auto profile = getExperienceProfile();
   const int cushion = profile == "games" ? 25 : profile == "default" ? 0 : 80;
   // Match the Fire OS defaults and the percentiles selected by its profiles.
   const int percentile = profile == "games" ? 0 : profile == "cinema" ? 99 : profile == "presentation" ? 90 : 95;
-  return startAirPlayReceiver(false, true, {
+  return startAirPlayReceiver(music, true, {
     static_cast<int>(width), static_cast<int>(height), static_cast<int>(fps), cushion, percentile,
   });
 }
@@ -236,6 +242,7 @@ bool BuzinNetwork::sendAirPlayMediaCommand(std::string action, double session) {
   return airplay.sendAudioCommand(action, static_cast<uint64_t>(session));
 }
 std::string BuzinNetwork::getAirPlayAudioState() {
+  const bool music = combinedMode && airplay.musicActive();
   const auto state = audio.state();
   const auto remote = airplay.remoteState();
   std::ostringstream output; output.imbue(std::locale::classic());
@@ -243,13 +250,16 @@ std::string BuzinNetwork::getAirPlayAudioState() {
     << "\",\"seconds\":" << state.seconds << ",\"accepted\":" << state.accepted
     << ",\"volumeDb\":" << state.volumeDb << ",\"dropped\":" << state.dropped << ",\"flushes\":" << state.flushes
     << ",\"released\":" << (state.released ? "true" : "false")
+    << ",\"musicActive\":" << (music ? "true" : "false")
     << ",\"remoteReady\":" << (remote.ready ? "true" : "false")
     << ",\"remoteSession\":" << (remote.ready ? remote.generation : 0)
     << ",\"remoteFailed\":" << (remote.failed ? "true" : "false")
     << ",\"advertising\":" << (airplay.advertising() ? "true" : "false") << "}";
-  // Drain non-media transport notifications in this audio-only mode.
-  AirPlayEvent ignored;
-  for (int count = 0; count < 16 && airplay.poll(ignored); ++count) {}
+  // The combined listener has one consumer for PIN, mirror and stop events.
+  if (!videoModeActive) {
+    AirPlayEvent ignored;
+    for (int count = 0; count < 16 && airplay.poll(ignored); ++count) {}
+  }
   const auto json = output.str();
   std::ofstream report("/data/airplay-audio-state.json", std::ios::trunc);
   report << json; report.close();
@@ -278,6 +288,8 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
     getNetworkRecovery(), readReceiverPort(AirPlayPortPath),
     (!audioMode && !videoMode) || getAllowNewAirPlaySender());
   videoModeActive = videoMode;
+  combinedMode = audioMode && videoMode;
+  musicVisible = false;
   std::ofstream report(videoMode ? "/data/airplay-video-port.json" : audioMode ? "/data/airplay-audio-port.json" : "/data/airplay-port.json", std::ios::trunc);
   report << "{\"port\":" << port;
   if (videoMode) {
@@ -295,6 +307,8 @@ void BuzinNetwork::stopAirPlayUrl() {
   std::remove("/data/airplay-port.json");
   std::remove("/data/airplay-audio-port.json");
   std::remove("/data/airplay-video-port.json");
+  const bool wasCombined = combinedMode;
+  combinedMode = musicVisible = false;
   if (videoModeActive) {
     videoModeActive = false;
 #if BUZIN_MEDIA_SAVING
@@ -303,6 +317,7 @@ void BuzinNetwork::stopAirPlayUrl() {
     relaySender.stop();
     getAirPlayVideoState();
   }
+  if (wasCombined) getAirPlayAudioState();
 }
 void BuzinNetwork::updateAirPlayState(double position, double duration, double rate, bool ready) {
   airplay.updatePlayback(position, duration, rate, ready);
@@ -311,6 +326,11 @@ std::string BuzinNetwork::pollAirPlayApproval() {return airplay.pollApproval();}
 void BuzinNetwork::answerAirPlayApproval(double requestId, bool allow) {airplay.answerApproval(requestId, allow);}
 std::string BuzinNetwork::pollAirPlayCommand() {
   if (videoModeActive) getAirPlayVideoState();
+  if (combinedMode && airplay.musicActive() != musicVisible) {
+    musicVisible = !musicVisible;
+    getAirPlayAudioState();
+    return musicVisible ? "{\"kind\":\"music\",\"value\":1}" : "{\"kind\":\"music\",\"value\":0}";
+  }
   if (!airplay.healthy()) throw std::runtime_error("AirPlay callback queue failed");
   AirPlayEvent event;
   for (int n = 0; n < 16 && airplay.poll(event); ++n) {

@@ -2,6 +2,7 @@
 #include "ConnectionApproval.h"
 #include "AirPlayAudioWorker.h"
 #include "AirPlayAudioCallbacks.h"
+#include "AirPlayAudioRoute.h"
 #include "AirPlayVideoCallbacks.h"
 #include "MdnsDiscovery.h"
 #include "ReceiverSettings.h"
@@ -41,6 +42,7 @@ struct AirPlaySession::Impl {
   bool loopbackOnly = true;
   AirPlayAudioWorker* audio = nullptr;
   AirPlayVideoWorker* video = nullptr;
+  std::optional<AirPlayAudioRoute<AirPlayAudioWorker, AirPlayVideoWorker>> route;
   raop_t* receiver = nullptr;
   dnssd_t* discovery = nullptr;
   MdnsDiscovery mdns;
@@ -90,6 +92,7 @@ struct AirPlaySession::Impl {
         const auto* start = static_cast<const uint8_t*>(data);
         bytes.assign(start, start + size);
       }
+      if (route && size) route->metadata();
       std::lock_guard lock(mutex);
       nowPlaying.*field = std::move(bytes);
     } catch (...) { /* Metadata is optional and must not interrupt audio. */ }
@@ -143,7 +146,8 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.audio_process = [](void* cls, raop_ntp_t*, audio_decode_struct* data) {
     auto& state = Impl::self(cls);
-    if (data && state.audio) forwardAirPlayAudio(*state.audio, data);
+    if (data && state.route) forwardAirPlayAudio(*state.route, data);
+    else if (data && state.audio) forwardAirPlayAudio(*state.audio, data);
     else if (data && state.video) forwardAirPlayMirrorAudio(*state.video, data);
     else if (data) state.sample(AirPlayEvent::Kind::Audio, data->data, data->data_len, data->ct, data->ntp_time_local, data->ntp_time_remote);
   };
@@ -170,19 +174,25 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.mirror_video_running = [](void* cls, bool running) {
     auto& state = Impl::self(cls);
-    if (state.video && !running) state.video->disconnect();
+    if (state.route) {
+      state.route->mirrorRunning(running);
+      if (running) state.resetTrack();
+    } else if (state.video && !running) state.video->disconnect();
   };
   callbacks.audio_flush = [](void* cls) {
     auto& state = Impl::self(cls);
-    if (state.audio) state.audio->flush();
+    if (state.route) state.route->flush();
+    else if (state.audio) state.audio->flush();
     else if (state.video) state.video->flush();
     else state.simple(AirPlayEvent::Kind::FlushAudio);
   };
-  callbacks.audio_get_format = [](void* cls, unsigned char* codec, unsigned short* spf, bool*, bool*, uint64_t*) {
+  callbacks.audio_get_format = [](void* cls, unsigned char* codec, unsigned short* spf, bool* usingScreen, bool* isMedia, uint64_t*) {
     auto& state = Impl::self(cls);
     if (state.audio) {
       state.resetTrack();
-      state.audio->format(codec ? *codec : 0, spf ? *spf : 0);
+      if (state.route) {
+        state.route->format(codec ? *codec : 0, spf ? *spf : 0, usingScreen && *usingScreen, isMedia && *isMedia);
+      } else state.audio->format(codec ? *codec : 0, spf ? *spf : 0);
     }
     else if (state.video) state.video->audioFormat(codec ? *codec : 0, spf ? *spf : 0);
   };
@@ -197,7 +207,8 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     if (state.audio) {
       state.remote.reset();
       state.resetTrack();
-      state.audio->flush();
+      if (state.route) state.route->endAudio();
+      else state.audio->flush();
     }
   };
   if (audio) callbacks.audio_dacp = [](void* cls, const unsigned char* local, const unsigned char* peer,
@@ -217,13 +228,16 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     const uint32_t duration = *end - *start;
     const uint32_t elapsed = *current - *start;
     if (!duration || elapsed > duration || duration > 86400u * 44100u) return;
+    if (state.route) state.route->metadata();
     std::lock_guard lock(state.mutex);
     state.nowPlaying.progress = {elapsed, duration};
   };
   callbacks.audio_set_volume = [](void* cls, float value) {
     auto& state = Impl::self(cls);
+    if (state.route && (!std::isfinite(value) || (value != -144 && (value < -30 || value > 0)))) return;
+    // A sender can set gain before announcing whether it is mirroring.
     if (state.audio) state.audio->volume(value);
-    else state.setVolume(value);
+    if (!state.audio || state.route) state.setVolume(value);
   };
   callbacks.video_reset = [](void* cls, reset_type_t reason) {
     auto& state = Impl::self(cls);
@@ -231,7 +245,10 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
       if (state.audio) {
         state.remote.reset();
         state.resetTrack();
-        state.audio->flush();
+        if (state.route) {
+          state.route->reset();
+          state.setVolume(0);
+        } else state.audio->flush();
         state.audio->volume(0);
         return;
       }
@@ -243,7 +260,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   callbacks.conn_feedback = [](void* cls) {Impl::self(cls).simple(AirPlayEvent::Kind::Feedback);};
   callbacks.audio_set_client_volume = [](void* cls) {
     auto& state = Impl::self(cls);
-    if (state.audio) return state.audio->state().volumeDb;
+    if (state.audio && !state.route) return state.audio->state().volumeDb;
     std::lock_guard lock(state.mutex);
     return state.requestedVolumeDb;
   };
@@ -268,6 +285,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   try {
     // Startup of either worker is covered by the same rollback as transport.
+    if (audio && video) impl->route.emplace(*audio, *video);
     if (audio) audio->start();
     if (video) video->start(true, options.fps, options.startupCushionMs, options.audioBufferPercentile);
     impl->receiver = raop_init(&callbacks);
@@ -342,6 +360,7 @@ void AirPlaySession::stop() noexcept {
   impl->mdns.stop();
   if (impl->receiver) {raop_destroy(impl->receiver); impl->receiver = nullptr;}
   if (impl->discovery) {dnssd_destroy(impl->discovery); impl->discovery = nullptr;}
+  impl->route.reset();
   if (impl->audio) {impl->audio->stop(); impl->audio = nullptr;}
   if (impl->video) {impl->video->stop(); impl->video = nullptr;}
   std::lock_guard lock(impl->mutex);
@@ -399,6 +418,9 @@ bool AirPlaySession::poll(AirPlayEvent& event) {
   if (impl->events.empty()) return false;
   event = std::move(impl->events.front()); impl->events.pop_front();
   impl->queuedBytes -= event.bytes.size(); return true;
+}
+bool AirPlaySession::musicActive() const {
+  return impl->route && impl->route->musicActive();
 }
 double AirPlaySession::volumeDb() const {
   std::lock_guard lock(impl->mutex);

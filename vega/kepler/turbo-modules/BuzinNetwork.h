@@ -49,6 +49,7 @@ public:
   double getVideoMargin() override;
   void setVideoMargin(double percent) override;
   double startAirPlayVideo(double width, double height, double fps) override;
+  double startAirPlayCombined(double width, double height, double fps) override;
   bool supportsMediaSaving() override;
   bool getAirPlayAutoStart() override;
   void setAirPlayAutoStart(bool enabled) override;
@@ -124,6 +125,7 @@ public:
   void recordPlaybackState(std::string state, double seconds) override;
   std::string recordMediaCapabilities(double h264, double hevc, double aac) override;
 private:
+  double startMirror(double width, double height, double fps, bool music);
   double startAirPlayReceiver(bool audioMode, bool videoMode = false, AirPlayMirrorOptions options = {});
   AirPlayAudioWorker audio;
 #if BUZIN_MEDIA_SAVING
@@ -136,6 +138,7 @@ private:
   AirPlayVideoWorker video;
   AirPlaySession airplay;
   bool videoModeActive = false;
+  bool combinedMode = false, musicVisible = false;
   FCastTransport fcast;
   CastV2Transport castV2;
   SubtitleUpload subtitles;

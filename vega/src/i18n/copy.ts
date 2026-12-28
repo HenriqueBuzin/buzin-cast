@@ -152,7 +152,7 @@ export const portugueseShared = {
   downloadAction: 'Baixar vídeo',
   downloads: 'Biblioteca de downloads',
   downloadsEmpty: 'Nenhum vídeo baixado.',
-  autoStartHelp: 'Abre o receptor de espelhamento AirPlay ao iniciar o Buzin Cast',
+  autoStartHelp: 'Abre o AirPlay e os outros receptores selecionados ao iniciar o Buzin Cast',
   networkRecoveryHelp: 'Volta a anunciar receptores compatíveis e tenta retomar vídeos por URL quando a rede volta',
   off: 'desativado',
   on: 'ativado',

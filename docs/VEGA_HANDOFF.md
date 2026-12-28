@@ -1,5 +1,40 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Música e espelhamento no receptor principal
+
+Em **Receber → Iniciar · Buzin Cast**, a música e o espelhamento usam
+uma sessão AirPlay com o mesmo PIN. O aplicativo mostra capa, faixa e
+progresso quando disponíveis. Os comandos ficam associados ao emissor
+atual. Ao ativar a inicialização automática, o app abre essa mesma tela.
+O atalho individual de áudio mantém a opção de reprodução em segundo plano.
+
+O áudio segue para o decodificador de música ou acompanha a imagem
+espelhada. Se o emissor omitir os indicadores de modo, o receptor aguarda
+até 200 ms pelo vídeo e guarda no máximo 40 pacotes ou 256 KiB. O comando
+`FLUSH` descarta o áudio pendente e preserva o formato negociado.
+
+Os [testes do receptor](../vega/README.md#iniciar-o-receptor) usam um
+emissor de teste e um VVD isolado. No 2.0,
+`tools/test_vega_touch.py --receivers` verificou toque, seleção e foco. `tools/test_vega_receiver_hub.py`
+verificou a transição de FCast para Cast V2 com DLNA e AirPlay disponíveis.
+`tools/test_vega_msse.py --rtp` passou por dois ciclos em cada formato
+com amostras locais de AAC-LC, ALAC (`--alac`) e AAC-ELD (`--eld 480` e
+`--eld 512`). O teste de transporte e reprodução usa o roteador nativo
+da sessão conjunta.
+
+No build 56, `tools/test_vega_hub_audio.py --dacp-probe` passou nas
+edições geral e DE/AT nos simuladores ARM64 1.1, 1.2 e 2.0. A edição
+geral abriu pelo menu e a DE/AT usou `--auto-start`. Nas seis execuções,
+o teste conferiu PIN, volume, troca de títulos, toque em Próxima, tecla
+de reprodução, troca para o áudio do espelhamento na mesma porta e
+encerramento por Voltar. O teste usa a interface do app e negocia a
+sessão sem enviar pacotes de mídia. No 2.0, o atalho de áudio individual
+também passou no teste `tools/test_vega_airplay_audio.py` com `--dacp`,
+`--background` e `--media-keys`, incluindo a volta da tela inicial.
+
+Faltam a transmissão completa de um aparelho Apple, a medição de sincronia
+e o teste prolongado em uma Fire TV com Vega.
+
 ## Idioma da interface no Vega
 
 O app usa o idioma informado pelo `I18nManager` do Vega e atualiza os textos

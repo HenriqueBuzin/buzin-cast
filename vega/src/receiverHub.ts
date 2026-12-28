@@ -26,6 +26,7 @@ type HubEvents = {
   change: (snapshot: PlaybackSnapshot | null) => void;
   photo: (value: DlnaPhotoView | null) => void;
   pin: (value: string) => void;
+  music: (token: number | null) => void;
   approval: (request: HubApproval | null) => void;
   failure: () => void;
 };
@@ -63,6 +64,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
       surface = undefined;
     }
     if (!closed) {
+      if (protocol === 'mirror') {events.music(null);}
       events.ready(null);
       events.photo(null);
       events.change(null);
@@ -196,7 +198,10 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
       try {
         let receiver: Receiver;
         if (protocol === 'mirror') {
-          receiver = createAirPlayReceiver(ready, change, failure, listening, 'mirror', events.pin, authorize, undefined, component, slot);
+          receiver = createAirPlayReceiver(ready, change, failure, listening, 'mirror', events.pin, authorize,
+            undefined, component, slot, () => {
+              if (!closed && owner === 'mirror') {events.music(++generation);}
+            });
         } else if (protocol === 'fcast') {
           receiver = createFCastReceiver(ready, change, failure, listening, authorize, component, slot);
         } else if (protocol === 'castv2') {

@@ -9,6 +9,9 @@ type MediaCommand = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'fastFor
 type MediaCommands = Partial<Record<MediaCommand, (session: number) => void>> & {
   seek?: (seconds: number) => void;
 };
+// Music and video share a component. A later publish must restore its own
+// handler, and an old view must never clear the replacement's media session.
+const owners = new WeakMap<IComponentInstance, IMediaControlHandlerAsync>();
 let nextSessionId = 0;
 
 export function allocateMediaControlId() {
@@ -27,7 +30,7 @@ export function createMediaControlProvider(component: IComponentInstance, comman
 
   function activeSession(id?: IMediaSessionId) {
     const active = state?.id.id;
-    if (active === undefined || (id && id.id !== active)) {
+    if (owners.get(component) !== handler || active === undefined || (id && id.id !== active)) {
       throw new Error('Media control unavailable');
     }
     return active;
@@ -70,11 +73,11 @@ export function createMediaControlProvider(component: IComponentInstance, comman
     handleSetRating: unsupported,
     handleCustomAction: unsupported,
     async handleGetSessionState(id) {
-      return state && (!id || state.id.id === id.id) ? [state] : [];
+      return owners.get(component) === handler && state && (!id || state.id.id === id.id) ? [state] : [];
     },
     async handleGetMetadataInfo(id) {
       const active = state?.mediaInfo?.id;
-      if (!metadata || !active || active.contentId !== id.contentId || active.catalogName !== id.catalogName) {
+      if (owners.get(component) !== handler || !metadata || !active || active.contentId !== id.contentId || active.catalogName !== id.catalogName) {
         throw new Error('Media metadata unavailable');
       }
       return metadata;
@@ -85,15 +88,18 @@ export function createMediaControlProvider(component: IComponentInstance, comman
     if (!state) {return;}
     state = undefined;
     metadata = undefined;
+    if (owners.get(component) !== handler) {return;}
+    owners.delete(component);
     try {server?.updateMediaSessionStates([]);} catch { /* The OS can release the endpoint first. */ }
   }
 
   return {
     publish(next: MediaSessionState, info?: IMediaMetadata) {
       try {
-        if (!server) {
+        if (!server || owners.get(component) !== handler) {
           const endpoint = MediaControlServerComponentAsync.getOrMakeServer();
           endpoint.setHandlerForComponent(handler, component);
+          owners.set(component, handler);
           server = endpoint;
         }
         state = next;

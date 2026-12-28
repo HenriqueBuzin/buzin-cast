@@ -114,35 +114,24 @@ test('restaura a tela de áudio em uma nova abertura e mantém sua seleção ao 
   remoteKey('BACK', 'RELEASED');
   expect(restored.getByRole('button', {name: 'Áudio AirPlay'}).props.hasTVPreferredFocus).toBe(true);
   restored.unmount();
-  expect(render(<App />).getByText('mirror')).toBeTruthy();
+  expect(render(<App />).getByText('hub')).toBeTruthy();
 });
 
 test('usa a preferência independente de espelhamento se o estado de retorno estiver inválido', () => {
   jest.mocked(Network.shouldRestoreAirPlayAudio).mockImplementationOnce(() => {throw new Error('invalid restore state');});
   jest.mocked(Network.getAirPlayAutoStart).mockReturnValueOnce(true);
-  expect(render(<App />).getByText('mirror')).toBeTruthy();
+  expect(render(<App />).getByText('hub')).toBeTruthy();
 });
 
 test('inicia o AirPlay quando habilitado e permite encerrar o receptor com Voltar', () => {
   jest.mocked(Network.getAirPlayAutoStart).mockReturnValueOnce(true);
   const screen = render(<App />);
-  expect(screen.getByText('mirror')).toBeTruthy();
-  remoteKey('BACK', 'RELEASED');
-  expect(screen.queryByText('mirror')).toBeNull();
-  expect(screen.getByRole('button', {name: 'Espelhamento AirPlay'}).props.hasTVPreferredFocus).toBe(true);
-  remoteKey('BACK', 'RELEASED');
-  expect(screen.getByRole('button', {name: 'Receber'})).toBeTruthy();
-});
-
-test('o início automático inclui os protocolos selecionados e ignora uma seleção inválida', () => {
-  jest.mocked(Network.getAirPlayAutoStart).mockReturnValueOnce(true).mockReturnValueOnce(true);
-  jest.mocked(Network.getReceiverProtocols).mockReturnValueOnce(2).mockReturnValueOnce(-1);
-  const screen = render(<App />);
   expect(screen.getByText('hub')).toBeTruthy();
   remoteKey('BACK', 'RELEASED');
+  expect(screen.queryByText('hub')).toBeNull();
   expect(screen.getByRole('button', {name: 'Iniciar · Buzin Cast'}).props.hasTVPreferredFocus).toBe(true);
-  screen.unmount();
-  expect(render(<App />).getByText('mirror')).toBeTruthy();
+  remoteKey('BACK', 'RELEASED');
+  expect(screen.getByRole('button', {name: 'Receber'})).toBeTruthy();
 });
 
 test('abre o menu quando não consegue ler a preferência de início', () => {

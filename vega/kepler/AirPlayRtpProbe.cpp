@@ -1,5 +1,6 @@
 #include "AirPlayRtpProbe.h"
 #include "turbo-modules/AirPlayAudioCallbacks.h"
+#include "turbo-modules/AirPlayAudioRoute.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -52,6 +53,14 @@ struct AirPlayRtpProbe::Impl {
   unsigned sessionEnds = 0;
   static constexpr uint32_t baseRtp = 0xfffff000;
   std::atomic<bool> closing{false}, mismatch{false};
+  // A music fixture must reach MSSE without feeding a second decoder.
+  struct UnexpectedMirror {
+    std::atomic<bool>& mismatch;
+    void audioFormat(int, int) {mismatch = true;}
+    void audioSample(const uint8_t*, size_t, int, uint64_t) {mismatch = true;}
+    void flush() {mismatch = true;}
+  } mirror{mismatch};
+  AirPlayAudioRoute<AirPlayAudioWorker, UnexpectedMirror> route{worker, mirror};
   std::atomic<uint64_t> received{0}, timed{0}, duplicateCount{0};
   std::thread timing;
   Impl(AirPlayAudioWorker& output, const std::vector<std::vector<uint8_t>>& input, int ct, int frameSamples)
@@ -81,9 +90,9 @@ struct AirPlayRtpProbe::Impl {
       }
       ++self.received;
       if (frame->ntp_time_local && frame->ntp_time_remote) ++self.timed;
-      forwardAirPlayAudio(self.worker, frame);
+      forwardAirPlayAudio(self.route, frame);
     };
-    callbacks.audio_flush = [](void* cls) {static_cast<Impl*>(cls)->worker.flush();};
+    callbacks.audio_flush = [](void* cls) {static_cast<Impl*>(cls)->route.flush();};
     callbacks.audio_set_volume = [](void* cls, float db) {static_cast<Impl*>(cls)->worker.volume(db);};
     callbacks.audio_stop_coverart_rendering = [](void* cls) {++static_cast<Impl*>(cls)->sessionEnds;};
     timing_protocol_t protocol = NTP;
@@ -117,7 +126,7 @@ struct AirPlayRtpProbe::Impl {
     unsigned char ct = static_cast<unsigned char>(codec); unsigned int rate = 44100;
     raop_rtp_start_audio(rtp.get(), &remoteControl, &controlPort, &dataPort, &ct, &rate);
     if (!controlPort || !dataPort || !raop_rtp_is_running(rtp.get())) throw std::runtime_error("Native RTP sockets did not start");
-    worker.format(codec,spf);
+    route.format(codec, spf, false, true);
   }
 };
 AirPlayRtpProbe::AirPlayRtpProbe(AirPlayAudioWorker& worker, const std::vector<std::vector<uint8_t>>& fixture, int codec, int spf)
@@ -154,6 +163,7 @@ void AirPlayRtpProbe::stop() {
   impl->rtp.reset(); impl->ntp.reset(); impl->closing = true;
   if (impl->timing.joinable()) impl->timing.join();
   if (impl->sessionEnds != 1) throw std::runtime_error("RTP session end was not delivered exactly once");
+  if (!impl->route.musicActive()) throw std::runtime_error("RTP music was not routed to the audio worker");
   // Rebinding without reuse flags proves the native receiver's sockets closed.
   for (const auto port : {impl->controlPort, impl->dataPort, impl->ntpPort}) {
     const int fd = socket(AF_INET, SOCK_DGRAM, 0);
