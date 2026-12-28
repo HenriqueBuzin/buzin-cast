@@ -4,6 +4,7 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <algorithm>
 #include <atomic>
 #include <cctype>
 #include <cerrno>
@@ -20,6 +21,7 @@ namespace {
 using Clock = std::chrono::steady_clock;
 constexpr size_t MaxBytes = 8*1024*1024;
 constexpr size_t MaxChunks = 2048;
+constexpr size_t ReadBatchBytes = 64*1024;
 void nonblocking(int fd) {
   const auto flags = fcntl(fd,F_GETFL,0);
   if (flags < 0 || fcntl(fd,F_SETFL,flags|O_NONBLOCK)) throw std::runtime_error("Local stream socket setup failed");
@@ -39,12 +41,14 @@ std::string token() {
 }
 }
 struct LocalVideoStream::Impl {
+  enum class Consumer {None, Http, Direct};
   mutable std::mutex mutex;
   std::condition_variable changed;
   std::deque<std::vector<uint8_t>> queue;
   LocalVideoStreamState observation;
   std::atomic<bool> closing{true};
   bool ended = false;
+  Consumer consumer = Consumer::None;
   size_t queuedChunks = 0;
   int listener = -1;
   std::string path;
@@ -117,9 +121,16 @@ struct LocalVideoStream::Impl {
     }
     const std::string headers = "HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nCache-Control: no-store\r\nAccept-Ranges: none\r\nConnection: close\r\n";
     if (head) {text(fd,headers+"\r\n"); return false;}
-    if (!text(fd,headers+"Transfer-Encoding: chunked\r\n\r\n")) return false;
-    {std::lock_guard lock(mutex); observation.connected = true; changed.notify_all();}
-    return true;
+    {
+      std::lock_guard lock(mutex);
+      if (closing || consumer != Consumer::None) return false;
+      consumer = Consumer::Http;
+    }
+    const bool sent = text(fd,headers+"Transfer-Encoding: chunked\r\n\r\n");
+    std::lock_guard lock(mutex);
+    if (sent) {observation.connected = true; changed.notify_all();}
+    else consumer = Consumer::None;
+    return sent;
   }
   void stream(int fd) {
     for (;;) {
@@ -175,7 +186,15 @@ std::string LocalVideoStream::start() {
     socklen_t size = sizeof(address);
     if (getsockname(fd,reinterpret_cast<sockaddr*>(&address),&size)) throw std::runtime_error("Could not query local media listener");
     impl->listener = fd;
-    {std::lock_guard lock(impl->mutex); impl->observation = {}; impl->observation.released = false; impl->ended = false; impl->queuedChunks = 0; impl->closing = false;}
+    {
+      std::lock_guard lock(impl->mutex);
+      impl->observation = {};
+      impl->observation.released = false;
+      impl->ended = false;
+      impl->consumer = Impl::Consumer::None;
+      impl->queuedChunks = 0;
+      impl->closing = false;
+    }
     std::string url = "http://127.0.0.1:"+std::to_string(ntohs(address.sin_port))+impl->path;
     impl->worker = std::thread([this] {impl->run();});
     return url;
@@ -195,6 +214,43 @@ void LocalVideoStream::write(const uint8_t* bytes, size_t size) {
   }
   if (impl->closing || impl->ended || !impl->observation.error.empty()) throw std::runtime_error("Local media stream is closed");
   impl->queue.emplace_back(bytes,bytes+size); ++impl->queuedChunks; impl->observation.queuedBytes += size; impl->changed.notify_all();
+}
+LocalVideoRead LocalVideoStream::read() {
+  using Status = LocalVideoRead::Status;
+  std::lock_guard lock(impl->mutex);
+  if (impl->closing || !impl->observation.error.empty() ||
+      impl->consumer == Impl::Consumer::Http) return {};
+  impl->consumer = Impl::Consumer::Direct;
+  impl->observation.connected = true;
+  impl->observation.direct = true;
+  if (impl->queue.empty()) {
+    if (!impl->ended) return {Status::Pending, {}};
+    impl->observation.complete = true;
+    impl->changed.notify_all();
+    return {Status::End, {}};
+  }
+  auto& first = impl->queue.front();
+  if (first.size() > ReadBatchBytes) {
+    // Keep reads bounded even if the producer writes large chunks.
+    std::vector<uint8_t> bytes(first.begin(), first.begin() + ReadBatchBytes);
+    first.erase(first.begin(), first.begin() + ReadBatchBytes);
+    impl->observation.queuedBytes -= bytes.size();
+    impl->observation.sentBytes += bytes.size();
+    impl->changed.notify_all();
+    return {Status::Data, std::move(bytes)};
+  }
+  std::vector<uint8_t> bytes;
+  bytes.reserve(std::min(ReadBatchBytes, impl->observation.queuedBytes));
+  while (!impl->queue.empty() && bytes.size() + impl->queue.front().size() <= ReadBatchBytes) {
+    const auto& chunk = impl->queue.front();
+    bytes.insert(bytes.end(), chunk.begin(), chunk.end());
+    impl->queue.pop_front();
+    --impl->queuedChunks;
+  }
+  impl->observation.queuedBytes -= bytes.size();
+  impl->observation.sentBytes += bytes.size();
+  impl->changed.notify_all();
+  return {Status::Data, std::move(bytes)};
 }
 void LocalVideoStream::finish() {
   std::lock_guard lock(impl->mutex);

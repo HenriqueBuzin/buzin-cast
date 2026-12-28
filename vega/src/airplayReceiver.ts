@@ -26,6 +26,7 @@ export function createAirPlayReceiver(
   let token = 0;
   let port = 0;
   let closed = false;
+  let legacyMirrorPlayback = false;
   let ownsMedia = false;
   let downloadUrl = '';
   let snapshot: PlaybackSnapshot | null = null;
@@ -82,6 +83,7 @@ export function createAirPlayReceiver(
     if (closed) {return;}
     player = ready;
     try {
+      legacyMirrorPlayback = mode !== 'url' && /^1\./.test(Network.getVegaOsVersion());
       let mirrorMode: MirrorVideoMode | undefined;
       if (mode === 'relay') {
         const endpoint = object(JSON.parse(Network.startRelayReceiver()));
@@ -143,7 +145,12 @@ export function createAirPlayReceiver(
           if (!session || !player) {throw new Error('Player is not ready');}
           lastPlay = Date.now();
           endMedia(); ownsMedia = true;
-          session.load(mode === 'url' ? request : {...request, recoverNetwork: false});
+          if (mode === 'url') {session.load(request);}
+          else {
+            session.load({...request, recoverNetwork: false, ...(legacyMirrorPlayback && {
+              readMirrorPlayback: () => Network.readMirrorPlayback(url, mode === 'relay'),
+            })});
+          }
           if (mode === 'url') {downloadUrl = request.url;}
           onReady(token);
         } else if (event.kind === 'stop') {

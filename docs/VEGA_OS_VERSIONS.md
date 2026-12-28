@@ -43,6 +43,29 @@ reprodução local após a calibração.
   com a configuração e o lock para React Native 0.72 em `vega-rn072/`.
 - OS 1.2 e 2.0 cabem em uma só linha pelo intervalo do manifesto.
 
+## Espelhamento e retransmissão no Vega OS 1.x
+
+Nos candidatos 1.1 e 1.2, o player recebe pelo Media Source Extensions o
+MP4 fragmentado que o Buzin Cast gera para espelhamento AirPlay e
+Retransmissão Buzin. O app só lê a saída da sessão atual e descarta trechos
+já reproduzidos. Enquanto o emissor mantém o primeiro quadro, o player
+avança com o áudio e retoma o vídeo quando chegam novos quadros. No 2.0,
+o player lê a saída local pela URL do app.
+
+O teste ARM64 na edição geral abriu a tela real de Retransmissão Buzin
+nos simuladores 1.1 e 1.2. Com H.264 e áudio PCM sintéticos, o relógio
+avançou antes de chegar o segundo quadro, continuou depois da retomada
+do vídeo e o player foi liberado ao pressionar Voltar. O espelhamento
+com um emissor AirPlay real e a validação física seguem pendentes.
+
+Com Appium e o SDK do simulador em execução, repita com o VPKG
+do candidato correspondente.
+
+```sh
+python3 tools/test_vega_relay.py --serial emulator-5554 --app-receiver --static-first \
+  --vpkg caminho/do/buzincast_aarch64.vpkg
+```
+
 ## Candidatos `vega/` para OS 1.2
 
 O build de compatibilidade altera o mínimo no manifesto da pasta temporária

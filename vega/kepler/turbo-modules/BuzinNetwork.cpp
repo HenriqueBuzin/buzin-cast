@@ -15,6 +15,7 @@
 #include <regex>
 #include <stdexcept>
 #include <random>
+#include <openssl/evp.h>
 
 namespace BuzinNetworkTurboModule {
 namespace {
@@ -50,6 +51,21 @@ std::string BuzinNetwork::getVegaOsVersion() {
     if (std::regex_match(line, match, versionLine)) return match[1].matched ? match[1].str() : match[2].str();
   }
   return {};
+}
+std::string BuzinNetwork::readMirrorPlayback(std::string url, bool relay) {
+  auto result = relay ? relayReceiver.read(url) : video.read(url);
+  switch (result.status) {
+    case LocalVideoRead::Status::Closed: return "closed";
+    case LocalVideoRead::Status::Pending: return {};
+    case LocalVideoRead::Status::End: return "end";
+    case LocalVideoRead::Status::Data: {
+      std::string encoded(4 * ((result.bytes.size() + 2) / 3) + 1, '\0');
+      encoded.resize(EVP_EncodeBlock(reinterpret_cast<unsigned char*>(encoded.data()),
+                                     result.bytes.data(), static_cast<int>(result.bytes.size())));
+      return encoded;
+    }
+  }
+  return "closed";
 }
 std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/receiver-name"); }
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }

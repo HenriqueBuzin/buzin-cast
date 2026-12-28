@@ -34,6 +34,7 @@ public:
 
   virtual std::string getReport() = 0;
   virtual std::string getVegaOsVersion() = 0;
+  virtual std::string readMirrorPlayback(std::string url, bool relay) = 0;
   virtual std::string getReceiverName() = 0;
   virtual void setReceiverName(std::string name) = 0;
   virtual double getAirPlayPort() = 0;

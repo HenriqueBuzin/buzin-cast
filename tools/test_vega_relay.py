@@ -11,8 +11,11 @@ import re
 import socket
 import struct
 import subprocess
+from threading import Event
 import time
 from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+import xml.etree.ElementTree as ET
 from vega_receiver_navigation import open_receiver
 
 from cryptography.hazmat.primitives.ciphers.aead import AESGCM
@@ -21,6 +24,8 @@ from test_vega_local_video import AirPlayResponse
 from test_vega_msse_video import make_fixture
 
 PREFIX = '/data/buzin-relay-probe'
+STATIC_SECONDS = 6
+VIDEO_PACKET = 1
 
 
 class Sender:
@@ -56,8 +61,10 @@ class Sender:
         assert self.aead.decrypt(nonce, self.read(size), struct.pack('>Q', seq)) == b'ready'
 
 
-def media_packets(directory):
-    _, fixture, _ = make_fixture(directory, annex_b=True)
+def media_packets(directory, static_first=False):
+    duration = STATIC_SECONDS + 2 if static_first else 3
+    _, fixture, _ = make_fixture(directory, annex_b=True,
+                                 static_until_ms=STATIC_SECONDS * 1000 if static_first else None)
     width, height, config_size = struct.unpack_from('<III', fixture)
     offset = 12 + config_size
     count, = struct.unpack_from('<I', fixture, offset)
@@ -67,13 +74,13 @@ def media_packets(directory):
     for _ in range(count):
         pts, _, _, size = struct.unpack_from('<IIII', fixture, offset)
         offset += 16
-        if pts < 3000:
+        if pts < duration * 1000:
             timestamp = epoch + pts * 1_000_000
-            video.append((timestamp, struct.pack('>BQII?I', 1, timestamp, width, height, False, size)
+            video.append((timestamp, struct.pack('>BQII?I', VIDEO_PACKET, timestamp, width, height, False, size)
                           + fixture[offset:offset + size]))
         offset += size
     pcm = subprocess.check_output([
-        'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', 'sine=frequency=997:sample_rate=44100:duration=3',
+        'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'sine=frequency=997:sample_rate=44100:duration={duration}',
         '-ac', '2', '-f', 's16le', '-'], timeout=20)
     audio = []
     for offset in range(0, len(pcm), 352 * 4):
@@ -88,15 +95,21 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--vpkg', type=Path, required=True)
-    parser.add_argument('--runner', type=Path, required=True)
+    case = parser.add_mutually_exclusive_group(required=True)
+    case.add_argument('--runner', type=Path)
+    case.add_argument('--app-receiver', action='store_true',
+                      help='Use the app relay screen and its own player via Appium on port 4723')
+    parser.add_argument('--static-first', action='store_true', help='Hold the first video frame while PCM continues')
     parser.add_argument('--output', type=Path, default=Path('build/vega-relay-checks'))
     args = parser.parse_args()
     package_id = 'com.buzincast.tv.deat' if args.edition == 'deat' else 'com.buzincast.tv'
     component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the Vega virtual device is allowed')
+    if args.static_first and not args.app_receiver:
+        parser.error('--static-first requires --app-receiver')
     args.output.mkdir(parents=True, exist_ok=True)
-    fixture = media_packets(args.output)
+    fixture = media_packets(args.output, args.static_first)
 
     def vega(*command, data=None, timeout=30):
         return subprocess.run(['vega', *command], input=data, capture_output=True,
@@ -110,6 +123,11 @@ def main():
 
     def key(value):
         shell('inputd-cli', 'button_press', 'KEY_' + value)
+
+    def launch():
+        if component in shell('vlcm', 'list', '--app-id', component):
+            shell('vlcm', 'terminate-app', '--pkg-id', package_id)
+        vega('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
 
     def wait(predicate, seconds=12):
         deadline = time.monotonic() + seconds
@@ -127,9 +145,9 @@ def main():
         return set(re.findall(r'^tcp\s+\d+\s+\d+\s+0\.0\.0\.0:(\d+)\s+\S+\s+LISTEN',
                               shell('netstat', '-ltn'), re.M))
 
-    def playback(state):
+    def playback(state, min_seconds=0.6):
         result = json.loads(sandbox('cat', '/data/playback-state.json'))
-        return result.get('state') == state and (state != 'playing' or result.get('seconds', 0) > 0.6)
+        return result.get('state') == state and (state != 'playing' or result.get('seconds', 0) > min_seconds)
 
     forwards = []
     def forward(port):
@@ -140,7 +158,7 @@ def main():
         vega('device', 'stop-port-forwarding', '--device', args.serial, '--port', str(port), '--forward', 'true')
         forwards.remove(port)
 
-    def send_media(port, code, faults):
+    def send_media(port, code, faults, resumed=None):
         if faults:
             wrong = ('B' if code[0] == 'A' else 'A') + code[1:]
             with socket.create_connection(('127.0.0.1', port), timeout=5) as candidate:
@@ -159,16 +177,78 @@ def main():
                 delay = begin + (timestamp - first) / 1e9 - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
+                if resumed is not None and packet[0] == VIDEO_PACKET and timestamp > first:
+                    resumed.set()
                 client.send(packet)
             client.send(b'\x03')
 
+    def check_app_receiver():
+        http = build_opener(ProxyHandler({}))
+        toolkit_flag = '/tmp/automation-toolkit.enable'
+        created_flag = False
+        session = None
+        def appium(path, body=None, method=None):
+            request = Request(f'http://127.0.0.1:4723{path}',
+                              data=json.dumps(body).encode() if body is not None else None,
+                              headers={'Content-Type': 'application/json'}, method=method)
+            with http.open(request, timeout=20) as response:
+                return json.load(response)['value']
+
+        def pairing():
+            tree = ET.fromstring(appium(f'/session/{session}/source'))
+            app = tree.find(f".//app[@appName='{package_id}']")
+            if app is None:
+                return None
+            texts = [text.text or '' for text in app.iter('text')]
+            address = next((label for label in texts if re.fullmatch(r'\d+(?:\.\d+){3}:\d+', label)), '')
+            code = next((label for label in texts if re.fullmatch(r'[A-HJ-NP-Z2-9]{4}(?:-[A-HJ-NP-Z2-9]{4}){2}', label)), '')
+            return (int(address.split(':')[1]), code.replace('-', '')) if address and code else None
+
+        try:
+            created_flag = shell(f'if test -e {toolkit_flag}; then echo existing; '
+                                 f'else touch {toolkit_flag} && echo enabled; fi').strip() == 'enabled'
+            launch()
+            session = appium('/session', {'capabilities': {'alwaysMatch': {
+                'platformName': 'Kepler', 'appium:automationName': 'automation-toolkit/JSON-RPC',
+                'kepler:device': f'vda://{args.serial}', 'kepler:appURL': component,
+            }, 'firstMatch': [{}]}})['sessionId']
+            sandbox('rm', '-f', '/data/playback-state.json')
+            open_receiver(shell, 'relay')
+            port, code = wait(pairing)
+            forward(port)
+            resumed = Event() if args.static_first else None
+            with ThreadPoolExecutor(max_workers=1) as task:
+                send = task.submit(send_media, port, code, False, resumed)
+                wait(lambda: playback('playing', 2 if resumed is not None else 0.6))
+                if resumed is not None:
+                    assert not resumed.is_set(), 'Playback did not advance on the still picture'
+                    wait(lambda: playback('playing', STATIC_SECONDS + 0.1))
+                    assert resumed.is_set(), 'Producer did not send the next picture'
+                send.result(timeout=8)
+            key('BACK')
+            wait(lambda: playback('released'))
+            wait(lambda: str(port) not in port_list())
+            version = re.search(r'^OS_VERSION="?([\d.]+)"?$', shell('cat', '/etc/os-release'), re.M)
+            print(json.dumps({'passed': True, 'physicalValidation': False, 'edition': args.edition,
+                              'osVersion': version[1] if version else None,
+                              'relayAppReceiver': True, 'vegaPlayerClock': True,
+                              'staticPictureBeforeVideoResumed': args.static_first, 'releasedOnBack': True}))
+        finally:
+            try:
+                if session:
+                    appium(f'/session/{session}', method='DELETE')
+            finally:
+                if created_flag:
+                    shell('rm', '-f', toolkit_flag)
+
     assert re.search(rf'^{re.escape(args.serial)}\s+device\b', vega('exec', 'vda', 'devices'), re.M)
-    if component in shell('vlcm', 'list', '--app-id', component):
-        shell('vlcm', 'terminate-app', '--pkg-id', package_id)
-    vega('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
     probe_files = [PREFIX + suffix for suffix in ('-url', '-state', '-endpoint.json')]
     producer = None
     try:
+        if args.app_receiver:
+            check_app_receiver()
+            return
+        launch()
         baseline = port_list()
         open_receiver(shell, 'relay')
         offered = wait(lambda: port_list() - baseline)
@@ -243,7 +323,8 @@ def main():
             producer.wait(timeout=8)
         for port in reversed(forwards[:]):
             remove_forward(port)
-        sandbox('rm', '-f', PREFIX, *probe_files)
+        if not args.app_receiver:
+            sandbox('rm', '-f', PREFIX, *probe_files)
 
 
 if __name__ == '__main__':

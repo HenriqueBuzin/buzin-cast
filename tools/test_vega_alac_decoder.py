@@ -41,7 +41,8 @@ def main():
              prefix / 'lib/libavutil.a', '-lm', '-pthread', '-o', executable])
         run([executable, output / 'packet.bin'])
         transcoder_sources = [ROOT / 'vega/kepler/turbo-modules/AlacDecoder.cpp',
-                              ROOT / 'vega/kepler/turbo-modules/AlacAacTranscoder.cpp']
+                              ROOT / 'vega/kepler/turbo-modules/AlacAacTranscoder.cpp',
+                              ROOT / 'vega/kepler/turbo-modules/PcmAacEncoder.cpp']
         mux_test = output / 'h264-mux-test'
         run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
              f'-I{prefix / "include"}', ROOT / 'vega/test/H264Fmp4MuxerTest.cpp',

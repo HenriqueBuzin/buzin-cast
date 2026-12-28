@@ -555,6 +555,14 @@ bool AirPlayVideoWorker::poll(AirPlayVideoCommand& command) {
   if (!impl->command) return false;
   command = std::move(*impl->command); impl->command.reset(); return true;
 }
+LocalVideoRead AirPlayVideoWorker::read(const std::string& url) {
+  std::shared_ptr<VideoSampleSink> sink;
+  {
+    std::lock_guard lock(impl->mutex);
+    sink = impl->active;
+  }
+  return sink ? sink->read(url) : LocalVideoRead{};
+}
 AirPlayVideoState AirPlayVideoWorker::state() const {std::lock_guard lock(impl->mutex); return impl->observation;}
 bool AirPlayVideoWorker::healthy() const {
   std::lock_guard lock(impl->mutex);

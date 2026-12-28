@@ -20,7 +20,7 @@ struct AirPlayVideoCommand {
 };
 
 // Copies bounded transport callbacks. All mux/player ownership belongs to its
-// native worker. Only a local URL/control command may cross to JavaScript.
+// native worker. Legacy players can consume bounded chunks by output URL.
 // Initial implementation expects low-delay H.264 (no reordered pictures).
 class AirPlayVideoWorker {
 public:
@@ -40,6 +40,7 @@ public:
   void disconnect() noexcept;
   void end() noexcept;
   bool poll(AirPlayVideoCommand& command);
+  LocalVideoRead read(const std::string& url);
   AirPlayVideoState state() const;
   bool healthy() const;
 private:

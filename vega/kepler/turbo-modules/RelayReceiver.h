@@ -13,6 +13,7 @@ public:
   Endpoint start();
   std::string state() const;
   bool poll(AirPlayVideoCommand& command);
+  LocalVideoRead read(const std::string& url) {return video.read(url);}
   void stop() noexcept;
 
 private:

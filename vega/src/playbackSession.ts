@@ -5,6 +5,7 @@ import {MediaId} from '@amazon-devices/kepler-media-types';
 import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createAdaptivePlayback} from './adaptivePlayback';
+import {createMirrorPlayback} from './mirrorPlayback';
 import {allocateMediaControlId, createMediaControlProvider, mediaTime} from './mediaControlProvider';
 
 export type PlaybackState =
@@ -26,6 +27,7 @@ export type PlaybackRequest = {
   mimeType?: string;
   autoplay?: boolean;
   recoverNetwork?: boolean;
+  readMirrorPlayback?: () => string;
 };
 
 type PlaybackControls = {
@@ -69,6 +71,7 @@ export function createPlaybackSession(
   let sourceStarted = false;
   let sourceReady = false;
   let adaptive: ReturnType<typeof createAdaptivePlayback> | undefined;
+  let mirror: ReturnType<typeof createMirrorPlayback> | undefined;
   let sourceBarrier: Promise<void> = Promise.resolve();
   let failed = false;
   let closed = false;
@@ -134,6 +137,8 @@ export function createPlaybackSession(
     // Interrupt an in-flight manifest request before waiting on its load.
     const interrupted = adaptive?.stop();
     interrupted?.catch(() => {});
+    mirror?.stop();
+    mirror = undefined;
     sourceBarrier = sourceBarrier.catch(() => {}).then(async () => {
       await interrupted;
       adaptive = undefined;
@@ -141,7 +146,12 @@ export function createPlaybackSession(
       const volumeAtLoad = volume;
       player.volume = volumeAtLoad;
       sourceStarted = true;
-      if (source.mimeType) {
+      if (source.readMirrorPlayback) {
+        mirror = createMirrorPlayback(player, source.readMirrorPlayback, () => {
+          if (generation === sourceGeneration) {handleError(false);}
+        });
+        mirror.load();
+      } else if (source.mimeType) {
         const initialPosition = position ?? 0;
         adaptive = createAdaptivePlayback(player, (retryable) => {
           if (generation === sourceGeneration) {handleError(retryable);}
@@ -288,6 +298,7 @@ export function createPlaybackSession(
     }
     failed = true;
     cancelRetry();
+    mirror?.stop();
     if (timer) {
       clearInterval(timer);
       timer = undefined;
@@ -477,6 +488,8 @@ export function createPlaybackSession(
       position = undefined;
       clearMediaControls();
       adaptive?.stop().catch(() => {});
+      mirror?.stop();
+      mirror = undefined;
     },
     setVolume(value: number) {
       if (!Number.isFinite(value) || value < 0 || value > 1) {
@@ -519,6 +532,7 @@ export function createPlaybackSession(
       closed = true;
       clearMediaControls();
       cancelRetry();
+      mirror?.stop();
       if (timer) {
         clearInterval(timer);
       }

@@ -1,12 +1,21 @@
 #include "../kepler/turbo-modules/Fmp4VideoOutput.h"
 #include "../kepler/turbo-modules/H264Fmp4Muxer.h"
+#include "../kepler/turbo-modules/RelaySender.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <atomic>
 #include <cassert>
 #include <chrono>
+#include <cstdlib>
 #include <thread>
+
+// This host test provides no relay sender. The VVD relay test exercises it.
+void RelaySender::video(int, int, const std::vector<uint8_t>&, const std::vector<uint8_t>&, int64_t) noexcept {
+  std::abort();
+}
+void RelaySender::audio(int, const std::vector<uint8_t>&, int64_t) noexcept {std::abort();}
+void RelaySender::endSource() noexcept {std::abort();}
 
 namespace {
 const std::vector<uint8_t> parameters{0,0,0,1,0x67,0x42,0xc0,0x0c,0xda,0x05,0x06,0x7e,0x7c,0x04,0x40,0,0,3,0,0x40,0,0,7,0x83,0xc5,0x0a,0xa8,0,0,0,1,0x68,0xce,0x0f,0xc8};
@@ -80,6 +89,25 @@ int main() {
     output.finish(); output.finish(); output.waitFinished(); consumer.join();
     assert(received == expected && output.state().complete && output.state().sentBytes == expected.size());
     output.stop(); output.stop(); assert(output.state().released && output.state().queuedBytes == 0); target.released();
+  }
+  {
+    using Status = LocalVideoRead::Status;
+    const auto url = output.start(320,180,parameters);
+    assert(output.read(previous).status == Status::Closed && !output.state().connected);
+    output.append(idr,0,0,66667);
+    output.append(delta,66667,66667,66667);
+    output.finish();
+    std::vector<uint8_t> received;
+    for (;;) {
+      auto batch = output.read(url);
+      if (batch.status == Status::End) break;
+      assert(batch.status == Status::Data);
+      received.insert(received.end(),batch.bytes.begin(),batch.bytes.end());
+    }
+    output.waitFinished();
+    assert(received == expected && output.state().direct && output.state().sentBytes == expected.size());
+    output.stop();
+    assert(output.read(url).status == Status::Closed);
   }
   {
     const std::vector<uint8_t> aac{0x21,0x10,0x04,0x60,0x8c,0x1c};

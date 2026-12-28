@@ -2,12 +2,14 @@
 /* global globalThis */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {createAirPlayReceiver} from '../src/airplayReceiver';
-import {createPlaybackSession} from '../src/playbackSession';
+import {createPlaybackSession, type PlaybackRequest} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 const {URL: StandardURL} = jest.requireActual<{URL: typeof URL}>('url');
 jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
 jest.mock('../src/playbackSession', () => ({createPlaybackSession: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
+  getVegaOsVersion: jest.fn(() => '2.0'),
+  readMirrorPlayback: jest.fn(),
   startAirPlayUrl: jest.fn(() => 7001), stopAirPlayUrl: jest.fn(),
   startAirPlayVideo: jest.fn(() => 7002), getExperienceProfile: jest.fn(() => 'default'),
   pollAirPlayCommand: jest.fn(), updateAirPlayState: jest.fn(),
@@ -21,7 +23,7 @@ afterEach(() => {jest.useRealTimers(); jest.clearAllMocks(); globalThis.URL = or
 function setup(mode: 'url' | 'mirror' | 'relay' = 'url') {
   const packets: string[] = [];
   const player = {duration: 8, playbackRate: 1, currentTime: 0, pause: jest.fn(), play: jest.fn(() => Promise.resolve())};
-  const media = {load: jest.fn(() => Promise.resolve()), clearSource: jest.fn(),
+  const media = {load: jest.fn((_request: PlaybackRequest) => Promise.resolve()), clearSource: jest.fn(),
     setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
     setPlaying: jest.fn(), seek: jest.fn(), setSpeed: jest.fn(),
     togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
@@ -93,6 +95,19 @@ test('vídeo nativo troca URLs locais sem bloquear mudanças rápidas de formato
   receiver.togglePause(); expect(media.togglePause).not.toHaveBeenCalled();
   expect(failed).not.toHaveBeenCalled();
   receiver.stop(); expect(Network.stopAirPlayUrl).toHaveBeenCalledTimes(1);
+});
+
+test.each(['mirror', 'relay'] as const)('Vega 1.x lê apenas a saída local de %s', mode => {
+  jest.mocked(Network.getVegaOsVersion).mockReturnValueOnce('1.2');
+  const {receiver, send, media} = setup(mode);
+  const url = `http://127.0.0.1:43210/${'a'.repeat(64)}.mp4`;
+  send('mirror', 0, url);
+  const request = media.load.mock.calls[0][0];
+  expect(request.recoverNetwork).toBe(false);
+  expect(request.readMirrorPlayback).toBeDefined();
+  request.readMirrorPlayback?.();
+  expect(Network.readMirrorPlayback).toHaveBeenCalledWith(url, mode === 'relay');
+  receiver.stop();
 });
 
 test.each(['https://example.com/video.mp4', 'http://127.0.0.1:1234/guessable.mp4', 'file:///data/private.mp4'])(

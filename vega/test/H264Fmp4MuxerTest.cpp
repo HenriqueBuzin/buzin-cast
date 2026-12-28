@@ -90,13 +90,17 @@ void verifyAvTimeline(bool audioFirst, int samples, const char* exportPath) {
 }
 
 void verifyAlacConversion(const std::vector<uint8_t>& alac) {
+  AlacAacTranscoder overlapping([](const std::vector<uint8_t>&, int64_t) {});
+  overlapping.append(alac,3528);
+  refuses([&] {overlapping.append(alac,3529);});
+  refuses([&] {overlapping.append(alac,8820);});
+
   std::vector<int64_t> timestamps;
   AlacAacTranscoder transcoder([&](const std::vector<uint8_t>& packet, int64_t pts) {
     assert(!packet.empty());
     timestamps.push_back(pts);
   });
   transcoder.append(alac,3528);
-  refuses([&] {transcoder.append(alac,3529);});
   // A long gap closes the preceding partial AAC frame without generating
   // silences over the full gap. The following frame retains its own start.
   transcoder.append(alac,8820);

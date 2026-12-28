@@ -4,6 +4,7 @@ import {TurboModuleRegistry} from '@amazon-devices/keplerscript-turbomodule-api'
 export interface BuzinNetwork extends KeplerTurboModule {
   getReport: () => string;
   getVegaOsVersion: () => string;
+  readMirrorPlayback: (url: string, relay: boolean) => string;
   getReceiverName: () => string;
   setReceiverName: (name: string) => void;
   getAirPlayPort: () => number;

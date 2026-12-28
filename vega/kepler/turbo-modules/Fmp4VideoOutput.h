@@ -6,7 +6,7 @@ class MirrorRecording;
 class RelaySender;
 
 // Owns both the muxer and its bounded loopback stream for one output session.
-// No media payload or muxer lifetime crosses into JavaScript.
+// Legacy players can read buffered media without owning the muxer.
 class Fmp4VideoOutput final : public VideoSampleSink {
 public:
   explicit Fmp4VideoOutput(MirrorRecording* recording = nullptr, RelaySender* relay = nullptr);
@@ -24,6 +24,7 @@ public:
   void cancel() noexcept override;
   void stop() noexcept override;
   LocalVideoStreamState state() const override;
+  LocalVideoRead read(const std::string& url) override;
 private:
   struct Impl;
   std::unique_ptr<Impl> impl;
