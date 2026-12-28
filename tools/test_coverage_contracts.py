@@ -99,6 +99,15 @@ class FocusedContractTests(unittest.TestCase):
                            "clearingPreferencesRestoresAudioConfigurationAndNotifiesTheServer"):
                 self.assertIn((BASE + "PreferenceContractTest", method), selected)
 
+    def test_relay_tv_focus_restoration_contracts_cover_legacy_and_graphics_profiles(self):
+        for profile in ("standard", "compat", "graphics"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ToolsScreenStateContractTest")
+            _, selected = contract_selection("ToolsScreenStateContractTest",
+                (SOURCES / "ToolsScreenStateContractTest.kt").read_text(), prefix)
+            for method in ("relayTvFormKeepsAcceptedValuesAndDiscardsEditsOnBack",
+                           "relayTvFormRepeatedBackAndRemoteOkReturnsToAddress"):
+                self.assertIn((BASE + "ToolsScreenStateContractTest", method), selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

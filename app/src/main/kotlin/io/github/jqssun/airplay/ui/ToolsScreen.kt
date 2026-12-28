@@ -3,6 +3,8 @@ package io.github.jqssun.airplay.ui
 import android.content.ComponentName
 import android.content.Intent
 import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.relocation.BringIntoViewRequester
+import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.KeyboardActions
@@ -12,12 +14,15 @@ import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.input.key.onPreviewKeyEvent
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.flow.first
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
@@ -39,10 +44,23 @@ fun ToolsScreen(viewModel: MainViewModel) {
     var delete by remember { mutableStateOf<String?>(null) }
     var connectDialog by remember { mutableStateOf(false) }
     var restoreConnectFocus by remember { mutableStateOf(false) }
+    var connectButtonFocused by remember { mutableStateOf(false) }
     val connectFocus = remember { FocusRequester() }
-    LaunchedEffect(connectDialog) {
+    val connectPosition = remember { BringIntoViewRequester() }
+    val parentWindow = LocalWindowInfo.current
+    val connectEnabled = !relay.receiving && !relay.sending && !relay.listening
+    LaunchedEffect(connectDialog, restoreConnectFocus, connectEnabled) {
         if (!connectDialog && restoreConnectFocus) {
-            connectFocus.requestFocusUntilLanded()
+            // A dismissed dialog (or its IME) may still own Android input
+            // focus. Compose accepting a request is not yet evidence that
+            // the next physical DPAD event will reach the parent button.
+            snapshotFlow { parentWindow.isWindowFocused }.first { it }
+            if (connectEnabled) {
+                connectPosition.bringIntoView()
+                connectFocus.requestFocusUntilLanded {
+                    parentWindow.isWindowFocused && connectButtonFocused
+                }
+            }
             restoreConnectFocus = false
         }
     }
@@ -71,8 +89,9 @@ fun ToolsScreen(viewModel: MainViewModel) {
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             Button(onClick = viewModel::listenRelay, enabled = busy == 0 && !video && !capture.armed && !relay.sending, modifier = Modifier.dpadFocus()) { Text(stringResource(R.string.tools_relay_receive)) }
             OutlinedButton(onClick = { connectDialog = true },
-                enabled = !relay.receiving && !relay.sending && !relay.listening,
-                modifier = Modifier.focusRequester(connectFocus).dpadFocus()) { Text(stringResource(R.string.tools_relay_connect)) }
+                enabled = connectEnabled,
+                modifier = Modifier.bringIntoViewRequester(connectPosition).focusRequester(connectFocus)
+                    .onFocusChanged { connectButtonFocused = it.isFocused }.dpadFocus()) { Text(stringResource(R.string.tools_relay_connect)) }
             if (relay.listening || relay.sending || relay.receiving) OutlinedButton(onClick = viewModel::stopRelay, modifier = Modifier.dpadFocus()) { Text(stringResource(R.string.tools_relay_stop)) }
         }
         if (relay.listening) Text(stringResource(R.string.tools_relay_details, relay.port, relay.code.chunked(4).joinToString("-")), style = MaterialTheme.typography.titleLarge)
@@ -149,6 +168,7 @@ private fun RelayConnectDialog(
     var port by remember { mutableStateOf(initialPort) }
     var code by remember { mutableStateOf(initialCode) }
     val addressFocus = remember { FocusRequester() }
+    var addressFocused by remember { mutableStateOf(false) }
     val portFocus = remember { FocusRequester() }
     val codeFocus = remember { FocusRequester() }
     val confirmFocus = remember { FocusRequester() }
@@ -162,12 +182,27 @@ private fun RelayConnectDialog(
         onDismissRequest = ::dismiss,
         title = { Text(stringResource(R.string.tools_relay_connect)) },
         text = {
+            // These composition locals must come from the dialog, not the
+            // parent Tools activity window.
+            val dialogWindow = LocalWindowInfo.current
+            val dialogKeyboard = LocalSoftwareKeyboardController.current
+            LaunchedEffect(Unit) {
+                snapshotFlow { dialogWindow.isWindowFocused }.first { it }
+                val landed = addressFocus.requestFocusUntilLanded {
+                    dialogWindow.isWindowFocused && addressFocused
+                }
+                if (landed && !tv) {
+                    withFrameNanos { }
+                    dialogKeyboard?.show()
+                }
+            }
             Column(Modifier.heightIn(max = 240.dp).verticalScroll(rememberScrollState()), verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text(stringResource(R.string.tools_relay_input_help), style = MaterialTheme.typography.bodyMedium)
                 if (tv) {
                     Text(stringResource(R.string.tools_relay_keyboard_help), style = MaterialTheme.typography.bodySmall)
                     TvFormTextField(stringResource(R.string.tools_other_tv_ip), address, { address = it.take(64) },
-                        Modifier.fillMaxWidth().focusRequester(addressFocus).focusProperties { down = portFocus },
+                        Modifier.fillMaxWidth().focusRequester(addressFocus)
+                            .onFocusChanged { addressFocused = it.isFocused }.focusProperties { down = portFocus },
                         onNext = { portFocus.requestFocus() })
                     Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     TvFormTextField(stringResource(R.string.tools_port), port, { port = it.filter(Char::isDigit).take(5) },
@@ -185,7 +220,8 @@ private fun RelayConnectDialog(
                     }
                 } else {
                 OutlinedTextField(value = address, onValueChange = { address = it.take(64) }, label = { Text(stringResource(R.string.tools_other_tv_ip)) }, singleLine = true,
-                    modifier = Modifier.fillMaxWidth().focusRequester(addressFocus),
+                    modifier = Modifier.fillMaxWidth().focusRequester(addressFocus)
+                        .onFocusChanged { addressFocused = it.isFocused },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text, imeAction = ImeAction.Next),
                     keyboardActions = KeyboardActions(onNext = { portFocus.requestFocus() }))
                 OutlinedTextField(value = port, onValueChange = { port = it.filter(Char::isDigit).take(5) }, label = { Text(stringResource(R.string.tools_port)) }, singleLine = true,
@@ -202,5 +238,4 @@ private fun RelayConnectDialog(
         confirmButton = { TextButton(onClick = ::connect, enabled = valid, modifier = Modifier.focusRequester(confirmFocus).dpadFocus()) { Text(stringResource(R.string.tools_connect)) } },
         dismissButton = { TextButton(onClick = ::dismiss, modifier = Modifier.dpadFocus()) { Text(stringResource(R.string.tv_edit_cancel)) } },
     )
-    LaunchedEffect(Unit) { addressFocus.requestFocusUntilLanded(); if (!tv) keyboard?.show() }
 }

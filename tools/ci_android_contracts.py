@@ -32,6 +32,7 @@ CONTRACTS = (
     ("VideoPipelineContractTest", ("pipelineLifecycle", "aFailedEglStartup", "aFrameReceivedBeforeVideoSize", "aKnownWidthDoesNotRender")),
     ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
     ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+    ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated")),
     ("DecoderSelectorContractTest", None),
     ("ExperienceProfilesContractTest", None),
     ("NetworkRecoveryContractTest", None),
@@ -64,6 +65,7 @@ PROFILES = {
         ("ExperienceProfilesContractTest", ("unavailableAndNonVideo", "aMissingOrUnavailableAvc", "implicitProfileUses")),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+        ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated")),
     ),
     "touch": (
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),

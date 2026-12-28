@@ -39,6 +39,9 @@ on:
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/LogsScreenContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/ContractAccessibility.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/MainActivityLifecycleContractTest.kt
+      - app/src/main/kotlin/io/github/jqssun/airplay/ui/ToolsScreen.kt
+      - app/src/main/kotlin/io/github/jqssun/airplay/ui/TvEditField.kt
+      - app/src/main/kotlin/io/github/jqssun/airplay/ui/TvFocus.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/ToolsScreenStateContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/TvSidebarContractTest.kt
       - app/src/androidTest/kotlin/io/github/jqssun/airplay/DecoderSelectorContractTest.kt

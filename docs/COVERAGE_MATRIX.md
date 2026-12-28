@@ -5323,3 +5323,41 @@ UI contracts), artifact 18049733563 SHA-256
 These findings predate the later GPU observer and foreground changes;
 the normal/API29 replay cannot be merged into a different compiled
 source cohort. No metric or replay acceptance threshold changed.
+
+### Relay dialog foreground focus and new targeted evidence
+
+Focused run 52295917211 on `f0985dc` has independently verified
+completed artifacts for API25 (186/186 methods, 18050694094, SHA-256
+`28b6088e054af66f65362fe174b84d83cd755ae84e02ffdbac989ac78bcfa841`)
+and API22 (66/66 methods, 18051890839, SHA-256
+`f391453dd3ce023758dd931fbef63403f65aafc79410fd248562fd0958ea6690`).
+API31 finished 46/47 methods (artifact 18051691694, SHA-256
+`0968425589fdd86ab87d200336f268727af5c6382202c6a19692d760cfacbbd9`).
+All 24 GPU/video contracts passed, including the new real EGL failure
+cases; Settings 1/1, Logs 4/4, MainActivity 5/5, gesture 1/1 and
+sidebar 1/1 passed. Only Tools (10/11) failed: after accepting and
+reopening the relay form, editing the draft and pressing Back, the
+test saw the parent return but the next physical OK did not reopen it.
+The evidence showed the Tools activity, not a reopened dialog. No
+skip or incomplete method was counted. These are focused results, not
+sealed coverage acceptance.
+
+The relay dialog now requests address focus from its own focused
+Android window and requires the actual Compose address field to own
+focus before the touch keyboard can open. After dismissal, the parent
+waits for window focus, brings the connector button into view, and
+requires observed button focus rather than assuming a successful
+request takes effect. It does not request a disabled connector. The
+existing regression continues to require one real DPAD OK and exact
+accepted values after canceling an edited draft; its dismissal barrier
+also observes the actual host window and an enabled visible focused
+button. The new contract repeats three complete read-only form
+Back/OK cycles, exactly one real OK per cycle, verifying the same
+initial empty values, address focus and hidden keyboard. Failure
+evidence now includes focused semantic nodes.
+
+The focused selections are API25 197, API22 77, API30 5, API31/32 48
+each, API37 23. All 119 local automation regressions pass; workflow
+YAML parses and diff validation passes. New Android production and
+test changes await hosted compilation/execution. The full gates
+still require all 48 metrics and all 28 sealed replays.

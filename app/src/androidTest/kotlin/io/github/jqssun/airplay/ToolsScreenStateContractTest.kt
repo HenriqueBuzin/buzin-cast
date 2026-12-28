@@ -73,10 +73,11 @@ class ToolsScreenStateContractTest {
     private lateinit var logs: AsyncLogStore
     private val appLaunches = CopyOnWriteArrayList<Intent>()
     private var lastNodes = emptyList<Node>()
+    private var hostActivity: DebugTvPreviewActivity? = null
     private var originalLocale: Locale = Locale.ROOT
     private class TestApplication(base: Context) : Application() { init { attachBaseContext(base) } }
     private data class Node(val text: String, val description: String, val bounds: Rect, val selected: Boolean,
-        val clickable: Boolean, val enabled: Boolean, val className: String)
+        val clickable: Boolean, val enabled: Boolean, val className: String, val focused: Boolean)
 
     private var previousContractWindowFlags: Int? = null
 
@@ -133,7 +134,7 @@ class ToolsScreenStateContractTest {
                 if (node.isVisibleToUser) {
                     val bounds = Rect(); node.getBoundsInScreen(bounds)
                     result += Node(node.text?.toString().orEmpty(), node.contentDescription?.toString().orEmpty(),
-                        bounds, node.isSelected, node.isClickable, node.isEnabled, node.className?.toString().orEmpty())
+                        bounds, node.isSelected, node.isClickable, node.isEnabled, node.className?.toString().orEmpty(), node.isFocused)
                 }
                 repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
                     try { visit(child) } finally { child.recycle() }
@@ -214,6 +215,7 @@ class ToolsScreenStateContractTest {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
             scenario.onActivity { target ->
+                hostActivity = target
                 val screenContext = wrapContext(target)
                 target.setContent {
                     AirPlayTheme {
@@ -227,8 +229,10 @@ class ToolsScreenStateContractTest {
                     }
                 }
             }
-            await("Tools screen did not expose content") { snapshot() != null }
-            block()
+            try {
+                await("Tools screen did not expose content") { snapshot() != null }
+                block()
+            } finally { main { hostActivity = null } }
         }
     }
 
@@ -384,7 +388,7 @@ class ToolsScreenStateContractTest {
             }
             fun visit(node: AccessibilityNodeInfo): Boolean {
                 if (!readRelayNode(node)) return false
-                if (node.isFocused && hasLabel(node)) return true
+                if (node.isVisibleToUser && node.isEnabled && node.isFocused && hasLabel(node)) return true
                 repeat(node.childCount) { index -> node.getChild(index)?.let { child ->
                     try { if (visit(child)) return true } finally { child.recycle() }
                 } }
@@ -408,7 +412,13 @@ class ToolsScreenStateContractTest {
         val dialogGone = try {
             windows.none { it.id == dialogId }
         } finally { windows.forEach { it.recycle() } }
-        return dialogGone && !relayKeyboardShown() && relayControlFocused(label, requireActiveAndFocused = true)
+        if (!dialogGone || relayKeyboardShown()) return false
+        // Observe the actual host window as well as accessibility. An old
+        // focused semantic node alone is not proof the next remote key will
+        // be delivered to this activity after a dialog was removed.
+        var parentFocused = false
+        main { parentFocused = hostActivity?.window?.decorView?.hasWindowFocus() == true }
+        return parentFocused && relayControlFocused(label, requireActiveAndFocused = true)
     }
 
     @Test fun relayTvFormKeepsAcceptedValuesAndDiscardsEditsOnBack() = screen {
@@ -476,6 +486,40 @@ class ToolsScreenStateContractTest {
             }
         } finally {
             automation.serviceInfo = automation.serviceInfo.apply { this.flags = flags }
+        }
+    }
+
+    @Test fun relayTvFormRepeatedBackAndRemoteOkReturnsToAddress() = screen {
+        val open = text(R.string.tools_relay_connect)
+        revealToolsItem(open)
+        click(open)
+        await("The first relay form did not focus the address") { relayFieldFocused(0) && !relayKeyboardShown() }
+        var initialValues = emptyList<String>()
+        val labels = listOf(text(R.string.tools_other_tv_ip), text(R.string.tools_port), text(R.string.tools_pairing_code))
+        await("The initial relay draft was not empty") {
+            withRelayFields { fields ->
+                initialValues = fields.map { it.text?.toString().orEmpty() }
+                initialValues.zip(labels).all { (value, label) -> value.isBlank() || value == label }
+            }
+        }
+        repeat(3) { cycle ->
+            val dialogId = relayDialogWindowId()
+            // The initial field is read-only; Back must dismiss the form,
+            // not simply hide a keyboard or commit a draft.
+            assertFalse("An unopened editor displayed the keyboard", relayKeyboardShown())
+            relayKey(KeyEvent.KEYCODE_BACK)
+            await("Back did not restore the actual host and Connect button on cycle ${cycle + 1}") {
+                relayDialogGoneAndControlFocused(dialogId, open)
+            }
+            // One physical OK per cycle; no additional click or key retry
+            // may mask a lost focus restoration.
+            relayKey(KeyEvent.KEYCODE_DPAD_CENTER)
+            await("Single remote OK did not restore the address on cycle ${cycle + 1}") {
+                relayFieldFocused(0) && !relayKeyboardShown()
+            }
+            await("Reopening an empty draft changed its fields on cycle ${cycle + 1}") {
+                withRelayFields { fields -> fields.map { it.text?.toString().orEmpty() } == initialValues }
+            }
         }
     }
 
