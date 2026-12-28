@@ -140,15 +140,21 @@ class BrandLaunchContractTest {
         val trace = at(0.12f) { illuminated(it) > 0 && close(it.point(0.15f, 0.5f), android.graphics.Color.BLACK) }
         val earlyCount = illuminated(trace); trace.recycle()
         at(0.4f) { illuminated(it) > earlyCount && close(it.point(0.15f, 0.5f), android.graphics.Color.BLACK) }.recycle()
-        at(0.57f) { android.graphics.Color.green(it.point(0.15f, 0.5f)) in 20..230 }.recycle()
-        val mint = android.graphics.Color.rgb(124, 244, 205)
-        val ink = android.graphics.Color.rgb(9, 42, 36)
-        val finished = at(1f) { close(it.point(0.15f, 0.5f), mint) && close(it.point(0.35f, 0.5f), ink) }
+        at(0.57f) {
+            val tile = it.point(0.15f, 0.5f)
+            val red = android.graphics.Color.red(tile)
+            val green = android.graphics.Color.green(tile)
+            val blue = android.graphics.Color.blue(tile)
+            red in 20..245 && red > green * 2 && green > blue
+        }.recycle()
+        val orange = android.graphics.Color.rgb(252, 73, 20)
+        val ink = android.graphics.Color.rgb(26, 26, 26)
+        val finished = at(1f) { close(it.point(0.15f, 0.5f), orange) && close(it.point(0.35f, 0.5f), ink) }
         try {
             assertEquals("Logo was rendered with unequal dimensions", finished.width, finished.height)
             assertTrue("Rounded tile corner was filled", close(finished.point(0.01f, 0.01f), android.graphics.Color.BLACK))
-            assertTrue("B counter lost its cutout", close(finished.point(0.5f, 0.35f), mint))
-            val over = at(2f) { close(it.point(0.15f, 0.5f), mint) }
+            assertTrue("B counter lost its cutout", close(finished.point(0.5f, 0.35f), orange))
+            val over = at(2f) { close(it.point(0.15f, 0.5f), orange) }
             try { assertTrue("Progress beyond completion changed the mark", finished.sameAs(over)) }
             finally { over.recycle() }
         } finally { finished.recycle() }
@@ -193,20 +199,20 @@ class BrandLaunchContractTest {
             Log.i("BrandLaunchContract", "Signal committed active=$value")
         }
 
-        fun greenPixels(bitmap: Bitmap): IntArray {
+        fun redPixels(bitmap: Bitmap): IntArray {
             val pixels = IntArray(bitmap.width * bitmap.height)
             bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-            return IntArray(pixels.size) { android.graphics.Color.green(pixels[it]) }
+            return IntArray(pixels.size) { android.graphics.Color.red(pixels[it]) }
         }
-        fun peakGreen(): Int {
+        fun peakRed(): Int {
             val bitmap = shot(bounds.get())
-            return try { greenPixels(bitmap).maxOrNull() ?: 0 } finally { bitmap.recycle() }
+            return try { redPixels(bitmap).maxOrNull() ?: 0 } finally { bitmap.recycle() }
         }
         fun brightPositions(): Set<Int> {
             val bitmap = shot(bounds.get())
             return try {
-                val green = greenPixels(bitmap)
-                green.indices.filterTo(mutableSetOf()) { green[it] >= 40 }
+                val red = redPixels(bitmap)
+                red.indices.filterTo(mutableSetOf()) { red[it] >= 40 }
             } finally { bitmap.recycle() }
         }
         fun awaitStatic(message: String, expected: Bitmap? = null): Bitmap {
@@ -218,7 +224,7 @@ class BrandLaunchContractTest {
                     val bitmap = shot(bounds.get())
                     var keep = false
                     try {
-                        val actual = greenPixels(bitmap)
+                        val actual = redPixels(bitmap)
                         val peak = actual.maxOrNull() ?: 0
                         val black = actual.count { it == 0 }
                         val unit = minOf(bitmap.width, bitmap.height)
@@ -236,19 +242,19 @@ class BrandLaunchContractTest {
                         }
                         val reference = expected ?: candidate
                         val identical = reference?.sameAs(bitmap) == true
-                        diagnostic = "peakGreen=$peak size=${bitmap.width}x${bitmap.height} " +
+                        diagnostic = "peakRed=$peak size=${bitmap.width}x${bitmap.height} " +
                             "committedActive=${committedActive.get()} exactMatch=$identical " +
-                            "blackGreenPixels=$black/${actual.size} ringExtrema=$rings/3"
+                            "zeroRedPixels=$black/${actual.size} ringExtrema=$rings/3"
                         if (reference != null) {
                             if (reference.width == bitmap.width && reference.height == bitmap.height) {
-                                val original = greenPixels(reference)
-                                diagnostic += " changedGreenPixels=${actual.indices.count { actual[it] != original[it] }}" +
-                                    " maxGreenDelta=${actual.indices.maxOf { abs(actual[it] - original[it]) }}"
+                                val original = redPixels(reference)
+                                diagnostic += " changedRedPixels=${actual.indices.count { actual[it] != original[it] }}" +
+                                    " maxRedDelta=${actual.indices.maxOf { abs(actual[it] - original[it]) }}"
                             } else diagnostic += " referenceSize=${reference.width}x${reference.height}"
                         }
-                        // Mint green (227) at 8% opacity over black is
-                        // approximately 18. Require actual ring geometry and
-                        // a predominately black canvas, not merely dim pixels.
+                        // At 8% opacity over black the orange ring has
+                        // a red value near 20. Require actual ring geometry and
+                        // a predominantly black canvas, not merely dim pixels.
                         if (peak !in 14..22 || black < actual.size * 9 / 10 || rings != 3) {
                             candidate?.recycle()
                             candidate = null
@@ -282,7 +288,7 @@ class BrandLaunchContractTest {
         var primaryFailure: Throwable? = null
         try {
             setActive(true)
-            await("Running receiver did not draw orbiting lights") { peakGreen() >= 40 }
+            await("Running receiver did not draw orbiting lights") { peakRed() >= 40 }
             var firstLights = emptySet<Int>()
             await("Running receiver did not display any bright orbit pixels") {
                 firstLights = brightPositions()
@@ -295,7 +301,7 @@ class BrandLaunchContractTest {
             setActive(false)
             awaitStatic("Stopped receiver should show the original faint rings without lights", initial).recycle()
             setActive(true)
-            await("Orbiting lights did not return after restarting the receiver") { peakGreen() >= 40 }
+            await("Orbiting lights did not return after restarting the receiver") { peakRed() >= 40 }
         } catch (failure: Throwable) {
             primaryFailure = failure
             throw failure

@@ -89,7 +89,9 @@ abstract class SharedResourcesCopy : Sync() {
 val sharedResources = tasks.register<SharedResourcesCopy>("syncSharedResources") {
     from(rootProject.file("app/src/main/res")) {
         include("values*/strings.xml", "values*/*_strings.xml", "mipmap*/buzin_launcher.png",
-            "drawable-xhdpi/buzin_tv_banner.png")
+            "drawable-xhdpi/buzin_tv_banner.png", "drawable-nodpi/buzin_solutions_logo.png",
+            "drawable-nodpi/buzin_solutions_logo_light.png", "drawable-nodpi/buzin_solutions_logo_registered.png",
+            "drawable-nodpi/buzin_solutions_logo_light_registered.png")
         // Android 4.2 resolves Hebrew resources under the historical Java code
         // "iw". Keep translations sourced from the modern app, changing only
         // their generated qualifier so the actual device locale can find them.

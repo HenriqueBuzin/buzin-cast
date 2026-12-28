@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Best-effort Cornish translation. Native review is recommended. -->
+<resources>
+    <string name="setting_appearance_theme">Thema</string>
+    <string name="appearance_theme_light">Splann</string>
+    <string name="appearance_theme_dark">Tewal</string>
+    <string name="appearance_theme_system">Awtomatek (system)</string>
+</resources>

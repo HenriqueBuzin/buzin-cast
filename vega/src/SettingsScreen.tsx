@@ -5,6 +5,8 @@ import {airPlayFlags, audioCodecs, readAdvertisement} from './airPlayAdvertiseme
 import {protocolFlags, readReceiverProtocols} from './receiverProtocols';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
+import {appearanceThemes, useBrandStyles, useBrandTheme} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {Message} from './i18n/locale';
 import {experienceProfiles, isExperienceProfile} from './experienceProfiles';
 import type {ExperienceProfile} from './experienceProfiles';
@@ -25,6 +27,8 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   preferredAction?: 'save' | 'calibration' | 'mirrorSettings';
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
+  const {palette, selection, setTheme} = useBrandTheme();
   const [name, setName] = useState(() => {
     try {return Network.getReceiverName();} catch {return '';}
   });
@@ -195,6 +199,31 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   return (
     <View style={styles.screen}>
       <ScrollView style={styles.list} contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled">
+        <Text style={styles.text}>{t('appearanceTheme')}</Text>
+        <View style={styles.actions} aria-label={t('appearanceTheme')}>
+          {appearanceThemes.map(theme => {
+            const id = `appearance-${theme}`;
+            const label = t(theme === 'light' ? 'appearanceLight' : theme === 'dark' ? 'appearanceDark' : 'appearanceSystem');
+            return (
+              <TvButton key={id} role="radio" aria-label={label}
+                accessibilityState={{checked: selection === theme}}
+                onFocus={() => {setFocus(id); setMessage(null);}}
+                onBlur={() => setFocus(current => current === id ? '' : current)}
+                style={[styles.button, selection === theme && styles.selected, focus === id && styles.focused]}
+                onPress={() => {
+                  try {setTheme(theme); setMessage('preferenceSaved');}
+                  catch {setMessage('preferenceFailed');}
+                }}>
+                <View style={styles.radioContent}>
+                  <View accessible={false} pointerEvents="none" style={[styles.radioRing, selection === theme && styles.checkedRing]}>
+                    {selection === theme && <View testID="radio-selected-dot" style={styles.checkedDot} />}
+                  </View>
+                  <Text style={styles.label}>{label}</Text>
+                </View>
+              </TvButton>
+            );
+          })}
+        </View>
         <Text style={styles.text}>{t('receiverNameShown')}</Text>
         <TextInput
           aria-label={t('receiverName')}
@@ -215,7 +244,7 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
             aria-label={t('receiverPort')}
             accessibilityHint={t('receiverPortHelp')}
             placeholder="0"
-            placeholderTextColor="#B7C9DD"
+            placeholderTextColor={palette.muted}
             value={port}
             onChangeText={setPort}
             onSubmitEditing={({nativeEvent}) => savePort(nativeEvent.text ?? port)}
@@ -254,7 +283,12 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
                   setMessage('profileSaved');
                 } catch {setMessage('profileFailed');}
               }}>
-              <Text style={styles.label}>{t(label)}</Text>
+              <View style={styles.radioContent}>
+                <View accessible={false} pointerEvents="none" style={[styles.radioRing, profile === key && styles.checkedRing]}>
+                  {profile === key && <View testID="radio-selected-dot" style={styles.checkedDot} />}
+                </View>
+                <Text style={styles.label}>{t(label)}</Text>
+              </View>
             </TvButton>
           ))}
         </View>
@@ -283,18 +317,23 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
     </View>
   );
 }
-const styles = StyleSheet.create({
-  screen: {flex: 1, alignItems: 'center', paddingBottom: 8, backgroundColor: '#081323'},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  screen: {flex: 1, alignItems: 'center', paddingBottom: 8, backgroundColor: palette.background},
   list: {flex: 1, width: '100%'},
   content: {flexGrow: 1, paddingHorizontal: 24, paddingVertical: 8, justifyContent: 'center', alignItems: 'center'},
-  text: {fontSize: 18, color: '#B7C9DD', marginVertical: 5},
-  input: {width: 600, maxWidth: '90%', color: 'white', fontSize: 22, padding: 9, borderWidth: 3, borderColor: '#B7C9DD', borderRadius: 12},
+  text: {fontSize: 18, color: palette.muted, marginVertical: 5},
+  input: {width: 600, maxWidth: '90%', color: palette.text, fontSize: 22, padding: 9, borderWidth: 3, borderColor: palette.outline, borderRadius: 12},
   portRow: {alignItems: 'center', marginBottom: 8},
   portInput: {width: 112},
   actions: {flexDirection: 'row', justifyContent: 'center', flexWrap: 'wrap', gap: 14},
-  button: {minHeight: 44, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 22, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
-  selected: {backgroundColor: '#245578'},
-  focused: {borderColor: '#69D8FF'},
-  label: {fontSize: 22, color: 'white'},
-  switchLabel: {fontSize: 18, color: 'white'},
+  button: {minHeight: 44, justifyContent: 'center', paddingVertical: 7, paddingHorizontal: 22, borderWidth: 3, borderColor: 'transparent', backgroundColor: palette.button, borderRadius: 12},
+  selected: {backgroundColor: palette.selected},
+  focused: {borderColor: palette.accent},
+  radioContent: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  radioRing: {width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: palette.muted,
+    alignItems: 'center', justifyContent: 'center'},
+  checkedRing: {borderColor: palette.accent},
+  checkedDot: {width: 10, height: 10, borderRadius: 5, backgroundColor: palette.accent},
+  label: {fontSize: 22, color: palette.text},
+  switchLabel: {fontSize: 18, color: palette.text},
 });

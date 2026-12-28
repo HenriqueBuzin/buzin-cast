@@ -32,8 +32,13 @@ jobs:
         run: python3 tools/install_cmake.py
       - name: Validate coverage automation
         run: python3 -m unittest discover -s tools -p "test_coverage*.py"
-      - name: Preserve approved launcher artwork
-        run: python3 tools/verify_brand.py
+      - name: Preserve approved product and corporate artwork
+        run: |
+          python3 tools/verify_brand.py
+          python3 -m unittest discover -s tools -p "test_verify_brand.py"
+          python3 -m unittest discover -s tools -p "test_check_about_brand.py"
+          python3 -m unittest discover -s tools -p "test_brand_focus.py"
+          python3 -m unittest discover -s tools -p "test_brand_palette.py"
       - name: Compilar APK, fontes dos testes Android e executar lint
         run: |
           mkdir -p build/ci-apk-checks

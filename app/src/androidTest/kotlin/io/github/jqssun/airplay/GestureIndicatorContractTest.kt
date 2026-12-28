@@ -25,7 +25,9 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.Alignment
@@ -36,6 +38,7 @@ import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalConfiguration
@@ -281,22 +284,30 @@ class GestureIndicatorContractTest {
     @Test fun verticalProgressClampsFillAndPreservesTheDisplayedValue() = activity { scenario ->
         val value = mutableStateOf(100)
         val bounds = AtomicReference<Rect>()
+        data class TrackColors(val filled: Int, val unfilled: Int)
+        val palette = AtomicReference<TrackColors>()
         scenario.onActivity { target -> target.setContent {
             AirPlayTheme {
+                val colors = MaterialTheme.colorScheme
+                SideEffect { palette.set(TrackColors(colors.primary.toArgb(), colors.surfaceVariant.toArgb())) }
                 Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                     VerticalProgressIndicator(value.value, Icons.Rounded.PlayArrow,
                         Modifier.width(64.dp).height(250.dp).onGloballyPositioned { bounds.set(it.boundsInWindow()) })
                 }
             }
         } }
-        await("Progress indicator missing") { bounds.get() != null && textVisible("100") }
+        await("Progress indicator missing") { bounds.get() != null && palette.get() != null && textVisible("100") }
         data class TrackPixels(
             val filled: Int,
             val unfilled: Int,
             val firstFilled: Int,
             val lastUnfilled: Int,
         )
+        fun matches(pixel: Int, color: Int) = near(pixel, android.graphics.Color.red(color),
+            android.graphics.Color.green(color), android.graphics.Color.blue(color))
         fun trackPixels(): TrackPixels {
+            // Match the active theme, including a persisted light or automatic selection.
+            val colors = palette.get()
             val bitmap = shot(bounds.get())
             return try {
                 var filled = 0
@@ -306,11 +317,11 @@ class GestureIndicatorContractTest {
                 for (row in 0 until bitmap.height) {
                     val pixel = bitmap.getPixel(bitmap.width / 2, row)
                     when {
-                        near(pixel, 124, 244, 205) -> {
+                        matches(pixel, colors.filled) -> {
                             if (filled == 0) firstFilled = row
                             filled++
                         }
-                        near(pixel, 23, 38, 56) -> {
+                        matches(pixel, colors.unfilled) -> {
                             lastUnfilled = row
                             unfilled++
                         }

@@ -203,6 +203,28 @@ void writeVideoMargin(const std::string& path, double percent) {
   writeSetting(path, std::to_string(static_cast<int>(percent)));
 }
 
+namespace {
+bool validAppearanceTheme(const std::string& theme) {
+  return theme == "light" || theme == "dark" || theme == "system";
+}
+}
+
+std::string readAppearanceTheme(const std::string& path) {
+  // Old installations, unreadable or malformed appearance preferences use dark.
+  std::ifstream input(path, std::ios::binary);
+  if (!input) return "dark";
+  char bytes[7];
+  input.read(bytes, sizeof(bytes));
+  if (input.bad()) return "dark";
+  const std::string theme(bytes, static_cast<size_t>(input.gcount()));
+  return validAppearanceTheme(theme) ? theme : "dark";
+}
+
+void writeAppearanceTheme(const std::string& path, const std::string& theme) {
+  if (!validAppearanceTheme(theme)) throw std::invalid_argument("Invalid appearance theme");
+  writeSetting(path, theme);
+}
+
 bool readBooleanSetting(const std::string& path, bool defaultValue) {
   errno = 0;
   std::ifstream input(path, std::ios::binary);

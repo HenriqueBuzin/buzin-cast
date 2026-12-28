@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.AirPlayServer" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">#080F19</item>
+        <item name="android:windowBackground">#1A1A1A</item>
+        <item name="android:colorAccent">#FF906D</item>
         <item name="android:windowAnimationStyle">@null</item>
     </style>
 </resources>

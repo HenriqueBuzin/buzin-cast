@@ -5,6 +5,8 @@ import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 import {followNowPlaying} from './airPlayNowPlaying';
@@ -15,6 +17,7 @@ import type {AirPlayAudioSnapshot} from './AirPlayAudioPanel';
 
 export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [port, setPort] = useState(0);
   const [focus, setFocus] = useState(true);
   const [approval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
@@ -106,11 +109,11 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
     </View>
   );
 }
-const styles = StyleSheet.create({
-  screen: {flex: 1, padding: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#081323', gap: 24},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  screen: {flex: 1, padding: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: palette.background, gap: 24},
   withControls: {gap: 8, paddingVertical: 18},
-  title: {fontSize: 28, color: 'white'},
-  details: {fontSize: 20, color: '#B7C9DD', textAlign: 'center', maxWidth: 900},
-  button: {paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
-  focused: {borderColor: '#69D8FF'}, label: {fontSize: 24, color: 'white'},
+  title: {fontSize: 28, color: palette.text},
+  details: {fontSize: 20, color: palette.muted, textAlign: 'center', maxWidth: 900},
+  button: {paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3, borderColor: 'transparent', backgroundColor: palette.button, borderRadius: 12},
+  focused: {borderColor: palette.accent}, label: {fontSize: 24, color: palette.text},
 });

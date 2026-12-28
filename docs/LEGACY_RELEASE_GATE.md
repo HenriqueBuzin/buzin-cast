@@ -135,12 +135,13 @@ comprovou build, Sobre e controles nativos em x86/API17 para as duas edições.
 
 A matriz de prévia reutiliza o **mesmo APK** e o mesmo APK de instrumentação
 em todos os cenários de cada edição, sem recompilar entre emuladores.
-O script `tools/ci_legacy_preview.sh` executa 16 cenários em cada API
+O script `tools/ci_legacy_preview.sh` executa 17 cenários em cada API
 x86 (17 e 22).
 
 | Cenários | Evidências exigidas |
 | --- | --- |
 | `about`, `tools` | Identidade da prévia, inicialização, telas Sobre e Ferramentas e disponibilidade de gravação por edição |
+| `appearance` | Temas claro, escuro e automático, persistência após reabrir o app, foco do controle e continuidade da conexão RTSP |
 | `settings` | As 45 preferências públicas e seus padrões, entradas inválidas, atualização em tempo real da tela e do RTSP, continuidade da conexão e persistência após reinício |
 | `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão, busca de áudio por toque e OK, cancelamento, troca de emissor e barras de volume da TV e do emissor com retorno DACP |
 | `metadata` | Capa antes do título, duração desconhecida e acima de uma hora, posição, pausa, retomada e troca de emissor com captura da tela nativa e SHA-256 do PNG |
@@ -152,8 +153,8 @@ x86 (17 e 22).
 | `native_url` | AirPlay por HTTP, passagem de áudio ALAC ativo para o player de vídeo, MP4, HLS, AAC, listas FCUP pelo canal reverso, gestos, foco e ocultação dos controles, quatro modos de exibição, zoom por pinça, confirmação da posição e encerramento |
 | `recording`, `download` | Gravação, parada pela notificação, rejeição de ações antigas, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
-O comando `tools/check_legacy_preview.py` exige 32 relatórios por edição,
-64 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
+O comando `tools/check_legacy_preview.py` exige 34 relatórios por edição,
+68 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
 API e cenário. Nos casos instrumentados, o hash do APK de testes também
 deve corresponder. Para `url_service` e `native_url`, o verificador confere o
 SHA-256 do log de instrumentação, o código de saída e a presença de um único

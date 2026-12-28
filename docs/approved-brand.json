@@ -1,22 +1,84 @@
 {
-  "description": "Artwork refined by Henrique on 2026-11-07: full-bleed navy background, stronger orbits and a larger precisely centered Buzin CAST lockup; shared with Amazon listing.",
+  "description": "Updated by explicit request of Henrique on 2026-12-28: retain the recognizable Buzin Cast B and the approved BUZIN Cast wordmark (white BUZIN, orange Cast), use the official orange (#FC4914) and exact same solid graphite (#1A1A1A) for the letter B and full-bleed background, and retain two signal waves and concentric background orbits (two on square assets, three on wide artwork and the standalone background) centered exactly on each external canvas shared with the Amazon, Fastlane and Vega assets, without repeating company monograms. The in-app product mark remains a simple B and the registered Buzin Solutions signature remains unchanged and separate.",
   "application": {
     "icon": "@mipmap/buzin_launcher",
     "roundIcon": "@mipmap/buzin_launcher",
     "banner": "@drawable/buzin_tv_banner"
   },
+  "corporateSignature": {
+    "description": "Official white/orange Buzin Solutions registered artwork for dark backgrounds; used only in About, not as a launcher or product mark.",
+    "path": "app/src/main/res/drawable-nodpi/buzin_solutions_logo.png",
+    "sha256": "81ea96464dfefbe7ef58df84b6eaf71354b88ce009541afe9a19b5e2361b4292",
+    "width": 640,
+    "height": 238
+  },
+  "corporateSignatureLight": {
+    "description": "Official graphite/orange Buzin Solutions registered artwork for light backgrounds.",
+    "path": "app/src/main/res/drawable-nodpi/buzin_solutions_logo_light.png",
+    "sha256": "a299f950ac0bda252297807422f87bb0e75a5853676d61089e1b9a94ddd8d9c9",
+    "width": 640,
+    "height": 238
+  },
+  "corporateRegistered": {
+    "description": "Registered version of the original white/orange artwork, with \u00ae adjacent to the final letter, for dark backgrounds.",
+    "path": "app/src/main/res/drawable-nodpi/buzin_solutions_logo_registered.png",
+    "sha256": "e95d1cebf7eaae2d73b5d59990c1dc8e454f963681866c545ba6709e3a3e9ebd",
+    "width": 693,
+    "height": 238
+  },
+  "corporateRegisteredLight": {
+    "description": "Registered version of the original graphite/orange artwork for light backgrounds.",
+    "path": "app/src/main/res/drawable-nodpi/buzin_solutions_logo_light_registered.png",
+    "sha256": "4c31f3bab31fab40a29557e38f36ad8fd1fa3c45c58f3015e4ce40bad1326e7c",
+    "width": 693,
+    "height": 238
+  },
   "resources": {
-    "app/src/main/res/drawable-nodpi/buzin_banner.png": "782586c6d72c83213cf669c7474029852faef38a267eef1cfb8c77e454516e38",
-    "app/src/main/res/drawable-xhdpi/buzin_tv_banner.png": "424638a49f6717bcfeb5af617808e3b80cddf2a2c67fdca4a1d708fd6d0df8cc",
-    "app/src/main/res/mipmap-hdpi/buzin_launcher.png": "575eb2cc07e49ed4483312dd6df29414d1655b77f50d4bd6eb6698d3a23022bd",
-    "app/src/main/res/mipmap-mdpi/buzin_launcher.png": "dd5cfc195b00142bd6db3066b695438c3b7a83010fd432315f8e688b03b0015a",
-    "app/src/main/res/mipmap-television-hdpi/buzin_launcher.png": "575eb2cc07e49ed4483312dd6df29414d1655b77f50d4bd6eb6698d3a23022bd",
-    "app/src/main/res/mipmap-television-mdpi/buzin_launcher.png": "dd5cfc195b00142bd6db3066b695438c3b7a83010fd432315f8e688b03b0015a",
-    "app/src/main/res/mipmap-television-xhdpi/buzin_launcher.png": "d4ca85ce80872150c3d63e35abd6c766f12f04aa57a80389868ea6c50c7480ca",
-    "app/src/main/res/mipmap-television-xxhdpi/buzin_launcher.png": "79f3e6a20817ac257c6790be46d6b228654e885511aeea7b8d03193c11b1744c",
-    "app/src/main/res/mipmap-television-xxxhdpi/buzin_launcher.png": "b712e9432c1d11a288df1e03bc53b6a91f08a571eaafe04c6233c460000fd3d7",
-    "app/src/main/res/mipmap-xhdpi/buzin_launcher.png": "d4ca85ce80872150c3d63e35abd6c766f12f04aa57a80389868ea6c50c7480ca",
-    "app/src/main/res/mipmap-xxhdpi/buzin_launcher.png": "79f3e6a20817ac257c6790be46d6b228654e885511aeea7b8d03193c11b1744c",
-    "app/src/main/res/mipmap-xxxhdpi/buzin_launcher.png": "b712e9432c1d11a288df1e03bc53b6a91f08a571eaafe04c6233c460000fd3d7"
+    "app/src/main/res/drawable/buzin_mark.xml": "8a4f8efbc06a17994df346b3821a69a1bd01d3e48e54d2c9519b4445df310e87",
+    "app/src/main/res/drawable-nodpi/buzin_banner.png": "c8eface958b6883b674acd97ef8b127fe1e5a2a78a1c1623c353403055e3a494",
+    "app/src/main/res/drawable-nodpi/buzin_fire_icon.png": "88b8cfad9a8d833459424e7dc36dbb9a1b046bdb28f0518052dcfdd66f809f10",
+    "app/src/main/res/drawable-nodpi/buzin_icon.png": "4f3b8fa5d27ac03d189dadddd39428260f9c99d607c14911ebbd5f08925bc42c",
+    "app/src/main/res/drawable-xhdpi/buzin_tv_banner.png": "3e13512f80d4bcc72c696f4c2014ff5e2f05d32802ef5516b2e15f4b20c11e79",
+    "app/src/main/res/mipmap-hdpi/buzin_launcher.png": "71251439df2fa05ab68cf2e4140fb67d6e26f1a8b4c5a5b5907be36008a4806f",
+    "app/src/main/res/mipmap-mdpi/buzin_launcher.png": "d9940c40fe2cb51cba0d5911249af6c5603481ef409a49865db690e43e9a12a2",
+    "app/src/main/res/mipmap-television-hdpi/buzin_launcher.png": "71251439df2fa05ab68cf2e4140fb67d6e26f1a8b4c5a5b5907be36008a4806f",
+    "app/src/main/res/mipmap-television-mdpi/buzin_launcher.png": "d9940c40fe2cb51cba0d5911249af6c5603481ef409a49865db690e43e9a12a2",
+    "app/src/main/res/mipmap-television-xhdpi/buzin_launcher.png": "e2d34f10e5793be483ed1158e950c39f088062adf91020a2f891aee2503fa6ce",
+    "app/src/main/res/mipmap-television-xxhdpi/buzin_launcher.png": "cbbda3a0a3c0bc08409b4eadecdd3b7def08e268d9d72bb106e62621af91b0b2",
+    "app/src/main/res/mipmap-television-xxxhdpi/buzin_launcher.png": "88b8cfad9a8d833459424e7dc36dbb9a1b046bdb28f0518052dcfdd66f809f10",
+    "app/src/main/res/mipmap-xhdpi/buzin_launcher.png": "e2d34f10e5793be483ed1158e950c39f088062adf91020a2f891aee2503fa6ce",
+    "app/src/main/res/mipmap-xxhdpi/buzin_launcher.png": "cbbda3a0a3c0bc08409b4eadecdd3b7def08e268d9d72bb106e62621af91b0b2",
+    "app/src/main/res/mipmap-xxxhdpi/buzin_launcher.png": "88b8cfad9a8d833459424e7dc36dbb9a1b046bdb28f0518052dcfdd66f809f10"
+  },
+  "distributionResources": {
+    "fastlane/metadata/android/en-US/images/featureGraphic.png": "e056e452a44be023bb91d14d563cb53d4cadab10ce42f6cb839002a6ef454036",
+    "fastlane/metadata/android/en-US/images/icon.png": "88b8cfad9a8d833459424e7dc36dbb9a1b046bdb28f0518052dcfdd66f809f10",
+    "store/amazon/images/fire-tv-background-1920x1080.png": "58565ec76711f5cba27a0c95ceafde7d5a0da615c777101290e94f12958cb655",
+    "store/amazon/images/fire-tv-icon-1280x720.png": "c8eface958b6883b674acd97ef8b127fe1e5a2a78a1c1623c353403055e3a494",
+    "store/amazon/images/icon-114.png": "5b80ca99efe61b4ca2bd69b2b36e601a4e66df200b035c8498cb5d447781531f",
+    "store/amazon/images/icon-512.png": "88b8cfad9a8d833459424e7dc36dbb9a1b046bdb28f0518052dcfdd66f809f10",
+    "vega/assets/image/buzin_launcher.png": "88b8cfad9a8d833459424e7dc36dbb9a1b046bdb28f0518052dcfdd66f809f10",
+    "vega/src/assets/buzin_banner.png": "c8eface958b6883b674acd97ef8b127fe1e5a2a78a1c1623c353403055e3a494"
+  },
+  "vegaInternalMark": {
+    "description": "Simple internal product mark for all Vega runtime profiles and both regional editions, derived from the Android vector with its transparent background and no external waves or orbits.",
+    "path": "vega/src/assets/buzin_mark.png",
+    "sha256": "f1d2e1925fb2fa27d823bdcfa0ea9466b7bb833342be4b9e335a12e792f70ef1",
+    "width": 256,
+    "height": 256
+  },
+  "corporateVegaRegistered": {
+    "description": "Exact shared registered corporate signature for all Vega runtime profiles and both regional editions.",
+    "path": "vega/src/assets/buzin_solutions_logo_registered.png",
+    "sha256": "e95d1cebf7eaae2d73b5d59990c1dc8e454f963681866c545ba6709e3a3e9ebd",
+    "width": 693,
+    "height": 238
+  },
+  "corporateVegaRegisteredLight": {
+    "description": "Exact shared registered corporate signature for all Vega runtime profiles and both regional editions.",
+    "path": "vega/src/assets/buzin_solutions_logo_light_registered.png",
+    "sha256": "4c31f3bab31fab40a29557e38f36ad8fd1fa3c45c58f3015e4ce40bad1326e7c",
+    "width": 693,
+    "height": 238
   }
 }

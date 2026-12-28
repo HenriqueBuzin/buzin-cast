@@ -19,10 +19,15 @@ on:
       - 'settings.gradle.kts'
       - '.gitmodules'
       - 'tools/check_legacy_*.py'
+      - 'tools/brand_focus.py'
+      - 'tools/check_about_brand.py'
       - 'tools/ci_legacy_preview.sh'
       - 'tools/legacy_ui_wait.py'
       - 'tools/legacy_download_timing.py'
       - 'tools/test_check_legacy_*.py'
+      - 'tools/test_brand_focus.py'
+      - 'tools/test_brand_palette.py'
+      - 'tools/test_check_about_brand.py'
       - 'tools/check_fireos_release.py'
       - 'tools/test_legacy_*.py'
       - 'tools/install_cmake.py'
@@ -81,7 +86,9 @@ jobs:
           ndk="$(sed -n 's/^ndk = "\([^"]*\)"/\1/p' gradle/libs.versions.toml)"
           sdkmanager "ndk;23.2.8568313" "ndk;$ndk" "platforms;android-37.0" "build-tools;36.0.0" "build-tools;37.0.0"
       - name: Check legacy release gate
-        run: python3 -m unittest discover -s tools -p 'test_check_legacy_*.py' -v
+        run: |
+          python3 -m unittest discover -s tools -p 'test_check_legacy_*.py' -v
+          python3 -m unittest discover -s tools -p 'test_brand_palette.py' -v
       - name: Build and check API17 preview
         id: build
         run: |

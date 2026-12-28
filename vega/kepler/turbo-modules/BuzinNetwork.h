@@ -53,6 +53,8 @@ public:
   double getVideoMargin() override;
   void setVideoMargin(double percent) override;
   bool setVideoScaling(double tag, std::string mode, double zoom, double dstWidth, double dstHeight) override;
+  std::string getAppearanceTheme() override;
+  void setAppearanceTheme(std::string theme) override;
   double startAirPlayVideo(double width, double height, double fps, bool hevc) override;
   double startAirPlayCombined(double width, double height, double fps, bool hevc) override;
   bool supportsMediaSaving() override;

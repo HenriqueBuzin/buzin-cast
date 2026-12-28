@@ -93,16 +93,23 @@ import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import io.github.jqssun.airplay.R
 import io.github.jqssun.airplay.ui.gestures.VideoContentScale
+import io.github.jqssun.airplay.ui.theme.BuzinDarkScheme
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 import kotlin.math.abs
 
-// White content and ripple with a focus ring for TV navigation.
+// Video is not a themed surface. Keep media controls legible over both bright
+// and dark frames, even when the surrounding application uses the light theme.
+internal val MediaOverlayScrim = Color.Black.copy(alpha = 0.70f)
+internal val MediaOverlayAccent = BuzinDarkScheme.primary
+internal val MediaOverlayError = BuzinDarkScheme.error
+
+// White content and ripple with a fixed, high-contrast focus ring for TV navigation.
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun PlayerButton(
     modifier: Modifier = Modifier,
     onClick: () -> Unit,
-    containerColor: Color = Color.Transparent,
+    containerColor: Color = MediaOverlayScrim,
     content: @Composable () -> Unit,
 ) {
     CompositionLocalProvider(
@@ -110,17 +117,19 @@ fun PlayerButton(
         LocalRippleConfiguration provides RippleConfiguration(
             color = Color.White,
             rippleAlpha = RippleAlpha(
-                draggedAlpha = 0.5f,
-                focusedAlpha = 0.5f,
-                hoveredAlpha = 0.5f,
-                pressedAlpha = 0.5f
+                // Keep the overlay dark even while the TV control is focused.
+                // The outer accent ring provides the more prominent response.
+                draggedAlpha = 0.12f,
+                focusedAlpha = 0.08f,
+                hoveredAlpha = 0.08f,
+                pressedAlpha = 0.12f
             )
         )
     ) {
         IconButton(
             onClick = onClick,
-            modifier = modifier.focusRing(),
-            colors = IconButtonDefaults.iconButtonColors().copy(containerColor = containerColor),
+            modifier = modifier.focusRing(color = MediaOverlayAccent),
+            colors = IconButtonDefaults.iconButtonColors(containerColor = containerColor, contentColor = Color.White),
             content = content,
         )
     }
@@ -174,7 +183,9 @@ fun VideoControlsTop(
             color = Color.White,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.weight(1f),
+            modifier = Modifier.weight(1f)
+                .then(if (title.isNotBlank()) Modifier.background(MediaOverlayScrim, RoundedCornerShape(8.dp))
+                    .padding(horizontal = 8.dp, vertical = 4.dp) else Modifier),
         )
         Row(
             verticalAlignment = Alignment.CenterVertically,
@@ -254,10 +265,10 @@ fun VideoControlsBottom(
             var showRemaining by rememberSaveable { mutableStateOf(false) }
             Row(
                 verticalAlignment = Alignment.CenterVertically,
-                modifier = Modifier.clickable(
+                modifier = Modifier.clip(RoundedCornerShape(8.dp)).background(MediaOverlayScrim).clickable(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
-                ) { showRemaining = !showRemaining },
+                ) { showRemaining = !showRemaining }.padding(horizontal = 8.dp, vertical = 4.dp),
             ) {
                 Text(
                     text = if (showRemaining) "-${formatVideoTime(durationMs - positionMs)}" else formatVideoTime(positionMs),
@@ -313,7 +324,7 @@ fun VideoControlsBottom(
 fun UnlockButton(onClick: () -> Unit, modifier: Modifier = Modifier) {
     PlayerButton(
         modifier = modifier,
-        containerColor = Color.Black.copy(0.5f),
+        containerColor = MediaOverlayScrim,
         onClick = onClick,
     ) {
         Icon(Icons.Rounded.Lock, contentDescription = stringResource(R.string.cd_unlock_controls))
@@ -346,11 +357,12 @@ private fun PlayerSeekbar(
                     modifier = Modifier
                         .size(thumbSize)
                         .shadow(4.dp, CircleShape)
-                        .background(Color.White)
+                        .background(Color.White, CircleShape)
                         .then(
                             if (isFocused) {
-                                Modifier.border(2.dp, MaterialTheme.colorScheme.primary, CircleShape)
-                            } else Modifier
+                                Modifier.border(1.dp, MediaOverlayAccent, CircleShape)
+                                    .border(3.dp, Color.Black, CircleShape)
+                            } else Modifier.border(1.dp, Color.Black, CircleShape)
                         ),
                 )
             },
@@ -360,14 +372,15 @@ private fun PlayerSeekbar(
                         .fillMaxWidth()
                         .height(4.dp)
                         .clip(MaterialTheme.shapes.extraSmall)
-                        .background(Color.White.copy(alpha = 0.5f))
+                        .background(Color(0xFF5A5A5A))
+                        .border(0.5.dp, Color.Black, MaterialTheme.shapes.extraSmall)
                 ) {
                     if (durationMs > 0) {
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth((positionMs.toFloat() / durationMs).coerceIn(0f, 1f))
                                 .height(4.dp)
-                                .background(MaterialTheme.colorScheme.primary)
+                                .background(MediaOverlayAccent)
                         )
                     }
                 }

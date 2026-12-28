@@ -19,6 +19,7 @@ import xml.etree.ElementTree as ET
 from contextlib import ExitStack
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
+from check_about_brand import verify_about_logo
 
 PKG = "com.buzincast.tv"
 BASE = "io.github.jqssun.airplay."
@@ -27,7 +28,7 @@ RELAY_CONTRACT = BASE + "MirrorRelayContractTest"
 # receiver threads. Run each in a fresh instrumentation process so a failed
 # activity or crypto finalizer cannot poison unrelated contract classes.
 ISOLATED_INSTRUMENTATION_CLASSES = frozenset(BASE + cls for cls in (
-    "BrandLaunchContractTest", "GestureIndicatorContractTest", "LogsScreenContractTest",
+    "AppearanceThemeContractTest", "BrandLaunchContractTest", "GestureIndicatorContractTest", "LogsScreenContractTest",
     "MainActivityLifecycleContractTest", "MirrorRelayContractTest",
     "SettingsScreenStateContractTest", "ToolsScreenStateContractTest",
     "TvSidebarContractTest", "VideoPipelineContractTest",
@@ -49,7 +50,7 @@ COVERAGE_REQUIRED_RESULTS = frozenset({
     "Android socket integration", "C++ unit concurrency and timing",
     "edition recording policy", "normal settings", "advanced/custom settings",
     "cancel and restore focus", "single relay form", "device-aware profiles",
-    "about version", "shared audio controls", "native/player recovery and ownership",
+    "about version", "appearance themes", "shared audio controls", "native/player recovery and ownership",
     "native codecs and recording smoke", "launcher entry and resume",
     "guided calibration save/cancel and bounds", "media remote controls and rendered captions",
 })
@@ -461,10 +462,12 @@ class Suite:
                 return view
         view = self.wait(installed_version_view, "About does not show installed version "+version)
         text = self.texts(view)
-        assert "Buzin Solutions" in text, "About is missing company attribution"
+        assert any(n.get("content-desc") == "Buzin Solutions®" for n in view.iter()), "About is missing the accessible corporate logo"
         assert "buzin.solutions" in text, "About is missing the official website"
         assert any(n.get("text") in ("Close", "Fechar") for n in view.iter()), "About must keep Close visible without scrolling"
         self.shot("about-company")
+        (self.out / "about-company.xml").write_text(ET.tostring(view, encoding="unicode"), encoding="utf-8")
+        verify_about_logo(self.out / "about-company.png", view)
         self.activate("Open source and licenses","Código aberto e licenças")
         def license_details_visible():
             text = self.texts(self.ui())
@@ -479,6 +482,50 @@ class Suite:
         self.wait(lambda:"buzin.solutions" in self.texts(self.ui()), "About did not reopen")
         self.key(4)
         self.wait(lambda:"buzin.solutions" not in self.texts(self.ui()), "Back did not dismiss About")
+
+    def saved_appearance(self):
+        xml = self.adb("shell", "run-as", self.package, "cat", "shared_prefs/settings.xml")
+        try:
+            settings = ET.fromstring(xml)
+        except ET.ParseError as error:
+            raise UiUnavailable("Appearance preferences are not readable yet") from error
+        if settings.tag != "map":
+            raise UiUnavailable("Appearance preferences have an unexpected root")
+        return next((node.text for node in settings if node.get("name") == "appearance_theme"), "dark")
+
+    def appearance_themes(self):
+        modes = (
+            ("light", ("Light", "Claro"), True),
+            ("dark", ("Dark", "Escuro"), False),
+            ("system", ("Automatic (system)", "Automático (sistema)"), None),
+        )
+        previous = self.wait(self.saved_appearance, "Cannot read the saved appearance")
+        assert previous in {"light", "dark", "system"}, "Invalid saved appearance"
+        try:
+            for mode, labels, expected_light in modes:
+                self.start("settings")
+                self.activate(*labels)
+                self.wait(lambda: self.saved_appearance() == mode, "Appearance choice was not persisted: " + mode)
+                self.wait(lambda: any(
+                    parent.get("selected") == "true" or parent.get("checked") == "true"
+                    for parent in self.ui().iter()
+                    if any(node.get("text") in labels for node in parent.iter())
+                ), "Selected appearance is not exposed by Settings: " + mode)
+                # Relaunch the preview to verify that the saved mode survives the
+                # Activity lifecycle, then compare the correct official artwork.
+                self.start("home")
+                self.activate("About BuzinCast", "Sobre o BuzinCast")
+                def about_ready():
+                    tree = self.ui()
+                    if any(n.get("content-desc") == "Buzin Solutions®" for n in tree.iter()) and "buzin.solutions" in self.texts(tree):
+                        return tree
+                tree = self.wait(about_ready, "Theme About did not compose: " + mode)
+                name = "about-" + mode
+                self.shot(name)
+                (self.out / (name + ".xml")).write_text(ET.tostring(tree, encoding="unicode"), encoding="utf-8")
+                verify_about_logo(self.out / (name + ".png"), tree, expected_light=expected_light)
+        finally:
+            self.setting("appearance_theme", previous)
 
     def audio_controls(self):
         self.start("audio")
@@ -1069,7 +1116,7 @@ class Suite:
                 self.adb("shell", "settings", "put", "global", "animator_duration_scale", "0")
             cases=[("edition recording policy",self.edition_policy),("normal settings",lambda:self.scan_settings(False)),("advanced/custom settings",lambda:self.scan_settings(True)),
                    ("cancel and restore focus",self.edit_cancel),("single relay form",self.relay_form),
-                   ("device-aware profiles",self.profiles),("about version",self.about_version),("shared audio controls",self.audio_controls),("native/player recovery and ownership",self.media_recovery),("native codecs and recording smoke",self.native_capture),("launcher entry and resume",self.launcher_entry),("guided calibration save/cancel and bounds",self.calibration)]
+                   ("device-aware profiles",self.profiles),("about version",self.about_version),("appearance themes",self.appearance_themes),("shared audio controls",self.audio_controls),("native/player recovery and ownership",self.media_recovery),("native codecs and recording smoke",self.native_capture),("launcher entry and resume",self.launcher_entry),("guided calibration save/cancel and bounds",self.calibration)]
             extended=("media remote controls and rendered captions",self.media_controls)
             if self.args.extended or (self.args.case and any(pattern in extended[0] for pattern in self.args.case)):
                 cases.append(extended)

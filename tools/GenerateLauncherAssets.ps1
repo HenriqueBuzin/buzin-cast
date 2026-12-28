@@ -1,23 +1,10 @@
-Add-Type -AssemblyName System.Drawing
-$repo=(Split-Path -Parent $PSScriptRoot)
-$source=[Drawing.Image]::FromFile("$repo\app\src\main\res\drawable-nodpi\buzin_fire_icon.png")
-try {
- foreach($variant in @(@('mdpi',128),@('hdpi',192),@('xhdpi',256),@('xxhdpi',384),@('xxxhdpi',512))) {
-  $dir="$repo\app\src\main\res\mipmap-$($variant[0])"; [IO.Directory]::CreateDirectory($dir) | Out-Null
-  $bmp=New-Object Drawing.Bitmap([int]$variant[1],[int]$variant[1]); $g=[Drawing.Graphics]::FromImage($bmp)
-  try {$g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $a=New-Object Drawing.Imaging.ImageAttributes; $a.SetWrapMode([Drawing.Drawing2D.WrapMode]::TileFlipXY); try {$g.DrawImage($source,[Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height),0,0,$source.Width,$source.Height,[Drawing.GraphicsUnit]::Pixel,$a)} finally {$a.Dispose()}; $bmp.Save("$dir\buzin_launcher.png",[Drawing.Imaging.ImageFormat]::Png)} finally {$g.Dispose();$bmp.Dispose()}
- }
-} finally {$source.Dispose()}
-$source=[Drawing.Image]::FromFile("$repo\app\src\main\res\drawable-nodpi\buzin_banner.png")
-$dir="$repo\app\src\main\res\drawable-xhdpi"; [IO.Directory]::CreateDirectory($dir) | Out-Null
-$bmp=New-Object Drawing.Bitmap(320,180); $g=[Drawing.Graphics]::FromImage($bmp)
-try {$g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $g.DrawImage($source,0,0,320,180); $bmp.Save("$dir\buzin_tv_banner.png",[Drawing.Imaging.ImageFormat]::Png)} finally {$g.Dispose();$bmp.Dispose();$source.Dispose()}
-# Keep a square TV icon: Fire OS squeezes landscape APK icons into a square.
-$source=[Drawing.Image]::FromFile("$repo\app\src\main\res\drawable-nodpi\buzin_fire_icon.png")
-try {
- foreach($variant in @(@('mdpi',128,128),@('hdpi',192,192),@('xhdpi',256,256),@('xxhdpi',384,384),@('xxxhdpi',512,512))) {
-  $dir="$repo\app\src\main\res\mipmap-television-$($variant[0])"; [IO.Directory]::CreateDirectory($dir) | Out-Null
-  $bmp=New-Object Drawing.Bitmap([int]$variant[1],[int]$variant[2]); $g=[Drawing.Graphics]::FromImage($bmp)
-  try {$g.InterpolationMode=[Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic; $a=New-Object Drawing.Imaging.ImageAttributes; $a.SetWrapMode([Drawing.Drawing2D.WrapMode]::TileFlipXY); try {$g.DrawImage($source,[Drawing.Rectangle]::new(0,0,$bmp.Width,$bmp.Height),0,0,$source.Width,$source.Height,[Drawing.GraphicsUnit]::Pixel,$a)} finally {$a.Dispose()}; $bmp.Save("$dir\buzin_launcher.png",[Drawing.Imaging.ImageFormat]::Png)} finally {$g.Dispose();$bmp.Dispose()}
- }
-} finally {$source.Dispose()}
+$ErrorActionPreference = 'Stop'
+# Launcher icons and the TV banner are rendered directly at their native
+# dimensions by the single canonical renderer, not rescaled independently.
+# Retain this entry point for the older workflow, but never redraw a separate
+# launcher palette or replace the reviewed PNGs with resized approximations.
+if ($PSVersionTable.PSEdition -eq 'Core' -and $IsMacOS -and (Get-Command swift -ErrorAction SilentlyContinue)) {
+    & (Join-Path $PSScriptRoot 'GenerateBrandAssets.ps1')
+    return
+}
+throw 'Launcher PNGs are already generated and checked in. To rebuild all resolutions, run swift tools/GenerateBrandAssets.swift on macOS. Do not resize or recolor them independently on Windows.'

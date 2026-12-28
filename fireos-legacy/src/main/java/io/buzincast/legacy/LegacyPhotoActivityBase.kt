@@ -51,7 +51,8 @@ open class LegacyPhotoActivityBase : Activity() {
         visit(findViewById(android.R.id.content))
         buttons.forEachIndexed { index, button ->
             button.tag = "photo-control-$index"
-            button.setTextColor(LegacyUi.WHITE)
+            // Photos remain on a dark media surface regardless of the shell theme.
+            button.setTextColor(LegacyUi.DARK.text)
             LegacyUi.focus(button, false)
             button.layoutParams = LinearLayout.LayoutParams(0, LegacyUi.dp(this, 54f), 1f)
         }

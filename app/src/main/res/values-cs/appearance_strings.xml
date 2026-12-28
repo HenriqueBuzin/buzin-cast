@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">Motiv</string>
+    <string name="appearance_theme_light">Světlý</string>
+    <string name="appearance_theme_dark">Tmavý</string>
+    <string name="appearance_theme_system">Automaticky (systém)</string>
+</resources>

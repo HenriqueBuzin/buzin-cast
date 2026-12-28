@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">Tema</string>
+    <string name="appearance_theme_light">Maliwanag</string>
+    <string name="appearance_theme_dark">Madilim</string>
+    <string name="appearance_theme_system">Awtomatiko (system)</string>
+</resources>

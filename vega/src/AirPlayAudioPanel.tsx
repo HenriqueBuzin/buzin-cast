@@ -4,6 +4,8 @@ import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
 import AudioLevelSlider from './AudioLevelSlider';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {NowPlaying} from './airPlayNowPlaying';
 import type {AirPlayAudioPhase} from './airPlayMediaControls';
 
@@ -37,6 +39,7 @@ function clock(value: number) {
 
 function AudioControls({snapshot, compact}: {snapshot: AirPlayAudioSnapshot; compact: boolean}) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const {remoteSession: session, remoteFailed: failed, remoteTarget, volumeDb} = snapshot;
   const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
   const [queueFailed, setQueueFailed] = useState(false);
@@ -84,6 +87,7 @@ export default function AirPlayAudioPanel({snapshot, track, blocked, compact = f
   compact?: boolean;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const adjustable = !blocked && snapshot.phase !== 'error' && snapshot.phase !== 'stopped';
   const showGain = adjustable && snapshot.playbackGain !== undefined &&
     (snapshot.remoteReady || snapshot.musicActive || snapshot.phase === 'preparing' || snapshot.phase === 'playing');
@@ -125,19 +129,19 @@ export default function AirPlayAudioPanel({snapshot, track, blocked, compact = f
   return compact ? <View style={styles.compact}>{content}</View> : content;
 }
 
-const styles = StyleSheet.create({
-  details: {fontSize: 20, color: '#B7C9DD', textAlign: 'center', maxWidth: 900},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  details: {fontSize: 20, color: palette.muted, textAlign: 'center', maxWidth: 900},
   nowPlaying: {flexDirection: 'row', alignItems: 'center', gap: 28, width: '80%', maxWidth: 760},
-  artwork: {width: 144, height: 144, borderRadius: 10, backgroundColor: '#18334F'},
+  artwork: {width: 144, height: 144, borderRadius: 10, backgroundColor: palette.button},
   track: {flex: 1, gap: 8, alignItems: 'center'},
-  progress: {height: 5, width: '90%', borderRadius: 3, backgroundColor: '#38516A', overflow: 'hidden'},
-  elapsed: {height: '100%', backgroundColor: '#69D8FF'},
-  trackTitle: {fontSize: 30, color: 'white', fontWeight: '600', textAlign: 'center'},
-  status: {fontSize: 24, color: 'white', marginVertical: 24},
+  progress: {height: 5, width: '90%', borderRadius: 3, backgroundColor: palette.button, overflow: 'hidden'},
+  elapsed: {height: '100%', backgroundColor: palette.accent},
+  trackTitle: {fontSize: 30, color: palette.text, fontWeight: '600', textAlign: 'center'},
+  status: {fontSize: 24, color: palette.text, marginVertical: 24},
   controls: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8},
-  control: {paddingVertical: 10, paddingHorizontal: 14, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},
-  controlLabel: {fontSize: 18, color: 'white'},
-  focused: {borderColor: '#69D8FF'},
+  control: {paddingVertical: 10, paddingHorizontal: 14, borderWidth: 3, borderColor: 'transparent', backgroundColor: palette.button, borderRadius: 12},
+  controlLabel: {fontSize: 18, color: palette.text},
+  focused: {borderColor: palette.accent},
   compact: {flex: 1, width: '100%', alignItems: 'center', justifyContent: 'center', gap: 8},
   compactArtwork: {width: 116, height: 116},
   compactTrack: {gap: 3},

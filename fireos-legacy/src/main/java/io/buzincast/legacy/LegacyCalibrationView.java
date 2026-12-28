@@ -24,7 +24,7 @@ final class LegacyCalibrationView extends FrameLayout {
 
     LegacyCalibrationView(Context context,int initial,Finished finished) {
         super(context);margin=Math.max(0,Math.min(10,initial));this.finished=finished;
-        setBackgroundColor(BG);setClickable(true);
+        setBackgroundColor(DARK.background);setClickable(true);
         preview=new View(context) {
             private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
             @Override protected void onDraw(Canvas canvas) {
@@ -32,7 +32,7 @@ final class LegacyCalibrationView extends FrameLayout {
                 float inset=dp(context,3),corner=dp(context,35);
                 float left=box.getX()+inset,top=box.getY()+inset;
                 float right=box.getX()+box.getWidth()-inset,bottom=box.getY()+box.getHeight()-inset;
-                paint.setColor(MINT);paint.setAlpha(70);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(context,1));
+                paint.setColor(GUIDE_ACCENT);paint.setAlpha(70);paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(dp(context,1));
                 canvas.drawRect(left,top,right,bottom,paint);
                 paint.setAlpha(255);paint.setStrokeWidth(dp(context,3));
                 for(float x:new float[]{left,right})for(float y:new float[]{top,bottom}) {
@@ -44,21 +44,21 @@ final class LegacyCalibrationView extends FrameLayout {
         preview.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(preview,new LayoutParams(-1,-1));
         LinearLayout controls=column(context);controls.setGravity(Gravity.CENTER);controls.setPadding(dp(context,24),dp(context,16),dp(context,24),dp(context,16));
-        TextView heading=text(context,context.getString(R.string.setting_tv_margin),24,WHITE,true);heading.setGravity(Gravity.CENTER);addSpaced(controls,heading,-2);
-        percentage=text(context,"",36,MINT,true);percentage.setGravity(Gravity.CENTER);addSpaced(controls,percentage,-2);
+        TextView heading=text(context,context.getString(R.string.setting_tv_margin),24,DARK.text,true);heading.setGravity(Gravity.CENTER);addSpaced(controls,heading,-2);
+        percentage=text(context,"",36,GUIDE_ACCENT,true);percentage.setGravity(Gravity.CENTER);addSpaced(controls,percentage,-2);
         for(int label:new int[]{R.string.calibration_adjust_hint,R.string.calibration_save_hint}) {
-            TextView hint=text(context,context.getString(label),14,MUTED,false);hint.setGravity(Gravity.CENTER);addSpaced(controls,hint,-2);
+            TextView hint=text(context,context.getString(label),14,DARK.muted,false);hint.setGravity(Gravity.CENTER);addSpaced(controls,hint,-2);
         }
         LinearLayout adjustments=new LinearLayout(context);adjustments.setGravity(Gravity.CENTER);
         for(int change:new int[]{-1,1}) {
-            Button control=button(context,R.string.setting_tv_margin,false,()->adjust(change));control.setText(change<0?"−":"+");
+            Button control=button(context,R.string.setting_tv_margin,false,()->adjust(change),DARK);control.setText(change<0?"−":"+");
             control.setContentDescription(context.getString(R.string.setting_tv_margin)+" "+control.getText());
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(dp(context,80),dp(context,48));size.setMargins(dp(context,6),0,dp(context,6),0);adjustments.addView(control,size);
         }
         addSpaced(controls,adjustments,-2);
         LinearLayout actions=new LinearLayout(context);actions.setGravity(Gravity.CENTER);
-        save=button(context,R.string.tv_edit_save,true,()->finished.finish(true));
-        Button cancel=button(context,R.string.tv_edit_cancel,false,()->finished.finish(false));
+        save=button(context,R.string.tv_edit_save,true,()->finished.finish(true),DARK);
+        Button cancel=button(context,R.string.tv_edit_cancel,false,()->finished.finish(false),DARK);
         for(Button action:new Button[]{save,cancel}) {
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-2,dp(context,48));size.setMargins(dp(context,6),0,dp(context,6),0);actions.addView(action,size);
         }

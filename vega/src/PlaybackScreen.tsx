@@ -7,6 +7,8 @@ import {SubtitleButton, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSu
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import VideoPlayerView from './VideoPlayerView';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 
 export default function PlaybackScreen({onBack, recording, exitFullscreenRef}: {
   onBack: () => void;
@@ -14,6 +16,7 @@ export default function PlaybackScreen({onBack, recording, exitFullscreenRef}: {
   recording?: {title: string; url: string};
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   // The SDK can return a fresh object on each render for the same component.
   const component = useRef(useComponentInstance()).current;
   const session = useRef<ReturnType<typeof createPlaybackSession> | null>(null);
@@ -108,16 +111,16 @@ export default function PlaybackScreen({onBack, recording, exitFullscreenRef}: {
     </View>
   );
 }
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#081323',
+    backgroundColor: palette.background,
     padding: 24,
     alignItems: 'center',
   },
-  title: {color: 'white', fontSize: 26, marginBottom: 12},
+  title: {color: palette.text, fontSize: 26, marginBottom: 12},
   fullscreenScreen: {backgroundColor: 'black', padding: 0},
-  status: {color: '#B7C9DD', fontSize: 20, marginVertical: 12},
+  status: {color: palette.muted, fontSize: 20, marginVertical: 12},
   actions: {flexDirection: 'row', gap: 10, maxWidth: '100%', alignItems: 'center', justifyContent: 'center'},
   button: {
     flexShrink: 1,
@@ -126,8 +129,8 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: 'transparent',
     borderRadius: 12,
-    backgroundColor: '#18334F',
+    backgroundColor: palette.button,
   },
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
-  label: {color: 'white', fontSize: 20, textAlign: 'center'},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
+  label: {color: palette.text, fontSize: 20, textAlign: 'center'},
 });

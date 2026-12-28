@@ -63,7 +63,7 @@ def main():
     parser.add_argument('--metadata',action='store_true',help='Also exercise synthetic native metadata/art/progress packets and save a render of the actual native Views; implies --controls.')
     parser.add_argument('--system-media',action='store_true',help='Also verify platform metadata, audio focus, background media keys and three native mirror teardown/recovery cycles; implies --metadata.')
     parser.add_argument('--url-service',action='store_true',help='Verify native-to-URL handoff, platform playback, UI/media controls, HTTP failure and receiver recovery.')
-    parser.add_argument('--orientation',action='store_true',help='Verify symbolic resolution and live configuration changes through real RTSP display plists.')
+    parser.add_argument('--orientation',action='store_true',help='Verify symbolic resolution and live configuration changes through real RTSP display plists, plus manual/automatic appearance focus and receiver continuity.')
     parser.add_argument('--advertisement',action='store_true',help='Verify sender-facing AirPlay feature masks, DNS-SD retirement and receiver settings.')
     parser.add_argument('--media-settings',action='store_true',help='Exercise legacy media settings with decode output and preserved fullscreen surface.')
     parser.add_argument('--discovery',action='store_true',help='Verify USB-only discovery without USB, listener retirement and automatic launch settings.')
@@ -123,7 +123,7 @@ def main():
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
     if args.url_service:report['scope']=f'API{actual_sdk} receiver handoff to HTTP playback, UI and media keys, subtitles, HTTP failure and native recovery with synthetic MP4'
-    if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; not physical rotation or portrait decoder certification'
+    if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; manual/automatic appearance focus and deferred modal changes on a continuous RTSP connection; not physical rotation, physical system night changes or portrait decoder certification'
     if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, H.265 preference in AirPlay TXT and /info, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
     if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and live AudioTrack buffer allocation, live picture fit/calibration, connected idle preview, real stream diagnostics, requested decoder hints gated by SDK, AVC preview/fullscreen, local and relay HEVC, native HEVC offer/admission and synthetic JNI output; not Apple sender negotiation or physical decoder/orientation parity'
     if args.discovery:report['scope']=f'API{actual_sdk} installed Wi-Fi feature, simulated absent Wi-Fi service, real RTSP launch policy and USB-only listener retirement/restoration on emulator; no physical Ethernet/USB validation'
@@ -244,7 +244,10 @@ def main():
             print(result[-12000:],flush=True)
             raise AssertionError('Instrumentation did not pass; inspect instrumentation.txt')
         expected=('download=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'download=mp4_hls_dash_multiperiod_bframes_cancel_local_library') if args.download else ('recording=restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'recording=native_h264_pcm_mkv_local_play_export_delete') if args.recording else 'native_url=native_http_play_info_rate_seek_stop_and_lifecycle' if args.native_url else 'dlna=shared_soap_playback_photos_and_lifecycle' if args.dlna else 'fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle' if args.fcast else 'url_service=native_handoff_http_controls_error_recovery_and_cleanup' if args.url_service else 'controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement' if args.controls else 'gestures=touch_and_dpad_across_receiver_restart'
-        if args.orientation:expected='orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface'
+        if args.orientation:
+            from check_legacy_preview import APPEARANCE_CONFIGURATION_PROOF
+            expected='orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface'
+            report['appearance_configuration']=instrumentation_value(result,'appearance_configuration',(APPEARANCE_CONFIGURATION_PROOF,))
         if args.advertisement:expected='advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings'
         if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc'
         if args.media_settings:

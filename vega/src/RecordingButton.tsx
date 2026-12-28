@@ -3,6 +3,8 @@ import {StyleSheet, Text, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {Message} from './i18n/locale';
 
 const notices: Record<string, Message | undefined> = {
@@ -18,6 +20,7 @@ const notices: Record<string, Message | undefined> = {
 
 export default function RecordingButton({disabled}: {disabled: boolean}) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [phase, setPhase] = useState('idle');
   const [focused, setFocused] = useState(false);
   const [failed, setFailed] = useState(false);
@@ -54,10 +57,10 @@ export default function RecordingButton({disabled}: {disabled: boolean}) {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   panel: {alignItems: 'center'},
-  button: {backgroundColor: '#18334F', borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 28, paddingVertical: 10},
-  focused: {backgroundColor: '#245578', borderColor: '#69D8FF'},
-  label: {color: 'white', fontSize: 24},
-  message: {color: '#B7C9DD', fontSize: 18, paddingTop: 4},
+  button: {backgroundColor: palette.button, borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 28, paddingVertical: 10},
+  focused: {backgroundColor: palette.selected, borderColor: palette.accent},
+  label: {color: palette.text, fontSize: 24},
+  message: {color: palette.muted, fontSize: 18, paddingTop: 4},
 });

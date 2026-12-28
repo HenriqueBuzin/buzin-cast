@@ -87,6 +87,10 @@ object Prefs {
     }
     val SERVER_PORT = int("server_port", 7000, 1..65535, restart = true)
     val AUTO_START = bool("auto_start", true)
+    const val THEME_DARK = "dark"
+    const val THEME_LIGHT = "light"
+    const val THEME_SYSTEM = "system"
+    val APPEARANCE_THEME = str("appearance_theme", THEME_DARK) { it in setOf(THEME_DARK, THEME_LIGHT, THEME_SYSTEM) }
     val DLNA_ENABLED = bool("dlna_enabled", false, restart = true)
     val FCAST_ENABLED = bool("fcast_enabled", false, restart = true)
     val CASTV2_ENABLED = bool("castv2_enabled", false, restart = true)

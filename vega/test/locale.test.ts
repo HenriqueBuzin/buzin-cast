@@ -44,3 +44,16 @@ test('exposes shared controls and navigation for all 22 Fire OS languages', () =
   expect(translate('pt-BR', 'photoPosition', 2, 3)).toBe('Foto 2 de 3');
   expect(translate('en', 'photoPosition', 2, 3)).toMatch(/2 of 3/);
 });
+
+test('uses the same localized appearance choices and company credit as Fire OS', () => {
+  const keys = ['appearanceTheme', 'appearanceLight', 'appearanceDark', 'appearanceSystem', 'developedBy'] as const;
+  for (const language of Object.keys(fireosStrings) as AppLocale[]) {
+    for (const key of keys) {
+      expect(fireosStrings[language][key]).toBeTruthy();
+      expect(translate(language, key)).toBe(fireosStrings[language][key]);
+    }
+  }
+  expect(keys.map(key => translate('pt-BR', key))).toEqual([
+    'Tema', 'Claro', 'Escuro', 'Automático (sistema)', 'Desenvolvido e mantido por',
+  ]);
+});

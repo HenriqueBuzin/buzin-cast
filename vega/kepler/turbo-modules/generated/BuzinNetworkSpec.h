@@ -58,6 +58,8 @@ public:
   virtual double getVideoMargin() = 0;
   virtual void setVideoMargin(double percent) = 0;
   virtual bool setVideoScaling(double tag, std::string mode, double zoom, double dstWidth, double dstHeight) = 0;
+  virtual std::string getAppearanceTheme() = 0;
+  virtual void setAppearanceTheme(std::string theme) = 0;
   virtual double startAirPlayVideo(double width, double height, double fps, bool hevc) = 0;
   virtual double startAirPlayCombined(double width, double height, double fps, bool hevc) = 0;
   virtual std::string startRelayReceiver() = 0;

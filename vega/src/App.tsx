@@ -12,6 +12,8 @@ import MirrorVideoSettings from './MirrorVideoSettings';
 import CalibrationScreen from './CalibrationScreen';
 import AirPlayAudioScreen from './AirPlayAudioScreen';
 import {LocaleProvider, useText} from './i18n/LocaleProvider';
+import {useBrandStyles, useBrandTheme, BrandThemeProvider} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import {
   Image,
   StyleSheet,
@@ -39,11 +41,13 @@ const networkFields = [
 ] as const;
 
 export default function App() {
-  return <LocaleProvider><AppNavigation /></LocaleProvider>;
+  return <BrandThemeProvider><LocaleProvider><AppNavigation /></LocaleProvider></BrandThemeProvider>;
 }
 
 function AppNavigation() {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
+  const {dark} = useBrandTheme();
   const receiverLabels: Record<Receiver, string> = {
     hub: t('startReceiver') + ' · Buzin Cast',
     airplayVideo: t('mirror'), airplayAudio: t('airplayAudio'), airplay: t('airplayUrl'),
@@ -237,13 +241,15 @@ function AppNavigation() {
 
   return (
     <View style={[styles.screen, page !== 'home' && styles.compactScreen]}>
-      {page !== 'settings' && <Image
-        accessible
-        aria-label="Buzin Cast"
-        source={require('./assets/buzin_banner.png')}
-        resizeMode="contain"
-        style={page === 'home' ? styles.logo : styles.compactLogo}
-      />}
+      {page !== 'settings' && (
+        <View accessible aria-label="Buzin Cast" style={[styles.logo, page !== 'home' && styles.compactLogo]}>
+          <Image accessible={false} source={require('./assets/buzin_mark.png')}
+            resizeMode="contain" style={page === 'home' ? styles.mark : styles.compactMark} />
+          <Text style={[styles.wordmark, page !== 'home' && styles.compactWordmark]}>
+            BUZIN <Text style={styles.cast}>Cast</Text>
+          </Text>
+        </View>
+      )}
       {page === 'home' && (
         <>
           <Text style={styles.description}>{t('homeDescription')}</Text>
@@ -301,6 +307,15 @@ function AppNavigation() {
               ? t('mediaCapabilitiesHelp')
               : t('aboutDetails', osVersion ? `Vega OS ${osVersion}` : 'Vega OS')}
           </Text>
+          {page === 'about' && (
+            <View style={styles.company}>
+              <Text style={styles.details}>{t('developedBy')}</Text>
+              <Image accessible aria-label="Buzin Solutions®" resizeMode="contain"
+                source={dark ? require('./assets/buzin_solutions_logo_registered.png') :
+                  require('./assets/buzin_solutions_logo_light_registered.png')}
+                style={styles.companyLogo} />
+            </View>
+          )}
           {page === 'status' &&
             action(
               'network',
@@ -348,44 +363,51 @@ function AppNavigation() {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   screen: {
     flex: 1,
     alignItems: 'center',
     justifyContent: 'center',
-    backgroundColor: '#081323',
+    backgroundColor: palette.background,
     padding: 48,
   },
   compactScreen: {padding: 24},
   settings: {flex: 1, width: '100%'},
-  compactLogo: {width: 160, height: 90, marginBottom: 12},
+  compactLogo: {marginBottom: 12, gap: 10},
   compactButton: {paddingVertical: 10},
   actions: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', marginTop: 24, gap: 12},
   button: {
-    backgroundColor: '#18334F',
+    backgroundColor: palette.button,
     borderColor: 'transparent',
     borderWidth: 3,
     borderRadius: 12,
     paddingHorizontal: 28,
     paddingVertical: 16,
   },
-  selected: {borderColor: '#69D8FF'},
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
-  buttonLabel: {color: '#FFFFFF', fontSize: 24},
+  selected: {borderColor: palette.accent},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
+  buttonLabel: {color: palette.text, fontSize: 24},
   menuButton: {paddingHorizontal: 16},
   menuLabel: {fontSize: 20},
   receiverGrid: {width: '90%', maxWidth: 720, gap: 8, marginTop: 16},
   receiverRow: {flexDirection: 'row', gap: 12},
   receiverButton: {flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, minHeight: 52},
   panel: {marginTop: 16, maxWidth: 820, alignItems: 'center', gap: 12},
-  panelTitle: {color: '#FFFFFF', fontSize: 28},
+  panelTitle: {color: palette.text, fontSize: 28},
   details: {
-    color: '#B7C9DD',
+    color: palette.muted,
     fontSize: 20,
     lineHeight: 26,
     textAlign: 'center',
   },
-  logo: {width: 320, height: 180, marginBottom: 24},
-  title: {color: '#FFFFFF', fontSize: 32, fontWeight: '600'},
-  description: {color: '#B7C9DD', fontSize: 22, marginTop: 12},
+  logo: {flexDirection: 'row', alignItems: 'center', gap: 20, marginBottom: 24, direction: 'ltr'},
+  mark: {width: 112, height: 112},
+  compactMark: {width: 48, height: 48},
+  wordmark: {color: palette.text, fontSize: 48, fontWeight: 'bold'},
+  compactWordmark: {fontSize: 24},
+  cast: {color: palette.accent},
+  company: {alignItems: 'center', gap: 8},
+  companyLogo: {width: 208, height: 72},
+  title: {color: palette.text, fontSize: 32, fontWeight: '600'},
+  description: {color: palette.muted, fontSize: 22, marginTop: 12},
 });

@@ -51,6 +51,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalLayoutApi::class)
 fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = rememberScrollState()) {
     val selectedProfile by viewModel.pref(Prefs.EXPERIENCE_PROFILE).collectAsState()
+    val appearanceTheme by viewModel.pref(Prefs.APPEARANCE_THEME).collectAsState()
     val dlnaEnabled by viewModel.pref(Prefs.DLNA_ENABLED).collectAsState()
     val fcastEnabled by viewModel.pref(Prefs.FCAST_ENABLED).collectAsState()
     val castV2Enabled by viewModel.pref(Prefs.CASTV2_ENABLED).collectAsState()
@@ -259,6 +260,16 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
         )
 
         SectionHeader(stringResource(R.string.section_display))
+        Text(stringResource(R.string.setting_appearance_theme), style = MaterialTheme.typography.titleMedium,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp))
+        FlowRow(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(Prefs.THEME_LIGHT to R.string.appearance_theme_light,
+                Prefs.THEME_DARK to R.string.appearance_theme_dark,
+                Prefs.THEME_SYSTEM to R.string.appearance_theme_system).forEach { (value, label) ->
+                FilterChip(selected = appearanceTheme == value, onClick = { viewModel.set(Prefs.APPEARANCE_THEME, value) },
+                    label = { Text(stringResource(label)) }, modifier = Modifier.dpadFocus(RoundedCornerShape(8.dp)))
+            }
+        }
         val calibrationContext = LocalContext.current
         OutlinedButton(onClick = { calibrationContext.startActivity(Intent(calibrationContext,io.github.jqssun.airplay.media.CalibrationActivity::class.java)) },
             modifier = Modifier.padding(horizontal = 16.dp).dpadFocus()) {

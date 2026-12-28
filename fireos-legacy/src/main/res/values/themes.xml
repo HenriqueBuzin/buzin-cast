@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.BuzinLegacy" parent="android:Theme.Holo.NoActionBar">
+        <item name="android:windowBackground">#1A1A1A</item>
+    </style>
+</resources>

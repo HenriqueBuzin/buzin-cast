@@ -28,6 +28,8 @@ export interface BuzinNetwork extends KeplerTurboModule {
   getVideoMargin: () => number;
   setVideoMargin: (percent: number) => void;
   setVideoScaling: (tag: number, mode: string, zoom: number, dstWidth: number, dstHeight: number) => boolean;
+  getAppearanceTheme: () => string;
+  setAppearanceTheme: (theme: string) => void;
   startAirPlayVideo: (width: number, height: number, fps: number, hevc: boolean) => number;
   startAirPlayCombined: (width: number, height: number, fps: number, hevc: boolean) => number;
   startRelayReceiver: () => string;

@@ -4,6 +4,8 @@ import type {ViewStyle} from 'react-native';
 import type {DlnaPhotoView} from './dlnaReceiver';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import VideoViewport from './VideoViewport';
 
 export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, onMove, onClose, onDisplayed}: {
@@ -16,6 +18,7 @@ export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, o
   onDisplayed: (token: number, success: boolean) => void;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [size, setSize] = useState({width: 0, height: 0});
   const [turn, setTurn] = useState({token: photo.token, angle: 0});
   const [fill, setFill] = useState(false);
@@ -92,13 +95,13 @@ export default function DlnaPhotoViewer({photo, state, blocked, viewportStyle, o
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   frame: {...StyleSheet.absoluteFillObject, overflow: 'hidden'},
   image: {position: 'absolute'},
-  details: {color: '#B7C9DD', fontSize: 20, marginVertical: 10},
+  details: {color: palette.muted, fontSize: 20, marginVertical: 10},
   controls: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 12, marginBottom: 12},
-  button: {paddingVertical: 8, paddingHorizontal: 14, borderWidth: 3, borderColor: 'transparent', borderRadius: 12, backgroundColor: '#18334F'},
+  button: {paddingVertical: 8, paddingHorizontal: 14, borderWidth: 3, borderColor: 'transparent', borderRadius: 12, backgroundColor: palette.button},
   disabled: {opacity: 0.45},
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
-  label: {color: 'white', fontSize: 22},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
+  label: {color: palette.text, fontSize: 22},
 });

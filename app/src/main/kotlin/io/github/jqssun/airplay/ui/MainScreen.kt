@@ -3,6 +3,7 @@ package io.github.jqssun.airplay.ui
 import android.content.pm.ActivityInfo
 import android.content.pm.PackageManager
 import android.content.res.Configuration
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.annotation.OptIn as AndroidxOptIn
 import androidx.compose.animation.animateColorAsState
@@ -38,12 +39,14 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerType
 import androidx.compose.ui.layout.ContentScale
 import android.content.Context
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
@@ -55,7 +58,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import io.github.jqssun.airplay.Prefs
@@ -73,6 +75,9 @@ import io.github.jqssun.airplay.ui.gestures.VideoPlayerGestures
 import io.github.jqssun.airplay.ui.gestures.VolumeAndBrightnessGestureState
 import io.github.jqssun.airplay.ui.gestures.ServerVolumeState
 import io.github.jqssun.airplay.ui.gestures.ZoomState
+import io.github.jqssun.airplay.ui.theme.BuzinDarkScheme
+import io.github.jqssun.airplay.ui.theme.BuzinLightScheme
+import io.github.jqssun.airplay.ui.theme.LocalBuzinDark
 import io.github.jqssun.airplay.viewmodel.DebugInfo
 import io.github.jqssun.airplay.viewmodel.LocalNetworkAccess
 import io.github.jqssun.airplay.viewmodel.MainViewModel
@@ -168,9 +173,25 @@ fun MainScreen(
 
     val activity = androidx.activity.compose.LocalActivity.current
     val videoScreen = videoPlaybackActive || videoSessionPending
-    LaunchedEffect(fullscreen, videoScreen) {
+    val darkAppearance = LocalBuzinDark.current
+    // Activity's edge-to-edge compatibility code reapplies system-night scrims
+    // on configuration changes. Reassert the app choice even when an explicit
+    // light/dark selection means the actual Material palette stays unchanged.
+    val systemUiMode = LocalConfiguration.current.uiMode
+    LaunchedEffect(fullscreen, videoScreen, darkAppearance, systemUiMode) {
         val window = activity?.window ?: return@LaunchedEffect
         val controller = WindowInsetsControllerCompat(window, window.decorView)
+        val lightBars = !darkAppearance && !fullscreen && !videoScreen
+        controller.isAppearanceLightStatusBars = lightBars
+        controller.isAppearanceLightNavigationBars = lightBars && Build.VERSION.SDK_INT >= 26
+        if (Build.VERSION.SDK_INT < 29) {
+            // These releases use an actual navigation-bar color from
+            // enableEdgeToEdge, not the automatic contrast added in API 29.
+            // API 25 cannot render dark navigation icons at all.
+            @Suppress("DEPRECATION")
+            window.navigationBarColor = (if (lightBars && Build.VERSION.SDK_INT >= 26)
+                BuzinLightScheme.background else BuzinDarkScheme.background).toArgb()
+        }
         if (fullscreen || videoScreen) {
             controller.hide(WindowInsetsCompat.Type.systemBars())
             controller.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -371,7 +392,10 @@ fun MainScreen(
                 Box(modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.3f)))
             }
             if (buffering) {
-                CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).size(72.dp))
+                Box(Modifier.align(Alignment.Center).size(88.dp)
+                    .background(MediaOverlayScrim, CircleShape), contentAlignment = Alignment.Center) {
+                    CircularProgressIndicator(modifier = Modifier.size(72.dp), color = MediaOverlayAccent)
+                }
             }
             DoubleTapIndicator(tapGestureState = tapGestureState)
             val seekAmountMs = seekGestureState.seekAmountMs
@@ -710,7 +734,7 @@ private fun OverviewContent(
                             imageVector = if (connections > 0) Icons.Default.CastConnected else Icons.Default.Cast,
                             contentDescription = null,
                             modifier = Modifier.size(64.dp),
-                            tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.5f)
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant
                         )
                         Spacer(Modifier.height(12.dp))
                         Text(
@@ -720,7 +744,7 @@ private fun OverviewContent(
                                 ServerState.ERROR -> stringResource(R.string.error_starting_server)
                             },
                             style = MaterialTheme.typography.bodyLarge,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 24.dp)
                         )
@@ -729,21 +753,19 @@ private fun OverviewContent(
                     Text(
                         text = stringResource(R.string.waiting_for_playback),
                         style = MaterialTheme.typography.bodyLarge,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 if (!tv && state == ServerState.RUNNING && mirroringActive) {
                     Row(modifier = Modifier.align(Alignment.TopEnd).padding(4.dp)) {
-                        IconButton(onClick = onPip, modifier = Modifier.dpadFocus()) {
+                        PlayerButton(onClick = onPip) {
                             Icon(
-                                painterResource(R.drawable.ic_pip), contentDescription = stringResource(R.string.cd_pip),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                painterResource(R.drawable.ic_pip), contentDescription = stringResource(R.string.cd_pip)
                             )
                         }
-                        IconButton(onClick = onFullscreen, modifier = Modifier.dpadFocus()) {
+                        PlayerButton(onClick = onFullscreen) {
                             Icon(
-                                Icons.Default.Fullscreen, contentDescription = stringResource(R.string.cd_fullscreen),
-                                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                                Icons.Default.Fullscreen, contentDescription = stringResource(R.string.cd_fullscreen)
                             )
                         }
                     }
@@ -768,7 +790,9 @@ private fun OverviewContent(
                     Text(
                         text = videoResolution,
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f)
+                        color = Color.White,
+                        modifier = Modifier.background(MediaOverlayScrim, RoundedCornerShape(6.dp))
+                            .padding(horizontal = 6.dp, vertical = 3.dp)
                     )
                 }
             }
@@ -870,8 +894,9 @@ private fun FullscreenVideo(
     ) {
         video()
         if (captureStatus.armed) {
-            Text(if (captureStatus.recording) "● REC" else "● ${stringResource(R.string.record_waiting)}", color = Color.Red,
-                modifier = Modifier.align(Alignment.TopStart).padding(16.dp))
+            Text(if (captureStatus.recording) "● REC" else "● ${stringResource(R.string.record_waiting)}",
+                color = MediaOverlayError, modifier = Modifier.align(Alignment.TopStart).padding(16.dp)
+                    .background(MediaOverlayScrim, RoundedCornerShape(8.dp)).padding(horizontal = 8.dp, vertical = 4.dp))
         }
         androidx.compose.animation.AnimatedVisibility(
             visible = controlsVisible && (!tv || captureStatus.armed),
@@ -880,21 +905,20 @@ private fun FullscreenVideo(
             Row(modifier = Modifier.padding(8.dp)) {
                 val capture by viewModel.captureState.collectAsState()
                 if (capture.armed) {
-                    TextButton(onClick = viewModel::toggleRecording, modifier = Modifier.dpadFocus()) {
-                        Text(stringResource(R.string.tools_record_stop), color = Color.Red)
+                    TextButton(onClick = viewModel::toggleRecording, modifier = Modifier.focusRing(color = MediaOverlayAccent),
+                        colors = ButtonDefaults.textButtonColors(containerColor = MediaOverlayScrim, contentColor = MediaOverlayError)) {
+                        Text(stringResource(R.string.tools_record_stop))
                     }
                 }
                 if (!tv) {
-                IconButton(onClick = onPip, modifier = Modifier.dpadFocus()) {
+                PlayerButton(onClick = onPip) {
                     Icon(
-                        painterResource(R.drawable.ic_pip), contentDescription = stringResource(R.string.cd_pip),
-                        tint = Color.White.copy(alpha = 0.7f)
+                        painterResource(R.drawable.ic_pip), contentDescription = stringResource(R.string.cd_pip)
                     )
                 }
-                IconButton(onClick = onExitFullscreen, modifier = Modifier.dpadFocus()) {
+                PlayerButton(onClick = onExitFullscreen) {
                     Icon(
-                        Icons.Default.FullscreenExit, contentDescription = stringResource(R.string.cd_exit_fullscreen),
-                        tint = Color.White.copy(alpha = 0.7f)
+                        Icons.Default.FullscreenExit, contentDescription = stringResource(R.string.cd_exit_fullscreen)
                     )
                 }
                 }
@@ -918,7 +942,9 @@ private fun FullscreenVideo(
             Text(
                 text = videoResolution,
                 style = MaterialTheme.typography.labelSmall,
-                color = Color.White.copy(alpha = 0.6f)
+                color = Color.White,
+                modifier = Modifier.background(MediaOverlayScrim, RoundedCornerShape(6.dp))
+                    .padding(horizontal = 6.dp, vertical = 3.dp)
             )
         }
     }

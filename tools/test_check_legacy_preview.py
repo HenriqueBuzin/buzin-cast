@@ -3,6 +3,7 @@ import json
 import plistlib
 import struct
 import zlib
+import xml.etree.ElementTree as ET
 from check_legacy_wire_settings import (evidence as wire_evidence, ORIENTATION_NAMES, LATENCY_NAMES,
     CODEC_CASES, PCM_FRAMES, PCM_FEATURE, MEDIA_FEATURES, AUDIO_FEATURE, codec_dns, dns_name, pcm_capture, native_hevc_evidence)
 from pathlib import Path
@@ -13,9 +14,11 @@ from zipfile import ZipFile
 import test_legacy_gestures
 
 from check_legacy_settings import DEFAULTS, CHANGES, INVALID
-from check_legacy_preview import PACKAGES, INSTRUMENTATION, check, digest
+from check_legacy_preview import APPEARANCES, APPEARANCE_CONFIGURATION_PROOF, UI_SCENARIOS, PACKAGES, INSTRUMENTATION, appearance_labels, check, digest
+import test_check_about_brand as about_fixture
 
-REPORTS_PER_EDITION = 32
+# 17 scenarios on both API17 and API22, including appearance and both URL paths.
+REPORTS_PER_EDITION = 34
 
 
 def url_log(scenario):
@@ -118,6 +121,23 @@ def settings_fixture():
 
 
 class PreviewGateTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        # Generate the small synthetic visual fixtures only once; the gate
+        # still independently checks their pixels and hierarchy every time.
+        about_fixture.AboutBrandTest.setUpClass()
+        fixture=about_fixture.AboutBrandTest()
+        cls.appearance_art={}
+        with TemporaryDirectory() as directory:
+            root=Path(directory)
+            for mode in APPEARANCES:
+                fixture.screenshot=root/"about.png"
+                tree=fixture.render(light_surface=mode=="light")
+                home=root/"home.png"
+                rgb=(242,242,242) if mode=="light" else (26,26,26)
+                about_fixture.png(home,160,90,3,bytes(rgb)*(160*90))
+                cls.appearance_art[mode]=(home.read_bytes(),fixture.screenshot.read_bytes(),ET.tostring(tree,encoding="utf-8"))
+
     def setUp(self):
         directory = TemporaryDirectory()
         self.addCleanup(directory.cleanup)
@@ -135,12 +155,15 @@ class PreviewGateTest(unittest.TestCase):
                          "recording=native_h264_pcm_mkv_local_play_export_delete", download="download=restricted_disabled" if regional else
                          "download=mp4_hls_dash_multiperiod_bframes_cancel_local_library")
         for api in (17, 22):
-            self.write(api, "settings", dict(base, device_sdk=api, scenario="settings", apk_identity="pass",
-                                             native_rtsp="pass", locales={"en": "pass"}, settings=settings_fixture()))
-            for scenario in ("about", "tools"):
+            for scenario in UI_SCENARIOS:
+                if scenario == "settings":
+                    self.write(api, "settings", dict(base, device_sdk=api, scenario="settings", apk_identity="pass",
+                                                     native_rtsp="pass", locales={"en": "pass"}, settings=settings_fixture()))
+                    continue
                 self.write(api, scenario, dict(base, device_sdk=api, scenario=scenario, apk_identity="pass",
                                                native_rtsp="pass", locales={"en": "pass"},
                                                recording_ui="disabled" if regional else "prepare_stop_pass"))
+            self.write_appearance(api)
         for api in (17, 22):
             for scenario, result in scenarios.items():
                 data = dict(base, device_sdk=api, instrumentation_result=result, test_apk_sha256=digest(self.test_apk))
@@ -154,6 +177,8 @@ class PreviewGateTest(unittest.TestCase):
                         value=dict(width=width,height=height,widthPixels=width,heightPixels=height,maxFPS=fps,refreshRate=1/fps,overscanned=overscan)
                         (folder/name).write_bytes(plistlib.dumps({"displays":[value]},fmt=plistlib.FMT_BINARY))
                     if scenario=="orientation":
+                        data["appearance_configuration"]=APPEARANCE_CONFIGURATION_PROOF
+                        (folder/"instrumentation.txt").write_text("INSTRUMENTATION_RESULT: appearance_configuration="+APPEARANCE_CONFIGURATION_PROOF+"\n",encoding="utf-8")
                         for name in ORIENTATION_NAMES:
                             w,h=(404,720) if name in ("portrait","auto-portrait") else (1280,720)
                             write_display(f"orientation-{name}.plist",w,h,24,False)
@@ -244,6 +269,34 @@ class PreviewGateTest(unittest.TestCase):
                         artifacts.append(record)
                     data["download_artifacts"] = artifacts
                 self.write(api, scenario, data)
+
+    def write_appearance(self, api):
+        folder=self.path(api,"appearance").parent
+        labels,nav=appearance_labels()
+        def observation(prefix,mode,focused=True):
+            tree=ET.Element("hierarchy")
+            ET.SubElement(tree,"node",text=nav,selected="true")
+            ET.SubElement(tree,"node",text=labels[mode],selected="true",focused=str(focused).lower())
+            prefs=ET.Element("map");ET.SubElement(prefs,"string",name="appearance_theme").text=mode
+            items={}
+            for suffix,node in (("-settings.xml",tree),("-preferences.xml",prefs)):
+                name=prefix+suffix
+                (folder/name).write_bytes(ET.tostring(node,encoding="utf-8"))
+                items[name]=digest(folder/name)
+            return items
+        content={"initial":"dark","restored":"dark","relaunch":"pass","same_receiver_socket":"pass"}
+        for mode in APPEARANCES:
+            prefix="en-"+mode
+            files=observation(prefix,mode)
+            for suffix,data in zip(("-home.png","-about.png","-about.xml"),self.appearance_art[mode]):
+                name=prefix+suffix;(folder/name).write_bytes(data);files[name]=digest(folder/name)
+            content[mode]={"selected":mode,"persisted":mode,"focus":"pass","logo":"pass","same_receiver_socket":"pass","files":files}
+        transcript=folder/"en-appearance-options.rtsp"
+        transcript.write_bytes(b"".join(f"RTSP/1.0 200 OK\r\nCSeq: {index}\r\n\r\n".encode() for index in range(1,11)))
+        content.update(rtsp_options_count=10,rtsp_options_sha256=digest(transcript),
+                       relaunch_files=observation("en-system-relaunch","system",False),
+                       restored_files=observation("en-restored","dark"))
+        self.modify(api,"appearance",appearance={"en":content})
 
     def path(self, api, scenario):
         return self.root / f"api{api}/{scenario}/report.json"
@@ -421,6 +474,66 @@ class PreviewGateTest(unittest.TestCase):
         report = self.gate(PACKAGES[0])
         self.assertEqual("failed", report["status"])
         self.assertEqual(REPORTS_PER_EDITION - 1, len(report["verified"]))
+
+    def test_requires_appearance_evidence_in_both_apis(self):
+        self.write_reports(PACKAGES[0])
+        self.path(17,"appearance").unlink()
+        self.modify(22,"appearance",appearance={"en":{"same_receiver_socket":"pass"}})
+        report=self.gate(PACKAGES[0])
+        self.assertEqual(REPORTS_PER_EDITION - 2, len(report["verified"]))
+        self.assertEqual(2,len(report["errors"]))
+
+    def test_requires_appearance_configuration_runtime_and_raw_instrumentation(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17,"orientation",appearance_configuration=None)
+        (self.path(22,"orientation").parent/"instrumentation.txt").write_text("INSTRUMENTATION_RESULT: status=pass\n",encoding="utf-8")
+        report=self.gate(PACKAGES[0])
+        self.assertEqual(REPORTS_PER_EDITION - 2, len(report["verified"]))
+        self.assertEqual(2,len(report["errors"]))
+        for error in report["errors"]:
+            self.assertIn("appearance configuration/focus evidence",error)
+
+    def alter_appearance_artifact(self,api,mode,filename,data,*,inventory=None):
+        report=json.loads(self.path(api,"appearance").read_text())
+        result=report["appearance"]["en"]
+        folder=self.path(api,"appearance").parent
+        (folder/filename).write_bytes(data)
+        files=result[inventory] if inventory else result[mode]["files"]
+        files[filename]=digest(folder/filename)
+        self.write(api,"appearance",report)
+
+    def test_rejects_appearance_wrong_visual_variant_even_with_matching_digest(self):
+        self.write_reports(PACKAGES[0])
+        self.alter_appearance_artifact(17,"light","en-light-about.png",self.appearance_art["dark"][1])
+        report=self.gate(PACKAGES[0])
+        self.assertEqual("failed",report["status"])
+        self.assertTrue(any(error.startswith("api17/appearance:") for error in report["errors"]),report)
+
+    def test_rejects_stale_appearance_preference_and_incomplete_rtsp_transcript(self):
+        self.write_reports(PACKAGES[0])
+        prefs=b'<map><string name="appearance_theme">dark</string></map>'
+        self.alter_appearance_artifact(17,"light","en-light-preferences.xml",prefs)
+        report=json.loads(self.path(22,"appearance").read_text())
+        folder=self.path(22,"appearance").parent
+        trace=folder/"en-appearance-options.rtsp"
+        trace.write_bytes(trace.read_bytes().replace(b"CSeq: 4\r\n",b"CSeq: 3\r\n"))
+        report["appearance"]["en"]["rtsp_options_sha256"]=digest(trace)
+        self.write(22,"appearance",report)
+        result=self.gate(PACKAGES[0])
+        self.assertTrue(any("persisted value" in error for error in result["errors"]),result)
+        self.assertTrue(any("response sequence" in error for error in result["errors"]),result)
+
+    def test_rejects_missing_capture_and_wrong_relaunch_selection(self):
+        self.write_reports(PACKAGES[0])
+        (self.path(17,"appearance").parent/"en-dark-home.png").unlink()
+        labels,nav=appearance_labels()
+        tree=ET.Element("hierarchy")
+        ET.SubElement(tree,"node",text=nav,selected="true")
+        ET.SubElement(tree,"node",text=labels["dark"],selected="true")
+        self.alter_appearance_artifact(22,"system","en-system-relaunch-settings.xml",ET.tostring(tree),inventory="relaunch_files")
+        result=self.gate(PACKAGES[0])
+        self.assertTrue(any("en-dark-home.png" in error for error in result["errors"]),result)
+        self.assertTrue(any("en-system-relaunch" in error for error in result["errors"]),result)
 
     def test_rejects_missing_or_wrong_discovery_run_in_both_apis(self):
         self.write_reports(PACKAGES[0])

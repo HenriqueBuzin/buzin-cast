@@ -3,12 +3,15 @@ import {StyleSheet, Text, View} from 'react-native';
 import {airPlayFlags, defaultAdvertisement, readAdvertisement} from './airPlayAdvertisement';
 import {HubProtocol, HubStatus, protocolNames} from './receiverHub';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import Network from './turbo-modules/BuzinNetwork';
 
 export default function ReceiverWelcome({status, pin, failed, approving}: {
   status: HubStatus; pin: string; failed: boolean; approving: boolean;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [name] = useState(() => {
     try {return Network.getReceiverName();} catch {return '';}
   });
@@ -70,24 +73,24 @@ export default function ReceiverWelcome({status, pin, failed, approving}: {
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   content: {flex: 1, width: '94%', maxWidth: 1050, flexDirection: 'row', alignItems: 'center', gap: 34},
   identity: {flex: 1, alignItems: 'flex-start'},
   indicator: {flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 26},
-  dot: {height: 12, width: 12, borderRadius: 6, backgroundColor: '#B7C9DD'},
-  online: {backgroundColor: '#45DA9F'},
-  offline: {backgroundColor: '#FF906D'},
-  status: {color: '#F2F2F2', fontSize: 19, flexShrink: 1},
-  eyebrow: {fontSize: 14, color: '#B7C9DD', fontWeight: 'bold'},
-  name: {fontSize: 38, fontWeight: 'bold', color: 'white', marginVertical: 8, maxWidth: '100%'},
-  services: {fontSize: 17, color: '#98DEFB'},
-  audio: {fontSize: 17, lineHeight: 22, color: '#DFECFA', marginTop: 16},
-  pin: {fontSize: 34, color: 'white', fontWeight: 'bold', marginTop: 18},
-  warning: {fontSize: 16, color: '#FF906D', marginTop: 14},
-  steps: {flex: 1, borderRadius: 20, padding: 24, gap: 18, backgroundColor: '#10253D'},
-  heading: {fontWeight: 'bold', fontSize: 22, color: 'white'},
+  dot: {height: 12, width: 12, borderRadius: 6, backgroundColor: palette.muted},
+  online: {backgroundColor: palette.success},
+  offline: {backgroundColor: palette.error},
+  status: {color: palette.text, fontSize: 19, flexShrink: 1},
+  eyebrow: {fontSize: 14, color: palette.muted, fontWeight: 'bold'},
+  name: {fontSize: 38, fontWeight: 'bold', color: palette.text, marginVertical: 8, maxWidth: '100%'},
+  services: {fontSize: 17, color: palette.emphasis},
+  audio: {fontSize: 17, lineHeight: 22, color: palette.text, marginTop: 16},
+  pin: {fontSize: 34, color: palette.text, fontWeight: 'bold', marginTop: 18},
+  warning: {fontSize: 16, color: palette.error, marginTop: 14},
+  steps: {flex: 1, borderRadius: 20, padding: 24, gap: 18, backgroundColor: palette.surface},
+  heading: {fontWeight: 'bold', fontSize: 22, color: palette.text},
   step: {flexDirection: 'row', gap: 14},
-  number: {fontSize: 19, fontWeight: 'bold', color: '#69D8FF'},
+  number: {fontSize: 19, fontWeight: 'bold', color: palette.accent},
   instruction: {flex: 1},
-  help: {color: '#DFECFA', fontSize: 17, lineHeight: 22},
+  help: {color: palette.text, fontSize: 17, lineHeight: 22},
 });

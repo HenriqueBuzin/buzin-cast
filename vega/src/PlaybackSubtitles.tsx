@@ -2,6 +2,8 @@ import React, {useEffect, useRef, useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {Message} from './i18n/locale';
 import Network from './turbo-modules/BuzinNetwork';
 import {captionAt, parseSubtitle} from './subtitles';
@@ -72,6 +74,7 @@ export function usePlaybackSubtitles(media: number | null) {
 }
 
 export function SubtitleCaption({text}: {text: string}) {
+  const styles = useBrandStyles(createStyles);
   if (!text) {return null;}
   return (
     <View pointerEvents="none" style={styles.overlay}>
@@ -82,6 +85,7 @@ export function SubtitleCaption({text}: {text: string}) {
 
 export function SubtitleNotice({link, message}: {link: string; message: string}) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   if (!link && !message) {return null;}
   return (
     <View style={styles.notice}>
@@ -92,6 +96,7 @@ export function SubtitleNotice({link, message}: {link: string; message: string})
 }
 
 export function SubtitleButton({label, onPress}: {label: string; onPress: () => void}) {
+  const styles = useBrandStyles(createStyles);
   const [focused, setFocused] = useState(false);
   return (
     <TvButton role="button" onPress={onPress} onFocus={() => setFocused(true)}
@@ -101,12 +106,12 @@ export function SubtitleButton({label, onPress}: {label: string; onPress: () => 
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   overlay: {position: 'absolute', left: '8%', right: '8%', bottom: '8%', alignItems: 'center'},
   caption: {backgroundColor: '#000D', color: 'white', fontSize: 26, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 4},
   notice: {alignItems: 'center', paddingVertical: 4},
-  note: {color: '#B7C9DD', fontSize: 18, textAlign: 'center'},
-  button: {flexShrink: 1,backgroundColor: '#18334F', borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10},
-  focused: {backgroundColor: '#245578', borderColor: '#69D8FF'},
-  label: {color: 'white', fontSize: 20, textAlign: 'center'},
+  note: {color: palette.muted, fontSize: 18, textAlign: 'center'},
+  button: {flexShrink: 1,backgroundColor: palette.button, borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10},
+  focused: {backgroundColor: palette.selected, borderColor: palette.accent},
+  label: {color: palette.text, fontSize: 20, textAlign: 'center'},
 });

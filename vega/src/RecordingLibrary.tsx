@@ -2,6 +2,8 @@ import React, {useCallback, useEffect, useState} from 'react';
 import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {Message} from './i18n/locale';
 import RecordingExportScreen from './RecordingExportScreen';
 import Network from './turbo-modules/BuzinNetwork';
@@ -15,6 +17,7 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
   downloads?: boolean;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [entries, setEntries] = useState<Entry[]>([]);
   const [message, setMessage] = useState<Message | null>(null);
   const [focused, setFocused] = useState('back');
@@ -87,15 +90,15 @@ export default function RecordingLibrary({onBack, onPlay, downloads = false}: {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {flex: 1, padding: 24, alignItems: 'center', backgroundColor: '#081323'},
-  title: {color: 'white', fontSize: 28, marginBottom: 12},
-  details: {color: '#B7C9DD', fontSize: 20},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  screen: {flex: 1, padding: 24, alignItems: 'center', backgroundColor: palette.background},
+  title: {color: palette.text, fontSize: 28, marginBottom: 12},
+  details: {color: palette.muted, fontSize: 20},
   list: {width: '90%', flex: 1},
   rows: {gap: 12},
-  row: {padding: 12, gap: 8, backgroundColor: '#11253A', borderRadius: 8},
+  row: {padding: 12, gap: 8, backgroundColor: palette.panel, borderRadius: 8},
   actions: {flexDirection: 'row', gap: 12, flexWrap: 'wrap'},
-  button: {backgroundColor: '#18334F', borderRadius: 12, borderWidth: 3, borderColor: 'transparent', paddingHorizontal: 24, paddingVertical: 10},
-  focused: {backgroundColor: '#245578', borderColor: '#69D8FF'},
-  label: {color: 'white', fontSize: 22},
+  button: {backgroundColor: palette.button, borderRadius: 12, borderWidth: 3, borderColor: 'transparent', paddingHorizontal: 24, paddingVertical: 10},
+  focused: {backgroundColor: palette.selected, borderColor: palette.accent},
+  label: {color: palette.text, fontSize: 22},
 });

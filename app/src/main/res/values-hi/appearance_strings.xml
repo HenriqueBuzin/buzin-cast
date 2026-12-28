@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">थीम</string>
+    <string name="appearance_theme_light">लाइट</string>
+    <string name="appearance_theme_dark">डार्क</string>
+    <string name="appearance_theme_system">अपने आप (सिस्टम)</string>
+</resources>

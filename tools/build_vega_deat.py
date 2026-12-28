@@ -12,6 +12,7 @@ import tempfile
 import tomllib
 
 from prepare_vega_airplay import prepare as prepare_airplay
+from vega_brand_contract import check_manifest_icon, stage_brand_files, verify_staged_brand, verify_packaged_brand
 
 ROOT = Path(__file__).resolve().parents[1]
 GENERAL_ID = 'com.buzincast.tv'
@@ -42,6 +43,7 @@ def stage_legacy_runtime(project):
                   '', manifest.read_text(encoding='utf-8'))
     text = re.sub(r'(?m)^runtime-module = ".*"$', f'runtime-module = "{LEGACY_RUNTIME}"', text)
     manifest.write_text(text, encoding='utf-8')
+    verify_staged_brand(ROOT / 'vega', project)
 
     # The old SDK can compile the import bindings but lacks the media IDL inputs.
     interface_dir = project / 'apmf/iface/com/amazon/kepler'
@@ -79,6 +81,7 @@ def package_filename(edition, architecture):
 
 
 def check_identity(manifest, app, package_id):
+    check_manifest_icon(manifest)
     interactive, = manifest['components']['interactive']
     providers = [extra['component-id'] for extra in manifest.get('extras', [])
                  if extra.get('key') == 'interface.provider']
@@ -99,6 +102,9 @@ def stage_edition(workspace, package_id, os_min):
         if source.is_file():
             dest.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(source, dest)
+    # Ensure every newly authored brand source is staged even before Git add.
+    # Both package IDs and all supported Vega OS runtime profiles use this art.
+    stage_brand_files(ROOT / 'vega', project)
     shared = workspace / 'app/src/main/cpp'
     shared.parent.mkdir(parents=True)
     shared.symlink_to(ROOT / 'app/src/main/cpp', target_is_directory=True)
@@ -125,6 +131,7 @@ def stage_edition(workspace, package_id, os_min):
         staged_os = tomllib.loads(manifest_file.read_text(encoding='utf-8'))['os']['version']
         if staged_os != {'min': os_min, 'target': target}:
             raise RuntimeError('The SDK did not write the requested OS version range')
+    verify_staged_brand(ROOT / 'vega', project)
 
     if os_min != '1.1':
         shutil.copytree(ROOT / 'vega/node_modules', project / 'node_modules', symlinks=True)
@@ -163,6 +170,13 @@ def verify_package(package, architecture, build_number, package_id, os_version, 
         if built != build_number:
             raise RuntimeError(f'{package.name} has an unexpected build number')
     with tempfile.TemporaryDirectory(prefix='vega-edition-check-') as work:
+        def extract(entry):
+            output = Path(work) / Path(entry).name
+            subprocess.run(['vega', 'exec', 'vpt', 'dump', '--dest-path', output, package, entry],
+                           cwd=project, check=True, stdout=subprocess.DEVNULL)
+            return output.read_bytes()
+
+        verify_packaged_brand(project, extract)
         library = Path(work) / 'libBuzinNetwork.so'
         subprocess.run(['vega', 'exec', 'vpt', 'dump', '--dest-path', library, package,
                         f'lib/{architecture}/libBuzinNetwork.so'], cwd=project, check=True, stdout=subprocess.DEVNULL)

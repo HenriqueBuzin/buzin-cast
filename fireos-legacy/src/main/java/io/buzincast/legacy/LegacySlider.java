@@ -20,6 +20,7 @@ abstract class LegacySlider extends SeekBar {
     abstract CharSequence label();
 
     private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
+    private final Palette colors;
     private final int slop;
     private float startX,startY,lastRequest;
     private int heldKey;
@@ -27,10 +28,14 @@ abstract class LegacySlider extends SeekBar {
     boolean dragging;
 
     LegacySlider(Context context,int maximum) {
+        this(context,maximum,palette(context));
+    }
+    LegacySlider(Context context,int maximum,Palette colors) {
         super(context);
+        this.colors=colors;
         slop=ViewConfiguration.get(context).getScaledTouchSlop();
         setMax(maximum);setSaveEnabled(false);
-        focus(this,false);
+        focus(this,false,colors);
         // Only completed horizontal gestures and taps should take focus.
         setOnTouchListener(null);
         int inset=dp(context,16);
@@ -44,9 +49,9 @@ abstract class LegacySlider extends SeekBar {
         boolean rtl=getLayoutDirection()==LAYOUT_DIRECTION_RTL;
         float start=rtl?right:left,end=rtl?left:right;
         float x=start+(end-start)*getProgress()/(float)getMax();
-        paint.setColor(0xff435667);canvas.drawLine(start,y,end,y,paint);
-        paint.setColor(MINT);canvas.drawLine(start,y,x,y,paint);
-        paint.setColor(isPressed() || hasFocus()?WHITE:MINT);
+        paint.setColor(colors.outline);canvas.drawLine(start,y,end,y,paint);
+        paint.setColor(colors.accent);canvas.drawLine(start,y,x,y,paint);
+        paint.setColor(isPressed() || hasFocus()?colors.text:colors.accent);
         canvas.drawCircle(x,y,dp(getContext(),isPressed()?9:7),paint);
     }
     @Override public boolean onKeyDown(int key,KeyEvent event) {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">المظهر</string>
+    <string name="appearance_theme_light">فاتح</string>
+    <string name="appearance_theme_dark">داكن</string>
+    <string name="appearance_theme_system">تلقائي (النظام)</string>
+</resources>

@@ -23,6 +23,6 @@ final class BrandMark extends View {
     @Override protected void onDraw(Canvas canvas) {
         super.onDraw(canvas);canvas.save();
         float size=Math.min(getWidth(),getHeight());canvas.translate((getWidth()-size)/2,(getHeight()-size)/2);canvas.scale(size/100,size/100);
-        paint.setColor(0xff7cf4cd);canvas.drawPath(tile,paint);paint.setColor(0xff092a24);canvas.drawPath(letter,paint);canvas.restore();
+        paint.setColor(0xfffc4914);canvas.drawPath(tile,paint);paint.setColor(0xff1a1a1a);canvas.drawPath(letter,paint);canvas.restore();
     }
 }

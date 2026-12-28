@@ -3,6 +3,8 @@ import {GestureResponderEvent, StyleSheet, Text, View} from 'react-native';
 // eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Supported by both Vega React Native runtimes.
 import {TVFocusGuideView, UserInputEventName, useAddUserInputListenerCallback} from '@amazon-devices/react-native-kepler';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 
 function percent(value: number) {
   return Number.isFinite(value) ? Math.max(0, Math.min(100, Math.round(value))) : 0;
@@ -17,6 +19,7 @@ export default function AudioLevelSlider({label, value, onChange, compact = fals
   testID?: string;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const addInputListener = useAddUserInputListenerCallback();
   const track = useRef<View>(null);
   const width = useRef(0);
@@ -119,20 +122,21 @@ export default function AudioLevelSlider({label, value, onChange, compact = fals
   );
 }
 
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   row: {
     width: '100%', maxWidth: 760, height: 52, flexDirection: 'row', alignItems: 'center',
-    paddingHorizontal: 14, borderRadius: 12, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F',
+    paddingHorizontal: 14, borderRadius: 12, borderWidth: 3, borderColor: 'transparent', backgroundColor: palette.button,
   },
   compact: {height: 48},
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
   disabled: {opacity: 0.55},
-  text: {color: 'white', fontSize: 19},
+  text: {color: palette.text, fontSize: 19},
   label: {maxWidth: '40%'},
   small: {fontSize: 16},
   reading: {width: 58, textAlign: 'right'},
   touchArea: {flex: 1, height: '100%', justifyContent: 'center', marginHorizontal: 18, direction: 'ltr'},
-  track: {height: 6, borderRadius: 3, backgroundColor: '#677C94'},
-  fill: {height: 6, borderRadius: 3, backgroundColor: '#69D8FF'},
-  thumb: {position: 'absolute', right: -9, top: -6, width: 18, height: 18, borderRadius: 9, backgroundColor: 'white'},
+  track: {height: 8, borderRadius: 4, borderWidth: 1, borderColor: palette.track, backgroundColor: palette.button},
+  fill: {height: 6, borderRadius: 3, backgroundColor: palette.accent},
+  thumb: {position: 'absolute', right: -9, top: -6, width: 18, height: 18, borderRadius: 9, backgroundColor: palette.text,
+    borderWidth: 2, borderColor: palette.button},
 });

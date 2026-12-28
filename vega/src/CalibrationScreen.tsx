@@ -5,10 +5,13 @@ import {UserInputEventName, useAddUserInputListenerCallback} from '@amazon-devic
 import TvButton from './TvButton';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import {maximumVideoMargin, readVideoMargin, videoMarginStyle} from './VideoViewport';
 
 export default function CalibrationScreen({onBack}: {onBack: () => void}) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [margin, setMargin] = useState(readVideoMargin);
   const draft = useRef(margin);
   const [focus, setFocus] = useState('saveMargin');
@@ -101,21 +104,21 @@ export default function CalibrationScreen({onBack}: {onBack: () => void}) {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, backgroundColor: '#081323'},
-  outline: {borderWidth: 1, borderColor: '#315875'},
-  corner: {position: 'absolute', width: 36, height: 36, borderColor: '#69D8FF'},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  screen: {flex: 1, alignItems: 'center', justifyContent: 'center', gap: 20, backgroundColor: palette.background},
+  outline: {borderWidth: 1, borderColor: palette.outline},
+  corner: {position: 'absolute', width: 36, height: 36, borderColor: palette.accent},
   topLeft: {top: 0, left: 0, borderTopWidth: 4, borderLeftWidth: 4},
   topRight: {top: 0, right: 0, borderTopWidth: 4, borderRightWidth: 4},
   bottomLeft: {bottom: 0, left: 0, borderBottomWidth: 4, borderLeftWidth: 4},
   bottomRight: {bottom: 0, right: 0, borderBottomWidth: 4, borderRightWidth: 4},
-  title: {color: 'white', fontSize: 36, fontWeight: '600'},
-  details: {color: '#B7C9DD', fontSize: 22, textAlign: 'center', paddingHorizontal: 24},
-  label: {color: 'white', fontSize: 24},
+  title: {color: palette.text, fontSize: 36, fontWeight: '600'},
+  details: {color: palette.muted, fontSize: 22, textAlign: 'center', paddingHorizontal: 24},
+  label: {color: palette.text, fontSize: 24},
   actions: {flexDirection: 'row', gap: 24},
   button: {
     paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3,
-    borderColor: 'transparent', borderRadius: 12, backgroundColor: '#18334F',
+    borderColor: 'transparent', borderRadius: 12, backgroundColor: palette.button,
   },
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
 });

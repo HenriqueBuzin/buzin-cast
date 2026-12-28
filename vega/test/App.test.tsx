@@ -1,5 +1,5 @@
 import React from 'react';
-import {act, fireEvent, render} from '@testing-library/react-native';
+import {act, fireEvent, render, within} from '@testing-library/react-native';
 import App from '../src/App';
 
 type KeyPhase = 'PRESSED' | 'RELEASED';
@@ -41,6 +41,8 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
     getReceiverProtocols: jest.fn(() => 0),
     shouldRestoreAirPlayAudio: jest.fn(() => false),
     getVegaOsVersion: jest.fn(() => '1.1'),
+    getAppearanceTheme: jest.fn(() => 'dark'),
+    setAppearanceTheme: jest.fn(),
     getMirrorVideoOverride: jest.fn(() => '{"width":0,"height":0,"fps":0}'),
     setMirrorVideoOverride: jest.fn(),
     getVideoMargin: jest.fn(() => 2),
@@ -104,6 +106,20 @@ test('abre no menu principal com Receber como ação preferida', () => {
   expect(screen.getByRole('button', {name: 'Receber'}).props.hasTVPreferredFocus).toBe(true);
 });
 
+test('usa a marca interna simples e a assinatura registrada adequada à aparência', () => {
+  const screen = render(<App />);
+  expect(screen.getByLabelText('Buzin Cast')).toBeTruthy();
+  fireEvent.press(screen.getByRole('button', {name: 'Sobre'}));
+  expect(screen.getByLabelText('Buzin Solutions®').props.source)
+    .toEqual(require('../src/assets/buzin_solutions_logo_registered.png'));
+  screen.unmount();
+  jest.mocked(Network.getAppearanceTheme).mockReturnValueOnce('light');
+  const light = render(<App />);
+  fireEvent.press(light.getByRole('button', {name: 'Sobre'}));
+  expect(light.getByLabelText('Buzin Solutions®').props.source)
+    .toEqual(require('../src/assets/buzin_solutions_logo_light_registered.png'));
+});
+
 test('restaura a tela de áudio em uma nova abertura e mantém sua seleção ao voltar', () => {
   const restore = jest.mocked(Network.shouldRestoreAirPlayAudio);
   const autoStart = jest.mocked(Network.getAirPlayAutoStart);
@@ -154,6 +170,9 @@ test('salva limites manuais de espelhamento e restaura o foco em Configurações
   fireEvent.press(screen.getByRole('button', {name: 'Configurações'}));
   fireEvent.press(screen.getByRole('button', {name: 'Resolução e FPS'}));
   fireEvent.press(screen.getByRole('radio', {name: '3840 × 2160'}));
+  expect(within(screen.getByRole('radio', {name: '3840 × 2160'})).getByTestId('radio-selected-dot')).toBeTruthy();
+  fireEvent(screen.getByRole('radio', {name: '1920 × 1080'}), 'focus');
+  expect(within(screen.getByRole('radio', {name: '1920 × 1080'})).queryByTestId('radio-selected-dot')).toBeNull();
   fireEvent.press(screen.getByRole('radio', {name: '60 fps'}));
   fireEvent.press(screen.getByRole('button', {name: 'Salvar'}));
   expect(Network.setMirrorVideoOverride).toHaveBeenLastCalledWith(3840, 2160, 60);

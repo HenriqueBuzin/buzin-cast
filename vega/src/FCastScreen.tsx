@@ -22,6 +22,8 @@ import DlnaPhotoViewer from './DlnaPhotoViewer';
 import DownloadButton from './DownloadButton';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {MirrorVideoMode} from './experienceProfiles';
 
 type Protocol = 'fcast' | 'castv2' | 'airplay' | 'mirror' | 'relay' | 'dlna';
@@ -33,6 +35,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   hubBackRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [music, setMusic] = useState<number | null>(null);
   const [active, setActive] = useState<HubMedia | null>(null);
   const [status, setStatus] = useState<HubStatus>({});
@@ -337,22 +340,22 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
     </View>
   );
 }
-const styles = StyleSheet.create({
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
   screen: {
     flex: 1,
-    backgroundColor: '#081323',
+    backgroundColor: palette.background,
     padding: 24,
     alignItems: 'center',
   },
-  title: {color: 'white', fontSize: 26, marginBottom: 12},
-  pin: {color: 'white', fontSize: 36, fontWeight: 'bold'},
-  activePin: {color: 'white', fontSize: 28, fontWeight: 'bold', textAlign: 'center'},
+  title: {color: palette.text, fontSize: 26, marginBottom: 12},
+  pin: {color: palette.text, fontSize: 36, fontWeight: 'bold'},
+  activePin: {color: palette.text, fontSize: 28, fontWeight: 'bold', textAlign: 'center'},
   waiting: {flex: 1, maxWidth: 820, justifyContent: 'center', gap: 20},
   video: {width: '80%', flex: 1, backgroundColor: 'black'},
   fullscreenScreen: {backgroundColor: 'black', padding: 0},
   hidden: {display: 'none'},
   details: {
-    color: '#B7C9DD',
+    color: palette.muted,
     fontSize: 20,
     textAlign: 'center',
     marginVertical: 10,
@@ -366,8 +369,8 @@ const styles = StyleSheet.create({
     borderWidth: 3,
     borderColor: 'transparent',
     borderRadius: 12,
-    backgroundColor: '#18334F',
+    backgroundColor: palette.button,
   },
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
-  label: {color: 'white', fontSize: 20, textAlign: 'center'},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
+  label: {color: palette.text, fontSize: 20, textAlign: 'center'},
 });

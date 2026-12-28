@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">Тақырып</string>
+    <string name="appearance_theme_light">Ашық</string>
+    <string name="appearance_theme_dark">Қараңғы</string>
+    <string name="appearance_theme_system">Автоматты (жүйе)</string>
+</resources>

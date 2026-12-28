@@ -2,6 +2,8 @@ import React, {useEffect, useState} from 'react';
 import {AppState, StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {Message} from './i18n/locale';
 import Network from './turbo-modules/BuzinNetwork';
 
@@ -16,6 +18,7 @@ const status: Record<string, Message | undefined> = {
 
 export default function RecordingExportScreen({name, onBack, download = false}: {name: string; onBack: () => void; download?: boolean}) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [link, setLink] = useState('');
   const [phase, setPhase] = useState('ready');
   useEffect(() => {
@@ -68,11 +71,11 @@ export default function RecordingExportScreen({name, onBack, download = false}: 
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', gap: 16, backgroundColor: '#081323'},
-  title: {color: 'white', fontSize: 28},
-  details: {color: '#B7C9DD', fontSize: 20, textAlign: 'center'},
-  link: {color: 'white', fontSize: 26},
-  button: {backgroundColor: '#245578', borderRadius: 12, borderWidth: 3, borderColor: '#69D8FF', paddingHorizontal: 24, paddingVertical: 10},
-  label: {color: 'white', fontSize: 22},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  screen: {flex: 1, padding: 24, alignItems: 'center', justifyContent: 'center', gap: 16, backgroundColor: palette.background},
+  title: {color: palette.text, fontSize: 28},
+  details: {color: palette.muted, fontSize: 20, textAlign: 'center'},
+  link: {color: palette.text, fontSize: 26},
+  button: {backgroundColor: palette.selected, borderRadius: 12, borderWidth: 3, borderColor: palette.accent, paddingHorizontal: 24, paddingVertical: 10},
+  label: {color: palette.text, fontSize: 22},
 });

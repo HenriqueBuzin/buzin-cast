@@ -14,10 +14,9 @@ import android.os.IBinder;
 import android.os.SystemClock;
 import android.view.MotionEvent;
 import android.content.Intent;
+import android.content.pm.ActivityInfo;
 import android.content.res.Configuration;
-import android.graphics.Canvas;
 import android.graphics.Matrix;
-import android.graphics.Paint;
 import android.graphics.RectF;
 import android.graphics.Rect;
 import android.graphics.SurfaceTexture;
@@ -27,8 +26,8 @@ import android.os.Bundle;
 import android.text.SpannableString;
 import android.text.Spanned;
 import android.text.InputType;
-import android.text.style.RelativeSizeSpan;
-import android.text.style.SuperscriptSpan;
+import android.text.style.ForegroundColorSpan;
+import android.text.style.StyleSpan;
 import android.view.Gravity;
 import android.view.KeyEvent;
 import android.view.TextureView;
@@ -53,7 +52,9 @@ import io.buzincast.media.DisplayFit;
 import static io.buzincast.legacy.LegacyUi.*;
 
 /** Native TV frontend for the same API17 receiver exercised by the separate probe APK. */
-public final class LegacyActivity extends Activity {
+public final class LegacyActivity extends Activity implements PaletteHost {
+    private Palette colors=DARK;
+    @Override public Palette uiPalette() {return colors;}
     private LegacyDacp.State controlState=LegacyDacp.inactive();
     private LinearLayout senderControls;
     private LegacyVolumeRow receiverVolume,senderVolume;
@@ -130,6 +131,7 @@ public final class LegacyActivity extends Activity {
     private Modal pinModal;
     private String displayedPin;
     private Locale displayLocale;
+    private Configuration displayConfiguration;
     private String destination="overview", shownName, lastFocus="nav-overview";
     private boolean foreground,desired,running,busy,video,networkWaiting,audioSuppressed;
     private int videoWidth,videoHeight;
@@ -139,12 +141,14 @@ public final class LegacyActivity extends Activity {
         super.onCreate(state); applyEmulatorLocale();
         getWindow().setFlags(WindowManager.LayoutParams.FLAG_FULLSCREEN,WindowManager.LayoutParams.FLAG_FULLSCREEN);
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_HIDDEN|WindowManager.LayoutParams.SOFT_INPUT_ADJUST_NOTHING);
-        displayLocale=getResources().getConfiguration().locale;
+        displayConfiguration=new Configuration(getResources().getConfiguration());
+        displayLocale=displayConfiguration.locale;
         prefs=new LegacyPreferences(this); shownName=prefs.name();
+        colors=resolvePalette(prefs.appearanceTheme(),displayConfiguration.uiMode);
         desired=state==null?prefs.autoStart():state.getBoolean("desired");
         subtitleRequest=state==null?0:state.getLong("subtitle_request");
         showRemaining=state!=null && state.getBoolean("url_remaining");
-        root=new FrameLayout(this);root.setBackgroundColor(BG);
+        root=new FrameLayout(this);root.setBackgroundColor(colors.background);
         // Keep one attached TextureView for the entire Activity: entering and
         // leaving fullscreen only moves/resizes its root-level layer.
         videoLayer=new FrameLayout(this);videoLayer.setBackgroundColor(0xff000000);
@@ -153,7 +157,7 @@ public final class LegacyActivity extends Activity {
         texture.setOpaque(false);videoLayer.addView(texture,new FrameLayout.LayoutParams(-1,-1));
         // Never expose a retained frame from a previous sender during the
         // connecting state. The original decoder Surface remains attached.
-        idleCover=text(this,getString(R.string.waiting_for_playback),14,MUTED,false);
+        idleCover=text(this,getString(R.string.waiting_for_playback),14,VIDEO_MUTED,false);
         idleCover.setTag("idle-preview-cover");idleCover.setBackgroundColor(0xff000000);
         idleCover.setGravity(Gravity.CENTER);idleCover.setVisibility(View.GONE);
         videoLayer.addView(idleCover,new FrameLayout.LayoutParams(-1,-1));
@@ -182,7 +186,7 @@ public final class LegacyActivity extends Activity {
         if(state!=null && state.containsKey("calibration_margin"))calibrate(state.getInt("calibration_margin"));
     }
     @Override protected void onResume() {
-        super.onResume();foreground=true;LegacyReceiverService.dispatch(this,LegacyReceiverService.OPEN);startIfNeeded();
+        super.onResume();refreshAppearanceIfIdle();foreground=true;LegacyReceiverService.dispatch(this,LegacyReceiverService.OPEN);startIfNeeded();
     }
     @Override protected void onStop() {
         cancelVolumeGestures();
@@ -211,13 +215,23 @@ public final class LegacyActivity extends Activity {
     }
     @Override public void onConfigurationChanged(Configuration config) {
         super.onConfigurationChanged(config);
+        int changes=displayConfiguration.diff(config);displayConfiguration=new Configuration(config);
+        // A night-mode notification is not a layout change. Rebuilding here
+        // would detach the originating control while a modal is open, and
+        // unnecessarily reset focus even in an explicitly selected theme.
+        if((changes&~ActivityInfo.CONFIG_UI_MODE)==0) {
+            refreshAppearanceIfIdle();fitVideo();refreshUrlUi();return;
+        }
         if(!config.locale.equals(displayLocale)) {
             while(!modals.isEmpty())modals.peekLast().dismiss();
             finishCalibration(false);displayLocale=config.locale;
             idleCover.setText(getString(R.string.waiting_for_playback));
             videoTouch.setContentDescription(getString(R.string.legacy_video_controls));
         }
-        buildShell();fitVideo();refreshUrlUi();
+        if(modals.isEmpty() && calibration==null) {
+            colors=resolvePalette(prefs.appearanceTheme(),config.uiMode);root.setBackgroundColor(colors.background);
+        }
+        rebuildShellPreservingFocus();fitVideo();refreshUrlUi();
     }
     // This frontend targets pre-API21 Fire Sticks and their hardware Back key.
     // AndroidX's current activity stack cannot be linked on API17.
@@ -331,9 +345,9 @@ public final class LegacyActivity extends Activity {
         if(request==null || !foreground)return;
         approvalId=request.getId();Modal modal=dialog();approvalModal=modal;
         LinearLayout body=dialogBody(modal,-2);
-        addSpaced(body,text(this,getString(R.string.connection_approval_title),22,WHITE,true),-2);
-        addSpaced(body,text(this,request.getProtocol()+" · "+request.getPeer(),18,WHITE,false),-2);
-        addSpaced(body,text(this,getString(R.string.connection_approval_help),14,MUTED,false),-2);
+        addSpaced(body,text(this,getString(R.string.connection_approval_title),22,colors.text,true),-2);
+        addSpaced(body,text(this,request.getProtocol()+" · "+request.getPeer(),18,colors.text,false),-2);
+        addSpaced(body,text(this,getString(R.string.connection_approval_help),14,colors.muted,false),-2);
         Button allow=button(this,R.string.btn_allow,false,()->answerApproval(modal,request.getId(),true));allow.setTag("approval-allow");addSpaced(body,allow,-2);
         Button decline=button(this,R.string.connection_decline,false,()->answerApproval(modal,request.getId(),false));decline.setTag("approval-decline");addSpaced(body,decline,-2);
         modal.onDismiss=()-> {
@@ -347,8 +361,8 @@ public final class LegacyActivity extends Activity {
         if(pinModal!=null) {Modal previous=pinModal;pinModal=null;previous.onDismiss=null;previous.dismiss();}
         if(code==null || !foreground)return;
         displayedPin=code;Modal modal=dialog();pinModal=modal;LinearLayout body=dialogBody(modal,-2);
-        addSpaced(body,text(this,getString(R.string.dialog_pin_title),22,WHITE,true),-2);
-        TextView digits=text(this,code,48,WHITE,true);digits.setTag("pin-code");digits.setGravity(Gravity.CENTER);addSpaced(body,digits,-2);
+        addSpaced(body,text(this,getString(R.string.dialog_pin_title),22,colors.text,true),-2);
+        TextView digits=text(this,code,48,colors.text,true);digits.setTag("pin-code");digits.setGravity(Gravity.CENTER);addSpaced(body,digits,-2);
         Button close=button(this,R.string.btn_ok,true,modal::dismiss);close.setTag("pin-close");addSpaced(body,close,-2);
         modal.onDismiss=()-> {if(pinModal==modal) {pinModal=null;if(service!=null)service.dismissPin();}};
         show(modal);close.requestFocus();
@@ -372,6 +386,14 @@ public final class LegacyActivity extends Activity {
     private String statusLabel() {
         if(networkWaiting)return getString(R.string.network_waiting);
         return error!=null?error:getString(busy?R.string.waiting_for_connection:running?R.string.buzin_ready:R.string.buzin_stopped);
+    }
+    private void styleReceiverStatus(TextView status) {
+        boolean failed=error!=null&&!networkWaiting,ready=running&&!busy&&!networkWaiting&&!failed;
+        int color=failed?colors.error:ready?colors.accent:colors.muted;
+        if(status.getBackground()!=null&&status.getCurrentTextColor()==color)return;
+        status.setTextColor(color);
+        status.setBackground(shape(this,failed?colors.errorPanel:ready?colors.accentPanel:colors.card,
+            failed?colors.errorOutline:ready?colors.accent:colors.outline,1,18));
     }
     private boolean senderPlaying() {return (urlState==null?controlState.playing:urlState.playing) && !audioSuppressed;}
     private boolean videoInteractive() {
@@ -440,8 +462,8 @@ public final class LegacyActivity extends Activity {
         videoTouch.setContentDescription(getString(R.string.legacy_video_controls));
         videoTouch.setVisibility(View.GONE);
         videoLayer.addView(videoTouch,new FrameLayout.LayoutParams(-1,-1));
-        seekFeedback=text(this,"",20,WHITE,true);seekFeedback.setTag("url-seek-feedback");
-        seekFeedback.setBackground(shape(this,0xd9111e2a,MINT,1,16));
+        seekFeedback=text(this,"",20,VIDEO_WHITE,true);seekFeedback.setTag("url-seek-feedback");
+        seekFeedback.setBackground(shape(this,0xd9252525,DARK.accent,1,16));
         seekFeedback.setPadding(dp(this,20),dp(this,12),dp(this,20),dp(this,12));
         seekFeedback.setVisibility(View.GONE);
         videoLayer.addView(seekFeedback,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
@@ -524,20 +546,20 @@ public final class LegacyActivity extends Activity {
     private void refreshUrlUi() {
         if(urlControls==null) {
             urlControls=column(this);urlControls.setTag("url-controls");urlControls.setClickable(true);
-            urlControls.setPadding(dp(this,16),dp(this,8),dp(this,16),dp(this,8));urlControls.setBackgroundColor(0xee111e2a);
+            urlControls.setPadding(dp(this,16),dp(this,8),dp(this,16),dp(this,8));urlControls.setBackgroundColor(0xee252525);
             LinearLayout summary=new LinearLayout(this);summary.setGravity(Gravity.CENTER_VERTICAL);urlControls.addView(summary);
-            urlTime=text(this,"",13,WHITE,false);urlTime.setTag("url-time");focus(urlTime,false);
+            urlTime=text(this,"",13,VIDEO_WHITE,false);urlTime.setTag("url-time");focus(urlTime,false,DARK);
             urlTime.setPadding(dp(this,12),0,dp(this,12),0);urlTime.setGravity(Gravity.CENTER);
             urlTime.setOnClickListener(view->{showRemaining=!showRemaining;drawUrlTime();});
             summary.addView(urlTime,new LinearLayout.LayoutParams(-2,dp(this,44)));
-            urlTitle=text(this,"",13,WHITE,true);urlTitle.setTag("url-title");
+            urlTitle=text(this,"",13,VIDEO_WHITE,true);urlTitle.setTag("url-title");
             urlTitle.setSingleLine();urlTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
             LinearLayout.LayoutParams titleSize=new LinearLayout.LayoutParams(0,-2,1);
             titleSize.setMarginStart(dp(this,16));summary.addView(urlTitle,titleSize);
-            urlScale=button(this,R.string.scale_best_fit,false,this::nextVideoScale);
+            urlScale=button(this,R.string.scale_best_fit,false,this::nextVideoScale,DARK);
             urlScale.setTag("url-scale");urlScale.setSingleLine();urlScale.setEllipsize(android.text.TextUtils.TruncateAt.END);
             summary.addView(urlScale,new LinearLayout.LayoutParams(-2,dp(this,44)));
-            urlSeek=new LegacySlider(this,LegacyVideoTimeline.MAX) {
+            urlSeek=new LegacySlider(this,LegacyVideoTimeline.MAX,DARK) {
                 @Override void change(float fraction) {scrub(timeline.move(fraction));}
                 @Override void step(int direction) {scrub(timeline.step(direction,android.os.SystemClock.elapsedRealtime()));}
                 @Override void finished(boolean committed) {
@@ -549,22 +571,22 @@ public final class LegacyActivity extends Activity {
             urlSeek.setTag("url-seek");urlSeek.setLayoutDirection(View.LAYOUT_DIRECTION_LTR);
             urlControls.addView(urlSeek,new LinearLayout.LayoutParams(-1,dp(this,44)));
             LinearLayout buttons=new LinearLayout(this);urlControls.addView(buttons);
-            urlRewind=button(this,R.string.cd_rewind,false,()->senderCommand(LegacyDacp.Command.REWIND));urlRewind.setTag("url-rewind");
-            urlToggle=button(this,R.string.cd_play_pause,false,()->senderCommand(senderPlaying()?LegacyDacp.Command.PAUSE:LegacyDacp.Command.PLAY));urlToggle.setTag("url-toggle");
-            urlForward=button(this,R.string.cd_fast_forward,false,()->senderCommand(LegacyDacp.Command.FAST_FORWARD));urlForward.setTag("url-forward");
-            urlSpeed=button(this,R.string.select_playback_speed,false,this::urlSpeedDialog);urlSpeed.setTag("url-speed");
-            Button subtitles=button(this,R.string.subtitle_external,false,this::subtitleDialog);subtitles.setText("CC");subtitles.setTag("url-subtitles");subtitles.setContentDescription(getString(R.string.subtitle_external));
-            Button stop=button(this,R.string.btn_stop,false,()-> {if(service!=null)service.stopUrl();});stop.setTag("url-stop");
+            urlRewind=button(this,R.string.cd_rewind,false,()->senderCommand(LegacyDacp.Command.REWIND),DARK);urlRewind.setTag("url-rewind");
+            urlToggle=button(this,R.string.cd_play_pause,false,()->senderCommand(senderPlaying()?LegacyDacp.Command.PAUSE:LegacyDacp.Command.PLAY),DARK);urlToggle.setTag("url-toggle");
+            urlForward=button(this,R.string.cd_fast_forward,false,()->senderCommand(LegacyDacp.Command.FAST_FORWARD),DARK);urlForward.setTag("url-forward");
+            urlSpeed=button(this,R.string.select_playback_speed,false,this::urlSpeedDialog,DARK);urlSpeed.setTag("url-speed");
+            Button subtitles=button(this,R.string.subtitle_external,false,this::subtitleDialog,DARK);subtitles.setText("CC");subtitles.setTag("url-subtitles");subtitles.setContentDescription(getString(R.string.subtitle_external));
+            Button stop=button(this,R.string.btn_stop,false,()-> {if(service!=null)service.stopUrl();},DARK);stop.setTag("url-stop");
             for(Button button:new Button[]{urlRewind,urlToggle,urlForward,urlSpeed,subtitles,stop})buttons.addView(button,new LinearLayout.LayoutParams(0,dp(this,48),1));
             if(BuildConfig.VIDEO_DOWNLOAD_ENABLED) {
                 urlDownload=button(this,R.string.cd_download,false,()-> {
                     if(service==null)return;
                     if(service.downloads().busy())service.downloads().cancel();else service.download();refreshUrlUi();
-                });urlDownload.setTag("url-download");buttons.addView(urlDownload,new LinearLayout.LayoutParams(0,dp(this,48),1));
+                },DARK);urlDownload.setTag("url-download");buttons.addView(urlDownload,new LinearLayout.LayoutParams(0,dp(this,48),1));
             }
             FrameLayout.LayoutParams params=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);params.setMargins(dp(this,24),0,dp(this,24),dp(this,16));root.addView(urlControls,params);
             urlControls.setVisibility(View.GONE);
-            urlCaption=text(this,"",22,WHITE,true);urlCaption.setTag("url-caption");urlCaption.setGravity(Gravity.CENTER);
+            urlCaption=text(this,"",22,VIDEO_WHITE,true);urlCaption.setTag("url-caption");urlCaption.setGravity(Gravity.CENTER);
             urlCaption.setPadding(dp(this,12),dp(this,8),dp(this,12),dp(this,8));urlCaption.setBackground(shape(this,0xbf000000,0,0,8));
             FrameLayout.LayoutParams captionParams=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);captionParams.setMargins(dp(this,48),0,dp(this,48),dp(this,180));root.addView(urlCaption,captionParams);
             urlControls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->captionMargin());
@@ -603,8 +625,8 @@ public final class LegacyActivity extends Activity {
     private void subtitleDialog() {
         if(service==null || urlState==null)return;
         Modal modal=dialog();LinearLayout outer=dialogBody(modal,Math.min(dp(this,400),Math.round(getResources().getDisplayMetrics().heightPixels*.85f)));
-        addSpaced(outer,text(this,getString(R.string.subtitle_external),20,WHITE,true),-2);
-        addSpaced(outer,text(this,getString(R.string.subtitle_picker_help),14,MUTED,false),-2);
+        addSpaced(outer,text(this,getString(R.string.subtitle_external),20,colors.text,true),-2);
+        addSpaced(outer,text(this,getString(R.string.subtitle_picker_help),14,colors.muted,false),-2);
         Button choose=button(this,R.string.subtitle_choose_file,false,()-> {
             if(service==null)return;subtitleRequest=service.subtitleSession();
             service.beginSubtitlePicker(subtitleRequest);
@@ -633,7 +655,7 @@ public final class LegacyActivity extends Activity {
         final float[] rates=LegacyVideoSpeed.presets();
         final Button[] choices=new Button[rates.length];
         final Context context=LegacyActivity.this;
-        final TextView value=text(context,"",20,MINT,true);
+        final TextView value=text(context,"",20,colors.accent,true);
         final CheckBox silence=new CheckBox(context);
         final LegacySlider slider=new LegacySlider(context,LegacyVideoSpeed.RANGE) {
             @Override void step(int direction) {if(active() && speed.step(direction,now()))applyRate();}
@@ -672,7 +694,7 @@ public final class LegacyActivity extends Activity {
         }
         void open() {
             LinearLayout body=dialogBody(modal,Math.min(dp(context,460),Math.round(getResources().getDisplayMetrics().heightPixels*.9f)));
-            addSpaced(body,text(context,getString(R.string.select_playback_speed),20,WHITE,true),-2);
+            addSpaced(body,text(context,getString(R.string.select_playback_speed),20,colors.text,true),-2);
             ScrollView scroll=new ScrollView(context);LinearLayout content=column(context);
             scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
             LinearLayout steps=new LinearLayout(context);
@@ -699,7 +721,7 @@ public final class LegacyActivity extends Activity {
                 addSpaced(content,row,48);
             }
             silence.setTag("url-skip-silence");silence.setText(R.string.skip_silence);
-            silence.setTextColor(WHITE);focus(silence,false);
+            silence.setTextColor(colors.text);focus(silence,false);
             silence.setOnClickListener(v-> {
                 if(!active())return;
                 speed.skip(silence.isChecked(),now());
@@ -729,11 +751,11 @@ public final class LegacyActivity extends Activity {
             Button toggle=senderControls.findViewWithTag("sender-1");if(toggle!=null)toggle.setText(senderPlaying()?"Ⅱ":"▶");
         }
         refreshVolumeUi();
-        if(receiverStatus!=null) {receiverStatus.setText(statusLabel());receiverStatus.setTextColor(error!=null?0xffffab91:MINT);}
+        if(receiverStatus!=null) {receiverStatus.setText(statusLabel());styleReceiverStatus(receiverStatus);}
         if(receiverLabel!=null)receiverLabel.setText(shownName);
         if(receiverToggle!=null) {
             receiverToggle.setText(desired?R.string.btn_stop:R.string.btn_start);receiverToggle.setEnabled(!busy || desired);
-            if(toggleFilled!=!desired) {toggleFilled=!desired;focus(receiverToggle,toggleFilled);receiverToggle.setTextColor(toggleFilled?0xff082b27:WHITE);}
+            if(toggleFilled!=!desired) {toggleFilled=!desired;focus(receiverToggle,toggleFilled);receiverToggle.setTextColor(toggleFilled?colors.onAccent:colors.text);}
         }
         if(diagnosticView!=null)diagnosticView.setText(diagnosticText(true));
     }
@@ -777,7 +799,7 @@ public final class LegacyActivity extends Activity {
             receiverState.pin!=null || receiverState.approval!=null);
     }
     private TextView diagnosticOverlay(String tag) {
-        TextView overlay=text(this,"",12,WHITE,false);overlay.setTag(tag);
+        TextView overlay=text(this,"",12,VIDEO_WHITE,false);overlay.setTag(tag);
         overlay.setPadding(dp(this,8),dp(this,6),dp(this,8),dp(this,6));
         overlay.setBackground(shape(this,0xb0000000,0,0,8));
         overlay.setVisibility(View.GONE);return overlay;
@@ -892,12 +914,40 @@ public final class LegacyActivity extends Activity {
     private void buildShell() {
         if(shell!=null)root.removeView(shell);
         shell=new LinearLayout(this);shell.setOrientation(LinearLayout.HORIZONTAL);
-        sidebar=column(this);sidebar.setPadding(dp(this,12),dp(this,20),dp(this,12),dp(this,12));sidebar.setBackgroundColor(0xff080f18);
+        sidebar=column(this);sidebar.setPadding(dp(this,12),dp(this,20),dp(this,12),dp(this,12));sidebar.setBackgroundColor(colors.sidebar);
         shell.addView(sidebar,new LinearLayout.LayoutParams(dp(this,172),-1));
         pane=new FrameLayout(this);pane.setBackground(new GradientDrawableCompat());shell.addView(pane,new LinearLayout.LayoutParams(0,-1,1));
         root.addView(shell,0,new FrameLayout.LayoutParams(-1,-1));
         if(!modals.isEmpty() || calibration!=null)shell.setDescendantFocusability(ViewGroup.FOCUS_BLOCK_DESCENDANTS);
         render();shell.setVisibility(video?View.GONE:View.VISIBLE);layoutVideo();
+    }
+    // Selecting a different appearance is presentation-only: keep the same
+    // Activity, attached texture, receiver connection and settings destination.
+    private void selectAppearance(String mode) {
+        prefs.appearanceTheme(mode);
+        String target="appearance-theme-"+mode;lastFocus=target;
+        if(!refreshAppearanceIfIdle())render();
+        View selection=shell.findViewWithTag(target);if(selection!=null)selection.requestFocus();
+        lastFocus=target;
+    }
+    private boolean refreshAppearanceIfIdle() {
+        if(prefs==null || !modals.isEmpty() || calibration!=null)return false;
+        Palette next=resolvePalette(prefs.appearanceTheme(),displayConfiguration.uiMode);
+        if(colors==next)return false;
+        colors=next;root.setBackgroundColor(colors.background);rebuildShellPreservingFocus();
+        return true;
+    }
+    private void rebuildShellPreservingFocus() {
+        // Capture the tag before removing the old view tree. A surviving
+        // control (e.g. a video overlay or modal editor) keeps its own focus.
+        View focused=getCurrentFocus(),shellFocus=shell==null?null:shell.findFocus();
+        if(shellFocus!=null && shellFocus.getTag() instanceof String)lastFocus=(String)shellFocus.getTag();
+        String previousFocus=lastFocus;
+        buildShell();lastFocus=previousFocus;
+        if(focused!=null && focused.isShown() && focused.isEnabled())focused.requestFocus();
+        else if(modals.isEmpty() && calibration==null && shell.isShown()) {
+            View selection=shell.findViewWithTag(previousFocus);if(selection!=null && selection.isEnabled())selection.requestFocus();
+        }
     }
     private void render() {
         if(pane==null)return;
@@ -931,62 +981,73 @@ public final class LegacyActivity extends Activity {
     private LinearLayout page(int title) {
         ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
         LinearLayout body=column(this);body.setPadding(dp(this,28),dp(this,24),dp(this,28),dp(this,20));scroll.addView(body);
-        pane.addView(scroll,new FrameLayout.LayoutParams(-1,-1));if(title!=0)addSpaced(body,text(this,getString(title),22,WHITE,true),-2);return body;
+        pane.addView(scroll,new FrameLayout.LayoutParams(-1,-1));if(title!=0)addSpaced(body,text(this,getString(title),22,colors.text,true),-2);return body;
     }
     private void overview() {
-        pane.addView(new SignalBackground(this),new FrameLayout.LayoutParams(-1,-1));
         LinearLayout page=page(0);
         LinearLayout header=new LinearLayout(this);header.setGravity(Gravity.CENTER_VERTICAL);
-        header.addView(new BrandMark(this),new LinearLayout.LayoutParams(dp(this,36),dp(this,36)));
-        TextView appName=text(this,getString(R.string.app_name),18,WHITE,true);LinearLayout.LayoutParams appSize=new LinearLayout.LayoutParams(-2,-2);appSize.setMarginStart(dp(this,10));header.addView(appName,appSize);
-        TextView status=text(this,statusLabel(),12,error!=null?0xffffab91:MINT,false);receiverStatus=status;status.setTag("receiver-status");
-        status.setGravity(Gravity.END);
-        LinearLayout.LayoutParams statusSize=new LinearLayout.LayoutParams(0,-2,1);statusSize.leftMargin=dp(this,14);header.addView(status,statusSize);addSpaced(page,header,-2);
+        header.addView(new BrandMark(this),new LinearLayout.LayoutParams(dp(this,40),dp(this,40)));
+        TextView appName=text(this,getString(R.string.app_name),20,colors.text,true);LinearLayout.LayoutParams appSize=new LinearLayout.LayoutParams(-2,-2);appSize.setMarginStart(dp(this,12));header.addView(appName,appSize);
+        TextView status=text(this,statusLabel(),12,colors.muted,true);receiverStatus=status;status.setTag("receiver-status");
+        styleReceiverStatus(status);
+        status.setGravity(Gravity.CENTER);status.setIncludeFontPadding(false);status.setMinHeight(dp(this,36));
+        status.setPadding(dp(this,16),dp(this,8),dp(this,16),dp(this,8));
+        FrameLayout statusHolder=new FrameLayout(this);
+        statusHolder.addView(status,new FrameLayout.LayoutParams(-2,-2,Gravity.END|Gravity.CENTER_VERTICAL));
+        LinearLayout.LayoutParams statusSize=new LinearLayout.LayoutParams(0,-2,1);statusSize.setMarginStart(dp(this,14));header.addView(statusHolder,statusSize);addSpaced(page,header,-2);
         LinearLayout columns=new LinearLayout(this);columns.setOrientation(LinearLayout.HORIZONTAL);
-        LinearLayout identity=column(this),steps=column(this);identity.setPadding(0,dp(this,24),dp(this,28),0);steps.setPadding(dp(this,22),dp(this,22),dp(this,22),dp(this,22));
+        LinearLayout identity=column(this),steps=column(this);identity.setPaddingRelative(0,0,dp(this,24),0);steps.setPadding(dp(this,20),dp(this,18),dp(this,20),dp(this,18));
         FrameLayout right=new FrameLayout(this);
         columns.addView(identity,new LinearLayout.LayoutParams(0,-2,1.1f));columns.addView(right,new LinearLayout.LayoutParams(0,-2,1));
         right.addView(steps,new FrameLayout.LayoutParams(-1,-2));connectionSteps=steps;
-        addSpaced(identity,text(this,getString(R.string.buzin_hero),32,WHITE,true),-2);
-        addSpaced(identity,text(this,getString(R.string.buzin_hero_detail),13,MUTED,false),-2);
-        LinearLayout name=column(this);name.setBackground(shape(this,0xff14282d,0xff28554e,1,18));name.setPadding(dp(this,16),dp(this,16),dp(this,16),dp(this,16));
-        name.addView(text(this,getString(R.string.buzin_receiver_label),10,MINT,true));receiverLabel=text(this,shownName,23,WHITE,true);name.addView(receiverLabel);name.addView(text(this,getString(R.string.buzin_rename_hint),11,MUTED,false));addSpaced(identity,name,-2);
+        addSpaced(identity,text(this,getString(R.string.buzin_hero),32,colors.text,true),-2);
+        addSpaced(identity,text(this,getString(R.string.buzin_hero_detail),14,colors.muted,false),-2);
+        LinearLayout name=column(this);name.setBackground(shape(this,colors.accentPanel,colors.accent,1,18));name.setPadding(dp(this,18),dp(this,16),dp(this,18),dp(this,16));
+        name.addView(text(this,getString(R.string.buzin_receiver_label),11,colors.accent,true));receiverLabel=text(this,shownName,24,colors.text,true);
+        receiverLabel.setPadding(0,dp(this,3),0,dp(this,3));name.addView(receiverLabel);name.addView(text(this,getString(R.string.buzin_rename_hint),12,colors.muted,false));addSpaced(identity,name,-2);
         LinearLayout actions=new LinearLayout(this);
         Button toggle=button(this,desired?R.string.btn_stop:R.string.btn_start,!desired,this::toggleReceiver);toggle.setEnabled(!busy || desired);
         receiverToggle=toggle;toggleFilled=!desired;
         toggle.setTag("receiver-toggle");
         actions.addView(toggle,new LinearLayout.LayoutParams(-2,dp(this,46)));
         Button about=button(this,R.string.buzin_about,false,this::about);about.setTag("about");LinearLayout.LayoutParams a=new LinearLayout.LayoutParams(-2,dp(this,46));a.leftMargin=dp(this,10);actions.addView(about,a);identity.addView(actions);
-        steps.setBackground(shape(this,PANEL,0xff25333e,1,22));addSpaced(steps,text(this,getString(R.string.buzin_connect_heading),18,WHITE,true),-2);
+        steps.setBackground(shape(this,colors.surface,colors.outline,1,22));addSpaced(steps,text(this,getString(R.string.buzin_connect_heading),18,colors.text,true),-2);
         int[] lines={R.string.buzin_step_wifi,R.string.buzin_step_mirror,R.string.buzin_step_choose};
-        for(int i=0;i<lines.length;i++)addSpaced(steps,text(this,String.format(Locale.getDefault(),"%02d  ",i+1)+getString(lines[i]),13,MUTED,false),-2);
+        for(int i=0;i<lines.length;i++) {
+            String number=String.format(Locale.getDefault(),"%02d  ",i+1);
+            SpannableString step=new SpannableString(number+getString(lines[i]));
+            step.setSpan(new ForegroundColorSpan(colors.accent),0,number.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            step.setSpan(new StyleSpan(android.graphics.Typeface.BOLD),0,number.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+            TextView item=text(this,step,13,colors.muted,false);item.setPadding(dp(this,12),dp(this,7),dp(this,12),dp(this,7));
+            item.setBackground(shape(this,colors.card,0,0,10));addSpaced(steps,item,-2);
+        }
         mediaPanel=column(this);mediaPanel.setTag("now-playing");mediaPanel.setPadding(dp(this,20),dp(this,18),dp(this,20),dp(this,18));
-        mediaPanel.setBackground(shape(this,PANEL,0xff25333e,1,22));
+        mediaPanel.setBackground(shape(this,colors.surface,colors.outline,1,22));
         FrameLayout cover=new FrameLayout(this);trackArtwork=new ImageView(this);trackArtwork.setScaleType(ImageView.ScaleType.FIT_CENTER);
         trackArtwork.setTag("track-artwork");cover.addView(trackArtwork,new FrameLayout.LayoutParams(-1,-1));
         emptyArtwork=new BrandMark(this);cover.addView(emptyArtwork,new FrameLayout.LayoutParams(-1,-1));
         mediaPanel.addView(cover,new LinearLayout.LayoutParams(dp(this,112),dp(this,112)));
-        trackTitle=text(this,"",20,WHITE,true);trackTitle.setMaxLines(2);trackTitle.setTag("track-title");addSpaced(mediaPanel,trackTitle,-2);
-        trackArtist=text(this,"",14,MINT,false);trackArtist.setMaxLines(1);trackArtist.setTag("track-artist");mediaPanel.addView(trackArtist);
-        trackAlbum=text(this,"",13,MUTED,false);trackAlbum.setMaxLines(1);trackAlbum.setTag("track-album");mediaPanel.addView(trackAlbum);
+        trackTitle=text(this,"",20,colors.text,true);trackTitle.setMaxLines(2);trackTitle.setTag("track-title");addSpaced(mediaPanel,trackTitle,-2);
+        trackArtist=text(this,"",14,colors.accent,false);trackArtist.setMaxLines(1);trackArtist.setTag("track-artist");mediaPanel.addView(trackArtist);
+        trackAlbum=text(this,"",13,colors.muted,false);trackAlbum.setMaxLines(1);trackAlbum.setTag("track-album");mediaPanel.addView(trackAlbum);
         // DACP reports elapsed time and supports held scans, but no absolute seek.
         LinearLayout timeline=new LinearLayout(this);timeline.setGravity(Gravity.CENTER_VERTICAL);
-        trackTime=text(this,"",12,MUTED,false);trackTime.setTag("track-time");timeline.addView(trackTime);
+        trackTime=text(this,"",12,colors.muted,false);trackTime.setTag("track-time");timeline.addView(trackTime);
         trackProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
         trackProgress.setTag("track-progress");trackProgress.setSaveEnabled(false);
         trackProgress.setIndeterminate(false);trackProgress.setMax(10000);
-        trackProgress.setBackground(shape(this,0xff435667,0,0,3));
+        trackProgress.setBackground(shape(this,colors.outline,0,0,3));
         trackProgress.setProgressDrawable(new android.graphics.drawable.ClipDrawable(
-            shape(this,MINT,0,0,3),Gravity.START,android.graphics.drawable.ClipDrawable.HORIZONTAL));
+            shape(this,colors.accent,0,0,3),Gravity.START,android.graphics.drawable.ClipDrawable.HORIZONTAL));
         trackProgress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
         LinearLayout.LayoutParams progressSize=new LinearLayout.LayoutParams(0,dp(this,5),1);
         progressSize.setMargins(dp(this,8),0,dp(this,8),0);timeline.addView(trackProgress,progressSize);
-        trackDuration=text(this,"",12,MUTED,false);trackDuration.setTag("track-duration");timeline.addView(trackDuration);
+        trackDuration=text(this,"",12,colors.muted,false);trackDuration.setTag("track-duration");timeline.addView(trackDuration);
         mediaPanel.addView(timeline,new LinearLayout.LayoutParams(-1,-2));
         right.addView(mediaPanel,new FrameLayout.LayoutParams(-1,-2));
         previewPanel=column(this);previewPanel.setTag("video-preview-panel");
         previewPanel.setPadding(dp(this,12),dp(this,12),dp(this,12),dp(this,12));
-        previewPanel.setBackground(shape(this,PANEL,0xff25333e,1,18));
+        previewPanel.setBackground(shape(this,colors.surface,colors.outline,1,18));
         previewFrame=new FrameLayout(this);previewFrame.setTag("video-preview");previewFrame.setBackgroundColor(0xff000000);
         addSpaced(previewPanel,previewFrame,200);
         previewFullscreen=button(this,R.string.cd_fullscreen,false,this::enterFullscreen);previewFullscreen.setTag("video-fullscreen");
@@ -996,7 +1057,7 @@ public final class LegacyActivity extends Activity {
         FrameLayout.LayoutParams diagnosticPosition=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
         diagnosticPosition.setMargins(dp(this,8),dp(this,8),dp(this,8),dp(this,8));
         right.addView(debugPage,diagnosticPosition);
-        page.addView(columns);
+        LinearLayout.LayoutParams columnSize=new LinearLayout.LayoutParams(-1,-2);columnSize.topMargin=dp(this,12);page.addView(columns,columnSize);
         senderControls=column(this);senderControls.setVisibility(controlState.ready?View.VISIBLE:View.GONE);
         LinearLayout transport=new LinearLayout(this);
         int[] labels={R.string.media_previous,R.string.cd_play_pause,R.string.media_next};
@@ -1025,8 +1086,8 @@ public final class LegacyActivity extends Activity {
     }
     private void settings() {
         LinearLayout body=page(R.string.tab_settings);
-        addSpaced(body,text(this,getString(R.string.setting_streaming_profile),18,WHITE,true),-2);
-        addSpaced(body,text(this,getString(R.string.setting_streaming_profile_desc),12,MUTED,false),-2);
+        addSpaced(body,text(this,getString(R.string.setting_streaming_profile),18,colors.text,true),-2);
+        addSpaced(body,text(this,getString(R.string.setting_streaming_profile_desc),12,colors.muted,false),-2);
         LinearLayout profiles=new LinearLayout(this);
         int[] labels={R.string.setting_profile_default,R.string.setting_profile_cinema,R.string.setting_profile_presentation,R.string.setting_profile_games};
         for(int i=0;i<labels.length;i++) {
@@ -1077,7 +1138,7 @@ public final class LegacyActivity extends Activity {
                 LegacyReceiverService.dispatch(this,LegacyReceiverService.CONFIGURE);
             });
         discovery.setTag("usb_only");addSpaced(body,discovery,-2);
-        addSpaced(body,text(this,getString(prefs.usbOnly()?R.string.setting_discovery_usb_desc:R.string.setting_discovery_all_desc),12,MUTED,false),-2);
+        addSpaced(body,text(this,getString(prefs.usbOnly()?R.string.setting_discovery_usb_desc:R.string.setting_discovery_all_desc),12,colors.muted,false),-2);
         toggle(body,R.string.setting_launch_on_connect,R.string.setting_launch_on_connect_desc,"launch_on_connect",prefs.launchOnConnect());
         toggle(body,R.string.setting_allow_new_conn,R.string.setting_allow_new_conn_desc,"allow_new_conn",prefs.allowNewConnections());
         toggle(body,R.string.setting_approve_connections,R.string.setting_approve_connections_desc,"approve_connections",prefs.approveConnections());
@@ -1148,7 +1209,7 @@ public final class LegacyActivity extends Activity {
     private interface DecoderChoice {void save(String value);}
     private void decoderChoiceDialog(int title,String tag,String current,DecoderChoice choice) {
         Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,-2);
-        addSpaced(outer,text(this,getString(title),18,WHITE,true),-2);
+        addSpaced(outer,text(this,getString(title),18,colors.text,true),-2);
         Button selected=null;
         for(String value:new String[]{"auto","on","off"}) {
             Button option=button(this,title,false,()-> {
@@ -1203,13 +1264,27 @@ public final class LegacyActivity extends Activity {
         return percent==0?getString(R.string.chip_auto):percent+"%";
     }
     private void displaySettings(LinearLayout body) {
-        addSpaced(body,text(this,getString(R.string.section_display),18,WHITE,true),-2);
+        addSpaced(body,text(this,getString(R.string.section_display),18,colors.text,true),-2);
+        addSpaced(body,text(this,getString(R.string.setting_appearance_theme),15,colors.text,true),-2);
+        LinearLayout appearances=new LinearLayout(this);
+        String[] modes={"light","dark","system"};
+        int[] labels={R.string.appearance_theme_light,R.string.appearance_theme_dark,R.string.appearance_theme_system};
+        String current=prefs.appearanceTheme();
+        for(int i=0;i<modes.length;i++) {
+            String mode=modes[i];
+            Button option=button(this,labels[i],false,()->selectAppearance(mode));
+            option.setTag("appearance-theme-"+mode);option.setSelected(current.equals(mode));
+            option.setMinWidth(0);option.setMinimumWidth(0);option.setPadding(dp(this,6),0,dp(this,6),0);
+            LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(this,48),1);size.setMarginEnd(dp(this,4));
+            appearances.addView(option,size);
+        }
+        addSpaced(body,appearances,-2);
         Button calibrate=button(this,R.string.setting_calibrate_corners,false,()->calibrate(prefs.margin()));
         calibrate.setTag("calibration");addSpaced(body,calibrate,48);
         int selected=prefs.margin();
-        TextView label=text(this,getString(R.string.setting_tv_margin)+" · "+marginLabel(selected),15,WHITE,true);
+        TextView label=text(this,getString(R.string.setting_tv_margin)+" · "+marginLabel(selected),15,colors.text,true);
         label.setTag("tv-margin-value");addSpaced(body,label,-2);
-        addSpaced(body,text(this,getString(R.string.setting_tv_margin_desc),12,MUTED,false),-2);
+        addSpaced(body,text(this,getString(R.string.setting_tv_margin_desc),12,colors.muted,false),-2);
         LinearLayout choices=new LinearLayout(this);
         for(int percent:new int[]{0,2,3,5,8}) {
             Button option=button(this,R.string.setting_tv_margin,false,()-> {
@@ -1240,7 +1315,7 @@ public final class LegacyActivity extends Activity {
     }
     private void audioAdaptiveDialog() {
         Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,-2);
-        addSpaced(outer,text(this,getString(R.string.setting_audio_auto_buffer),18,WHITE,true),-2);
+        addSpaced(outer,text(this,getString(R.string.setting_audio_auto_buffer),18,colors.text,true),-2);
         Button current=null;
         for(int i=0;i<LegacyProfiles.PERCENTILES.length;i++) {
             final int step=i;Button option=button(this,R.string.setting_audio_auto_buffer,false,()-> {
@@ -1253,7 +1328,7 @@ public final class LegacyActivity extends Activity {
         if(current!=null)current.requestFocus();
     }
     private EditText numberField(String tag,int value,int digits) {
-        EditText input=new EditText(this);input.setSingleLine(true);input.setTextColor(WHITE);input.setTextSize(18);
+        EditText input=new EditText(this);input.setSingleLine(true);styleEditor(input);input.setTextSize(18);
         input.setInputType(InputType.TYPE_CLASS_NUMBER);input.setSelectAllOnFocus(true);
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(digits)});
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);input.setText(String.valueOf(value));input.setTag(tag);
@@ -1269,7 +1344,7 @@ public final class LegacyActivity extends Activity {
     private interface NumberSetting {void set(int value);}
     private void numberDialog(int title,String tag,int value,int[] presets,NumberSetting setting,Runnable applied) {
         Modal dialog=dialog();LinearLayout body=dialogBody(dialog,-2);
-        addSpaced(body,text(this,getString(title),20,WHITE,true),-2);
+        addSpaced(body,text(this,getString(title),20,colors.text,true),-2);
         LinearLayout choices=new LinearLayout(this);Button first=null;
         for(int preset:presets) {
             Button option=button(this,title,false,()-> {setting.set(preset);dialog.dismiss();applied.run();});
@@ -1289,7 +1364,7 @@ public final class LegacyActivity extends Activity {
         Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,Math.min(dp(this,460),Math.round(getResources().getDisplayMetrics().heightPixels*.92f)));
         ScrollView scroll=new ScrollView(this);LinearLayout body=column(this);scroll.addView(body);
         outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        addSpaced(body,text(this,getString(R.string.setting_resolution),20,WHITE,true),-2);
+        addSpaced(body,text(this,getString(R.string.setting_resolution),20,colors.text,true),-2);
         LinearLayout symbolic=new LinearLayout(this);Button first=null;
         for(String key:new String[]{"auto","portrait","landscape"}) {
             Button option=button(this,R.string.setting_resolution,false,()-> {prefs.resolution(key);dialog.dismiss();restart();});
@@ -1310,8 +1385,8 @@ public final class LegacyActivity extends Activity {
         if(requested.length==2) {w=Integer.parseInt(requested[0]);h=Integer.parseInt(requested[1]);}
         LinearLayout fields=new LinearLayout(this),widthColumn=column(this),heightColumn=column(this);
         fields.addView(widthColumn,new LinearLayout.LayoutParams(0,-2,1));fields.addView(heightColumn,new LinearLayout.LayoutParams(0,-2,1));
-        widthColumn.addView(text(this,getString(R.string.setting_resolution_width),13,MUTED,false));
-        heightColumn.addView(text(this,getString(R.string.setting_resolution_height),13,MUTED,false));
+        widthColumn.addView(text(this,getString(R.string.setting_resolution_width),13,colors.muted,false));
+        heightColumn.addView(text(this,getString(R.string.setting_resolution_height),13,colors.muted,false));
         EditText width=numberField("resolution-width",w,5),height=numberField("resolution-height",h,5);
         addSpaced(widthColumn,width,54);addSpaced(heightColumn,height,54);addSpaced(body,fields,-2);
         Button save=button(this,R.string.tv_edit_save,true,()-> {
@@ -1342,31 +1417,31 @@ public final class LegacyActivity extends Activity {
     }
     private void tools() {
         LinearLayout body=page(R.string.tab_tools);
-        addSpaced(body,text(this,getString(R.string.tools_other_tv),20,WHITE,true),-2);
-        addSpaced(body,text(this,getString(R.string.tools_relay_help),13,MUTED,false),-2);
-        relayAddress=text(this,"",13,MUTED,false);addSpaced(body,relayAddress,-2);
-        relayDetails=text(this,"",17,WHITE,true);relayDetails.setTag("relay-details");addSpaced(body,relayDetails,-2);
-        relayStatus=text(this,"",13,MUTED,false);relayStatus.setTag("relay-status");addSpaced(body,relayStatus,-2);
+        addSpaced(body,text(this,getString(R.string.tools_other_tv),20,colors.text,true),-2);
+        addSpaced(body,text(this,getString(R.string.tools_relay_help),13,colors.muted,false),-2);
+        relayAddress=text(this,"",13,colors.muted,false);addSpaced(body,relayAddress,-2);
+        relayDetails=text(this,"",17,colors.text,true);relayDetails.setTag("relay-details");addSpaced(body,relayDetails,-2);
+        relayStatus=text(this,"",13,colors.muted,false);relayStatus.setTag("relay-status");addSpaced(body,relayStatus,-2);
         relayListen=button(this,R.string.tools_relay_receive,false,()-> {if(service!=null)service.listenRelay();});relayListen.setTag("relay-listen");addSpaced(body,relayListen,-2);
         relayConnect=button(this,R.string.tools_relay_connect,false,this::relayConnectDialog);relayConnect.setTag("relay-connect");addSpaced(body,relayConnect,-2);
         relayStop=button(this,R.string.tools_relay_stop,false,()-> {if(service!=null)service.stopRelay();});relayStop.setTag("relay-stop");addSpaced(body,relayStop,-2);
         refreshRelayUi();
         if(BuildConfig.RECORDING_ENABLED) {
-            addSpaced(body,text(this,getString(R.string.tools_record_title),20,WHITE,true),-2);
-            addSpaced(body,text(this,getString(R.string.tools_record_help),13,MUTED,false),-2);
+            addSpaced(body,text(this,getString(R.string.tools_record_title),20,colors.text,true),-2);
+            addSpaced(body,text(this,getString(R.string.tools_record_help),13,colors.muted,false),-2);
             captureToggle=button(this,R.string.tools_record_prepare,false,()-> {
                 if(service==null)return;
                 if(service.capture().active())service.capture().stop();else service.capture().start();
                 refreshCaptureUi();
             });captureToggle.setTag("capture-toggle");addSpaced(body,captureToggle,-2);
-            captureStatus=text(this,"",13,MUTED,false);captureStatus.setTag("capture-status");addSpaced(body,captureStatus,-2);
-            addSpaced(body,text(this,getString(R.string.tools_recordings),18,WHITE,true),-2);
+            captureStatus=text(this,"",13,colors.muted,false);captureStatus.setTag("capture-status");addSpaced(body,captureStatus,-2);
+            addSpaced(body,text(this,getString(R.string.tools_recordings),18,colors.text,true),-2);
             Button refresh=button(this,R.string.tools_refresh,false,()-> {captureFilesKey=null;refreshCaptureUi();});refresh.setTag("capture-refresh");addSpaced(body,refresh,-2);
             captureLibrary=column(this);addSpaced(body,captureLibrary,-2);refreshCaptureUi();
         }
         if(BuildConfig.VIDEO_DOWNLOAD_ENABLED) {
-            addSpaced(body,text(this,getString(R.string.tools_downloads),18,WHITE,true),-2);
-            downloadStatus=text(this,"",13,MUTED,false);downloadStatus.setTag("download-status");addSpaced(body,downloadStatus,-2);
+            addSpaced(body,text(this,getString(R.string.tools_downloads),18,colors.text,true),-2);
+            downloadStatus=text(this,"",13,colors.muted,false);downloadStatus.setTag("download-status");addSpaced(body,downloadStatus,-2);
             downloadCancel=button(this,R.string.cd_cancel_download,false,()-> {if(service!=null)service.downloads().cancel();});
             downloadCancel.setTag("download-cancel");addSpaced(body,downloadCancel,-2);
             Button refresh=button(this,R.string.tools_refresh,false,()-> {downloadFilesKey=null;refreshDownloadUi();});refresh.setTag("download-refresh");addSpaced(body,refresh,-2);
@@ -1390,9 +1465,9 @@ public final class LegacyActivity extends Activity {
     }
     private void relayConnectDialog() {
         Modal modal=dialog();LinearLayout outer=dialogBody(modal,Math.min(dp(this,500),Math.round(getResources().getDisplayMetrics().heightPixels*.9f)));
-        addSpaced(outer,text(this,getString(R.string.tools_relay_connect),20,WHITE,true),-2);
+        addSpaced(outer,text(this,getString(R.string.tools_relay_connect),20,colors.text,true),-2);
         ScrollView scroll=new ScrollView(this);LinearLayout fields=column(this);scroll.addView(fields);outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        addSpaced(fields,text(this,getString(R.string.tools_relay_input_help),13,MUTED,false),-2);
+        addSpaced(fields,text(this,getString(R.string.tools_relay_input_help),13,colors.muted,false),-2);
         EditText host=relayInput(fields,R.string.tools_other_tv_ip,InputType.TYPE_CLASS_PHONE,"relay-host");
         EditText port=relayInput(fields,R.string.tools_port,InputType.TYPE_CLASS_NUMBER,"relay-port");
         EditText code=relayInput(fields,R.string.tools_pairing_code,InputType.TYPE_CLASS_TEXT|InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS,"relay-code");
@@ -1417,9 +1492,9 @@ public final class LegacyActivity extends Activity {
         getWindow().setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE|WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE);
     }
     private EditText relayInput(LinearLayout parent,int label,int type,String tag) {
-        addSpaced(parent,text(this,getString(label),13,MUTED,false),-2);EditText input=new EditText(this);
-        input.setSingleLine();input.setTextColor(WHITE);input.setTextSize(18);input.setInputType(type);input.setTag(tag);
-        LegacyUi.focus(input,false);input.setPadding(dp(this,12),dp(this,6),dp(this,12),dp(this,6));input.setContentDescription(getString(label));
+        addSpaced(parent,text(this,getString(label),13,colors.muted,false),-2);EditText input=new EditText(this);
+        input.setSingleLine();input.setTextSize(18);input.setInputType(type);input.setTag(tag);
+        LegacyUi.focus(input,false);styleEditor(input);input.setContentDescription(getString(label));
         input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(label==R.string.tools_port?5:label==R.string.tools_pairing_code?32:253)});
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);addSpaced(parent,input,48);return input;
     }
@@ -1433,9 +1508,9 @@ public final class LegacyActivity extends Activity {
         java.io.File[] files=capture.files();StringBuilder key=new StringBuilder().append(capture.busy());
         for(java.io.File file:files)key.append('|').append(file.getName()).append(':').append(file.length());
         if(key.toString().equals(captureFilesKey))return;captureFilesKey=key.toString();captureLibrary.removeAllViews();
-        if(files.length==0)captureLibrary.addView(text(this,getString(R.string.tools_recordings_empty),13,MUTED,false));
+        if(files.length==0)captureLibrary.addView(text(this,getString(R.string.tools_recordings_empty),13,colors.muted,false));
         for(java.io.File file:files) {
-            String name=file.getName();captureLibrary.addView(text(this,name+" · "+file.length()/1024+" KB",13,WHITE,false));
+            String name=file.getName();captureLibrary.addView(text(this,name+" · "+file.length()/1024+" KB",13,colors.text,false));
             LinearLayout actions=new LinearLayout(this);captureLibrary.addView(actions);
             Button play=button(this,R.string.tools_play,false,()->recordingAction(()->service.playRecording(name)));
             Button share=button(this,R.string.btn_export,false,()->recordingAction(()-> {
@@ -1460,9 +1535,9 @@ public final class LegacyActivity extends Activity {
         String key=downloads.busy()+"|"+(state==null?"":state.phase)+"|"+(state==null || state.file==null?"":state.file.getName());
         if(key.equals(downloadFilesKey))return;downloadFilesKey=key;downloadLibrary.removeAllViews();
         java.io.File[] files=downloads.files();
-        if(files.length==0)downloadLibrary.addView(text(this,getString(R.string.tools_downloads_empty),13,MUTED,false));
+        if(files.length==0)downloadLibrary.addView(text(this,getString(R.string.tools_downloads_empty),13,colors.muted,false));
         for(java.io.File file:files) {
-            String name=file.getName();downloadLibrary.addView(text(this,name+" · "+file.length()/1024+" KB",13,WHITE,false));
+            String name=file.getName();downloadLibrary.addView(text(this,name+" · "+file.length()/1024+" KB",13,colors.text,false));
             LinearLayout actions=new LinearLayout(this);downloadLibrary.addView(actions);
             Button play=button(this,R.string.tools_play,false,()->recordingAction(()->service.playDownload(name)));
             Button share=button(this,R.string.btn_export,false,()->recordingAction(()->shareLocal(
@@ -1474,8 +1549,8 @@ public final class LegacyActivity extends Activity {
     }
     private void deleteDownload(String name) {
         Modal modal=dialog();LinearLayout body=dialogBody(modal,dp(this,260));
-        addSpaced(body,text(this,getString(R.string.tools_delete_download_confirm),20,WHITE,true),-2);
-        addSpaced(body,text(this,name,13,MUTED,false),-2);
+        addSpaced(body,text(this,getString(R.string.tools_delete_download_confirm),20,colors.text,true),-2);
+        addSpaced(body,text(this,name,13,colors.muted,false),-2);
         Button confirm=button(this,R.string.tools_delete,false,()-> {
             recordingAction(()->service.downloads().delete(name));modal.dismiss();downloadFilesKey=null;refreshDownloadUi();
         });confirm.setTag("download-delete-confirm");addSpaced(body,confirm,-2);
@@ -1487,8 +1562,8 @@ public final class LegacyActivity extends Activity {
     }
     private void deleteRecording(String name) {
         Modal modal=dialog();LinearLayout body=dialogBody(modal,dp(this,260));
-        addSpaced(body,text(this,getString(R.string.tools_delete_confirm),20,WHITE,true),-2);
-        addSpaced(body,text(this,name,13,MUTED,false),-2);
+        addSpaced(body,text(this,getString(R.string.tools_delete_confirm),20,colors.text,true),-2);
+        addSpaced(body,text(this,name,13,colors.muted,false),-2);
         Button confirm=button(this,R.string.tools_delete,false,()-> {
             recordingAction(()->service.capture().delete(name));modal.dismiss();refreshCaptureUi();
         });confirm.setTag("capture-delete-confirm");addSpaced(body,confirm,-2);
@@ -1509,6 +1584,7 @@ public final class LegacyActivity extends Activity {
         // A saved custom margin must immediately update the Settings label and selection.
         if(save && destination.equals("settings"))render();
         View previous=shell.findViewWithTag("calibration");if(previous!=null)previous.requestFocus();
+        refreshAppearanceIfIdle();
         fitVideo();updateAwake();
     }
     private String diagnosticText(boolean includeEvents) {
@@ -1520,12 +1596,12 @@ public final class LegacyActivity extends Activity {
     }
     private void diagnostics(boolean modal) {
         if(modal)message(R.string.tools_connection_diagnostics,diagnosticText(false));
-        else {diagnosticView=text(this,diagnosticText(true),14,MUTED,false);page(R.string.tab_logs).addView(diagnosticView);}
+        else {diagnosticView=text(this,diagnosticText(true),14,colors.muted,false);page(R.string.tab_logs).addView(diagnosticView);}
     }
     private void edit(boolean port) {
         Modal dialog=dialog();LinearLayout body=dialogBody(dialog,-2);
-        addSpaced(body,text(this,getString(port?R.string.setting_server_port:R.string.setting_server_name),20,WHITE,true),-2);
-        EditText input=new EditText(this);input.setSingleLine();input.setTextColor(WHITE);input.setTextSize(18);
+        addSpaced(body,text(this,getString(port?R.string.setting_server_port:R.string.setting_server_name),20,colors.text,true),-2);
+        EditText input=new EditText(this);input.setSingleLine();styleEditor(input);input.setTextSize(18);
         input.setInputType(port?InputType.TYPE_CLASS_NUMBER:InputType.TYPE_CLASS_TEXT);
         input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_EXTRACT_UI);
         input.setSelectAllOnFocus(true);
@@ -1546,25 +1622,33 @@ public final class LegacyActivity extends Activity {
     private void about() {
         Modal dialog=dialog();int height=Math.min(dp(this,540),Math.round(getResources().getDisplayMetrics().heightPixels*.92f));
         LinearLayout outer=dialogBody(dialog,height);ScrollView scroll=new ScrollView(this);LinearLayout card=column(this);
-        card.setPadding(dp(this,16),dp(this,12),dp(this,16),dp(this,12));card.setBackground(shape(this,0xff202b35,0,0,18));scroll.addView(card);
+        card.setPadding(dp(this,14),dp(this,12),dp(this,14),dp(this,12));card.setBackground(shape(this,colors.surface,colors.outline,1,18));scroll.addView(card);
         outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);heading.setPadding(dp(this,12),0,0,dp(this,12));
-        heading.addView(new BrandMark(this),new LinearLayout.LayoutParams(dp(this,44),dp(this,44)));
-        LinearLayout names=column(this);names.setPaddingRelative(dp(this,12),0,0,0);names.addView(text(this,getString(R.string.app_name),22,WHITE,true));
-        names.addView(text(this,getString(R.string.buzin_about_tagline),12,MUTED,false));names.addView(text(this,getString(R.string.buzin_version,"\u202a"+BuildConfig.VERSION_NAME+"\u202c"),11,MINT,true));heading.addView(names);card.addView(heading);
-        divider(card);LinearLayout company=column(this);company.setPadding(dp(this,16),dp(this,12),dp(this,16),dp(this,12));company.addView(text(this,getString(R.string.buzin_maintained_by),11,MUTED,false));
-        SpannableString brand=new SpannableString("Buzin Solutions\u2009\u00ae");brand.setSpan(new SuperscriptSpan(),brand.length()-1,brand.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);brand.setSpan(new RelativeSizeSpan(.7f),brand.length()-1,brand.length(),Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);company.addView(text(this,brand,14,WHITE,true));card.addView(company);
+        LinearLayout heading=new LinearLayout(this);heading.setGravity(Gravity.CENTER_VERTICAL);heading.setPaddingRelative(dp(this,12),dp(this,4),dp(this,12),dp(this,12));
+        heading.addView(new BrandMark(this),new LinearLayout.LayoutParams(dp(this,48),dp(this,48)));
+        LinearLayout names=column(this);names.setPaddingRelative(dp(this,12),0,0,0);names.addView(text(this,getString(R.string.app_name),22,colors.text,true));
+        names.addView(text(this,getString(R.string.buzin_about_tagline),12,colors.muted,false));names.addView(text(this,getString(R.string.buzin_version,"\u202a"+BuildConfig.VERSION_NAME+"\u202c"),11,colors.accent,true));heading.addView(names,new LinearLayout.LayoutParams(0,-2,1));card.addView(heading);
+        // A corporate signature, distinct from the BuzinCast product mark above.
+        LinearLayout company=new LinearLayout(this);company.setOrientation(LinearLayout.HORIZONTAL);company.setGravity(Gravity.CENTER_VERTICAL);company.setPadding(dp(this,16),dp(this,10),dp(this,16),dp(this,10));company.setBackground(shape(this,colors.card,colors.outline,1,12));
+        company.addView(text(this,getString(R.string.buzin_maintained_by),13,colors.muted,false),new LinearLayout.LayoutParams(0,-2,1));
+        boolean compact=getResources().getDisplayMetrics().widthPixels<dp(this,420);
+        int logoWidth=dp(this,compact?120:156),logoHeight=dp(this,compact?40:54);
+        ImageView companyLogo=new ImageView(this);companyLogo.setImageResource(colors.light?R.drawable.buzin_solutions_logo_light_registered:R.drawable.buzin_solutions_logo_registered);
+        companyLogo.setScaleType(ImageView.ScaleType.FIT_CENTER);companyLogo.setContentDescription("Buzin Solutions\u00ae");
+        companyLogo.setFocusable(false);companyLogo.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_YES);
+        LinearLayout.LayoutParams companyLogoSize=new LinearLayout.LayoutParams(logoWidth,logoHeight);companyLogoSize.setMarginStart(dp(this,12));company.addView(companyLogo,companyLogoSize);
+        LinearLayout.LayoutParams companySize=new LinearLayout.LayoutParams(-1,-2);companySize.setMargins(0,0,0,dp(this,8));card.addView(company,companySize);
         aboutLink(card,R.string.buzin_website,"buzin.solutions",()->open("https://buzin.solutions"));
         aboutLink(card,R.string.buzin_source,"GitHub \u00b7 HenriqueBuzin/buzin-cast",()->open("https://github.com/HenriqueBuzin/buzin-cast"));
         aboutLink(card,R.string.buzin_licenses,getString(R.string.buzin_licenses_detail),()->message(R.string.buzin_licenses,getString(R.string.buzin_credits)));
-        TextView footer=text(this,"\u00a9 "+Calendar.getInstance().get(Calendar.YEAR)+" Buzin Solutions LTDA",10,MUTED,false);footer.setGravity(Gravity.CENTER);footer.setPadding(0,dp(this,10),0,dp(this,10));outer.addView(footer);
+        TextView footer=text(this,"\u00a9 "+Calendar.getInstance().get(Calendar.YEAR)+" Buzin Solutions LTDA",10,colors.muted,false);footer.setGravity(Gravity.CENTER);footer.setPadding(0,dp(this,10),0,dp(this,10));outer.addView(footer);
         Button close=button(this,R.string.buzin_close,true,dialog::dismiss);outer.addView(close,new LinearLayout.LayoutParams(-1,dp(this,48)));show(dialog);close.requestFocus();
     }
     private void aboutLink(LinearLayout card,int title,String detail,Runnable click) {divider(card);LinearLayout row=row(this,getString(title),detail,click);focus(row,false,0,0);LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(-1,-2);size.setMargins(dp(this,4),dp(this,5),dp(this,4),dp(this,5));card.addView(row,size);}
-    private void divider(LinearLayout body) {View line=new View(this);line.setBackgroundColor(0xff34434e);body.addView(line,new LinearLayout.LayoutParams(-1,dp(this,1)));}
+    private void divider(LinearLayout body) {View line=new View(this);line.setBackgroundColor(colors.outline);body.addView(line,new LinearLayout.LayoutParams(-1,dp(this,1)));}
     private Modal dialog() {return new Modal();}
     private LinearLayout dialogBody(Modal dialog,int height) {
-        LinearLayout body=column(this);body.setId(R.id.legacy_modal_panel);body.setPadding(dp(this,16),dp(this,16),dp(this,16),dp(this,16));body.setBackground(shape(this,0xff101922,0,0,24));dialog.body=body;dialog.height=height;return body;
+        LinearLayout body=column(this);body.setId(R.id.legacy_modal_panel);body.setPadding(dp(this,16),dp(this,16),dp(this,16),dp(this,16));body.setBackground(shape(this,colors.surface,colors.outline,1,24));dialog.body=body;dialog.height=height;return body;
     }
     private void show(Modal dialog) {dialog.show();}
     private final class Modal {
@@ -1598,14 +1682,18 @@ public final class LegacyActivity extends Activity {
             if(modals.isEmpty())shell.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             else modals.peekLast().layer.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             if(modals.isEmpty() && urlControls!=null)urlControls.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
-            if(previous!=null && previous.isShown())previous.requestFocus();
+            View target=previous;
+            if(target!=null && !target.isShown() && target.getTag() instanceof String && modals.isEmpty() && calibration==null)
+                target=shell.findViewWithTag(target.getTag());
+            if(target!=null && target.isShown() && target.isEnabled())target.requestFocus();
             if(onDismiss!=null)onDismiss.run();
             if(urlState!=null)drawOverlay();
+            refreshAppearanceIfIdle();
         }
     }
     private void message(int title,String value) {
         Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,Math.min(dp(this,500),Math.round(getResources().getDisplayMetrics().heightPixels*.9f)));
-        addSpaced(outer,text(this,getString(title),20,WHITE,true),-2);ScrollView scroll=new ScrollView(this);scroll.addView(text(this,value,13,MUTED,false));outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));Button close=button(this,R.string.buzin_close,true,dialog::dismiss);outer.addView(close);show(dialog);close.requestFocus();
+        addSpaced(outer,text(this,getString(title),20,colors.text,true),-2);ScrollView scroll=new ScrollView(this);scroll.addView(text(this,value,13,colors.muted,false));outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));Button close=button(this,R.string.buzin_close,true,dialog::dismiss);outer.addView(close);show(dialog);close.requestFocus();
     }
     private void open(String url) {try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse(url)));}catch(ActivityNotFoundException unavailable){Toast.makeText(this,R.string.buzin_no_browser,Toast.LENGTH_SHORT).show();}}
     private void applyEmulatorLocale() {
@@ -1615,11 +1703,7 @@ public final class LegacyActivity extends Activity {
         Configuration config=new Configuration(getResources().getConfiguration());config.locale=locale;config.setLayoutDirection(locale);getResources().updateConfiguration(config,getResources().getDisplayMetrics());
     }
     private final class GradientDrawableCompat extends android.graphics.drawable.GradientDrawable {
-        GradientDrawableCompat(){super(Orientation.TL_BR,new int[]{0xff0d1d26,BG});}
+        GradientDrawableCompat(){super(Orientation.TL_BR,new int[]{colors.gradient,colors.background});}
     }
-    private static final class SignalBackground extends View {
-        private final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG);
-        SignalBackground(android.content.Context context){super(context);setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);}
-        @Override protected void onDraw(Canvas canvas){paint.setStyle(Paint.Style.STROKE);paint.setStrokeWidth(1);paint.setColor(0x142dc4be);for(int i=1;i<=3;i++)canvas.drawCircle(getWidth()*.78f,getHeight()*.55f,getWidth()*(.19f+i*.08f),paint);}
-    }
+
 }

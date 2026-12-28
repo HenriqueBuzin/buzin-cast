@@ -3,6 +3,7 @@ package io.buzincast.legacy;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.content.res.Configuration;
 import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.KeyEvent;
@@ -71,6 +72,8 @@ public final class LegacyGestureChecks extends Instrumentation {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK|Intent.FLAG_ACTIVITY_CLEAR_TASK));
             awaitReceiver(true);
             if(orientation) {
+                checkAppearanceConfiguration();
+                result.putString("appearance_configuration","manual_and_auto_focus_modal_deferred_night_mode_same_receiver");
                 LegacyOrientationScenario.check(this,activity);
                 result.putString("orientation","rtsp_display_modes_live_orientation_same_native_receiver_and_surface");
             } else if(advertisement) {
@@ -217,14 +220,76 @@ public final class LegacyGestureChecks extends Instrumentation {
         }
         awaitReceiver(true);
     }
+    // Simulate precisely the Configuration callbacks delivered to an Activity
+    // with uiMode in configChanges; keep Fire OS global settings unchanged.
+    private void checkAppearanceConfiguration() throws Exception {
+        LegacyActivity legacy=(LegacyActivity)activity;
+        Configuration original=new Configuration(activity.getResources().getConfiguration());
+        Configuration day=new Configuration(original),night=new Configuration(original);
+        day.uiMode=(day.uiMode&~Configuration.UI_MODE_NIGHT_MASK)|Configuration.UI_MODE_NIGHT_NO;
+        night.uiMode=(night.uiMode&~Configuration.UI_MODE_NIGHT_MASK)|Configuration.UI_MODE_NIGHT_YES;
+        LegacyPreferences prefs=new LegacyPreferences(activity);String mode=prefs.appearanceTheme();
+        try(Socket continuous=new Socket("127.0.0.1",7000)) {
+            continuous.setSoTimeout(10000);options(continuous,1);
+            ui(()-> {control("nav-settings").performClick();control("appearance-theme-dark").performClick();});
+            waitForIdleSync();
+            ui(()-> {
+                View target=control("appearance-theme-dark");target.requestFocus();
+                for(Configuration config:new Configuration[]{night,day}) {
+                    legacy.onConfigurationChanged(config);
+                    if(legacy.uiPalette()!=LegacyUi.DARK || control("appearance-theme-dark")!=target || !target.hasFocus() || !"dark".equals(prefs.appearanceTheme()))
+                        throw new AssertionError("Night mode changed a manually selected theme or detached its focused control");
+                }
+                control("appearance-theme-system").performClick();
+            });
+            waitForIdleSync();options(continuous,2);
+            ui(()-> {
+                View target=control("appearance-theme-system");target.requestFocus();
+                if(legacy.uiPalette()!=LegacyUi.LIGHT)throw new AssertionError("Automatic theme did not follow day mode");
+                legacy.onConfigurationChanged(night);
+                if(legacy.uiPalette()!=LegacyUi.DARK || !control("appearance-theme-system").hasFocus())
+                    throw new AssertionError("Automatic night mode lost the focused settings choice");
+                control("nav-overview").performClick();
+            });
+            waitForIdleSync();options(continuous,3);
+            ui(()-> {
+                View trigger=control("about");trigger.requestFocus();trigger.performClick();
+                View close=legacy.getCurrentFocus();
+                if(!(close instanceof Button) || !((Button)close).getText().toString().equals(activity.getString(R.string.buzin_close)))
+                    throw new AssertionError("About did not focus Close");
+                legacy.onConfigurationChanged(day);
+                if(legacy.uiPalette()!=LegacyUi.DARK || control("about")!=trigger || legacy.getCurrentFocus()!=close)
+                    throw new AssertionError("Night mode interrupted the open modal or detached its originating control");
+                legacy.onBackPressed();
+            });
+            waitForIdleSync();
+            ui(()-> {
+                if(legacy.uiPalette()!=LegacyUi.LIGHT || !control("about").hasFocus())
+                    throw new AssertionError("Deferred appearance did not apply with focus restored after modal dismissal");
+            });
+            options(continuous,4);
+        } finally {
+            ui(()-> {
+                if(legacy.findViewById(R.id.legacy_modal_panel)!=null)legacy.onBackPressed();
+                control("nav-settings").performClick();control("appearance-theme-"+mode).performClick();
+                legacy.onConfigurationChanged(original);control("nav-overview").performClick();
+            });
+            waitForIdleSync();
+        }
+    }
     private void options(Socket socket) throws Exception {
-        socket.getOutputStream().write("OPTIONS * RTSP/1.0\r\nCSeq: 1\r\nContent-Length: 0\r\n\r\n".getBytes("US-ASCII"));
+        options(socket,1);
+    }
+    private void options(Socket socket,int sequence) throws Exception {
+        socket.getOutputStream().write(("OPTIONS * RTSP/1.0\r\nCSeq: "+sequence+"\r\nContent-Length: 0\r\n\r\n").getBytes("US-ASCII"));
         ByteArrayOutputStream response=new ByteArrayOutputStream();int matched=0;byte[] ending={13,10,13,10};
         while(matched<4 && response.size()<16384) {
             int value=socket.getInputStream().read();if(value<0)throw new java.io.IOException("RTSP closed before reply");
             response.write(value);matched=value==ending[matched]?matched+1:value==13?1:0;
         }
-        if(matched!=4 || !response.toString("US-ASCII").startsWith("RTSP/1.0 200 OK\r\n"))throw new java.io.IOException("RTSP did not answer OPTIONS");
+        String header=response.toString("US-ASCII");
+        if(matched!=4 || !header.startsWith("RTSP/1.0 200 OK\r\n") || !java.util.regex.Pattern.compile("(?im)^CSeq:[ \\t]*"+sequence+"\\r?$").matcher(header).find())
+            throw new java.io.IOException("RTSP did not answer the expected OPTIONS sequence "+sequence);
     }
     // Both LegacySlider implementations used here have their own touch handler
     // and no listener. Observe the samples actually delivered by the emulator.

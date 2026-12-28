@@ -12,10 +12,15 @@ Stick físicos com Fire OS. Nenhum VPKG Vega integra esta submissão.
 - `deat/listing.en-US.json` e `deat/listing.de.json`: textos efetivamente
   conferidos na ficha regional, restrita à Alemanha e à Áustria.
 - `images/icon-512.png`, `images/icon-114.png` e
-  `images/fire-tv-icon-1280x720.png` usam a mesma composição com o símbolo
-  verde, o nome centralizado e órbitas sobre fundo azul escuro.
-- `images/fire-tv-background-1920x1080.png`: fundo geométrico com a paleta e
-  as órbitas do app, sem títulos ou logos, conforme a orientação da Amazon.
+  `images/fire-tv-icon-1280x720.png` usam a nova identidade aprovada em
+  28/dez/2026: símbolo B grafite sobre laranja com as duas ondas de
+  transmissão, assinatura visual BUZIN (branco) e Cast (laranja) e fundo grafite sólido `#1A1A1A`
+  igual à letra B, com círculos concêntricos discretos centralizados em cada
+  peça e composições próprias para formato quadrado
+  (dois círculos) e horizontal (três círculos). A versão simplificada do B é reservada à interface interna.
+- `images/fire-tv-background-1920x1080.png`: fundo grafite com os círculos
+  da identidade, sem monogramas, títulos ou logos. A arte da ficha foi atualizada localmente;
+  a publicação depende da revisão da próxima versão.
 - `images/screenshots/pt-BR`: capturas nativas 1920×1080 do APK principal
   0.6.3/código 28 de produção, no Fire TV Stick AFTMM/API 25 do quarto,
   em 6 de novembro de 2026. Reencodificação RGB24 sem recorte, montagem,

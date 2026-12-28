@@ -32,6 +32,8 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.jqssun.airplay.ui.theme.BuzinGraphite
+import io.github.jqssun.airplay.ui.theme.BuzinOrange
 
 /** Short, skippable brand reveal. The receiver starts normally behind the overlay. */
 @Composable
@@ -60,14 +62,14 @@ fun BuzinLaunch(enabled: Boolean, content: @Composable () -> Unit) {
         }
     }
     BackHandler(enabled = !completed, onBack = skip)
-    Box(Modifier.fillMaxSize().background(Color(0xFF080F19)).onPreviewKeyEvent {
+    Box(Modifier.fillMaxSize().background(BuzinGraphite).onPreviewKeyEvent {
         if (!completed && it.type == KeyEventType.KeyDown) { skip(); true } else false
     }.focusRequester(introFocus).focusable(enabled = !showContent && !completed)) {
         if (showContent) content()
         if (!completed) {
             Box(Modifier.fillMaxSize().graphicsLayer {
                 alpha = ((1f - reveal.value) / 0.1f).coerceIn(0f, 1f)
-            }.background(Color(0xFF080F19)).pointerInput(Unit) { detectTapGestures { skip() } },
+            }.background(BuzinGraphite).pointerInput(Unit) { detectTapGestures { skip() } },
                 contentAlignment = Alignment.Center) {
                 Canvas(Modifier.fillMaxSize()) {
                     val center = Offset(size.width / 2, size.height / 2 - 24.dp.toPx())
@@ -79,14 +81,14 @@ fun BuzinLaunch(enabled: Boolean, content: @Composable () -> Unit) {
                     repeat(3) { i ->
                         val wave = ((reveal.value - 0.5f - i * 0.08f) / 0.45f).coerceIn(0f, 1f)
                         if (wave > 0f && wave < 1f && rippleAlpha > 0f) {
-                            drawCircle(Color(0xFF70E3C5).copy(alpha = (1f - wave) * 0.34f * rippleAlpha),
+                            drawCircle(BuzinOrange.copy(alpha = (1f - wave) * 0.34f * rippleAlpha),
                                 52.dp.toPx() + wave * radius, center, style = Stroke(1.5.dp.toPx()))
                         }
                     }
                 }
                 Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(18.dp)) {
                     BuzinLogoReveal(progress = { reveal.value }, modifier = Modifier.size(84.dp))
-                    Text(stringResource(R.string.app_name), color = Color(0xFFF1F5F1), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
+                    Text(stringResource(R.string.app_name), color = Color(0xFFF2F2F2), fontSize = 28.sp, fontWeight = FontWeight.SemiBold, letterSpacing = 1.sp,
                         modifier = Modifier.graphicsLayer {
                             alpha = ((reveal.value - 0.58f) / 0.16f).coerceIn(0f, 1f)
                         }.drawWithContent {

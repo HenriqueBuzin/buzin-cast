@@ -1,7 +1,9 @@
 import React from 'react';
-import {fireEvent, render} from '@testing-library/react-native';
+import {fireEvent, render, within} from '@testing-library/react-native';
+import {Text} from 'react-native';
 import SettingsScreen from '../src/SettingsScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
+import {BrandThemeProvider, resolveDarkAppearance, useBrandTheme} from '../src/BrandTheme';
 jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
@@ -15,10 +17,58 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
     getAirPlayAutoStart: jest.fn(() => false), setAirPlayAutoStart: jest.fn(),
     getAirPlayAudioBackground: jest.fn(() => false), setAirPlayAudioBackground: jest.fn(),
     getConnectionApproval: jest.fn(() => false), setConnectionApproval: jest.fn(),
+    getAppearanceTheme: jest.fn(() => 'dark'), setAppearanceTheme: jest.fn(),
     getNetworkRecovery: jest.fn(() => true), setNetworkRecovery: jest.fn(),
     getExperienceProfile: jest.fn(() => 'default'), setExperienceProfile: jest.fn()},
 }));
 afterEach(() => jest.clearAllMocks());
+
+function PaletteProbe() {
+  const {palette} = useBrandTheme();
+  return <Text testID="theme-background">{palette.background}</Text>;
+}
+
+test('salva aparência, atualiza o tema e preserva a seleção se a escrita falhar', () => {
+  const settings = () => render(
+    <BrandThemeProvider>
+      <SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />
+      <PaletteProbe />
+    </BrandThemeProvider>,
+  );
+  const screen = settings();
+  const option = (name: string) => screen.getByRole('radio', {name});
+  expect(option('Escuro').props.accessibilityState.checked).toBe(true);
+  expect(within(option('Escuro')).getByTestId('radio-selected-dot')).toBeTruthy();
+  fireEvent(option('Claro'), 'focus');
+  expect(within(option('Claro')).queryByTestId('radio-selected-dot')).toBeNull();
+  expect(within(option('Escuro')).getByTestId('radio-selected-dot')).toBeTruthy();
+  expect(screen.getByText('#1A1A1A')).toBeTruthy();
+  fireEvent.press(option('Claro'));
+  expect(Network.setAppearanceTheme).toHaveBeenLastCalledWith('light');
+  expect(option('Claro').props.accessibilityState.checked).toBe(true);
+  expect(within(option('Claro')).getByTestId('radio-selected-dot')).toBeTruthy();
+  expect(within(option('Escuro')).queryByTestId('radio-selected-dot')).toBeNull();
+  expect(screen.getByText('#F2F2F2')).toBeTruthy();
+  jest.mocked(Network.setAppearanceTheme).mockImplementationOnce(() => {throw new Error('storage');});
+  fireEvent.press(option('Escuro'));
+  expect(option('Claro').props.accessibilityState.checked).toBe(true);
+  expect(screen.getByText('Não foi possível salvar a preferência.')).toBeTruthy();
+  screen.unmount();
+  jest.mocked(Network.getAppearanceTheme).mockReturnValueOnce('light');
+  const reopened = settings();
+  expect(reopened.getByRole('radio', {name: 'Claro'}).props.accessibilityState.checked).toBe(true);
+  fireEvent.press(reopened.getByRole('radio', {name: 'Automático (sistema)'}));
+  expect(Network.setAppearanceTheme).toHaveBeenLastCalledWith('system');
+  expect(reopened.getByRole('radio', {name: 'Automático (sistema)'}).props.accessibilityState.checked).toBe(true);
+});
+
+test('resolve aparência automática e usa escuro quando o sistema não informa um tema', () => {
+  expect(resolveDarkAppearance('light', 'dark')).toBe(false);
+  expect(resolveDarkAppearance('dark', 'light')).toBe(true);
+  expect(resolveDarkAppearance('system', 'light')).toBe(false);
+  expect(resolveDarkAppearance('system', 'dark')).toBe(true);
+  expect(resolveDarkAppearance('system', null)).toBe(true);
+});
 test('ativa cada receptor opcional sem alterar os demais e reabre com os valores salvos', () => {
   const settings = () => render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
   const screen = settings();
@@ -135,8 +185,10 @@ test('salva a aprovação DLNA e mantém o estado se a escrita falhar', () => {
 test('preserva o perfil marcado entre foco, mudança, falha na escrita e reabertura', () => {
   const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
   expect(screen.getByRole('radio', {name: 'Padrão'}).props.accessibilityState.checked).toBe(true);
+  expect(within(screen.getByRole('radio', {name: 'Padrão'})).getByTestId('radio-selected-dot')).toBeTruthy();
   fireEvent(screen.getByRole('radio', {name: 'Cinema'}), 'focus');
   expect(screen.getByRole('radio', {name: 'Padrão'}).props.accessibilityState.checked).toBe(true);
+  expect(within(screen.getByRole('radio', {name: 'Cinema'})).queryByTestId('radio-selected-dot')).toBeNull();
   fireEvent.press(screen.getByRole('radio', {name: 'Jogos'}));
   expect(Network.setExperienceProfile).toHaveBeenCalledWith('games');
   expect(screen.getByRole('radio', {name: 'Jogos'}).props.accessibilityState.checked).toBe(true);

@@ -10,18 +10,20 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Cast
+import androidx.compose.material.icons.filled.CastConnected
 import androidx.compose.material.icons.filled.Info
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.jqssun.airplay.R
@@ -34,25 +36,39 @@ import androidx.compose.ui.graphics.graphicsLayer
 fun BuzinWelcome(serverName: String, running: Boolean, onToggle: (() -> Unit)? = null) {
     var about by remember { mutableStateOf(false) }
     val tv = isTv()
-    val mint = MaterialTheme.colorScheme.primary
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val colors = MaterialTheme.colorScheme
+    val accent = colors.primary
+    val muted = colors.onSurfaceVariant
+    val panelShape = RoundedCornerShape(20.dp)
     val toggleFocus = remember { FocusRequester() }
     val entrance = remember { Animatable(0f) }
     LaunchedEffect(Unit) { entrance.animateTo(1f, tween(550, easing = FastOutSlowInEasing)) }
     LaunchedEffect(running, onToggle != null) { if (tv && onToggle != null) toggleFocus.requestFocusUntilLanded() }
     val identity: @Composable () -> Unit = {
-        Column(verticalArrangement = Arrangement.spacedBy(14.dp)) {
-            Text(stringResource(R.string.buzin_hero), fontSize = if (tv) 32.sp else 28.sp, lineHeight = 37.sp, fontWeight = FontWeight.Bold,
-                color = MaterialTheme.colorScheme.onSurface)
-            Text(stringResource(R.string.buzin_hero_detail), color = muted, fontSize = 13.sp, lineHeight = 20.sp)
-            Column(Modifier.fillMaxWidth().border(1.dp, mint.copy(alpha = 0.22f), RoundedCornerShape(18.dp))
-                .background(Color(0xFF14282D), RoundedCornerShape(18.dp)).padding(18.dp), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                Text(stringResource(R.string.buzin_receiver_label), fontSize = 11.sp, color = mint, fontWeight = FontWeight.Medium)
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    Icon(Icons.Default.Cast, null, tint = mint, modifier = Modifier.size(23.dp))
-                    Text(serverName, fontSize = 23.sp, fontWeight = FontWeight.SemiBold, maxLines = 2, modifier = Modifier.weight(1f))
+        Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                Text(stringResource(R.string.buzin_hero), fontSize = if (tv) 34.sp else 29.sp,
+                    lineHeight = if (tv) 39.sp else 34.sp, fontWeight = FontWeight.Bold,
+                    color = MaterialTheme.colorScheme.onSurface)
+                Text(stringResource(R.string.buzin_hero_detail), color = muted, fontSize = 13.sp, lineHeight = 20.sp)
+            }
+            Column(Modifier.fillMaxWidth()
+                .background(Brush.linearGradient(listOf(colors.primaryContainer, colors.surface)), panelShape)
+                .border(1.dp, accent.copy(alpha = 0.45f), panelShape).padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                Text(stringResource(R.string.buzin_receiver_label), fontSize = 11.sp, lineHeight = 15.sp,
+                    letterSpacing = 0.6.sp, color = accent, fontWeight = FontWeight.SemiBold)
+                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.size(42.dp).background(accent.copy(alpha = 0.13f), RoundedCornerShape(12.dp)),
+                        contentAlignment = Alignment.Center) {
+                        Icon(if (running) Icons.Default.CastConnected else Icons.Default.Cast, null,
+                            tint = accent, modifier = Modifier.size(24.dp))
+                    }
+                    Text(serverName, fontSize = 24.sp, lineHeight = 30.sp, fontWeight = FontWeight.Bold,
+                        modifier = Modifier.weight(1f))
                 }
-                Text(stringResource(R.string.buzin_rename_hint), color = muted, fontSize = 11.sp)
+                HorizontalDivider(color = accent.copy(alpha = 0.23f))
+                Text(stringResource(R.string.buzin_rename_hint), color = muted, fontSize = 11.sp, lineHeight = 16.sp)
             }
             Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
                 if (onToggle != null) {
@@ -66,48 +82,78 @@ fun BuzinWelcome(serverName: String, running: Boolean, onToggle: (() -> Unit)? =
         }
     }
     val instructions: @Composable () -> Unit = {
-        Column(Modifier.fillMaxWidth().background(Color(0xFF111E2A), RoundedCornerShape(22.dp))
-            .border(1.dp, Color(0xFF25333E), RoundedCornerShape(22.dp)).padding(22.dp), verticalArrangement = Arrangement.spacedBy(18.dp)) {
-            Text(stringResource(R.string.buzin_connect_heading), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
+        Column(Modifier.fillMaxWidth().background(colors.surface, panelShape)
+            .border(1.dp, colors.outlineVariant, panelShape).padding(18.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
+            Text(stringResource(R.string.buzin_connect_heading), fontSize = 19.sp, lineHeight = 24.sp, fontWeight = FontWeight.SemiBold)
             listOf(R.string.buzin_step_wifi, R.string.buzin_step_mirror, R.string.buzin_step_choose)
                 .forEachIndexed { index, text ->
+                    if (index > 0) HorizontalDivider(color = colors.outlineVariant)
                     Row(horizontalArrangement = Arrangement.spacedBy(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(29.dp).background(mint.copy(alpha = 0.10f), RoundedCornerShape(9.dp)), contentAlignment = Alignment.Center) {
-                            Text("0${index + 1}", color = mint, fontSize = 12.sp, fontWeight = FontWeight.Bold)
+                        Box(Modifier.size(36.dp).background(accent.copy(alpha = 0.12f), RoundedCornerShape(11.dp)), contentAlignment = Alignment.Center) {
+                            Text("0${index + 1}", color = accent, fontSize = 12.sp, fontWeight = FontWeight.Bold)
                         }
-                        Text(stringResource(text), fontSize = 12.sp, lineHeight = 18.sp, color = muted, modifier = Modifier.weight(1f))
+                        Text(stringResource(text), fontSize = 13.sp, lineHeight = 20.sp, color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier.weight(1f))
                     }
                 }
         }
     }
-    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(Color(0xFF0D1D26), Color(0xFF080F19))))) {
-    BuzinSignal(Modifier.matchParentSize(), active = running)
-    Column(Modifier.fillMaxSize().graphicsLayer {
-        alpha = entrance.value
-        translationY = (1f - entrance.value) * 16.dp.toPx()
-    }
-        .verticalScroll(rememberScrollState()).padding(if (tv) 28.dp else 22.dp), verticalArrangement = Arrangement.spacedBy(22.dp)) {
-        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Image(painterResource(R.drawable.buzin_mark), null, Modifier.size(35.dp))
-                Text(stringResource(R.string.app_name), fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(7.dp)) {
-                Box(Modifier.size(6.dp).background(if (running) mint else muted, CircleShape))
-                Text(stringResource(if (running) R.string.buzin_ready else R.string.stopped_label), color = if (running) mint else muted, fontSize = 11.sp)
+    Box(Modifier.fillMaxSize().background(Brush.linearGradient(listOf(lerp(colors.background, colors.primaryContainer, 0.20f), colors.background)))) {
+        BuzinSignal(Modifier.matchParentSize(), active = running)
+        Column(Modifier.fillMaxSize().graphicsLayer {
+            alpha = entrance.value
+            translationY = (1f - entrance.value) * 16.dp.toPx()
+        }.verticalScroll(rememberScrollState()).padding(if (tv) 28.dp else 22.dp),
+            verticalArrangement = Arrangement.spacedBy(20.dp)) {
+            WelcomeHeader(running)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                if (tv && maxWidth >= 680.dp) {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(26.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.weight(1.1f)) { identity() }
+                        Box(Modifier.weight(1f)) { instructions() }
+                    }
+                } else {
+                    Column(verticalArrangement = Arrangement.spacedBy(20.dp)) { identity(); instructions() }
+                }
             }
         }
-        BoxWithConstraints(Modifier.fillMaxWidth()) {
-        if (tv && maxWidth >= 680.dp) {
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(30.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.weight(1.1f)) { identity() }
-                Box(Modifier.weight(1f)) { instructions() }
-            }
-        } else {
-            Column(verticalArrangement = Arrangement.spacedBy(22.dp)) { identity(); instructions() }
-        }
-        }
-    }
     }
     if (about) BuzinAbout(onDismiss = { about = false })
+}
+
+/** Keep the receiver status and app identity readable on compact or localized layouts. */
+@Composable
+private fun WelcomeHeader(running: Boolean) {
+    val status = if (running) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+    val brand: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier, horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Image(painterResource(R.drawable.buzin_mark), null, Modifier.size(36.dp))
+            Text(stringResource(R.string.app_name), fontSize = 19.sp, fontWeight = FontWeight.Bold)
+        }
+    }
+    val indicator: @Composable (Modifier) -> Unit = { modifier ->
+        Row(modifier.heightIn(min = 36.dp).background(status.copy(alpha = 0.08f), CircleShape)
+            .border(1.dp, status.copy(alpha = 0.28f), CircleShape).padding(horizontal = 16.dp, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)) {
+            Box(Modifier.size(7.dp).background(status, CircleShape))
+            Text(stringResource(if (running) R.string.buzin_ready else R.string.stopped_label), color = status,
+                fontSize = 12.sp, lineHeight = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxWidth()) {
+        if (maxWidth < 400.dp) {
+            Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                brand(Modifier.fillMaxWidth())
+                indicator(Modifier.align(Alignment.End))
+            }
+        } else {
+            val statusMaxWidth = maxWidth * 0.48f
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically) {
+                brand(Modifier.weight(1f))
+                indicator(Modifier.widthIn(max = statusMaxWidth))
+            }
+        }
+    }
 }

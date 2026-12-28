@@ -8,9 +8,15 @@ import hashlib
 import json
 from pathlib import Path
 from check_legacy_settings import validate_settings
+import re
+import xml.etree.ElementTree as ET
+from check_about_brand import read_png, verify_about_logo
 from check_legacy_wire_settings import evidence as wire_evidence, hevc_setting_states, native_hevc_evidence
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
+UI_SCENARIOS = ("about", "tools", "appearance", "settings")
+APPEARANCES = ("light", "dark", "system")
+APPEARANCE_CONFIGURATION_PROOF = "manual_and_auto_focus_modal_deferred_night_mode_same_receiver"
 INSTRUMENTATION = {
     "orientation": "orientation=rtsp_display_modes_live_orientation_same_native_receiver_and_surface",
     "advertisement": "advertisement=wire_dnssd_and_native_info_advertisement_restart_and_sender_settings",
@@ -88,6 +94,68 @@ def check_metadata(item, folder):
             raise ValueError("Incomplete metadata PNG")
 
 
+def appearance_labels():
+    values = Path(__file__).resolve().parents[1] / "app/src/main/res/values"
+    labels = {node.get("name"): "".join(node.itertext())
+              for source in ("appearance_strings.xml", "strings.xml")
+              for node in ET.parse(values / source).getroot().findall("string")}
+    return {mode: labels["appearance_theme_" + mode] for mode in APPEARANCES}, labels["tab_settings"]
+
+
+def check_appearance_files(folder, files, names):
+    if not isinstance(files, dict) or set(files) != set(names):
+        raise ValueError("Incomplete appearance artifact inventory")
+    for name in names:
+        if digest(folder / name) != files[name]:
+            raise ValueError("Appearance artifact digest differs: " + name)
+
+
+def check_appearance_observation(folder, prefix, mode, *, require_focus):
+    labels, nav = appearance_labels()
+    tree = ET.parse(folder / (prefix + "-settings.xml")).getroot()
+    choice = [n for n in tree.iter("node") if n.get("text") == labels[mode] and n.get("selected") == "true"]
+    navigation = [n for n in tree.iter("node") if n.get("text") == nav and n.get("selected") == "true"]
+    if len(choice) != 1 or len(navigation) != 1 or require_focus and choice[0].get("focused") != "true":
+        raise ValueError("Appearance selection/focus differs from settings capture: " + prefix)
+    settings = ET.parse(folder / (prefix + "-preferences.xml")).getroot()
+    persisted = [n.text for n in settings.findall("string") if n.get("name") == "appearance_theme"]
+    if persisted != [mode]:
+        raise ValueError("Appearance preference differs from observed persisted value: " + prefix)
+
+
+def check_appearance(item, folder):
+    result = item.get("appearance", {}).get("en", {})
+    if not isinstance(result, dict) or (result.get("initial"), result.get("restored"), result.get("relaunch"), result.get("same_receiver_socket")) != ("dark", "dark", "pass", "pass"):
+        raise ValueError("Missing default, restored, relaunch or continuous RTSP appearance evidence")
+    transcript = folder / "en-appearance-options.rtsp"
+    if digest(transcript) != result.get("rtsp_options_sha256"):
+        raise ValueError("Appearance RTSP transcript digest differs")
+    responses = transcript.read_bytes().split(b"\r\n\r\n")
+    if responses[-1:] != [b""] or len(responses) != 11 or result.get("rtsp_options_count") != 10:
+        raise ValueError("Appearance RTSP response matrix is incomplete")
+    for index, response in enumerate(responses[:-1], 1):
+        if not response.startswith(b"RTSP/1.0 200 OK\r\n") or re.findall(rb"(?im)^CSeq:[ \t]*(\d+)\r?$", response) != [str(index).encode()]:
+            raise ValueError("Appearance RTSP response sequence differs")
+    for mode in APPEARANCES:
+        observation = result.get(mode, {})
+        if not isinstance(observation, dict) or tuple(observation.get(k) for k in ("selected","persisted","focus","logo","same_receiver_socket")) != (mode, mode, "pass", "pass", "pass"):
+            raise ValueError("Appearance runtime evidence missing: " + mode)
+        prefix = "en-" + mode
+        names = [prefix + ending for ending in ("-settings.xml", "-preferences.xml", "-home.png", "-about.png", "-about.xml")]
+        check_appearance_files(folder, observation.get("files"), names)
+        check_appearance_observation(folder, prefix, mode, require_focus=True)
+        # Verify that Home is an intact PNG and independently compare the
+        # actual About pixels/accessible registered lockup to the official art.
+        read_png(folder / (prefix + "-home.png"))
+        verify_about_logo(folder / (prefix + "-about.png"), ET.parse(folder / (prefix + "-about.xml")).getroot(),
+                          expected_light=None if mode == "system" else mode == "light")
+    for key, prefix, mode, focus in (("relaunch_files", "en-system-relaunch", "system", False),
+                                      ("restored_files", "en-restored", "dark", True)):
+        names = [prefix + ending for ending in ("-settings.xml", "-preferences.xml")]
+        check_appearance_files(folder, result.get(key), names)
+        check_appearance_observation(folder, prefix, mode, require_focus=focus)
+
+
 def check_download(item, folder):
     if any(item.get(key) != "pass" for key in (
         "download_conversion_cancel_restart", "download_native_pcm_filter_and_bounds",
@@ -136,7 +204,7 @@ def check(apk, test_apk, package, evidence):
     ), download=(
         "download=restricted_disabled" if restricted else "download=mp4_hls_dash_multiperiod_bframes_cancel_local_library"
     ))
-    reports = [(api, scenario) for api in (17, 22) for scenario in ("about", "tools", "settings")]
+    reports = [(api, scenario) for api in (17, 22) for scenario in UI_SCENARIOS]
     reports.extend((api, scenario) for api in (17, 22) for scenario in scenarios)
     verified, errors = [], []
     for api, scenario in reports:
@@ -151,7 +219,7 @@ def check(apk, test_apk, package, evidence):
                 raise ValueError("Report is for a different API, package or APK")
             if item.get("device_abi") != "x86":
                 raise ValueError("Expected the x86 emulator used by this CI")
-            if scenario in ("about", "tools", "settings"):
+            if scenario in UI_SCENARIOS:
                 if (item.get("scenario"), item.get("apk_identity"), item.get("native_rtsp")) != (scenario, "pass", "pass"):
                     raise ValueError("Missing UI, preview identity or native RTSP evidence")
                 if item.get("locales", {}).get("en") != "pass":
@@ -160,6 +228,7 @@ def check(apk, test_apk, package, evidence):
                     validate_settings(item.get("settings", {}))
                 if scenario == "tools" and item.get("recording_ui") != expected_ui:
                     raise ValueError("Recording UI differs from the selected edition")
+                if scenario == "appearance":check_appearance(item, evidence / name)
             else:
                 if (item.get("test_apk_sha256"), item.get("instrumentation_result")) != (test_hash, scenarios[scenario]):
                     raise ValueError("Wrong instrumentation APK or scenario")
@@ -176,6 +245,12 @@ def check(apk, test_apk, package, evidence):
                         raise ValueError("Wire settings evidence missing or differs from captured response")
                 if scenario == "orientation" and item.get("orientation_runtime") != "pass":
                     raise ValueError("Missing native orientation evidence")
+                if scenario == "orientation":
+                    prefix = "INSTRUMENTATION_RESULT: appearance_configuration="
+                    raw = (evidence / name / "instrumentation.txt").read_text(encoding="utf-8")
+                    values = [line[len(prefix):] for line in raw.splitlines() if line.startswith(prefix)]
+                    if item.get("appearance_configuration") != APPEARANCE_CONFIGURATION_PROOF or values != [APPEARANCE_CONFIGURATION_PROOF]:
+                        raise ValueError("Missing or invalid native appearance configuration/focus evidence")
                 if scenario == "advertisement" and item.get("advertisement_runtime") != "pass":
                     raise ValueError("Missing wire advertisement evidence")
                 if scenario == "controls" and item.get("sender_scan") != "touch_dpad_cancel_sender_replacement":
@@ -267,7 +342,7 @@ def check(apk, test_apk, package, evidence):
                     else:
                         check_download(item, evidence / name)
             verified.append(name)
-        except (OSError, ValueError, TypeError, AttributeError) as error:
+        except (OSError, ValueError, TypeError, AttributeError, AssertionError, ET.ParseError) as error:
             errors.append(f"{name}: {error}")
     return {"status": "failed" if errors else "pass", "package": package,
             "apk_sha256": apk_hash, "test_apk_sha256": test_hash,

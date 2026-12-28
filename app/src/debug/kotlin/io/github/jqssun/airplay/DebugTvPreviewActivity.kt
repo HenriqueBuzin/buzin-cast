@@ -11,6 +11,7 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material3.Surface
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.*
 import androidx.compose.material3.Text
 import io.github.jqssun.airplay.ui.*
@@ -23,7 +24,6 @@ import com.google.common.util.concurrent.ListenableFuture
 import io.github.jqssun.airplay.ui.AppDestination
 import io.github.jqssun.airplay.ui.TvSidebar
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.unit.dp
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -60,7 +60,7 @@ class DebugTvPreviewActivity : ComponentActivity() {
             }) }
             AirPlayTheme {
                 Surface {
-                if (intent.getStringExtra("screen") == "audio") AudioFixture() else Row(Modifier.fillMaxSize().background(Color(0xFF080E1A))) {
+                if (intent.getStringExtra("screen") == "audio") AudioFixture() else Row(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
                     TvSidebar(listOf(AppDestination.OVERVIEW,AppDestination.TOOLS,AppDestination.SETTINGS), destination) { destination = it }
                     Box(Modifier.weight(1f)) {
                         when (destination) {

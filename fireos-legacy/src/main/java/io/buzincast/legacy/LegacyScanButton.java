@@ -13,25 +13,27 @@ final class LegacyScanButton extends Button {
     private static final int TOUCH=-1;
     private final Sink sink;
     private final LegacyDacp.Command direction;
+    private final LegacyUi.Palette colors;
     private int held;
 
     LegacyScanButton(Context context,boolean forward,Sink sink) {
         super(context);
         this.sink=sink;
+        colors=LegacyUi.palette(context);
         direction=forward?LegacyDacp.Command.FAST_FORWARD:LegacyDacp.Command.REWIND;
         setTag(forward?"sender-forward":"sender-rewind");
-        setText(forward?"▶▶":"◀◀");setTextSize(14);setTextColor(LegacyUi.WHITE);
+        setText(forward?"▶▶":"◀◀");setTextSize(14);setTextColor(colors.text);
         setContentDescription(context.getString(forward?R.string.cd_fast_forward:R.string.cd_rewind));
         setPadding(0,0,0,0);setClickable(true);LegacyUi.focus(this,false);
     }
     private void begin(int input) {
         if(held!=0)return;
-        held=input;setPressed(true);setTextColor(LegacyUi.MINT);
+        held=input;setPressed(true);setTextColor(colors.accent);
         sink.command(direction);
     }
     private void release() {
         if(held==0)return;
-        held=0;setPressed(false);setTextColor(LegacyUi.WHITE);
+        held=0;setPressed(false);setTextColor(colors.text);
         sink.command(LegacyDacp.Command.RESUME);
     }
     @Override public boolean performClick() {

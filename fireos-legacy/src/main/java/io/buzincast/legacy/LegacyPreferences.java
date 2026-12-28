@@ -104,6 +104,17 @@ final class LegacyPreferences {
         preferences.edit().putInt("audio_latency_ms",value).apply();
     }
     boolean autoFullscreen() {return preferences.getBoolean("auto_fullscreen",true);}
+    String appearanceTheme() {
+        String mode=LegacyMediaSettings.string(preferences.getAll(),"appearance_theme","dark");
+        return validAppearanceTheme(mode)?mode:"dark";
+    }
+    void appearanceTheme(String mode) {
+        if(!validAppearanceTheme(mode))throw new IllegalArgumentException("Invalid appearance theme");
+        preferences.edit().putString("appearance_theme",mode).apply();
+    }
+    private static boolean validAppearanceTheme(String mode) {
+        return "light".equals(mode) || "dark".equals(mode) || "system".equals(mode);
+    }
     boolean autoStart() { return preferences.getBoolean("auto_start",true); }
     boolean background() {return preferences.getBoolean("run_in_background",true);}
     boolean fcast() {return preferences.getBoolean("fcast_enabled",false);}

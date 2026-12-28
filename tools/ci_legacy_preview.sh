@@ -29,6 +29,7 @@ run_case() {
     echo "::endgroup::"
 }
 run_case about "${ui[@]}" --about-only
+run_case appearance "${ui[@]}" --appearance-only
 run_case tools "${ui[@]}" --tools-only
 run_case settings "${ui[@]}" --settings-only
 run_case discovery "${gestures[@]}" --discovery

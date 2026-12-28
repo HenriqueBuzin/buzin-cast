@@ -3,6 +3,8 @@ import {ScrollView, StyleSheet, Text, View} from 'react-native';
 import TvButton from './TvButton';
 import {readMirrorVideoOverride, validMirrorVideoOverride} from './experienceProfiles';
 import {useText} from './i18n/LocaleProvider';
+import {useBrandStyles} from './BrandTheme';
+import type {BrandPalette} from './BrandTheme';
 import type {Message} from './i18n/locale';
 import Network from './turbo-modules/BuzinNetwork';
 
@@ -23,6 +25,7 @@ export default function MirrorVideoSettings({onBack, closeEditorRef}: {
   closeEditorRef: React.MutableRefObject<(() => void) | null>;
 }) {
   const t = useText();
+  const styles = useBrandStyles(createStyles);
   const [initial] = useState(readMirrorVideoOverride);
   const [preset, setPreset] = useState<Preset>(() => presets.find(key =>
     sizes[key][0] === initial.width && sizes[key][1] === initial.height) ?? 'custom');
@@ -66,7 +69,14 @@ export default function MirrorVideoSettings({onBack, closeEditorRef}: {
         hasTVPreferredFocus={id === (editing ? 'digit-1' : preferredFocus)}
         onFocus={() => setFocus(id)} onBlur={() => setFocus(current => current === id ? '' : current)}
         onPress={onPress} style={[styles.button, selected && styles.selected, focus === id && styles.focused]}>
-        <Text style={styles.label}>{label}</Text>
+        {selected === undefined ? <Text style={styles.label}>{label}</Text> : (
+          <View style={styles.radioContent}>
+            <View accessible={false} pointerEvents="none" style={[styles.radioRing, selected && styles.checkedRing]}>
+              {selected && <View testID="radio-selected-dot" style={styles.checkedDot} />}
+            </View>
+            <Text style={styles.label}>{label}</Text>
+          </View>
+        )}
       </TvButton>
     );
   }
@@ -142,20 +152,25 @@ export default function MirrorVideoSettings({onBack, closeEditorRef}: {
   );
 }
 
-const styles = StyleSheet.create({
-  screen: {flex: 1, padding: 32, alignItems: 'center', backgroundColor: '#081323', gap: 10},
+const createStyles = (palette: BrandPalette) => StyleSheet.create({
+  screen: {flex: 1, padding: 32, alignItems: 'center', backgroundColor: palette.background, gap: 10},
   editor: {justifyContent: 'center', gap: 20},
-  title: {fontSize: 30, color: 'white'},
-  value: {fontSize: 34, color: 'white'},
+  title: {fontSize: 30, color: palette.text},
+  value: {fontSize: 34, color: palette.text},
   list: {flex: 1, width: '100%'},
   content: {flexGrow: 1, justifyContent: 'center', gap: 14, paddingVertical: 8},
-  heading: {fontSize: 21, color: 'white', textAlign: 'center'},
-  details: {fontSize: 18, color: '#B7C9DD', textAlign: 'center'},
+  heading: {fontSize: 21, color: palette.text, textAlign: 'center'},
+  details: {fontSize: 18, color: palette.muted, textAlign: 'center'},
   row: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', alignItems: 'center', gap: 12},
   field: {alignItems: 'center', gap: 4},
-  button: {backgroundColor: '#18334F', borderRadius: 12, paddingHorizontal: 18, paddingVertical: 10,
+  button: {backgroundColor: palette.button, borderRadius: 12, paddingHorizontal: 18, paddingVertical: 10,
     borderWidth: 3, borderColor: 'transparent', minHeight: 44, justifyContent: 'center'},
-  selected: {backgroundColor: '#245578'},
-  focused: {borderColor: '#69D8FF'},
-  label: {fontSize: 21, color: 'white'},
+  selected: {backgroundColor: palette.selected},
+  focused: {borderColor: palette.accent},
+  radioContent: {flexDirection: 'row', alignItems: 'center', gap: 8},
+  radioRing: {width: 20, height: 20, borderRadius: 10, borderWidth: 2, borderColor: palette.muted,
+    alignItems: 'center', justifyContent: 'center'},
+  checkedRing: {borderColor: palette.accent},
+  checkedDot: {width: 10, height: 10, borderRadius: 5, backgroundColor: palette.accent},
+  label: {fontSize: 21, color: palette.text},
 });

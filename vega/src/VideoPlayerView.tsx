@@ -11,6 +11,7 @@ import TvButton from './TvButton';
 import Network from './turbo-modules/BuzinNetwork';
 import VideoViewport from './VideoViewport';
 import {useText} from './i18n/LocaleProvider';
+import {darkPalette} from './BrandTheme';
 
 const modes = ['fit', 'stretch', 'fill', 'none'] as const;
 type Mode = typeof modes[number];
@@ -317,6 +318,7 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
   );
 }
 
+const palette = darkPalette;
 const styles = StyleSheet.create({
   preview: {width: '80%', flex: 1, backgroundColor: 'black'},
   fullscreen: {...StyleSheet.absoluteFillObject, backgroundColor: 'black'},
@@ -328,19 +330,20 @@ const styles = StyleSheet.create({
   left: {left: '8%'},
   right: {right: '8%'},
   unlock: {position: 'absolute', top: 24, left: 24},
-  meter: {position: 'absolute', alignItems: 'center', padding: 12, gap: 8, borderRadius: 16, backgroundColor: '#081323EA'},
-  meterTrack: {width: 16, height: 120, justifyContent: 'flex-end', borderRadius: 8, backgroundColor: '#677C94'},
-  meterFill: {borderRadius: 8, backgroundColor: '#69D8FF'},
-  hint: {textAlign: 'center', fontSize: 32, color: 'white', backgroundColor: '#081323EA', padding: 18, borderRadius: 12},
-  panel: {backgroundColor: '#081323EE', paddingHorizontal: 24, paddingBottom: 16, paddingTop: 8, gap: 8},
+  meter: {position: 'absolute', alignItems: 'center', padding: 12, gap: 8, borderRadius: 16, backgroundColor: '#1A1A1AEA'},
+  meterTrack: {width: 16, height: 120, borderWidth: 1, borderColor: palette.track, justifyContent: 'flex-end', borderRadius: 8, backgroundColor: palette.button},
+  meterFill: {borderRadius: 8, backgroundColor: palette.accent},
+  hint: {textAlign: 'center', fontSize: 32, color: palette.text, backgroundColor: '#1A1A1AEA', padding: 18, borderRadius: 12},
+  panel: {backgroundColor: '#1A1A1AEE', paddingHorizontal: 24, paddingBottom: 16, paddingTop: 8, gap: 8},
   row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12},
   trackArea: {flex: 1, height: 44, justifyContent: 'center'},
-  track: {height: 6, borderRadius: 3, backgroundColor: '#677C94'},
-  progress: {height: 6, backgroundColor: '#69D8FF', borderRadius: 3},
-  thumb: {position: 'absolute', right: -9, top: -6, width: 18, height: 18, borderRadius: 9, backgroundColor: 'white'},
-  time: {color: 'white', fontSize: 20, padding: 8},
-  label: {color: 'white', fontSize: 21},
+  track: {height: 8, borderRadius: 4, borderWidth: 1, borderColor: palette.track, backgroundColor: palette.button},
+  progress: {height: 6, backgroundColor: palette.accent, borderRadius: 3},
+  thumb: {position: 'absolute', right: -9, top: -6, width: 18, height: 18, borderRadius: 9,
+    backgroundColor: 'white', borderWidth: 2, borderColor: palette.background},
+  time: {color: palette.text, fontSize: 20, padding: 8},
+  label: {color: palette.text, fontSize: 21},
   button: {flexShrink: 1, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 12,
-    borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F'},
-  focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
+    borderWidth: 3, borderColor: 'transparent', backgroundColor: palette.button},
+  focused: {borderColor: palette.accent, backgroundColor: palette.selected},
 });

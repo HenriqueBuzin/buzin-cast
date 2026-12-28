@@ -14,6 +14,8 @@ import xml.etree.ElementTree as ET
 from PIL import Image
 from check_fireos_release import read_apk
 from legacy_ui_wait import UiHierarchyUnavailable, wait_for_labels, scroll_down
+from check_about_brand import verify_about_logo
+from brand_focus import NATIVE_ABOUT_TRANSMISSION, is_focus_pixel
 
 
 def main():
@@ -21,7 +23,7 @@ def main():
     parser.add_argument('--adb',default='adb')
     parser.add_argument('--adb-server-port',type=int,default=5037,help='ADB server port; isolate concurrent emulator runs when needed.')
     parser.add_argument('--serial',required=True)
-    parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='API17 or API22 (About/Tools/Settings smoke only on API22).')
+    parser.add_argument('--device-sdk',type=int,choices=(17,22),default=17,help='API17 or API22 (About/Tools/Appearance/Settings smoke only on API22).')
     parser.add_argument('--startup-timeout',type=int,default=60,help='Maximum seconds to wait for a fresh Home hierarchy after launch.')
     parser.add_argument('--aapt',help='Verify the APK preview identity before installing.')
     parser.add_argument('--apk',type=Path,required=True)
@@ -33,13 +35,15 @@ def main():
     parser.add_argument('--about-only',action='store_true',help='Capture and verify only Home/About, saving their real accessibility tree for layout review.')
     parser.add_argument('--settings-only',action='store_true',help='Check the protected settings API, live RTSP updates and process restart on a fresh English preview.')
     parser.add_argument('--tools-only',action='store_true',help='Capture Tools and verify recording prepare/stop controls, or their absence in DE/AT. Omit --locales for every app language.')
+    parser.add_argument('--appearance-only',action='store_true',help='Verify light/dark/system selection, persisted settings, live receiver continuity and both logo variants (English by default).')
     parser.add_argument('--output',type=Path,default=Path('outputs/legacy-ui-checks'))
     args=parser.parse_args()
     if args.about_only and (args.lifecycle_only or args.lifecycle_checks):parser.error('Choose About-only or lifecycle checks.')
     if args.tools_only and (args.about_only or args.lifecycle_only or args.lifecycle_checks):parser.error('Choose Tools-only or another UI scenario.')
-    if args.settings_only and (args.about_only or args.tools_only or args.lifecycle_only or args.lifecycle_checks or args.locales not in (None,['en']) or not args.aapt):
+    if args.appearance_only and (args.about_only or args.tools_only or args.lifecycle_only or args.lifecycle_checks):parser.error('Choose Appearance-only or another UI scenario.')
+    if args.settings_only and (args.appearance_only or args.about_only or args.tools_only or args.lifecycle_only or args.lifecycle_checks or args.locales not in (None,['en']) or not args.aapt):
         parser.error('Settings requires --aapt, English and no other UI scenarios.')
-    if args.device_sdk==22 and not (args.about_only or args.tools_only or args.settings_only):parser.error('API22 requires About, Tools or Settings.')
+    if args.device_sdk==22 and not (args.about_only or args.tools_only or args.appearance_only or args.settings_only):parser.error('API22 supports About-only, Tools-only, Appearance-only or Settings-only smoke in this runner.')
     if not 1<=args.startup_timeout<=300:parser.error('Startup timeout must be between 1 and 300 seconds.')
     if not 1 <= args.adb_server_port <= 65535: parser.error('Invalid ADB server port.')
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -51,11 +55,11 @@ def main():
     for folder in resources.glob('values-*'):
         suffix=folder.name[7:]
         if re.fullmatch(r'[a-z]{2}(-r[A-Z]{2})?',suffix): locales[suffix.replace('-r','-')]=folder.name
-    wanted=args.locales or (['en'] if args.lifecycle_only or args.settings_only else sorted(locales))
+    wanted=args.locales or (['en'] if args.lifecycle_only or args.appearance_only or args.settings_only else sorted(locales))
     if any(locale not in locales for locale in wanted): parser.error('Unsupported app locale.')
     args.output.mkdir(parents=True,exist_ok=True)
     report={'locales':{},'scope':'Native legacy UI and receiver control, not a real sender session or physical Fire OS',
-            'status':'running','scenario':'settings' if args.settings_only else 'about' if args.about_only else 'tools' if args.tools_only else 'full',
+            'status':'running','scenario':'settings' if args.settings_only else 'about' if args.about_only else 'tools' if args.tools_only else 'appearance' if args.appearance_only else 'full',
             'package':args.package,'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
             'native_rtsp':'not_run','apk_identity':'not_checked'}
     if args.aapt:
@@ -146,7 +150,7 @@ def main():
             previous=pixels;time.sleep(.25)
         raise AssertionError('UI pixels did not settle before capture: '+path.name)
 
-    def selected_border(path,tree,overview):
+    def selected_border(path,tree,overview,theme=None):
         controls=[n for n in tree.iter() if n.get('text')==overview and n.get('selected')=='true']
         if len(controls)!=1:raise AssertionError('Active overview destination lost its selected state')
         bounds=list(map(int,re.findall(r'\d+',controls[0].get('bounds'))))
@@ -155,8 +159,7 @@ def main():
             for y in range(crop.height):
                 for x in range(crop.width):
                     if x>4 and y>4 and x<crop.width-5 and y<crop.height-5:continue
-                    r,g,b=crop.getpixel((x,y))
-                    count+=g-r>20 and g-b>10 and g>40
+                    count+=is_focus_pixel(crop.getpixel((x,y)),transmission=NATIVE_ABOUT_TRANSMISSION,theme=theme)
             if count<40:raise AssertionError('The active sidebar border is not visible')
 
     def check_modal_corners(path,tree):
@@ -212,6 +215,112 @@ def main():
         preferences=ET.fromstring(adb('shell','run-as',args.package,'cat','shared_prefs/settings.xml'))
         values=[int(node.get('value')) for node in preferences.findall('int') if node.get('name')=='tv_margin']
         return values[0] if values else 2
+
+    def saved_appearance():
+        preferences=ET.fromstring(adb('shell','run-as',args.package,'cat','shared_prefs/settings.xml'))
+        values=[node.text for node in preferences.findall('string') if node.get('name')=='appearance_theme']
+        if len(values)>1 or values and values[0] not in ('light','dark','system'):
+            raise AssertionError('Invalid persisted appearance preference')
+        return values[0] if values else 'dark'
+
+    def selected_appearance(strings,mode,require_focus=False):
+        deadline=time.monotonic()+20
+        label=strings['appearance_theme_'+mode]
+        while time.monotonic()<deadline:
+            try:tree=ui()
+            except UiHierarchyUnavailable:continue
+            chosen=[n for n in tree.iter() if n.get('text')==label and n.get('selected')=='true']
+            menu=[n for n in tree.iter() if n.get('text')==strings['tab_settings'] and n.get('selected')=='true']
+            if (len(chosen)==len(menu)==1 and (not require_focus or chosen[0].get('focused')=='true')
+                    and saved_appearance()==mode):
+                return tree
+            time.sleep(.25)
+        raise AssertionError('Appearance selection, settings destination, focus or persisted key did not match '+mode)
+
+    def appearance_cycle(strings,locale):
+        print('Checking appearance '+locale,flush=True)
+        original=saved_appearance()
+        output={'initial':original}
+        responses=[]
+        def sha(path):return hashlib.sha256(path.read_bytes()).hexdigest()
+        def observation(prefix,tree):
+            settings=args.output/(prefix+'-settings.xml')
+            preferences=args.output/(prefix+'-preferences.xml')
+            settings.write_text(ET.tostring(tree,encoding='unicode'),encoding='utf-8')
+            # Capture only the observed preference, not unrelated device keys
+            # or identities from the complete SharedPreferences document.
+            observed=ET.Element('map')
+            ET.SubElement(observed,'string',name='appearance_theme').text=saved_appearance()
+            preferences.write_text(ET.tostring(observed,encoding='unicode'),encoding='utf-8')
+            return {p.name:sha(p) for p in (settings,preferences)}
+        # Keep one real receiver TCP/RTSP connection open throughout all UI
+        # theme switches. A fresh successful GET /info after each switch alone
+        # could conceal a receiver restart, so OPTIONS must use this same socket.
+        local=int(adb('forward','tcp:0','tcp:7000').strip());forwards.append(local)
+        try:
+            with socket.create_connection(('127.0.0.1',local),timeout=3) as continuous:
+                sequence=0
+                def options():
+                    nonlocal sequence
+                    sequence+=1
+                    continuous.sendall(f'OPTIONS * RTSP/1.0\r\nCSeq: {sequence}\r\n\r\n'.encode())
+                    header=b''
+                    while b'\r\n\r\n' not in header:
+                        chunk=continuous.recv(4096)
+                        if not chunk or len(header)>65536:
+                            raise AssertionError('Appearance switch lost the original receiver connection')
+                        header+=chunk
+                    if not header.startswith(b'RTSP/1.0 200 OK'):
+                        raise AssertionError('Continuous RTSP OPTIONS failed during appearance switch')
+                    cseq=re.findall(rb'(?im)^CSeq:[ \t]*(\d+)\r?$',header)
+                    if cseq!=[str(sequence).encode()] or not header.endswith(b'\r\n\r\n'):
+                        raise AssertionError('Appearance OPTIONS sequence or response framing is wrong')
+                    responses.append(header)
+                options()
+                for mode in ('light','dark','system'):
+                    tap(strings['tab_settings'])
+                    tap(strings['appearance_theme_'+mode])
+                    settings=selected_appearance(strings,mode,require_focus=True);options()
+                    prefix=locale+'-'+mode
+                    files=observation(prefix,settings)
+                    tap(strings['tab_overview'])
+                    home=expect(strings['buzin_ready'],strings['buzin_hero'],'Buzin Cast')
+                    home_picture=args.output/(prefix+'-home.png');capture(home_picture);options()
+                    tap(strings['buzin_about'])
+                    tree=expect('© '+str(datetime.datetime.now().year)+' Buzin Solutions LTDA')
+                    if len([n for n in tree.iter() if n.get('text')==strings['buzin_close'] and n.get('focused')=='true'])!=1:
+                        raise AssertionError('About must focus Close after selecting '+mode)
+                    picture=args.output/(prefix+'-about.png');capture(picture)
+                    hierarchy=args.output/(prefix+'-about.xml');hierarchy.write_text(ET.tostring(tree,encoding='unicode'),encoding='utf-8')
+                    selected_border(picture,home,strings['tab_overview'],theme=None if mode=='system' else mode)
+                    check_modal_corners(picture,tree)
+                    # System resolves from the current emulator configuration;
+                    # do not change system UI mode or assume it supports night mode.
+                    verify_about_logo(picture,tree,expected_light=None if mode=='system' else mode=='light')
+                    tap(strings['buzin_close']);expect(strings['buzin_ready']);options()
+                    files.update({p.name:sha(p) for p in (home_picture,picture,hierarchy)})
+                    output[mode]={'selected':mode,'persisted':mode,'focus':'pass','logo':'pass','same_receiver_socket':'pass','files':files}
+        finally:adb('forward','--remove','tcp:'+str(local));forwards.remove(local)
+        transcript=args.output/(locale+'-appearance-options.rtsp');transcript.write_bytes(b''.join(responses))
+        output['rtsp_options_count']=len(responses);output['rtsp_options_sha256']=sha(transcript)
+
+        # Deliberately reopen the test app only after the continuous-socket
+        # assertions. Verify a non-default saved selection and restore the
+        # original theme. This lifecycle step is not counted as a live switch.
+        adb('shell','am','force-stop',args.package)
+        adb('shell','am','start','-n',args.package+'/io.buzincast.legacy.LegacyActivity','--es','buzin_test_locale',locale)
+        expect(strings['buzin_ready'],timeout=args.startup_timeout)
+        tap(strings['tab_settings'])
+        wait_for_labels(ui,(strings['appearance_theme_system'],),30,
+                        reveal=lambda tree:scroll_down(tree,lambda *coords:adb('shell','input','swipe',*coords)))
+        relaunched=selected_appearance(strings,'system')
+        if saved_appearance()!='system':raise AssertionError('System preference was not retained on relaunch')
+        output['relaunch_files']=observation(locale+'-system-relaunch',relaunched)
+        tap(strings['appearance_theme_'+original]);restored=selected_appearance(strings,original,require_focus=True)
+        output['restored_files']=observation(locale+'-restored',restored)
+        tap(strings['tab_overview']);expect(strings['buzin_ready'])
+        output['relaunch']='pass';output['restored']=original;output['same_receiver_socket']='pass'
+        report.setdefault('appearance',{})[locale]=output
 
     def calibration_corners(path,margin):
         # Independent pixel check: all four tips must move by the requested
@@ -405,6 +514,8 @@ def main():
                 report['locales'][locale]='pass'
                 continue
             capture(args.output/(locale+'-home.png'))
+            if args.appearance_only:
+                appearance_cycle(strings,locale);report['locales'][locale]='pass';continue
             if args.tools_only:
                 tap(strings['tab_tools'])
                 if args.package.endswith('deat.legacy.preview'):
@@ -428,6 +539,7 @@ def main():
             picture=args.output/(locale+'-about.png');capture(picture);selected_border(picture,home_tree,strings['tab_overview'])
             check_modal_corners(picture,tree)
             (args.output/(locale+'-about.xml')).write_text(ET.tostring(tree,encoding='unicode'),encoding='utf-8')
+            verify_about_logo(picture,tree)
             if args.about_only:report['locales'][locale]='pass';continue
             adb('shell','input','keyevent','4');tap(strings['tab_settings'])
             tree=expect(strings['setting_server_name'],strings['setting_server_port'])

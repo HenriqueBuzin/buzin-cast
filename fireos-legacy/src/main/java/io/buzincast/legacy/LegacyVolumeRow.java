@@ -21,11 +21,12 @@ final class LegacyVolumeRow extends LinearLayout {
     LegacyVolumeRow(Context context,boolean sender,Sink sink) {
         super(context);
         this.sink=sink;
+        Palette colors=palette(context);
         setOrientation(HORIZONTAL);
         setGravity(Gravity.CENTER_VERTICAL);
         String tag=sender?"volume-sender":"volume-receiver";
         String label=context.getString(sender?R.string.volume_client:R.string.volume_server);
-        TextView title=text(context,label,13,WHITE,false);
+        TextView title=text(context,label,13,colors.text,false);
         title.setMaxLines(2);title.setEllipsize(TextUtils.TruncateAt.END);
         title.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         addView(title,new LayoutParams(0,-2,1));
@@ -34,7 +35,7 @@ final class LegacyVolumeRow extends LinearLayout {
         LayoutParams size=new LayoutParams(0,dp(context,48),3);
         size.setMargins(dp(context,10),dp(context,2),dp(context,10),dp(context,2));
         addView(bar,size);
-        value=text(context,"",14,MINT,true);
+        value=text(context,"",14,colors.accent,true);
         value.setTag(tag+"-value");value.setGravity(Gravity.END);
         value.setImportantForAccessibility(IMPORTANT_FOR_ACCESSIBILITY_NO);
         value.setMinWidth(dp(context,48));

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">Thema</string>
+    <string name="appearance_theme_light">Licht</string>
+    <string name="appearance_theme_dark">Donker</string>
+    <string name="appearance_theme_system">Automatisch (systeem)</string>
+</resources>

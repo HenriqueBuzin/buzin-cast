@@ -12,6 +12,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from PIL import Image, ImageChops, ImageStat
+from brand_focus import is_focus_pixel
 
 ROOT = Path(__file__).resolve().parents[1]
 ADB = Path.home() / 'AppData/Local/Android/Sdk/platform-tools/adb.exe'
@@ -62,7 +63,7 @@ def nodes():
     return list(ET.fromstring(adb('shell', 'cat', '/sdcard/buzin-ui.xml')).iter('node'))
 
 
-def settled_shot(path, region):
+def settled_shot(path, region, *, archived=False):
     # Accessibility nodes exist before Compose finishes its entrance animation.
     # Wait independently, then compare actual rendered content across frames.
     time.sleep(7)
@@ -74,7 +75,7 @@ def settled_shot(path, region):
             previous.crop(screen_region(region)), current.crop(screen_region(region)))).mean
         if max(difference) < 0.12:
             complete = max(current.getextrema()[c][1] for c in range(3)) >= 150
-            complete = complete and focus_visible(current, path.name)
+            complete = complete and focus_visible(current, path.name, archived=archived)
             complete = complete and all(current.crop(screen_region((115, top, 360, top + 35))).convert('L').getextrema()[1] >= 55
                                         for top in (105, 235, 365))
             if not complete:
@@ -102,8 +103,8 @@ def key(code):
     time.sleep(0.5)
 
 
-def focus_visible(image, name):
-    # Measure the straight part of the real mint focus stroke, not the label.
+def focus_visible(image, name, *, archived=False):
+    # Measure the actual focus stroke/Close fill, not the label or logo.
     regions = {'01-conectar.png': (110, 71, 400, 79),
                '04-ferramentas.png': (110, 199, 400, 207),
                '02-configuracoes.png': (110, 327, 400, 335),
@@ -111,10 +112,10 @@ def focus_visible(image, name):
     region = regions[name]
     crop = image.crop(screen_region(region))
     pixels = list(crop.get_flattened_data() if hasattr(crop, 'get_flattened_data') else crop.getdata())
-    return sum(g > 180 and b > 140 and r < g * .85 for r, g, b in pixels) > 180
+    return sum(is_focus_pixel(pixel, archived=archived) for pixel in pixels) > 180
 
 
-def capture(edition, package, locales, apk=None, locale_hook=True):
+def capture(edition, package, locales, apk=None, locale_hook=True, *, archived=False):
     global RTL
     selected_apk = Path(apk) if apk else ROOT / f'outputs/buzin-capture-{edition}.apk'
     if not selected_apk.is_file():
@@ -144,13 +145,13 @@ def capture(edition, package, locales, apk=None, locale_hook=True):
         toward_sidebar = 22 if RTL else 21
         for code in [toward_sidebar, toward_sidebar, 19, 19, 19, 19, 23]:
             key(code)
-        settled_shot(dest / '01-conectar.png', (500, 160, 1200, 800))
+        settled_shot(dest / '01-conectar.png', (500, 160, 1200, 800), archived=archived)
         key(20)
         key(23)
-        settled_shot(dest / '04-ferramentas.png', (500, 100, 1850, 950))
+        settled_shot(dest / '04-ferramentas.png', (500, 100, 1850, 950), archived=archived)
         key(20)
         key(23)
-        settled_shot(dest / '02-configuracoes.png', (500, 100, 1850, 780))
+        settled_shot(dest / '02-configuracoes.png', (500, 100, 1850, 780), archived=archived)
         key(19)
         key(19)
         key(23)
@@ -166,7 +167,7 @@ def capture(edition, package, locales, apk=None, locale_hook=True):
         # symbol and legal entity identify the visible About footer reliably.
         if not any('©' in n.get('text', '') and 'Buzin Solutions' in n.get('text', '') for n in nodes()):
             raise RuntimeError(f'About not open: {edition}/{tag}')
-        settled_shot(dest / '03-sobre.png', (450, 120, 1700, 950))
+        settled_shot(dest / '03-sobre.png', (450, 120, 1700, 950), archived=archived)
     adb('shell', 'am', 'force-stop', package)
     print(adb('uninstall', package).decode(), flush=True)
 
@@ -236,7 +237,7 @@ if __name__ == '__main__':
                     print(f'Skipped {edition}: API {minimum}+ required', flush=True)
                     continue
                 capture('production-' + edition, package, ['system'],
-                        ROOT / f'outputs/buzin-cast-{version}.apk', locale_hook=False)
+                        ROOT / f'outputs/buzin-cast-{version}.apk', locale_hook=False, archived=True)
         report['status'] = 'captured; visual review required'
     except BaseException as error:
         report['status'] = 'failed'

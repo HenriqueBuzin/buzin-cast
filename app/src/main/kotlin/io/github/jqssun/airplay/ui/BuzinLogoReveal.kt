@@ -13,6 +13,8 @@ import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.scale
+import io.github.jqssun.airplay.ui.theme.BuzinGraphite
+import io.github.jqssun.airplay.ui.theme.BuzinOrange
 
 /** Draws the existing brand geometry; the light trace becomes the finished mark. */
 @Composable
@@ -50,11 +52,10 @@ fun BuzinLogoReveal(progress: () -> Float, modifier: Modifier = Modifier) {
         val p = progress()
         val trace = ((p - 0.025f) / 0.49f).coerceIn(0f, 1f)
         val fill = FastOutSlowInEasing.transform(((p - 0.46f) / 0.22f).coerceIn(0f, 1f))
-        val mint = Color(0xFF7CF4CD)
         scale(size.width / 100f, size.height / 100f, pivot = androidx.compose.ui.geometry.Offset.Zero) {
             if (fill > 0f) {
-                drawPath(tile, mint, alpha = fill)
-                drawPath(glyph, Color(0xFF092A24), alpha = fill)
+                drawPath(tile, BuzinOrange, alpha = fill)
+                drawPath(glyph, BuzinGraphite, alpha = fill)
             }
             if (trace > 0f && fill < 1f) {
                 var remaining = totalLength * trace
@@ -65,11 +66,11 @@ fun BuzinLogoReveal(progress: () -> Float, modifier: Modifier = Modifier) {
                         measure.setPath(path, false)
                         segment.reset()
                         measure.getSegment(0f, end, segment, startWithMoveTo = true)
-                        drawPath(segment, mint, alpha = 1f - fill,
+                        drawPath(segment, BuzinOrange, alpha = 1f - fill,
                             style = Stroke(2.2f, cap = StrokeCap.Round, join = StrokeJoin.Round))
                         if (remaining < length) {
                             val tip = measure.getPosition(end)
-                            drawCircle(mint, radius = 5f, center = tip, alpha = (1f - fill) * 0.12f)
+                            drawCircle(BuzinOrange, radius = 5f, center = tip, alpha = (1f - fill) * 0.12f)
                             drawCircle(Color.White, radius = 1.5f, center = tip, alpha = 1f - fill)
                         }
                     }

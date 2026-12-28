@@ -4,6 +4,21 @@ Port separado com SDK oficial 2.0.13986, React Native 0.83 e integrações C++23
 As duas edições exigem Vega OS 2.0 no build padrão.
 Identidade geral `com.buzincast.tv`, com logo e ícone aprovados.
 
+## Identidade visual
+
+As edições geral e DE/AT (sem download e gravação) usam a mesma identidade
+**BUZIN Cast**: laranja `#FC4914`, grafite `#1A1A1A`, ícone externo com duas
+órbitas e duas ondas, banner externo com três órbitas, símbolo interno B
+simplificado e assinatura oficial Buzin Solutions® no Sobre. Os perfis 1.1,
+1.2 e 2.0 compartilham esses recursos e a interface React Native.
+
+Em **Configurações → Tema**, os modos Claro, Escuro e Automático (sistema)
+usam os mesmos papéis de cor do Fire OS. O tema é salvo no dispositivo em
+`/data/appearance-theme`, sem alterar a sessão do receptor; Automático segue
+o modo informado pelo sistema, usando escuro caso o aparelho não o informe.
+Controles sobre o vídeo mantêm contraste apropriado ao conteúdo. A política
+regional de mídia permanece independente da aparência. Ver [identidade visual](../docs/BRAND.md).
+
 ## Iniciar o receptor
 
 Em **Receber → Iniciar · Buzin Cast**, a TV recebe música, espelhamento

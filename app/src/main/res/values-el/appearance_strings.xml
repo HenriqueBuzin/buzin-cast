@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">Θέμα</string>
+    <string name="appearance_theme_light">Ανοιχτό</string>
+    <string name="appearance_theme_dark">Σκούρο</string>
+    <string name="appearance_theme_system">Αυτόματο (σύστημα)</string>
+</resources>

@@ -10,7 +10,7 @@ function Export-StorePng([string]$InputPath, [string]$OutputPath, [int]$Width, [
     $outputImage = [System.Drawing.Bitmap]::new($Width, $Height, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
     $drawing = [System.Drawing.Graphics]::FromImage($outputImage)
     try {
-        $drawing.Clear([System.Drawing.ColorTranslator]::FromHtml('#081323'))
+        $drawing.Clear([System.Drawing.ColorTranslator]::FromHtml('#1A1A1A'))
         $drawing.InterpolationMode = [System.Drawing.Drawing2D.InterpolationMode]::HighQualityBicubic
         $drawing.DrawImage($sourceImage, [System.Drawing.Rectangle]::new(0, 0, $Width, $Height))
         $outputImage.Save($OutputPath, [System.Drawing.Imaging.ImageFormat]::Png)
@@ -34,23 +34,7 @@ foreach ($captureName in $captureNames) {
     Export-StorePng $capturePath (Join-Path $captureRoot $captureName) 1920 1080
 }
 
-# Code-rendered background using the app's palette and signal-orbit motif.
-# Amazon backgrounds must not embed titles or logos.
-$background = [System.Drawing.Bitmap]::new(1920, 1080, [System.Drawing.Imaging.PixelFormat]::Format24bppRgb)
-$backgroundDrawing = [System.Drawing.Graphics]::FromImage($background)
-$backgroundRectangle = [System.Drawing.Rectangle]::new(0,0,1920,1080)
-$backgroundBrush = [System.Drawing.Drawing2D.LinearGradientBrush]::new($backgroundRectangle,
-    [System.Drawing.ColorTranslator]::FromHtml('#081019'), [System.Drawing.ColorTranslator]::FromHtml('#173B40'), 18.0)
-try {
-    $backgroundDrawing.SmoothingMode = [System.Drawing.Drawing2D.SmoothingMode]::AntiAlias
-    $backgroundDrawing.FillRectangle($backgroundBrush,$backgroundRectangle)
-    foreach ($orbitRadius in @(180,300,420,540)) {
-        $orbitPen = [System.Drawing.Pen]::new([System.Drawing.Color]::FromArgb(48,124,244,205),3)
-        try { $backgroundDrawing.DrawEllipse($orbitPen,1410-$orbitRadius,520-$orbitRadius,2*$orbitRadius,2*$orbitRadius) }
-        finally { $orbitPen.Dispose() }
-    }
-    $signalBrush = [System.Drawing.SolidBrush]::new([System.Drawing.Color]::FromArgb(210,124,244,205))
-    try { $backgroundDrawing.FillEllipse($signalBrush,1395,505,30,30) } finally { $signalBrush.Dispose() }
-    $background.Save((Join-Path $assetRoot 'fire-tv-background-1920x1080.png'),[System.Drawing.Imaging.ImageFormat]::Png)
-} finally { $backgroundBrush.Dispose(); $backgroundDrawing.Dispose(); $background.Dispose() }
+# The logo-free graphite background is exported with the icons by
+# GenerateBrandAssets.ps1 above. Do not redraw it separately here: that would
+# risk reviving the previous orbit motif or creating divergent store artwork.
 Write-Output 'Amazon assets exported from approved artwork and real Fire TV screenshots.'

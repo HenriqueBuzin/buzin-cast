@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setting_appearance_theme">ערכת נושא</string>
+    <string name="appearance_theme_light">בהירה</string>
+    <string name="appearance_theme_dark">כהה</string>
+    <string name="appearance_theme_system">אוטומטית (מערכת)</string>
+</resources>

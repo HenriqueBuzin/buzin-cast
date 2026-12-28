@@ -889,19 +889,49 @@ class CoverageAutomationTest(unittest.TestCase):
         suite.activate = Mock()
         suite.key = Mock()
         suite.shot = Mock()
-        about = ET.fromstring('<hierarchy><node text="Version 0.6.7-nodownload"/><node text="Buzin Solutions"/>'
+        about = ET.fromstring('<hierarchy><node text="Version 0.6.7-nodownload"/><node content-desc="Buzin Solutions®"/>'
                               '<node text="buzin.solutions"/><node text="Close"/></hierarchy>')
         licenses = ET.fromstring('<hierarchy><node text="GNU GPL v3"/><node text="jqssun"/></hierarchy>')
         home = ET.fromstring('<hierarchy><node text="Overview"/></hierarchy>')
         suite.ui = Mock(side_effect=[UiUnavailable("opening About"), about, licenses, about, home, about, home])
 
-        suite.about_version()
+        with TemporaryDirectory() as output, patch("test_emulator.verify_about_logo") as verify:
+            suite.out = Path(output)
+            suite.about_version()
+            verify.assert_called_once_with(suite.out / "about-company.png", about)
+            self.assertEqual(ET.tostring(about, encoding="unicode"),
+                             (suite.out / "about-company.xml").read_text(encoding="utf-8"))
 
         suite.start.assert_called_once_with("home")
         self.assertEqual([call("about-company"), call("about-licenses")], suite.shot.call_args_list)
         self.assertEqual(7, suite.ui.call_count)
         suite.activate.assert_any_call("Close", "Fechar")
         suite.key.assert_called_once_with(4)
+
+    def test_appearance_modes_persist_verify_artwork_and_restore_preference(self):
+        suite = Suite.__new__(Suite)
+        suite.start = Mock()
+        suite.activate = Mock()
+        suite.setting = Mock()
+        suite.shot = Mock()
+        suite.saved_appearance = Mock(side_effect=["system", "light", "dark", "system"])
+        about = ET.fromstring('<hierarchy><node content-desc="Buzin Solutions®" bounds="[10,20][166,74]"/>'
+                              '<node text="buzin.solutions"/></hierarchy>')
+        suite.ui = Mock(side_effect=[
+            item
+            for label in ("Light", "Dark", "Automatic (system)")
+            for item in (ET.fromstring(f'<hierarchy><node text="{label}" selected="true"/></hierarchy>'), about)
+        ])
+        with TemporaryDirectory() as output, patch("test_emulator.verify_about_logo") as verify:
+            suite.out = Path(output)
+            suite.appearance_themes()
+            self.assertEqual([call(suite.out / f"about-{mode}.png", about, expected_light=expected)
+                              for mode, expected in (("light", True), ("dark", False), ("system", None))],
+                             verify.call_args_list)
+            self.assertTrue(all((suite.out / f"about-{mode}.xml").is_file()
+                                for mode in ("light", "dark", "system")))
+        self.assertEqual([call("settings"), call("home")] * 3, suite.start.call_args_list)
+        suite.setting.assert_called_once_with("appearance_theme", "system")
 
     def test_launcher_uses_receiver_status_when_about_starts_below_the_fold(self):
         suite = Suite.__new__(Suite)

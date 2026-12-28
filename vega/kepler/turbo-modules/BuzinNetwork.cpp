@@ -34,6 +34,7 @@ namespace BuzinNetworkTurboModule {
 namespace {
 constexpr auto ExperienceProfilePath = "/data/experience-profile";
 constexpr auto MirrorHevcPath = "/data/airplay-mirror-hevc";
+constexpr auto AppearanceThemePath = "/data/appearance-theme";
 constexpr auto ReceiverProtocolsPath = "/data/receiver-protocols";
 constexpr auto AirPlayAdvertisementPath = "/data/airplay-advertisement";
 constexpr auto AirPlayPortPath = "/data/airplay-port";
@@ -120,6 +121,8 @@ bool BuzinNetwork::getMirrorHevcEnabled() {return readBooleanSetting(MirrorHevcP
 void BuzinNetwork::setMirrorHevcEnabled(bool enabled) {writeBooleanSetting(MirrorHevcPath, enabled);}
 double BuzinNetwork::getVideoMargin() {return readVideoMargin("/data/video-margin");}
 void BuzinNetwork::setVideoMargin(double percent) {writeVideoMargin("/data/video-margin", percent);}
+std::string BuzinNetwork::getAppearanceTheme() {return readAppearanceTheme(AppearanceThemePath);}
+void BuzinNetwork::setAppearanceTheme(std::string theme) {writeAppearanceTheme(AppearanceThemePath, theme);}
 bool BuzinNetwork::setVideoScaling(double tag, std::string mode, double zoom, double dstWidth, double dstHeight) {
 #if __has_include(<apmf/iface/com/amazon/kepler/uitoolkit/react/IReactModule.h>)
   namespace ui = apmf::iface::com::amazon::kepler::uitoolkit;

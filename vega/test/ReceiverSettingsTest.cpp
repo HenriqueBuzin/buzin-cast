@@ -114,6 +114,25 @@ int main() {
     }
     {std::ofstream corrupt(margin); corrupt << "10x";}
     check(readVideoMargin(margin) == 2);
+    const auto theme = std::string(folder) + "/appearance-theme";
+    check(readAppearanceTheme(theme) == "dark");
+    for (const auto* mode : {"light", "dark", "system"}) {
+      writeAppearanceTheme(theme, mode);
+      check(readAppearanceTheme(theme) == mode);
+    }
+    for (const auto* invalidTheme : {"", "auto", "Light", "system\n", "lightx", "systemdark"}) {
+      bool rejected = false;
+      try {writeAppearanceTheme(theme, invalidTheme);} catch (const std::invalid_argument&) {rejected = true;}
+      check(rejected && readAppearanceTheme(theme) == "system");
+    }
+    for (const auto* malformed : {"", "auto", "light\n", "darkdark", "systemx"}) {
+      {std::ofstream corrupt(theme); corrupt << malformed;}
+      check(readAppearanceTheme(theme) == "dark");
+    }
+    writeAppearanceTheme(theme, "light");
+    bool themeWriteFailed = false;
+    try {writeAppearanceTheme(theme + "/missing", "dark");} catch (const std::runtime_error&) {themeWriteFailed = true;}
+    check(themeWriteFailed && readAppearanceTheme(theme) == "light");
     const auto experience = std::string(folder) + "/experience-profile";
     check(readExperienceSettings(experience).profile == "default");
     writeExperienceProfile(experience, "cinema");

@@ -25,5 +25,8 @@ bool validMirrorVideoOverride(double width, double height, double fps);
 void writeMirrorVideoOverride(const std::string& path, double width, double height, double fps);
 int readVideoMargin(const std::string& path);
 void writeVideoMargin(const std::string& path, double percent);
+// Visual preference only; it must never change receiver or media state.
+std::string readAppearanceTheme(const std::string& path);
+void writeAppearanceTheme(const std::string& path, const std::string& theme);
 bool readBooleanSetting(const std::string& path, bool defaultValue);
 void writeBooleanSetting(const std::string& path, bool enabled);

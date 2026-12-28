@@ -8,6 +8,7 @@ import subprocess
 import time
 import xml.etree.ElementTree as ET
 from PIL import Image
+from brand_focus import COMPOSE_ABOUT_TRANSMISSION, is_focus_pixel
 
 
 def main():
@@ -64,12 +65,13 @@ def main():
         (args.output/f'{name}.png').write_bytes(data)
         return Image.open(io.BytesIO(data)).convert('RGB')
 
-    def outline(image, rect):
+    def outline(image, rect, behind_about=False):
         x1, y1, x2, y2 = rect
         # The straight top stroke excludes the icon, label and rounded corners.
         strip = image.crop((x1+(x2-x1)//3, y1, x2-(x2-x1)//3, y1+max(5,(y2-y1)//8)))
-        mint = sum(g > 85 and g > r*1.35 and b > 55 for r,g,b in strip.getdata())
-        if mint < strip.width//2:
+        transmission = COMPOSE_ABOUT_TRANSMISSION if behind_about else 1.0
+        focus = sum(is_focus_pixel(pixel, transmission=transmission) for pixel in strip.getdata())
+        if focus < strip.width//2:
             raise AssertionError('The active sidebar top outline is missing.')
 
     package = 'com.buzincast.tv'
@@ -98,7 +100,7 @@ def main():
         overview = bounds(control('Overview'))
         tap('About BuzinCast')
         assert control('Close').get('focused') == 'true', 'About did not receive focus'
-        outline(capture('about-active-menu'), overview)
+        outline(capture('about-active-menu'), overview, behind_about=True)
         tap('Close')
         outline(capture('overview-after-close'), bounds(control('Overview')))
         report = {'status': 'pass', 'checks': ['touch sidebar', 'touch profile', 'D-pad after touch',

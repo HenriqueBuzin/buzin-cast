@@ -1,6 +1,12 @@
 import React, {useState} from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
 import AudioLevelSlider from '../src/AudioLevelSlider';
+import {BrandThemeProvider, lightPalette} from '../src/BrandTheme';
+
+jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
+  __esModule: true,
+  default: {getAppearanceTheme: () => 'light'},
+}));
 
 type Input = (event: {phase: 'PRESSED' | 'RELEASED'}) => boolean;
 const mockKeys = new Map<string, Input>();
@@ -20,6 +26,21 @@ const key = (name: string) => {
   act(() => {expect(mockKeys.get(name)?.({phase: 'PRESSED'})).toBe(true);});
   act(() => {expect(mockKeys.get(name)?.({phase: 'RELEASED'})).toBe(true);});
 };
+
+test('o volume mantém leitura e comandos do controle no tema claro', () => {
+  const change = jest.fn();
+  const screen = render(
+    <BrandThemeProvider>
+      <AudioLevelSlider label="TV" value={40} onChange={change} />
+    </BrandThemeProvider>,
+  );
+  expect(screen.getByText('TV')).toHaveStyle({color: lightPalette.text});
+  expect(screen.getByText('40%')).toHaveStyle({color: lightPalette.text});
+  const track = screen.getByRole('slider');
+  act(() => track.props.onFocus());
+  key('Right');
+  expect(change.mock.calls).toEqual([[45]]);
+});
 
 test('um toque usa a largura real da faixa e confirma uma única vez ao soltar', () => {
   const change = jest.fn();
