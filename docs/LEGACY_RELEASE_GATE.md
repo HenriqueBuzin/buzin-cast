@@ -147,7 +147,7 @@ x86 (17 e 22).
 | `media_settings`, `orientation` | Vídeo e áudio, calibração, diagnósticos, decodificação HEVC e modos de exibição anunciados |
 | `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
-| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica título, busca por toque e direcional, tempo restante e troca de mídia durante o gesto |
+| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica título, busca por toque e direcional, tempo restante, velocidade, salto de silêncio e troca de mídia durante o gesto ou com o seletor aberto |
 | `recording`, `download` | Gravação, parada pela notificação, rejeição de ações antigas, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
 O comando `tools/check_legacy_preview.py` exige 28 relatórios por edição,

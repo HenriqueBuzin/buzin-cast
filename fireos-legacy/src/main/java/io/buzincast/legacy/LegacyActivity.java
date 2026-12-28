@@ -36,6 +36,7 @@ import android.view.WindowManager;
 import android.view.ViewGroup;
 import android.view.inputmethod.InputMethodManager;
 import android.widget.Button;
+import android.widget.CheckBox;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
@@ -64,6 +65,7 @@ public final class LegacyActivity extends Activity {
     private long subtitleRequest;
     private static final int SUBTITLE_FILE=6509;
     private Button urlToggle,urlRewind,urlForward,urlSpeed;
+    private SpeedPanel speedPanel;
     private Button captureToggle;
     private TextView captureStatus;
     private LinearLayout captureLibrary;
@@ -172,6 +174,7 @@ public final class LegacyActivity extends Activity {
     @Override protected void onStop() {
         cancelVolumeGestures();
         if(urlSeek!=null)urlSeek.cancel();
+        if(speedPanel!=null)speedPanel.modal.dismiss();
         timeline.cancel();
         foreground=false;if(approvalModal!=null)approvalModal.dismiss();if(pinModal!=null)pinModal.dismiss();root.removeCallbacks(mediaTick);if(service!=null)service.detach(serviceOwner);video=false;updateAwake();super.onStop();
     }
@@ -390,6 +393,7 @@ public final class LegacyActivity extends Activity {
             urlCaption.setVisibility(View.GONE);
         }
         syncUrlTime();
+        if(speedPanel!=null)speedPanel.sync();
         boolean wasVisible=urlControls.getVisibility()==View.VISIBLE;
         if(urlState==null) {
             urlTitle.setText("");urlTitle.setVisibility(View.GONE);
@@ -413,7 +417,7 @@ public final class LegacyActivity extends Activity {
             urlDownload.setText(downloading?progress!=null && progress.progress>=0?progress.progress+"%":"■":"↓");
             urlDownload.setContentDescription(getString(downloading?R.string.cd_cancel_download:R.string.cd_download));
         }
-        urlToggle.setEnabled(ready);urlRewind.setEnabled(urlState.seekable);urlForward.setEnabled(urlState.seekable);
+        urlSpeed.setEnabled(ready);urlToggle.setEnabled(ready);urlRewind.setEnabled(urlState.seekable);urlForward.setEnabled(urlState.seekable);
         if(!wasVisible) {
             if(ready)urlToggle.requestFocus();else urlControls.findViewWithTag("url-stop").requestFocus();
         }
@@ -440,18 +444,95 @@ public final class LegacyActivity extends Activity {
         if(request==SUBTITLE_FILE)subtitleRequest=0;
     }
     private void urlSpeedDialog() {
-        if(service==null || urlState==null)return;
-        Modal dialog=dialog();LinearLayout outer=dialogBody(dialog,Math.min(dp(this,520),Math.round(getResources().getDisplayMetrics().heightPixels*.9f)));
-        addSpaced(outer,text(this,getString(R.string.select_playback_speed),20,WHITE,true),-2);
-        ScrollView scroll=new ScrollView(this);LinearLayout choices=column(this);scroll.addView(choices);outer.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
-        Button selected=null;
-        for(float rate:new float[]{.25f,.5f,.75f,1,1.25f,1.5f,2,3,4}) {
-            Button choice=button(this,R.string.select_playback_speed,false,()-> {if(service!=null)service.urlSpeed(rate);dialog.dismiss();});
-            choice.setText(String.format(Locale.getDefault(),"%.2f×",rate));choice.setTag("url-speed-"+rate);choice.setSelected(rate==urlState.speed);
-            addSpaced(choices,choice,48);if(rate==urlState.speed)selected=choice;
+        if(!foreground || service==null || urlState==null || urlState.phase!=LegacyUrlPlayer.Phase.READY || !modals.isEmpty())return;
+        speedPanel=new SpeedPanel(urlState);
+        speedPanel.open();
+    }
+    private final class SpeedPanel {
+        final LegacyUrlPlayer.State owner;
+        final Modal modal=dialog();
+        final LegacyVideoSpeed speed=new LegacyVideoSpeed();
+        final float[] rates=LegacyVideoSpeed.presets();
+        final Button[] choices=new Button[rates.length];
+        final Context context=LegacyActivity.this;
+        final TextView value=text(context,"",20,MINT,true);
+        final CheckBox silence=new CheckBox(context);
+        final LegacySlider slider=new LegacySlider(context,LegacyVideoSpeed.RANGE) {
+            @Override void step(int direction) {if(active() && speed.step(direction,now()))applyRate();}
+            @Override void change(float fraction) {if(active() && speed.slide(fraction,now()))applyRate();}
+            @Override void finished(boolean committed) {}
+            @Override CharSequence label() {return value.getText();}
+        };
+        SpeedPanel(LegacyUrlPlayer.State owner) {this.owner=owner;}
+        long now() {return android.os.SystemClock.elapsedRealtime();}
+        boolean active() {return foreground && service!=null && !modal.dismissed && modals.peekLast()==modal;}
+        void applyRate() {
+            draw();
+            service.localSpeed(serviceOwner,owner,speed.rate());
         }
-        Button close=button(this,R.string.buzin_close,true,dialog::dismiss);outer.addView(close);show(dialog);
-        if(selected!=null)selected.requestFocus();else close.requestFocus();
+        void select(float rate) {if(active() && speed.select(rate,now()))applyRate();}
+        void sync() {
+            if(urlState==null || urlState.itemId!=owner.itemId || urlState.phase!=LegacyUrlPlayer.Phase.READY) {
+                modal.dismiss();return;
+            }
+            speed.update(urlState.speed,urlState.skipSilence,now());
+            draw();
+        }
+        void draw() {
+            String label=String.format(Locale.getDefault(),"%.2f×",speed.rate());
+            if(!label.contentEquals(value.getText()))value.setText(label);
+            if(slider.getProgress()!=speed.progress())slider.setProgress(speed.progress());
+            silence.setChecked(speed.skip());
+            for(int i=0;i<rates.length;i++)choices[i].setSelected(rates[i]==speed.rate());
+        }
+        Button stepButton(int direction) {
+            Button step=button(context,R.string.select_playback_speed,false,()->slider.step(direction));
+            step.setText(direction>0?"+":"−");step.setTextSize(20);
+            step.setContentDescription(getString(R.string.select_playback_speed)+" "+step.getText());
+            step.setTag(direction>0?"url-speed-increase":"url-speed-decrease");
+            return step;
+        }
+        void open() {
+            LinearLayout body=dialogBody(modal,Math.min(dp(context,460),Math.round(getResources().getDisplayMetrics().heightPixels*.9f)));
+            addSpaced(body,text(context,getString(R.string.select_playback_speed),20,WHITE,true),-2);
+            ScrollView scroll=new ScrollView(context);LinearLayout content=column(context);
+            scroll.addView(content);body.addView(scroll,new LinearLayout.LayoutParams(-1,0,1));
+            LinearLayout steps=new LinearLayout(context);
+            steps.addView(stepButton(-1),dp(context,76),-1);
+            value.setGravity(Gravity.CENTER);steps.addView(value,new LinearLayout.LayoutParams(0,-1,1));
+            steps.addView(stepButton(1),dp(context,76),-1);addSpaced(content,steps,48);
+            LinearLayout bar=new LinearLayout(context);
+            slider.setContentDescription(getString(R.string.select_playback_speed));slider.setTag("url-speed-slider");
+            bar.addView(slider,new LinearLayout.LayoutParams(0,-1,1));
+            Button reset=button(context,R.string.cd_reset_speed,false,()->select(1));reset.setTag("url-speed-reset");
+            bar.addView(reset,new LinearLayout.LayoutParams(0,-1,.55f));addSpaced(content,bar,48);
+            View initial=slider;
+            for(int start=0;start<rates.length;start+=6) {
+                LinearLayout row=new LinearLayout(context);
+                for(int i=start;i<rates.length && i<start+6;i++) {
+                    float rate=rates[i];
+                    Button choice=button(context,R.string.select_playback_speed,false,()->select(rate));
+                    choice.setPadding(0,0,0,0);choice.setText(String.format(Locale.getDefault(),"%.2f×",rate));
+                    choice.setTag("url-speed-"+rate);choices[i]=choice;
+                    if(rate==owner.speed)initial=choice;
+                    LinearLayout.LayoutParams cell=new LinearLayout.LayoutParams(0,-1,1);
+                    cell.setMargins(dp(context,2),0,dp(context,2),0);row.addView(choice,cell);
+                }
+                addSpaced(content,row,48);
+            }
+            silence.setTag("url-skip-silence");silence.setText(R.string.skip_silence);
+            silence.setTextColor(WHITE);focus(silence,false);
+            silence.setOnClickListener(v-> {
+                if(!active())return;
+                speed.skip(silence.isChecked(),now());
+                service.skipSilence(serviceOwner,owner,speed.skip());
+            });
+            addSpaced(content,silence,48);
+            Button close=button(context,R.string.buzin_close,true,modal::dismiss);close.setTag("url-speed-close");
+            body.addView(close);
+            modal.onDismiss=()-> {if(speedPanel==this)speedPanel=null;};
+            modal.show();sync();initial.requestFocus();
+        }
     }
     private TextView hevcSettingTitle;
     private String hevcSettingLabel() {

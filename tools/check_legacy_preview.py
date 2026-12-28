@@ -152,6 +152,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing URL title and untitled replacement evidence")
                 if scenario == "fcast" and item.get("url_seek") != "paused_drag_dpad_clock_cancel_and_replacement":
                     raise ValueError("Missing paused URL seek and replacement evidence")
+                if scenario == "fcast" and item.get("url_options") != "paused_speed_steps_presets_silence_and_replacement":
+                    raise ValueError("Missing speed, silence and replacement evidence")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario == "metadata":

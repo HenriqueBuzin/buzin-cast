@@ -37,7 +37,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     public static final class State {
         public final Phase phase;
         public final long generation,positionMs,durationMs;
-        public final boolean playing,buffering,seekable;
+        public final boolean playing,buffering,seekable,skipSilence;
         // Opaque per-load token. A fresh player may reuse a previous generation number.
         public final Object itemId;
         public final float speed;
@@ -45,8 +45,8 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
         public final Exception failure;
         public final String caption,title;
         public final boolean externalSubtitle;
-        State(Phase phase,long generation,long positionMs,long durationMs,boolean playing,boolean buffering,float speed,int width,int height,Exception failure,String caption,boolean externalSubtitle,String title,Object itemId,boolean seekable) {
-            this.itemId=itemId;this.seekable=seekable;
+        State(Phase phase,long generation,long positionMs,long durationMs,boolean playing,boolean buffering,float speed,int width,int height,Exception failure,String caption,boolean externalSubtitle,String title,Object itemId,boolean seekable,boolean skipSilence) {
+            this.itemId=itemId;this.seekable=seekable;this.skipSilence=skipSilence;
             this.phase=phase;this.generation=generation;this.positionMs=positionMs;this.durationMs=durationMs;
             this.playing=playing;this.buffering=buffering;this.speed=speed;this.width=width;this.height=height;this.failure=failure;
             this.caption=caption;this.externalSubtitle=externalSubtitle;this.title=title;
@@ -74,7 +74,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     private float gain=1,focusGain,speed=1;
     private int width,height;
     private Phase phase=Phase.IDLE;
-    private volatile State state=new State(Phase.IDLE,0,0,0,false,false,1,0,0,null,"",false,"",null,false);
+    private volatile State state=new State(Phase.IDLE,0,0,0,false,false,1,0,0,null,"",false,"",null,false,false);
     private final Runnable tick=new Runnable() {
         @Override public void run() {if(closing.get())return;if(player!=null) {publish(null);worker.postDelayed(this,250);}}
     };
@@ -204,6 +204,23 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
             seekOnWorker(positionMs);
         });
     }
+    private boolean ownsOptions(State expected) {
+        return expected!=null && player!=null && current(player) && itemId==expected.itemId && phase==Phase.READY;
+    }
+    // The local selector includes 0.2x. The wire protocols retain their separate lower bound.
+    public void localSpeed(State expected,float rate) {
+        if(!(rate>=.2f && rate<=4))throw new IllegalArgumentException("Invalid local playback speed");
+        post(()-> {
+            if(!ownsOptions(expected))return;
+            player.setPlaybackSpeed(rate);publish(null);
+        });
+    }
+    public void skipSilence(State expected,boolean enabled) {
+        post(()-> {
+            if(!ownsOptions(expected))return;
+            player.setSkipSilenceEnabled(enabled);publish(null);
+        });
+    }
     public void speed(float speed) {
         if(Float.isNaN(speed) || Float.isInfinite(speed) || speed<.25f || speed>4)throw new IllegalArgumentException("Invalid playback speed");
         post(()-> {this.speed=speed;if(player!=null)player.setPlaybackSpeed(speed);publish(null);});
@@ -229,12 +246,13 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
         if(owner!=commands.get())return;generation=owner;releasePlayer();buffering=false;speed=1;width=height=0;phase=Phase.IDLE;publish(null);
     });}
     private void publish(Exception error) {
-        long position=0,duration=0;boolean playing=false,canSeek=false;
+        long position=0,duration=0;boolean playing=false,canSeek=false,skipSilence=false;
         try {if(player!=null) {
             position=Math.max(0,player.getCurrentPosition());duration=Math.max(0,player.getDuration());playing=player.isPlaying();
             speed=player.getPlaybackParameters().speed;canSeek=seekable(duration);
+            skipSilence=player.getSkipSilenceEnabled();
         }}catch(RuntimeException invalid) {fail(invalid);return;}
-        state=new State(phase,generation,position,duration,playing,buffering,speed,width,height,error,caption,subtitle!=null,title,itemId,canSeek);listener.changed(state);
+        state=new State(phase,generation,position,duration,playing,buffering,speed,width,height,error,caption,subtitle!=null,title,itemId,canSeek,skipSilence);listener.changed(state);
     }
     private void fail(Exception error) {
         try {releasePlayer();}catch(RuntimeException release) {error.addSuppressed(release);}

@@ -354,6 +354,22 @@ reais nas duas versões e nos dispositivos-alvo.
   cancelado e outro iniciado antes da troca de vídeo não devem reposicionar
   a mídia. A troca utiliza dois arquivos de duração idêntica.
 
+### Velocidade de reprodução e silêncio
+
+- O seletor local usa a faixa de 0,2× a 4×, passos de 0,1×, barra por toque
+  e direcional, retorno a 1× e a opção de pular silêncios. Os dez atalhos
+  da versão atual convivem com 0,25× e 1,25× do legado. A seleção mantém o
+  painel aberto. Voltar e Fechar devolvem o foco ao controle de velocidade.
+- O player lê a velocidade e a opção de silêncio do Media3. O serviço e a
+  fila de reprodução conferem a mídia de origem antes de aplicar alterações.
+  A troca de vídeo fecha o painel e inicia outro player com o salto de
+  silêncio desativado. Comandos externos mantêm seus limites de velocidade.
+- O cenário `fcast` exige a evidência `url_options`. Com o vídeo pausado,
+  testa atalhos, botões, toque, direcional e retorno a 1×, confere a taxa e
+  a posição no TCP e verifica a opção de silêncio no player e no serviço.
+  Um novo Play substitui o vídeo com o painel ainda aberto. A validação
+  acústica com trechos de áudio silenciosos em Fire TV continua pendente.
+
 ### Parar a gravação pela notificação
 
 - A edição geral mostra o estado da gravação na notificação do receptor.
@@ -466,6 +482,17 @@ reais nas duas versões e nos dispositivos-alvo.
   dos gates não substitui a execução Android.
 
 ### Evidência CI de regressão
+
+O [CI 52310305060](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52310305060)
+de `fb7e6a5` aprovou 26 de 28 cenários da edição geral e 27 de 28 da DE/AT.
+Cada edição passou nos 205 testes unitários, sem testes ignorados.
+As falhas ficaram em `controls`, nas APIs 17 e 22 da geral e 22 da DE/AT.
+Os registros apontaram a verificação dos comandos DACP com volumes
+independentes, sem identificar a etapa que gerou a divergência. O commit
+`ae61674` verifica o alvo durante o arrasto, aguarda a fila DACP em cada
+etapa e registra os comandos observados. A busca por posição, o título,
+a gravação e os metadados passaram nas quatro combinações. O teste das
+opções de velocidade e silêncio foi acrescentado depois dessa execução.
 
 O [CI 52303854322](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52303854322)
 do commit `f4ed68c` aprovou 24 cenários por edição nas APIs 17 e 22,

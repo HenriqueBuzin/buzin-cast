@@ -139,9 +139,18 @@ final class LegacyUrlScenario {
             runner.waitForIdleSync();
             await(()->state(runner,service).speed==2);
             ui(runner,()-> {
+                View choice=activity.findViewById(android.R.id.content).findViewWithTag("url-speed-2.0");
+                if(choice==null || !choice.hasFocus() || !choice.isSelected())
+                    throw new AssertionError("Speed choice did not keep focus and selection");
+            });
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK);
+            runner.waitForIdleSync();
+            ui(runner,()-> {
                 View root=activity.findViewById(android.R.id.content);
                 if(!root.findViewWithTag("url-speed").hasFocus())throw new AssertionError("Speed dialog did not restore control focus");
                 root.findViewWithTag("url-speed").performClick();root.findViewWithTag("url-speed-1.0").performClick();
+                root.findViewWithTag("url-speed-close").performClick();
+                if(!root.findViewWithTag("url-speed").hasFocus())throw new AssertionError("Close did not restore speed focus");
             });
             await(()->state(runner,service).speed==1);
             if(state(runner,service).playing)throw new AssertionError("Speed selection resumed a paused player");

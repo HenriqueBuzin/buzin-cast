@@ -300,6 +300,7 @@ def main():
         if args.fcast:
             report['url_title']=instrumentation_value(result,'url_title',('fcast_embedded_title_and_untitled_replacement',))
             report['url_seek']=instrumentation_value(result,'url_seek',('paused_drag_dpad_clock_cancel_and_replacement',))
+            report['url_options']=instrumentation_value(result,'url_options',('paused_speed_steps_presets_silence_and_replacement',))
         if args.recording:
             action='restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'armed_recording_stop_and_stale_action_retirement'
             report['recording_notification']=instrumentation_value(result,'recording_notification',(action,))

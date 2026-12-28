@@ -135,6 +135,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 result.putString("fcast","shared_transport_dns_txt_tcp_http_controls_and_lifecycle");
                 result.putString("url_title","fcast_embedded_title_and_untitled_replacement");
                 result.putString("url_seek","paused_drag_dpad_clock_cancel_and_replacement");
+                result.putString("url_options","paused_speed_steps_presets_silence_and_replacement");
             } else if(url) {
                 LegacyUrlScenario.check(this,activity);
                 result.putString("url_service","native_handoff_http_controls_error_recovery_and_cleanup");

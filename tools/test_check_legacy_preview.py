@@ -159,6 +159,7 @@ class PreviewGateTest(unittest.TestCase):
                 if scenario == "fcast":
                     data["url_title"] = "fcast_embedded_title_and_untitled_replacement"
                     data["url_seek"] = "paused_drag_dpad_clock_cancel_and_replacement"
+                    data["url_options"] = "paused_speed_steps_presets_silence_and_replacement"
                 if scenario == "recording":
                     data["recording_notification"] = ("restricted_disabled" if regional else
                                                      "armed_recording_stop_and_stale_action_retirement")
@@ -260,6 +261,15 @@ class PreviewGateTest(unittest.TestCase):
             result = self.gate(package)
             self.assertEqual(4, len(result["errors"]))
             self.assertEqual(REPORTS_PER_EDITION - 4, len(result["verified"]))
+
+    def test_requires_local_video_options_on_both_apis(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            self.modify(17, "fcast", url_options=None)
+            self.modify(22, "fcast", url_options="pass")
+            result = self.gate(package)
+            self.assertEqual(2, len(result["errors"]))
+            self.assertEqual(REPORTS_PER_EDITION - 2, len(result["verified"]))
 
     def test_requires_volume_sliders_and_url_title_replacement_on_both_apis(self):
         for package in PACKAGES:

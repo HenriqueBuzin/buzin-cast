@@ -349,12 +349,21 @@ public final class LegacyReceiverService extends Service {
         if(!urlRequested || urlStopping || urlPlayer==null)return null;
         LegacyUrlPlayer.State state=urlPlayer.state();return state.generation==urlGeneration?state:null;
     }
-    void scrubUrl(Object owner,LegacyUrlPlayer.State expected,long positionMs) {
-        if(destroyed || !visible || client!=owner || pendingUrl!=null || expected==null)return;
+    private LegacyUrlPlayer.State ownedUrl(Object owner,LegacyUrlPlayer.State expected) {
+        if(destroyed || !visible || client!=owner || pendingUrl!=null || expected==null)return null;
         LegacyUrlPlayer.State current=urlState();
-        if(current==null || !current.seekable || current.itemId!=expected.itemId ||
-                current.durationMs!=expected.durationMs)return;
+        return current!=null && current.phase==LegacyUrlPlayer.Phase.READY && current.itemId==expected.itemId?current:null;
+    }
+    void scrubUrl(Object owner,LegacyUrlPlayer.State expected,long positionMs) {
+        LegacyUrlPlayer.State current=ownedUrl(owner,expected);
+        if(current==null || !current.seekable || current.durationMs!=expected.durationMs)return;
         urlPlayer.scrub(expected,positionMs);
+    }
+    void localSpeed(Object owner,LegacyUrlPlayer.State expected,float rate) {
+        if(ownedUrl(owner,expected)!=null)urlPlayer.localSpeed(expected,rate);
+    }
+    void skipSilence(Object owner,LegacyUrlPlayer.State expected,boolean enabled) {
+        if(ownedUrl(owner,expected)!=null)urlPlayer.skipSilence(expected,enabled);
     }
     long subtitleSession() {return urlRequested && !urlStopping?urlRequestEpoch:0;}
     void beginSubtitlePicker(long expected) {
@@ -983,7 +992,7 @@ public final class LegacyReceiverService extends Service {
             }
         }
         PlaybackInfo info=url==null?new PlaybackInfo(0,0,false,urlSpeed,false,mediaPending):
-            new PlaybackInfo(url.positionMs,url.durationMs,url.playing,url.speed,false,url.buffering);
+            new PlaybackInfo(url.positionMs,url.durationMs,url.playing,url.speed,url.skipSilence,url.buffering);
         networkState=new NetworkState(mediaPending?urlOwner:null,mediaPending,info);
         boolean relayReceiving=relay.receiving();
         systemMedia.update(relayReceiving?LegacyMedia.inactive():mediaState(),relayReceiving?LegacyDacp.inactive():controlState(),relayReceiving || url!=null || running && !stopping && session!=null,

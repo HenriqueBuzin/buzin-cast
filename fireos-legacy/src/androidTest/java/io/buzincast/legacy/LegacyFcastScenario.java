@@ -179,6 +179,71 @@ final class LegacyFcastScenario {
         receiveMatching(client,6,body->body.getInt("state")==2 && body.getDouble("time")<=.25);
         toggleTime(runner,activity,true);toggleTime(runner,activity,false);
     }
+    private static void speedKey(Instrumentation runner,Activity activity,String tag,int key) throws Exception {
+        AtomicReference<Boolean> focused=new AtomicReference<>(false);
+        await(()-> {
+            ui(runner,()-> {
+                View target=activity.findViewById(android.R.id.content).findViewWithTag(tag);
+                if(!activity.hasWindowFocus() || target==null || !target.isShown() || target.getWidth()==0)return;
+                if(!target.isEnabled() || !target.requestFocusFromTouch())throw new AssertionError("Cannot focus "+tag);
+                focused.set(true);
+            });
+            return focused.get();
+        });
+        runner.sendKeyDownUpSync(key);
+        runner.waitForIdleSync();
+    }
+    private static void expectSpeed(Instrumentation runner,LegacyReceiverService service,LegacyUrlPlayer.State paused,float speed,boolean skip) throws Exception {
+        await(()-> {
+            LegacyUrlPlayer.State value=state(runner,service);
+            return pausedAt(value,paused.positionMs) && value.itemId==paused.itemId &&
+                Math.abs(value.speed-speed)<.001f && value.skipSilence==skip;
+        });
+    }
+    private static LegacyUrlPlayer.State checkSpeed(Instrumentation runner,Activity activity,LegacyReceiverService service,Socket client) throws Exception {
+        LegacyUrlPlayer.State paused=state(runner,service);
+        speedKey(runner,activity,"url-speed",KeyEvent.KEYCODE_DPAD_CENTER);
+        for(float rate:new float[]{.2f,2.5f,3.5f}) {
+            speedKey(runner,activity,"url-speed-"+rate,KeyEvent.KEYCODE_DPAD_CENTER);
+            expectSpeed(runner,service,paused,rate,false);
+            ui(runner,()-> {
+                View root=activity.findViewById(android.R.id.content);
+                View choice=root.findViewWithTag("url-speed-"+rate);
+                if(choice==null || !choice.hasFocus() || !choice.isSelected())
+                    throw new AssertionError("Speed preset lost selection or focus at "+rate);
+            });
+        }
+        speedKey(runner,activity,"url-speed-decrease",KeyEvent.KEYCODE_DPAD_CENTER);
+        expectSpeed(runner,service,paused,3.4f,false);
+        speedKey(runner,activity,"url-speed-increase",KeyEvent.KEYCODE_DPAD_CENTER);
+        expectSpeed(runner,service,paused,3.5f,false);
+        speedKey(runner,activity,"url-speed-slider",KeyEvent.KEYCODE_DPAD_RIGHT);
+        expectSpeed(runner,service,paused,3.6f,false);
+        receiveMatching(client,6,body->body.getInt("state")==2 && Math.abs(body.getDouble("speed")-3.6)<.001 &&
+            Math.abs(body.getDouble("time")*1000-paused.positionMs)<=250);
+        int[] middle=point(runner,activity,"url-speed-slider",.5f);
+        long down=SystemClock.uptimeMillis();
+        pointer(runner,down,middle,MotionEvent.ACTION_DOWN);
+        pointer(runner,down,middle,MotionEvent.ACTION_UP);
+        expectSpeed(runner,service,paused,2.1f,false);
+        speedKey(runner,activity,"url-speed-reset",KeyEvent.KEYCODE_DPAD_CENTER);
+        expectSpeed(runner,service,paused,1,false);
+        speedKey(runner,activity,"url-skip-silence",KeyEvent.KEYCODE_DPAD_CENTER);
+        expectSpeed(runner,service,paused,1,true);
+        receiveMatching(client,6,body->body.getInt("state")==2 && Math.abs(body.getDouble("speed")-1)<.001 &&
+            Math.abs(body.getDouble("time")*1000-paused.positionMs)<=250);
+        ui(runner,()-> {
+            if(activity.findViewById(android.R.id.content).findViewWithTag("url-skip-silence")==null)
+                throw new AssertionError("Speed dialog closed before FCast replaced the item");
+        });
+        Object network=read(runner,service,"networkState");
+        if(!((io.buzincast.core.PlaybackInfo)read(runner,network,"info")).getSkipSilence())
+            throw new AssertionError("Playback port lost the skip silence setting");
+        LegacyUrlPlayer.State prior=state(runner,service);
+        if(!pausedAt(prior,paused.positionMs) || prior.itemId!=paused.itemId || !prior.skipSilence || prior.speed!=1)
+            throw new AssertionError("Paused settings changed before FCast replaced the item");
+        return prior;
+    }
     static void check(Instrumentation runner,Activity activity) throws Exception {
         AtomicReference<LegacyReceiverService> owner=new AtomicReference<>();
         await(()-> {owner.set((LegacyReceiverService)read(runner,activity,"service"));return owner.get()!=null;});
@@ -242,7 +307,8 @@ final class LegacyFcastScenario {
                 await(()-> {LegacyReceiverSession session=(LegacyReceiverSession)read(runner,service,"session");return state(runner,service)==null && session!=null && session.listeningPort()>0;});
                 SystemClock.sleep(550); // Respect FCast's 500 ms new-item rate limit.
                 String plainUrl=request.getString("url");
-                request.put("url","http://127.0.0.1:"+named.socket.getLocalPort()+"/sample.mp4");
+                String namedUrl="http://127.0.0.1:"+named.socket.getLocalPort()+"/sample.mp4";
+                request.put("url",namedUrl);
                 request.put("speed",1.25);frame(client,1,request.toString());
                 await(()->state(runner,service)!=null && state(runner,service).playing && state(runner,service).speed==1.25f);
                 receiveMatching(client,6,body->Math.abs(body.getDouble("speed")-1.25)<.001);
@@ -270,6 +336,21 @@ final class LegacyFcastScenario {
                     expectTitle(runner,activity,service,"");
                 } finally {pointer(runner,down,held,MotionEvent.ACTION_UP);}
                 unchanged(runner,service,2000);
+                LegacyUrlPlayer.State previous=checkSpeed(runner,activity,service,client);
+                // Direct Play must retire the open dialog and its per-item settings even without Stop.
+                frame(client,1,request.put("url",namedUrl).put("speed",1.25).toString());
+                frame(client,2,"");frame(client,5,"{\"time\":1}");
+                await(()-> {
+                    LegacyUrlPlayer.State value=state(runner,service);
+                    return pausedAt(value,1000) && value.itemId!=previous.itemId && value.speed==1.25f && !value.skipSilence;
+                });
+                expectTitle(runner,activity,service,TITLE);
+                receiveMatching(client,6,body->body.getInt("state")==2 && Math.abs(body.getDouble("speed")-1.25)<.001 &&
+                    Math.abs(body.getDouble("time")-1)<=.25);
+                ui(runner,()-> {
+                    if(activity.findViewById(android.R.id.content).findViewWithTag("url-skip-silence")!=null)
+                        throw new AssertionError("Previous item's speed dialog survived FCast replacement");
+                });
                 frame(client,4,"");
                 await(()-> {LegacyReceiverSession session=(LegacyReceiverSession)read(runner,service,"session");return state(runner,service)==null && session!=null && session.listeningPort()>0;});
                 configure(runner,activity,false);disabled(runner,service);
