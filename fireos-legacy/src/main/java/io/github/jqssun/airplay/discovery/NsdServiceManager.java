@@ -4,6 +4,7 @@ import android.content.Context;
 import android.net.wifi.WifiManager;
 import android.util.Log;
 import io.buzincast.fireos3probe.LegacyNetwork;
+import io.buzincast.fireos3probe.LegacyMulticast;
 import java.io.IOException;
 import java.util.List;
 import java.util.UUID;
@@ -15,16 +16,16 @@ import javax.jmdns.ServiceInfo;
 
 /** API17 DNS-SD with TXT records, unavailable through that platform's public NSD API. */
 public final class NsdServiceManager {
-    private final WifiManager wifi;
+    private final Context context;
     private final ExecutorService worker=Executors.newSingleThreadExecutor(action->new Thread(action,"buzin-legacy-fcast-mdns"));
     private WifiManager.MulticastLock multicast;
     private volatile boolean closed;
     private JmDNS dns;
-    public NsdServiceManager(Context context) {wifi=(WifiManager)context.getApplicationContext().getSystemService(Context.WIFI_SERVICE);}
+    public NsdServiceManager(Context context) {this.context=context.getApplicationContext();}
     public synchronized void acquireMulticastLock() {
         if(closed)throw new IllegalStateException("Discovery is closed");
         if(multicast!=null)return;
-        multicast=wifi.createMulticastLock("buzin-legacy-fcast");multicast.setReferenceCounted(false);multicast.acquire();
+        multicast=LegacyMulticast.acquire(context,"buzin-legacy-fcast");
     }
     public void register(List<MdnsService> services) {
         worker.execute(()-> {

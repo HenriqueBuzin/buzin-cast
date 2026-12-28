@@ -7,6 +7,7 @@ import hashlib
 import pathlib
 import re
 import unittest
+import xml.etree.ElementTree as ET
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 SHARED = ROOT / "app/src/main/kotlin/io/github/jqssun/airplay"
@@ -21,6 +22,29 @@ def reviewed_hash(variable):
 
 
 class LegacyBindingSourceTest(unittest.TestCase):
+    def test_tv_hardware_remains_optional_in_both_frontends(self):
+        android="{http://schemas.android.com/apk/res/android}"
+        def declared(module):
+            xml=ET.parse(ROOT/module/"src/main/AndroidManifest.xml")
+            return {f.get(android+"name"):f.get(android+"required","true") for f in xml.findall("uses-feature")}
+        modern=declared("app")
+        legacy=declared("fireos-legacy")
+        self.assertEqual("false",modern["android.hardware.wifi"])
+        for name,required in modern.items():
+            if required=="false":
+                self.assertEqual("false",legacy.get(name),f"Legacy TV must not require {name}")
+
+    def test_dlna_wifi_lock_binding_keeps_null_safe_release(self):
+        source=(SHARED/"discovery/DlnaReceiver.kt").read_text()
+        for anchor in (
+            'val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager',
+            'lock = wifi.createMulticastLock("buzin-dlna").apply { setReferenceCounted(false); acquire() }',
+            'lock?.takeIf { it.isHeld }?.release()',
+        ):
+            self.assertEqual(1,source.count(anchor))
+            self.assertIn(anchor,BINDINGS)
+        self.assertIn('LegacyMulticast.acquire(context, "buzin-dlna")',BINDINGS)
+
     def test_reviewed_photo_loader_and_shared_policy_anchors(self):
         source = (SHARED / "media/PhotoActivity.kt").read_text()
         start = '        internal fun loadPhoto(location: String, availableHeap: () -> Long): Bitmap {'

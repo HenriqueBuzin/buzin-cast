@@ -2,6 +2,12 @@ package io.buzincast.legacy;
 
 import android.app.Activity;
 import android.app.Instrumentation;
+import android.content.Context;
+import android.content.ContextWrapper;
+import android.content.pm.FeatureInfo;
+import android.content.pm.PackageManager;
+import io.buzincast.fireos3probe.LegacyMulticast;
+import io.github.jqssun.airplay.discovery.NsdServiceManager;
 import android.os.SystemClock;
 import android.view.View;
 import io.buzincast.fireos3probe.LegacyNetwork;
@@ -74,7 +80,29 @@ final class LegacyDiscoveryScenario {
             throw new AssertionError("Old network listener still reachable: "+port);
         }
     }
+    private static void checkOptionalWifi(Activity activity) throws Exception {
+        FeatureInfo[] features=activity.getPackageManager().getPackageInfo(
+            activity.getPackageName(),PackageManager.GET_CONFIGURATIONS).reqFeatures;
+        boolean found=false;
+        if(features!=null)for(FeatureInfo feature:features)if(PackageManager.FEATURE_WIFI.equals(feature.name)) {
+            if((feature.flags & FeatureInfo.FLAG_REQUIRED)!=0)throw new AssertionError("Installed TV APK requires Wi-Fi");
+            found=true;
+        }
+        if(!found)throw new AssertionError("Installed TV APK must explicitly mark Wi-Fi optional");
+        Context wired=new ContextWrapper(activity) {
+            @Override public Context getApplicationContext() {return this;}
+            @Override public Object getSystemService(String name) {
+                return Context.WIFI_SERVICE.equals(name)?null:super.getSystemService(name);
+            }
+        };
+        if(LegacyMulticast.acquire(wired,"wired-discovery-test")!=null)
+            throw new AssertionError("Unexpected lock without a Wi-Fi service");
+        NsdServiceManager manager=new NsdServiceManager(wired);
+        try {manager.acquireMulticastLock();manager.acquireMulticastLock();}
+        finally {manager.release();}
+    }
     static void check(Instrumentation runner,Activity activity) throws Exception {
+        checkOptionalWifi(activity);
         try {
             LegacyNetwork.select(null,true);
             throw new AssertionError("This isolated scenario requires an emulator without USB");

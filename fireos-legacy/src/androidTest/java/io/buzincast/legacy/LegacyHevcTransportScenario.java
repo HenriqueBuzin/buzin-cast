@@ -122,6 +122,7 @@ final class LegacyHevcTransportScenario {
         long base=System.nanoTime();
         LegacyReceiverSession.Capture production=(LegacyReceiverSession.Capture)read(runner,live,"capture");
         AtomicInteger forwarded=new AtomicInteger();
+        AtomicReference<String> captureError=new AtomicReference<>();
         if(nativePath) {
             // Observe the production fan-out after JNI + player configuration.
             // Each audio block follows its matching video in the recorder queue.
@@ -131,7 +132,10 @@ final class LegacyHevcTransportScenario {
                 @Override public void audio(short[] data,int offset,int count,long pts) {production.audio(data,offset,count,pts);}
                 @Override public void video(byte[] data,long pts,int width,int height,boolean hevc) {
                     if(!hevc || width!=WIDTH || height!=HEIGHT || pts!=base+forwarded.get()*40_000_000L ||
-                        !java.util.Arrays.equals(data,frame))throw new AssertionError("HEVC capture lost configuration, dimensions or PTS");
+                        !java.util.Arrays.equals(data,frame)) {
+                        captureError.compareAndSet(null,"HEVC capture lost configuration, dimensions or PTS at frame "+forwarded.get());
+                        return;
+                    }
                     production.video(data,pts,width,height,true);
                     forwarded.incrementAndGet();
                 }
@@ -145,7 +149,8 @@ final class LegacyHevcTransportScenario {
                 if(nativePath) {
                     int expected=i+1;
                     LegacyHevcDecodeScenario.replaySession(live,units[4],pts,true);
-                    await(()->forwarded.get()==expected || !capture.active());
+                    await(()->forwarded.get()==expected || !capture.active() || captureError.get()!=null);
+                    if(captureError.get()!=null)throw new AssertionError(captureError.get());
                 } else capture.video(frame,pts,WIDTH,HEIGHT,true);
                 capture.audio(pcm,0,pcm.length,pts);
                 if(!capture.active())throw new AssertionError("HEVC capture terminated: "+capture.state().message);

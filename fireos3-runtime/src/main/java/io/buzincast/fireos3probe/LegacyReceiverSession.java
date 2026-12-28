@@ -194,11 +194,8 @@ public final class LegacyReceiverSession {
                 @Override public void identity(String id,String token) {media.sender(id,token);LegacyDacp target=controls;if(target!=null)target.update(id,token);}
                 @Override public void stopped() {LegacyDacp target=controls;if(target!=null)target.senderStopped();}
             });
-            WifiManager wifi = (WifiManager)context.getSystemService(Context.WIFI_SERVICE);
-            if (wifi != null && (options==null || !options.usbOnly)) {
-                multicast = wifi.createMulticastLock("buzin-api17-probe");
-                multicast.setReferenceCounted(false); multicast.acquire();
-            }
+            if(options==null || !options.usbOnly)
+                multicast=LegacyMulticast.acquire(context,"buzin-api17-probe");
             String[] video, audio;
             synchronized (nativeLock) {
                 handle = NativeReceiver.startNetworkReceiver(new File(context.getFilesDir(), "receiver.key").getAbsolutePath(),

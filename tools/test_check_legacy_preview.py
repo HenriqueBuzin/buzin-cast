@@ -134,6 +134,7 @@ class PreviewGateTest(unittest.TestCase):
                         data["hevc_recording_check"]={"video_codec":"hevc","width":322,"height":242,"video_packets":60,"audio_codec":"pcm_s16le","sample_rate":44100,"channels":2,"pcm_packets":60,"independent_decode":"pass","sha256":digest(path)}
                 if scenario == "discovery":
                     data["usb_no_fallback_wire_listener_retirement_and_launch_policy"] = "pass"
+                    data["wifi_optional"]="installed_manifest_and_absent_service"
                 if scenario == "dlna":
                     data["dlna_position_runtime"] = "pass"
                     data["photo_safety_runtime"] = "pass"
@@ -371,6 +372,14 @@ class PreviewGateTest(unittest.TestCase):
         report = self.gate(PACKAGES[0])
         self.assertEqual(2, len(report["errors"]))
         self.assertEqual(22, len(report["verified"]))
+
+    def test_rejects_discovery_without_optional_wifi_evidence(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17,"discovery",wifi_optional=None)
+        self.modify(22,"discovery",wifi_optional="pass")
+        errors=self.gate(PACKAGES[0])["errors"]
+        self.assertEqual(2,len(errors))
+        self.assertTrue(all("optional Wi-Fi" in e for e in errors))
 
     def test_requires_native_capture_for_advertised_receiver(self):
         self.write_reports(PACKAGES[0])

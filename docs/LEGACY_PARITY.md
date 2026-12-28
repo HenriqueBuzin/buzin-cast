@@ -51,6 +51,15 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Descoberta e abertura automática
 
+- O manifesto legado declara os mesmos recursos opcionais de hardware
+  da versão atual, inclusive Wi-Fi e toque. Em aparelhos sem serviço de
+  Wi-Fi, AirPlay, FCast, Cast V2 e DLNA dispensam o lock de multicast
+  Wi-Fi. A interface ainda deve suportar multicast. A instrumentação
+  `discovery` confere a declaração no pacote instalado e simula a ausência
+  do serviço no contexto Android. O teste de seleção exige que Ethernet
+  fique disponível em LAN e nunca substitua uma conexão USB exclusiva.
+  A operação sem rádio Wi-Fi ainda exige teste em TV física com Ethernet.
+
 - A opção de descoberta usa `usb_only`, os nomes de interface USB/RNDIS/NCM
   da versão atual e desativa FCast, DLNA e Cast V2 sem apagar seus valores.
   Sem interface USB, o modo aguarda em vez de voltar ao Wi-Fi. A mudança
@@ -365,6 +374,13 @@ reais nas duas versões e nos dispositivos-alvo.
   dos gates não substitui a execução Android.
 
 ### Evidência CI de regressão
+
+O CI 52290263083 do commit `16e38e8` passou nas duas edições. Os artefatos
+verificados registram 22 cenários e 168 testes unitários por edição, sem
+falhas ou testes pulados. A API17 registrou `unsupported_api` e a API22
+registrou `decoded_cropped_main` para a prévia local e a recepção relay.
+Esse resultado antecede os testes do canal autenticado, a nova opção H.265,
+a recuperação nativa e os ajustes para TVs sem serviço Wi-Fi.
 
 No run 51964197983, os dois jobs falharam antes dos emuladores em
 `syncSharedTransport`, agora no guard da foto. A mudança paralela

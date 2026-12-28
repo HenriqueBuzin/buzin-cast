@@ -126,7 +126,7 @@ def main():
     if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; not physical rotation or portrait decoder certification'
     if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, H.265 preference in AirPlay TXT and /info, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
     if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and live AudioTrack buffer allocation, live picture fit/calibration, connected idle preview, real stream diagnostics, requested decoder hints gated by SDK, AVC preview/fullscreen, local and relay HEVC, native HEVC offer/admission and synthetic JNI output; not Apple sender negotiation or physical decoder/orientation parity'
-    if args.discovery:report['scope']=f'API{actual_sdk} real RTSP launch policy and USB-only no-fallback listener retirement/restoration on emulator; not actual USB tether or interface isolation validation'
+    if args.discovery:report['scope']=f'API{actual_sdk} installed Wi-Fi feature, simulated absent Wi-Fi service, real RTSP launch policy and USB-only listener retirement/restoration on emulator; no physical Ethernet/USB validation'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
     if args.dlna:report['scope']=f'Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API{actual_sdk}; not physical sender interoperability'
     if args.native_url:report['scope']='Native UxPlay HTTP URL callbacks through JNI/service/Media3 on API17; synthetic direct MP4/HLS/AAC and FCUP reverse-channel HLS, not a physical Apple sender test'
@@ -260,7 +260,9 @@ def main():
                 payload=base64.b64decode(adb('shell','run-as',args.package,'cat',f'files/{filename}.b64').strip(),validate=True)
                 (args.output/filename).write_bytes(payload)
             report['hevc_native_wire']=native_hevc_evidence(args.output,report['hevc_native'])
-        if args.discovery:expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
+        if args.discovery:
+            expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
+            report['wifi_optional']=instrumentation_value(result,'wifi_optional',('installed_manifest_and_absent_service',))
         if args.approval:expected='approval=native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants'
         if args.pin:expected='pin=native_srp_proofs_ui_txt_background_disabled_and_stop'
         if args.castv2:expected='castv2=shared_tls12_dns_proto_media_approval_and_identity_lifecycle'

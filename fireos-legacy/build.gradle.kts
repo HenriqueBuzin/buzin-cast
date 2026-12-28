@@ -125,6 +125,15 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
                 else -> line
             } }
         }
+        // Preserve the shared DLNA transport on Ethernet-only legacy TVs.
+        filesMatching("**/DlnaReceiver.kt") {
+            filter { line: String -> when (line.trim()) {
+                "val wifi = context.applicationContext.getSystemService(Context.WIFI_SERVICE) as WifiManager" -> ""
+                """lock = wifi.createMulticastLock("buzin-dlna").apply { setReferenceCounted(false); acquire() }""" ->
+                    """            lock = io.buzincast.fireos3probe.LegacyMulticast.acquire(context, "buzin-dlna")"""
+                else -> line
+            } }
+        }
         filesMatching("**/CastV2Receiver.kt") {
             // Strip both reviewed modern TLS methods: API17 uses its own
             // persisted identity and native TLS context, not AndroidKeyStore.
@@ -202,6 +211,12 @@ val sharedTransport = tasks.register<SharedResourcesCopy>("syncSharedTransport")
         }
     }
     doLast {
+        val dlna = outputDir.get().asFile.resolve("io/github/jqssun/airplay/discovery/DlnaReceiver.kt").readText()
+        check(!dlna.contains("Context.WIFI_SERVICE") && !dlna.contains("wifi.createMulticastLock") &&
+            dlna.lineSequence().count { it.trim() == """lock = io.buzincast.fireos3probe.LegacyMulticast.acquire(context, "buzin-dlna")""" } == 1 &&
+            dlna.contains("lock?.takeIf { it.isHeld }?.release()")) {
+            "Review the legacy DLNA optional Wi-Fi binding and lock ownership"
+        }
         val generated = outputDir.get().asFile.resolve("io/github/jqssun/airplay/media/MirrorRelay.kt").readText()
         check(generated.lineSequence().count { it.contains("io.buzincast.legacy.LegacyRelayQueue(120)") } == 2 &&
             !generated.contains("ArrayBlockingQueue") &&

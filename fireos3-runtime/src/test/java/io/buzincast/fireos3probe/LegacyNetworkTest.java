@@ -12,6 +12,14 @@ public class LegacyNetworkTest {
     private static LegacyNetwork network(String name,String address,int prefix) throws Exception {
         return new LegacyNetwork((Inet4Address)InetAddress.getByName(address),prefix,name);
     }
+    @Test public void wiredLanRemainsAvailableWithoutWifiButNeverSubstitutesForUsb() throws Exception {
+        LegacyNetwork wired=network("eth0","10.0.0.11",24);
+        LegacyNetwork wifi=network("wlan0","192.168.1.20",24);
+        assertEquals(wired,LegacyNetwork.choose(Arrays.asList(wired),null,false));
+        assertEquals(wired,LegacyNetwork.choose(Arrays.asList(wired),wifi,false));
+        assertEquals(wired,LegacyNetwork.choose(Arrays.asList(wifi,wired),wired,false));
+        assertThrows(SocketException.class,()->LegacyNetwork.choose(Arrays.asList(wired),wired,true));
+    }
     @Test public void usbUsesCurrentInterfaceNamesAndNeverRetainsWifi() throws Exception {
         LegacyNetwork wifi=network("wlan0","192.168.1.20",24);
         LegacyNetwork tether=network("usb0","192.168.42.1",24);

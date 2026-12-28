@@ -136,6 +136,8 @@ def check(apk, test_apk, package, evidence):
                         raise ValueError("Missing or inconsistent native HEVC capability evidence")
                     if item.get("hevc_native_wire")!=native_hevc_evidence(evidence/name,native):
                         raise ValueError("Missing or inconsistent native HEVC wire evidence")
+                if scenario == "discovery" and item.get("wifi_optional") != "installed_manifest_and_absent_service":
+                    raise ValueError("Missing optional Wi-Fi manifest and service evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":
                     raise ValueError("Missing USB discovery and launch policy evidence")
                 if scenario == "dlna" and item.get("dlna_position_runtime") != "pass":
