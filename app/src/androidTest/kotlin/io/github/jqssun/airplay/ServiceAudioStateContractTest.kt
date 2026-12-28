@@ -78,9 +78,11 @@ import java.net.ServerSocket
 import java.net.Socket
 import java.net.SocketException
 import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicReference
+import java.util.concurrent.atomic.AtomicInteger
 
 /** Real bound service and MediaSession contracts. Each case leaves the receiver stopped. */
 @RunWith(AndroidJUnit4::class)
@@ -1396,6 +1398,144 @@ class ServiceAudioStateContractTest {
                     }
                 }
             }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun fcastSocketRejectsOccupiedScreensAndRecoversRealPlayback() = withoutAutoLaunch {
+        val portField = AirPlayService::class.java.getDeclaredField("playbackPort").apply { isAccessible = true }
+        val playback = portField.get(service) as ReceiverPlaybackPort
+        val preferences = context.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
+        assertTrue(Prefs.APPROVE_CONNECTIONS.write(preferences, false))
+        val diagnostics = java.util.concurrent.CopyOnWriteArrayList<String>()
+        val bytes = instrumentation.context.assets.open("playback/remote-seek.mp4").use { it.readBytes() }
+        val httpRequests = AtomicInteger()
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { source ->
+                val http = executor.submit {
+                    try {
+                        while (!source.isClosed) source.accept().use { client ->
+                            client.soTimeout = 5_000
+                            val request = client.getInputStream().bufferedReader(Charsets.US_ASCII)
+                            check(request.readLine()?.startsWith("GET /video.mp4 ") == true)
+                            val range = generateSequence { request.readLine()?.takeIf(String::isNotEmpty) }
+                                .toList().firstOrNull { it.startsWith("Range: bytes=", ignoreCase = true) }
+                                ?.substringAfter('=')?.split('-', limit = 2)
+                            val start = range?.first()?.toInt() ?: 0
+                            val end = range?.getOrNull(1)?.takeIf(String::isNotEmpty)?.toInt()
+                                ?.coerceAtMost(bytes.lastIndex) ?: bytes.lastIndex
+                            check(start in bytes.indices && end in start..bytes.lastIndex)
+                            val length = end - start + 1
+                            httpRequests.incrementAndGet()
+                            val headers = buildString {
+                                append(if (range == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\n")
+                                append("Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
+                                if (range != null) append("Content-Range: bytes $start-$end/${bytes.size}\r\n")
+                                append("Content-Length: $length\r\nConnection: close\r\n\r\n")
+                            }
+                            // The player may cancel an in-flight transfer when
+                            // seeking or stopping. The next range is independent.
+                            try {
+                                client.getOutputStream().apply {
+                                    write(headers.toByteArray(Charsets.US_ASCII))
+                                    write(bytes, start, length)
+                                    flush()
+                                }
+                            } catch (_: SocketException) {}
+                        }
+                    } catch (failure: SocketException) {
+                        if (!source.isClosed) throw failure
+                    }
+                }
+                try {
+                    FCastReceiver(context, playback, "Occupied display fixture", { diagnostics += it }, requestedPort = 0).use { receiver ->
+                        receiver.start()
+                        assertTrue(diagnostics.toString(), receiver.listeningPort > 0)
+                        Socket(requireNotNull(Net.lanIpv4()), receiver.listeningPort).use { socket ->
+                            socket.soTimeout = 5_000
+                            val input = socket.getInputStream()
+                            val output = socket.getOutputStream()
+                            assertEquals(11, FCastFrame.readFrom(input)?.opcode)
+                            val load = FCastFrame(1, JSONObject().put("url", "http://127.0.0.1:${source.localPort}/video.mp4")
+                                .put("container", "video/mp4").toString())
+                            fun expectBlocked() {
+                                load.writeTo(output)
+                                val reply = generateSequence { FCastFrame.readFrom(input) }.take(12).firstOrNull { it.opcode == 9 }
+                                assertEquals("Another screen session is active", JSONObject(requireNotNull(reply).body).getString("message"))
+                                FCastFrame(12).writeTo(output)
+                                assertTrue("The rejected command closed the FCast connection",
+                                    generateSequence { FCastFrame.readFrom(input) }.take(12).any { it.opcode == 13 })
+                                assertEquals("An occupied display opened the media URL", 0, httpRequests.get())
+                                assertFalse(playback.mediaActive)
+                            }
+
+                            main {
+                                service.onConnectionInit()
+                                service.onAudioFormat(2, 352, false)
+                            }
+                            try {
+                                val airplay = requireNotNull(service.sessionSnapshot())
+                                assertEquals(Protocol.AIRPLAY, airplay.token.protocol)
+                                assertEquals(1, playback.activeConnections)
+                                expectBlocked()
+                                assertEquals(airplay, service.sessionSnapshot())
+                            } finally {
+                                main { service.onConnectionDestroy() }
+                            }
+
+                            main { service.relay.listen() }
+                            withAuthenticatedRelayPeer(service.relay.state.value) { channel ->
+                                sendRelayVideo(channel, 640, 360, 1_000_000_000)
+                                val relay = requireNotNull(service.sessionSnapshot())
+                                assertEquals(Protocol.RELAY, relay.token.protocol)
+                                assertTrue(playback.relayReceiving)
+                                expectBlocked()
+                                assertEquals(relay, service.sessionSnapshot())
+                                channel.send(MirrorPacketCodec.encode(MirrorPacket.End))
+                                await("Relay did not relinquish the screen") {
+                                    !playback.relayReceiving && service.sessionSnapshot() == null
+                                }
+                            }
+
+                            // Reuse the same live socket and the exact same
+                            // request, now with the display free. The real
+                            // receiver must route the HTTP source to ExoPlayer.
+                            load.writeTo(output)
+                            await("The FCast URL did not reach a ready real player") {
+                                if (http.isDone) http.get()
+                                playback.mediaOwner == Protocol.FCAST && playback.mediaActive &&
+                                    playback.playbackInfo.let { it.playing && !it.buffering && it.durationMs >= 30_000 }
+                            }
+                            assertTrue("The real player never requested the HTTP asset", httpRequests.get() > 0)
+                            val token = requireNotNull(service.sessionSnapshot()).token
+                            FCastFrame(2).writeTo(output)
+                            await("The FCast pause did not reach the real player") { !playback.playbackInfo.playing }
+                            FCastFrame(5, JSONObject().put("time", 15).toString()).writeTo(output)
+                            await("The FCast seek did not reach the paused service snapshot") {
+                                playback.playbackInfo.positionMs == 15_000L && !playback.playbackInfo.playing
+                            }
+                            val engineField = service.airPlayVideoPlayer.javaClass.getDeclaredField("player").apply { isAccessible = true }
+                            main {
+                                val engine = engineField.get(service.airPlayVideoPlayer) as ExoPlayer
+                                assertFalse(engine.playWhenReady)
+                                assertEquals(15_000L, engine.currentPosition)
+                                assertEquals(token, service.sessionSnapshot()?.token)
+                            }
+                            FCastFrame(4).writeTo(output)
+                            await("FCast STOP did not release ownership") {
+                                !playback.mediaActive && playback.mediaOwner == null && service.sessionSnapshot() == null
+                            }
+                        }
+                    }
+                } finally {
+                    main { service.relay.stop(); service.stopVideoPlayback() }
+                    source.close()
+                    http.get(10, TimeUnit.SECONDS)
+                }
+            }
+        } finally {
+            executor.shutdownNow()
         }
     }
 

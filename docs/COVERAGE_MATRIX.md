@@ -5985,3 +5985,44 @@ graphics and latest focused cohorts: Normal/API25 206, Compat/API22
 method executions). Host coverage automation passes 136/136; Android
 compilation and runtime remain pending. The complete replay and exact
 coverage gates are unchanged.
+
+### Live FCast admission and playback ownership (2026-12-28)
+
+The final Normal/API37 artifact from run 52352827495 at `af49e64`
+(18076601576, SHA-256
+8758efff7e8379ebc73f74df6083271df82f5258d95bab00258eb3238b7f9f4b)
+reports 26/27, with the recurring named-slider failure only. All nine
+jobs now completed: **579/590 passed**, 11 terminal failures, zero
+skips, incomplete or unexecuted methods. The failures were nine
+sender-volume range assertions and two settings failures, already
+addressed in the later revisions; retest required. The first three
+jobs for the `39fb07c` diagnostic (52357148247) are now running.
+
+The historical report shows gaps in the real service's playback-port
+state and FCast protocol boundaries. A new instrumentation method
+starts a real FCast TCP receiver on an ephemeral LAN port backed by
+the bound AirPlayService playback port. It serves the bundled
+40-second video fixture over loopback HTTP, with byte-range support,
+and counts actual requests. While an AirPlay audio connection owns
+the service, and again while an authenticated relay owns a mirror,
+the exact FCast load command must receive the protocol error,
+leave the existing session intact, open zero media HTTP requests
+and preserve the client's connection (verified by heartbeat replies).
+After the relay sends its end packet and relinquishes the display,
+the same FCast socket sends the same load command: the real HTTP
+fixture must be requested, the receiver must report a ready and
+playing FCast-owned player, and real remote PAUSE and SEEK must yield
+a paused service snapshot and ExoPlayer at 15 seconds with the same
+session token. STOP must retire that owner. All endpoints are local
+to the emulator; no external media or substitute player is used.
+The fixture and service are released even on failure.
+
+The new method is selected in standard, compat, graphics and latest
+diagnostics, including all four editions. The nine profiles now
+select Normal/25 207, Compat/22 87, Compat-DEAT/22 87, Normal/28 32,
+Normal/30 8, Normal/31 55, Normal/32 55, DEAT/32 55 and Normal/37 31
+(**617 selected executions**). A new host test ensures the method
+cannot silently disappear from those cohorts. The host automation
+suite passes **137/137**; Android compilation and current hosted
+runtime are pending. Neither the production receiver nor any of
+the 28 sealed replay and 48 exact coverage acceptance gates changed.

@@ -41,7 +41,8 @@ CONTRACTS = (
     ("DisplayContractTest", None),
     ("NsdServiceManagerContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
-                                      "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers")),
+                                      "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers",
+                                      "fcastSocketRejectsOccupiedScreens")),
 )
 
 
@@ -71,6 +72,7 @@ PROFILES = {
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
         ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated", "recordingPolicyMatchesEdition")),
+        ("ServiceAudioStateContractTest", "fcastSocketRejectsOccupiedScreens"),
     ),
     "graphics_legacy": (
         ("MainScreenStateContractTest", "senderVolumeFinishesCancelled"),
@@ -94,6 +96,7 @@ PROFILES = {
             "videoSpeedSelectorControlsTheRealPlayer")),
         ("ToolsScreenStateContractTest", None),
         ("TvSidebarContractTest", None),
+        ("ServiceAudioStateContractTest", "fcastSocketRejectsOccupiedScreens"),
     ),
     "latest": (
         ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer", "approvalDialogAnswers")),
@@ -102,6 +105,7 @@ PROFILES = {
         ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")),
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+        ("ServiceAudioStateContractTest", "fcastSocketRejectsOccupiedScreens"),
     ),
 }
 
