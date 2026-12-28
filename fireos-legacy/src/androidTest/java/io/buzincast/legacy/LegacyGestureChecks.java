@@ -57,6 +57,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 if(!metadata)result.putString("sender_scan","touch_dpad_cancel_sender_replacement");
                 if(!metadata)result.putString("volume_sliders","receiver_dpad_sender_feedback_touch_and_cancel");
                 if(!metadata)result.putString("sender_volume","rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore");
+                if(metadata)result.putString("track_progress","native_position_pause_resume_and_sender_reset");
                 if(metadata)result.putString("metadata","synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup");
                 if(systemMedia) {
                     result.putString("system_media","platform_metadata_artwork_background_keys_and_cleanup");

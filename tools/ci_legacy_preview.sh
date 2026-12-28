@@ -37,6 +37,7 @@ run_case hevc_transport "${gestures[@]}" --hevc-transport --ffprobe "$(command -
 run_case advertisement "${gestures[@]}" --advertisement
 run_case orientation "${gestures[@]}" --orientation
 run_case controls "${gestures[@]}" --controls
+run_case metadata "${gestures[@]}" --metadata
 run_case dlna "${gestures[@]}" --dlna
 run_case fcast "${gestures[@]}" --fcast
 run_case recording "${gestures[@]}" --recording --ffprobe "$(command -v ffprobe)"

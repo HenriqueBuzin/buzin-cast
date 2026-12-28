@@ -39,6 +39,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -73,7 +74,8 @@ public final class LegacyActivity extends Activity {
     private String downloadFilesKey;
     private LegacyMedia.State mediaState=LegacyMedia.inactive();
     private LinearLayout mediaPanel,connectionSteps;
-    private TextView trackTitle,trackArtist,trackAlbum,trackTime;
+    private TextView trackTitle,trackArtist,trackAlbum,trackTime,trackDuration;
+    private ProgressBar trackProgress;
     private ImageView trackArtwork;
     private View emptyArtwork;
     private Bitmap shownArtwork;
@@ -504,7 +506,10 @@ public final class LegacyActivity extends Activity {
         connectionSteps.setVisibility(!mirror && !idle && !audio?View.VISIBLE:View.GONE);
         trackTitle.setText(mediaState.track.title.isEmpty()?getString(R.string.waiting_for_playback):mediaState.track.title);
         trackArtist.setText(mediaState.track.artist);trackAlbum.setText(mediaState.track.album);
-        trackTime.setText("\u202a"+clock(mediaState.positionMs)+" / "+clock(mediaState.durationMs)+"\u202c");
+        trackTime.setText("\u202a"+clock(mediaState.positionMs)+"\u202c");
+        trackDuration.setText("\u202a"+clock(mediaState.durationMs)+"\u202c");
+        double elapsed=mediaState.durationMs>0?(double)mediaState.positionMs/mediaState.durationMs:0;
+        trackProgress.setProgress((int)Math.round(trackProgress.getMax()*Math.min(1,Math.max(0,elapsed))));
         emptyArtwork.setVisibility(mediaState.artwork==null?View.VISIBLE:View.GONE);
         if(shownArtwork!=mediaState.artwork) {
             shownArtwork=mediaState.artwork;
@@ -647,7 +652,20 @@ public final class LegacyActivity extends Activity {
         trackTitle=text(this,"",20,WHITE,true);trackTitle.setMaxLines(2);trackTitle.setTag("track-title");addSpaced(mediaPanel,trackTitle,-2);
         trackArtist=text(this,"",14,MINT,false);trackArtist.setMaxLines(1);trackArtist.setTag("track-artist");mediaPanel.addView(trackArtist);
         trackAlbum=text(this,"",13,MUTED,false);trackAlbum.setMaxLines(1);trackAlbum.setTag("track-album");mediaPanel.addView(trackAlbum);
-        trackTime=text(this,"",12,MUTED,false);trackTime.setTag("track-time");mediaPanel.addView(trackTime);
+        // DACP reports elapsed time and supports held scans, but no absolute seek.
+        LinearLayout timeline=new LinearLayout(this);timeline.setGravity(Gravity.CENTER_VERTICAL);
+        trackTime=text(this,"",12,MUTED,false);trackTime.setTag("track-time");timeline.addView(trackTime);
+        trackProgress=new ProgressBar(this,null,android.R.attr.progressBarStyleHorizontal);
+        trackProgress.setTag("track-progress");trackProgress.setSaveEnabled(false);
+        trackProgress.setIndeterminate(false);trackProgress.setMax(10000);
+        trackProgress.setBackground(shape(this,0xff435667,0,0,3));
+        trackProgress.setProgressDrawable(new android.graphics.drawable.ClipDrawable(
+            shape(this,MINT,0,0,3),Gravity.START,android.graphics.drawable.ClipDrawable.HORIZONTAL));
+        trackProgress.setImportantForAccessibility(View.IMPORTANT_FOR_ACCESSIBILITY_NO);
+        LinearLayout.LayoutParams progressSize=new LinearLayout.LayoutParams(0,dp(this,5),1);
+        progressSize.setMargins(dp(this,8),0,dp(this,8),0);timeline.addView(trackProgress,progressSize);
+        trackDuration=text(this,"",12,MUTED,false);trackDuration.setTag("track-duration");timeline.addView(trackDuration);
+        mediaPanel.addView(timeline,new LinearLayout.LayoutParams(-1,-2));
         right.addView(mediaPanel,new FrameLayout.LayoutParams(-1,-2));
         previewPanel=column(this);previewPanel.setTag("video-preview-panel");
         previewPanel.setPadding(dp(this,12),dp(this,12),dp(this,12),dp(this,12));

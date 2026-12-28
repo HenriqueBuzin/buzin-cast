@@ -10,6 +10,7 @@ import android.graphics.drawable.BitmapDrawable;
 import android.os.SystemClock;
 import android.view.View;
 import android.widget.ImageView;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import java.io.ByteArrayOutputStream;
 import java.io.DataOutputStream;
@@ -41,13 +42,27 @@ final class LegacyMetadataScenario {
             if(image.getPixel(10,10)!=Color.rgb(124,244,205) || image.getPixel(image.getWidth()-10,10)!=Color.rgb(17,60,90))
                 throw new AssertionError("Decoded cover pixels differ from the native packet");
         });
-        long before=number(activity,"positionMs");SystemClock.sleep(650);long after=number(activity,"positionMs");
+        // Artwork and tags can arrive before the first native progress packet.
+        await(runner,()-> {
+            ProgressBar bar=progress(activity);
+            return bar.isShown() && bar.getWidth()>0 && !bar.isFocusable() && !bar.isClickable() &&
+                bar.getProgress()>=1578 && text(activity,"track-duration").contains("3:10");
+        });
+        long before=number(activity,"positionMs");
+        int first=level(runner,activity);
+        SystemClock.sleep(650);long after=number(activity,"positionMs");
         if(before<30000 || after-before<500 || after>35000 || number(activity,"durationMs")!=190000)
             throw new AssertionError("Native progress did not advance across unsigned rollover");
+        await(runner,()->progress(activity).getProgress()>first);
         replay(activity,new byte[0],4,0,0,0);await(runner,()->text(activity,"sender-1").equals("▶"));
         long until=SystemClock.elapsedRealtime()+5000;while(bool(activity,"playing") && SystemClock.elapsedRealtime()<until)SystemClock.sleep(10);
         if(bool(activity,"playing"))throw new AssertionError("Native teardown did not pause metadata");
-        before=number(activity,"positionMs");SystemClock.sleep(650);if(number(activity,"positionMs")!=before)throw new AssertionError("Paused progress kept advancing");
+        long paused=number(activity,"positionMs");
+        int pausedLevel=(int)Math.round(10000d*paused/190000);
+        await(runner,()->progress(activity).getProgress()==pausedLevel);
+        SystemClock.sleep(650);
+        if(number(activity,"positionMs")!=paused || level(runner,activity)!=pausedLevel)
+            throw new AssertionError("Paused progress kept advancing");
         ui(runner,()-> {
             find(activity,"sender-1").requestFocus();
             View decor=activity.getWindow().getDecorView();Bitmap picture=Bitmap.createBitmap(decor.getWidth(),decor.getHeight(),Bitmap.Config.ARGB_8888);
@@ -63,13 +78,25 @@ final class LegacyMetadataScenario {
         Object previous=failure(activity);replay(activity,new byte[]{1,2,3},2,0,0,0);
         await(runner,()->failure(activity)!=null && failure(activity)!=previous && ((ImageView)find(activity,"track-artwork")).getDrawable()!=null);
         rejected(activity,new byte[64*1024+1],1);rejected(activity,new byte[4*1024*1024+1],2);
-        replay(activity,new byte[0],3,start,(start+33*44100)&0xffffffffL,(start+190*44100)&0xffffffffL);
-        await(runner,()->text(activity,"sender-1").equals("Ⅱ"));
+        replay(activity,new byte[0],3,start,(start+80*44100)&0xffffffffL,(start+190*44100)&0xffffffffL);
+        await(runner,()->text(activity,"sender-1").equals("Ⅱ") && progress(activity).getProgress()>=4210);
+        int resumed=level(runner,activity);
+        await(runner,()->progress(activity).getProgress()>resumed);
     }
     static void cleared(Instrumentation runner,Activity activity) throws Exception {
         try {await(runner,()->!find(activity,"now-playing").isShown() && ((ImageView)find(activity,"track-artwork")).getDrawable()==null);}
         catch(AssertionError error) {throw new AssertionError(error.getMessage()+"; active="+bool(activity,"active")+"; artwork="+value(activity,"artwork"),error);}
+        await(runner,()->progress(activity).getProgress()==0 && text(activity,"track-time").contains("0:00") &&
+            text(activity,"track-duration").contains("0:00"));
         if(number(activity,"durationMs")!=0 || number(activity,"positionMs")!=0)throw new AssertionError("Old sender progress survived replacement");
+    }
+    private static ProgressBar progress(Activity activity) {
+        return (ProgressBar)find(activity,"track-progress");
+    }
+    private static int level(Instrumentation runner,Activity activity) {
+        AtomicReference<Integer> result=new AtomicReference<>();
+        ui(runner,()->result.set(progress(activity).getProgress()));
+        return result.get();
     }
     private static Object session(Activity activity) throws Exception {
         java.lang.reflect.Field serviceField=activity.getClass().getDeclaredField("service");serviceField.setAccessible(true);Object service=serviceField.get(activity);

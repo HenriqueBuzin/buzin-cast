@@ -17,6 +17,7 @@ INSTRUMENTATION = {
     "media_settings": "media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc",
     "discovery": "discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy",
     "controls": "controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement",
+    "metadata": "metadata=synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup",
     "dlna": "dlna=shared_soap_playback_photos_and_lifecycle",
     "fcast": "fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle",
     "hevc_transport": "hevc_scenario=authenticated_relay_codec_switch_avc_recovery_mkv_local_playback",
@@ -31,6 +32,26 @@ def digest(path):
 def in_range(value, minimum, maximum):
     # Comparisons also reject NaN and infinities. bool is not a measurement.
     return type(value) in (float, int) and minimum <= value <= maximum
+
+
+def check_metadata(item, folder):
+    if item.get("track_progress") != "native_position_pause_resume_and_sender_reset":
+        raise ValueError("Missing native track progress, pause, resume or sender reset evidence")
+    path = folder / "metadata-ui.png"
+    if not item.get("ui_render", "").startswith(path.name + ";"):
+        raise ValueError("Missing metadata screen capture reference")
+    # capture_native_view verifies the image with Pillow on the emulator host.
+    # Bind that exact PNG to this report, without trusting a path from the report.
+    if digest(path) != item.get("ui_render_sha256"):
+        raise ValueError("Metadata screen capture digest differs")
+    with path.open("rb") as stream:
+        header = stream.read(24)
+        if (len(header) != 24 or not header.startswith(b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR")
+                or not int.from_bytes(header[16:20], "big") or not int.from_bytes(header[20:24], "big")):
+            raise ValueError("Invalid metadata PNG header")
+        stream.seek(-12, 2)
+        if stream.read() != b"\x00\x00\x00\x00IEND\xaeB\x60\x82":
+            raise ValueError("Incomplete metadata PNG")
 
 
 def check_download(item, folder):
@@ -131,6 +152,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing URL title and untitled replacement evidence")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
+                if scenario == "metadata":
+                    check_metadata(item, evidence / name)
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":
                     raise ValueError("Missing native media settings evidence")
                 if scenario == "media_settings":

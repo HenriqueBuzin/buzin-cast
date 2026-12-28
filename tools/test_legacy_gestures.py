@@ -94,8 +94,8 @@ def main():
             if not {'AndroidManifest.xml','classes.dex'}.issubset(archive.namelist()) or archive.testzip() is not None:
                 parser.error('APK is incomplete or corrupt: '+str(path))
     if sum((args.url_service,args.discovery,args.media_settings,args.advertisement,args.orientation,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,args.hevc_transport,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
-    if args.device_sdk==22 and (args.metadata or args.system_media or not any((args.controls,args.discovery,args.media_settings,args.advertisement,args.orientation,args.dlna,args.fcast,args.recording,args.download,args.hevc_transport))):
-        parser.error('API22 supports the core preview scenarios: controls, discovery, media settings, advertisement, orientation, DLNA, FCast, recording, download, HEVC transport.')
+    if args.device_sdk==22 and (args.system_media or not any((args.controls,args.metadata,args.discovery,args.media_settings,args.advertisement,args.orientation,args.dlna,args.fcast,args.recording,args.download,args.hevc_transport))):
+        parser.error('API22 supports the core preview scenarios: controls, metadata, discovery, media settings, advertisement, orientation, DLNA, FCast, recording, download, HEVC transport.')
     if args.system_media:args.metadata=True
     if args.metadata:args.controls=True
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -146,6 +146,7 @@ def main():
         (args.output/target).write_bytes(payload)
         from PIL import Image
         with Image.open(args.output/target) as frame:frame.verify()
+        report['ui_render_sha256']=hashlib.sha256(payload).hexdigest()
         report['ui_render']=target+'; actual native View hierarchy drawn on the emulator, without Surface/video capture'
     def system_instrument(options):
         command=[args.adb,'-P',str(args.adb_server_port),'-s',args.serial,'shell','am','instrument','-w',*options,
@@ -279,6 +280,10 @@ def main():
             report['hevc_recording']=instrumentation_value(result,'hevc_recording',(recording,))
             paths=('native_session','synthetic_sink') if recording=='recorded_cropped_main' else (recording,)
             report['hevc_capture_path']=instrumentation_value(result,'hevc_capture_path',paths)
+        if args.metadata:
+            if 'INSTRUMENTATION_RESULT: '+expected not in result:
+                raise AssertionError('Missing controls coverage during metadata scenario')
+            expected='metadata=synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup'
         if 'INSTRUMENTATION_RESULT: '+expected not in result:raise AssertionError('Test APK did not run the requested scenario')
         report['instrumentation_result']=expected
         if args.recording and not args.package.endswith('deat.legacy.preview'):
@@ -454,8 +459,7 @@ def main():
                 raise AssertionError('Test APK did not verify native audio after URL cleanup')
             report['post_url_audio']='native ALAC decode, muted AudioTrack and focus recovery after URL playback in the same service/process'
         if args.metadata:
-            if 'INSTRUMENTATION_RESULT: metadata=synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup' not in result:
-                raise AssertionError('Test APK did not run native metadata checks')
+            report['track_progress']=instrumentation_value(result,'track_progress',('native_position_pause_resume_and_sender_reset',))
             capture_native_view()
             report['metadata']='synthetic packets through native worker callbacks, artwork pixels/size, unsigned progress, pause, invalid packets and source cleanup'
         if args.system_media:

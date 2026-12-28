@@ -315,6 +315,19 @@ reais nas duas versões e nos dispositivos-alvo.
   A consulta usa um snapshot atualizado no thread principal; mudanças
   externas de volume são observadas a cada 200 ms durante a conexão.
 
+### Progresso da faixa AirPlay
+
+- A tela de áudio exibe o tempo decorrido, a barra de progresso e a duração.
+  O DACP do aplicativo atual permite avançar e retroceder mantendo o botão
+  pressionado. A barra é informativa porque esse player não oferece salto
+  direto para uma posição.
+- O cenário `metadata` injeta pacotes sintéticos nos callbacks nativos. Ele
+  confere capa e texto, a passagem do contador RTP pelo limite de 32 bits,
+  o avanço na tela, a pausa, a retomada e a limpeza na troca de emissor.
+  A instrumentação gera uma imagem da tela pausada. A CI verifica o PNG e
+  vincula seu SHA-256 ao relatório de cada edição e API. A comparação com
+  as telas dos aplicativos publicados em aparelhos físicos segue pendente.
+
 ### Título de mídia por URL
 
 - O player usa o título recebido do Media3 na tela e nos controles do Android.
@@ -428,6 +441,16 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Evidência CI de regressão
 
+O [CI 52303854322](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52303854322)
+do commit `f4ed68c` aprovou 24 cenários por edição nas APIs 17 e 22,
+incluindo descoberta e retorno do segundo plano. Cada edição também
+passou nos 178 testes unitários, sem falhas ou testes ignorados. A
+reexecução do verificador desse commit nos artefatos das duas edições
+reproduziu os relatórios originais. As 38 respostas RTSP examinadas por
+edição mantiveram a identidade AirPlay dentro de cada instalação.
+Os cenários de configurações externas e metadados, as barras de volume
+e a troca de título por URL foram acrescentados depois dessa execução.
+
 No CI 52295917345 a edição DE/AT aprovou 24 cenários e a geral aprovou
 23. As duas passaram nos 175 testes unitários por edição. As medições
 de API22 indicaram `automatic` e `decoded_native_main`. A edição geral
@@ -439,8 +462,8 @@ O log mostra o segundo `moveTaskToBack` e o teste expirou esperando
 `onStop`. O cenário agora usa a tela inicial do Android, verifica o foco
 e o vínculo da Activity antes da transição e exige perda do foco, parada
 da Activity e desligamento do observador antes de conectar. A abertura
-por RTSP ainda precisa recuperar o foco na mesma instância do serviço.
-A correção e os testes de Wi-Fi opcional aguardam confirmação em CI.
+por RTSP recuperou o foco na mesma instância do serviço no CI 52303854322,
+que também aprovou os testes de Wi-Fi opcional.
 
 O CI 52290263083 do commit `16e38e8` passou nas duas edições. Os artefatos
 verificados registram 22 cenários e 168 testes unitários por edição, sem
