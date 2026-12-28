@@ -69,6 +69,27 @@ class FocusedContractTests(unittest.TestCase):
             self.assertIn((BASE + "ExperienceProfilesContractTest",
                 "unavailableAndNonVideoCapabilityEntriesDoNotHideARealAvcDecoder"), selected)
 
+    def test_volume_and_photo_lifecycle_methods_stay_in_both_platform_profiles(self):
+        for profile in ("standard", "compat"):
+            for class_name, method in (
+                ("GestureStateContractTest", "systemVolumeBroadcastUpdatesOnlyWhileTheGestureControlIsMounted"),
+                ("PhotoViewerContractTest", "urlLessIntentsPreserveThePhotoAndClosingStopsAnActiveSlideshow"),
+            ):
+                prefix = next(prefix for name, prefix in PROFILES[profile] if name == class_name)
+                _, selected = contract_selection(class_name,
+                    (SOURCES / f"{class_name}.kt").read_text(), prefix)
+                self.assertIn((BASE + class_name, method), selected)
+
+    def test_android_30_focused_profile_keeps_the_real_form_and_keyboard_contracts(self):
+        prefix = next(prefix for name, prefix in PROFILES["touch"]
+                      if name == "ToolsScreenStateContractTest")
+        _, selected = contract_selection("ToolsScreenStateContractTest",
+            (SOURCES / "ToolsScreenStateContractTest.kt").read_text(), prefix)
+        self.assertEqual({
+            (BASE + "ToolsScreenStateContractTest", "relayTouchFormRejectsInvalidPortAndSubmitsValidTarget"),
+            (BASE + "ToolsScreenStateContractTest", "relayTouchKeyboardMovesThroughFieldsAndOnlySubmitsAValidTarget"),
+        }, selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

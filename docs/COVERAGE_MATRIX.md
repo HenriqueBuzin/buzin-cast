@@ -5228,3 +5228,57 @@ boundary methods in their intended platform profiles. Workflow YAML
 parses; hosted compilation and actual execution of these newest
 Android contracts are still pending. The strict 48-metric and 28-replay
 gates are unchanged.
+
+### Gesture and photo ownership; Android 30 dialog evidence
+
+The sealed normal replays on source `16e38e8`, run 52290263121,
+returned 584/585 Android methods on API30 (one failure), and 576/585
+on API31 (nine failures), with all 21 native unit cases passing in each.
+Independent downloads preserved their failed evidence (API30 artifact
+18050706344, SHA-256
+`4a46ff38ffb6cd7035ff99d2cb78e0f643f7201c489daf23c41e7594c999ac37`;
+API31 artifact 18050846109, SHA-256
+`90a24752f323f640db952cbb34767f7363cb447721aa5fc7ee61798ca75dabda`).
+API31's failures are GPU display pixel observations in the older
+pipeline fixture. They predate the newer GPU observer/backend and
+the 45/45 successful API31 targeted cohort; this does not certify a
+new sealed replay. API30's sole failed method,
+`relayTouchFormRejectsInvalidPortAndSubmitsValidTarget`, had accepted
+the text action but lost the connection-code editor from the visible
+dialog viewport. Its readback now scrolls on freshly observed
+foreground nodes until the *exact* expected sanitized value is
+visible; no second text-entry action is issued during readback.
+A dedicated API30 diagnostic includes both real relay touch/keyboard
+methods and the settings IME/focus regression.
+
+Two new runtime contracts verify real Android resource ownership:
+the volume gesture state receives actual AudioManager volume broadcasts
+when composed, unregisters when the control is removed, remains
+unchanged during a separately observed broadcast, re-registers when
+mounted again, and unregisters on activity destruction. The original
+media stream index is restored. The photo viewer receives a URL-less
+new intent without replacing or recycling its existing pixels, wraps
+backward from the first photo and cancels its active slideshow while
+recycling the displayed bitmap on close. Both run in the focused
+standard API25 and compatibility API22 cohorts.
+
+The revised focused selections contain API25 188, API22 68, API30 3,
+API31/32 47 each and API37 21 methods. Local automation regressions
+are 117/117; both workflow YAML files parse. These new Android
+methods still require hosted compilation/execution; all four sealed
+edition gates and 48 metric thresholds remain unchanged.
+
+API32's independent diagnostic on `b74ab0d`, run 52292278035 (artifact
+18050501689, SHA-256
+`b0ec7ab89eaf7096d847d3d73cfc32db5529d62d3f2ecc29a0819a6c7c9cd563`),
+finished at 31/45 Android methods: all 22 video pipeline methods passed
+but 14 UI methods failed (one Settings, two Logs, four MainActivity,
+seven Tools). This predates the common foreground-window repair in
+`3c3a407`. The Settings failure occurred after the renamed receiver
+and port were rendered; the Developer options row could not be
+observed despite scrolling. Settings now also uses the same fresh
+foreground window selection and view-ID flags as the other UI
+contracts, preserving the exact visible-row, focus, and persistence
+assertions. A future failure will include actual scroll offset,
+viewport extent and foreground tree evidence. Neither the old API32
+failure nor successful focused video methods count as a sealed replay.

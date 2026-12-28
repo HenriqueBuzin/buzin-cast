@@ -1,20 +1,27 @@
 package io.github.jqssun.airplay
 
 import android.app.Application
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.ContextWrapper
 import android.content.Intent
+import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
 import android.view.WindowManager
+import androidx.activity.compose.setContent
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.input.pointer.PointerId
 import androidx.compose.ui.input.pointer.PointerInputChange
 import androidx.compose.ui.unit.IntSize
+import androidx.core.content.ContextCompat
 import androidx.lifecycle.ViewModelStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
+import io.github.jqssun.airplay.audio.VolumeBroadcast
 import io.github.jqssun.airplay.ui.gestures.*
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 import kotlinx.coroutines.CoroutineScope
@@ -28,7 +35,9 @@ import org.junit.Before
 import org.junit.Test
 import org.junit.runner.RunWith
 import java.io.File
+import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicInteger
 
 /** State contracts exercise production gesture logic without binding a receiver. */
 @RunWith(AndroidJUnit4::class)
@@ -256,6 +265,94 @@ class GestureStateContractTest {
             assertTrue(zoom.showContentScaleIndicator)
         }
         await("Content scale indicator did not expire") { !zoom.showContentScaleIndicator }
+    }
+
+    @Test fun systemVolumeBroadcastUpdatesOnlyWhileTheGestureControlIsMounted() {
+        val manager = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
+        val stream = AudioManager.STREAM_MUSIC
+        val max = manager.getStreamMaxVolume(stream)
+        val original = manager.getStreamVolume(stream)
+        assertTrue("Expected an adjustable media stream", max > 2 && !manager.isVolumeFixed)
+        val events = LinkedBlockingQueue<Int>()
+        val observer = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == VolumeBroadcast.ACTION &&
+                    intent.getIntExtra(VolumeBroadcast.EXTRA_STREAM_TYPE, -1) == stream) {
+                    events.offer(intent.getIntExtra(VolumeBroadcast.EXTRA_VALUE, -1))
+                }
+            }
+        }
+        val unregisters = AtomicInteger()
+        val owner = object : ContextWrapper(context) {
+            override fun unregisterReceiver(receiver: BroadcastReceiver) {
+                super.unregisterReceiver(receiver)
+                unregisters.incrementAndGet()
+            }
+        }
+        val mounted = mutableStateOf(true)
+        val compositionCount = AtomicInteger()
+        fun changeVolume(index: Int) {
+            assertNotEquals("The requested volume must generate a fresh broadcast",
+                index, manager.getStreamVolume(stream))
+            events.clear()
+            instrumentation.runOnMainSync { manager.setStreamVolume(stream, index, 0) }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+            while (System.nanoTime() < deadline) {
+                if (events.poll(100, TimeUnit.MILLISECONDS) == index) {
+                    assertEquals(index, manager.getStreamVolume(stream))
+                    instrumentation.waitForIdleSync()
+                    return
+                }
+            }
+            fail("Android did not broadcast media volume index $index")
+        }
+        ContextCompat.registerReceiver(context, observer, IntentFilter(VolumeBroadcast.ACTION),
+            ContextCompat.RECEIVER_NOT_EXPORTED)
+        try {
+            if (original != 1) changeVolume(1)
+            lateinit var volume: ServerVolumeState
+            val intent = Intent(context, DebugTvPreviewActivity::class.java)
+                .putExtra("screen", "contract_host").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            ActivityScenario.launch<DebugTvPreviewActivity>(intent).use { scenario ->
+                scenario.onActivity { activity ->
+                    volume = ServerVolumeState(owner)
+                    assertEquals(100 / max, volume.percentage)
+                    activity.setContent {
+                        if (mounted.value) {
+                            DisposableEffect(volume) {
+                                val registration = volume.handleLifecycle(this)
+                                compositionCount.incrementAndGet()
+                                onDispose { registration.dispose() }
+                            }
+                        }
+                    }
+                }
+                await("Volume receiver did not mount") { compositionCount.get() == 1 }
+                changeVolume(2)
+                await("Mounted volume state missed an actual Android broadcast") {
+                    volume.percentage == 200 / max
+                }
+                scenario.onActivity { mounted.value = false }
+                await("Removing the control did not unregister its receiver") { unregisters.get() == 1 }
+                changeVolume(1)
+                instrumentation.runOnMainSync {
+                    assertEquals("Unmounted state still reacted to Android volume changes",
+                        200 / max, volume.percentage)
+                    volume.sync()
+                    assertEquals(100 / max, volume.percentage)
+                }
+                scenario.onActivity { mounted.value = true }
+                await("Volume receiver did not remount") { compositionCount.get() == 2 }
+                changeVolume(2)
+                await("Remounted volume state missed the next real broadcast") {
+                    volume.percentage == 200 / max
+                }
+            }
+            await("Activity destruction left the remounted volume receiver registered") { unregisters.get() == 2 }
+        } finally {
+            context.unregisterReceiver(observer)
+            instrumentation.runOnMainSync { manager.setStreamVolume(stream, original, 0) }
+        }
     }
 
     @Test fun verticalGesturesClampBrightnessAndVolumeAndExpireTheirIndicator() {

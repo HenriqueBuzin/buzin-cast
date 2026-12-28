@@ -1,6 +1,5 @@
 package io.github.jqssun.airplay
 
-import android.accessibilityservice.AccessibilityServiceInfo
 import android.app.Application
 import android.content.ActivityNotFoundException
 import android.content.Context
@@ -68,11 +67,7 @@ class SettingsScreenStateContractTest {
     private class TestApplication(base: Context) : Application() { init { attachBaseContext(base) } }
 
     @Before fun setup() {
-        val automation = instrumentation.uiAutomation
-        val serviceInfo = requireNotNull(automation.serviceInfo)
-        previousAccessibilityFlags = serviceInfo.flags
-        serviceInfo.flags = serviceInfo.flags or AccessibilityServiceInfo.FLAG_RETRIEVE_INTERACTIVE_WINDOWS
-        automation.serviceInfo = serviceInfo
+        previousAccessibilityFlags = instrumentation.uiAutomation.enableContractWindowInspection()
         preferenceName = "settings-contract-${System.nanoTime()}"
         root = File(context.cacheDir, preferenceName).apply { check(mkdirs()) }
         val config = Configuration(context.resources.configuration).apply {
@@ -93,12 +88,7 @@ class SettingsScreenStateContractTest {
     }
 
     @After fun cleanup() {
-        previousAccessibilityFlags?.let { flags ->
-            val automation = instrumentation.uiAutomation
-            val serviceInfo = requireNotNull(automation.serviceInfo)
-            serviceInfo.flags = flags
-            automation.serviceInfo = serviceInfo
-        }
+        previousAccessibilityFlags?.let { instrumentation.uiAutomation.restoreContractWindowInspection(it) }
         if (::logs.isInitialized) assertTrue(logs.flush())
         if (::store.isInitialized) instrumentation.runOnMainSync { store.clear() }
         if (::logs.isInitialized) assertTrue("Settings log worker survived clearing", logs.awaitClosed())
@@ -117,28 +107,15 @@ class SettingsScreenStateContractTest {
             if (condition()) return
             Thread.sleep(30)
         }
-        fail("$message; nodes=${texts()}")
+        val viewport = if (::scrollState.isInitialized)
+            "${scrollState.value}/${scrollState.maxValue} (height=${scrollState.viewportSize})" else "not measured"
+        fail("$message; scroll=$viewport; nodes=${texts()}; ${instrumentation.uiAutomation.failureWindowEvidence()}")
     }
 
     @Suppress("DEPRECATION")
     private fun <T> tree(block: (AccessibilityNodeInfo) -> T): T? {
-        instrumentation.uiAutomation.invalidateContractCache()
-        fun isAppRoot(root: AccessibilityNodeInfo) =
-            root.refresh() && root.packageName?.toString() == context.packageName && root.childCount > 0
-
-        instrumentation.uiAutomation.rootInActiveWindow?.let { root ->
-            try { if (isAppRoot(root)) return block(root) } finally { root.recycle() }
-        }
-        // The active-window query can briefly drop the app after a TV dialog closes.
-        val windows = instrumentation.uiAutomation.windows
-        try {
-            for (window in windows.sortedByDescending { it.isFocused }) {
-                if (!window.isFocused && !window.isActive) continue
-                val root = window.root ?: continue
-                try { if (isAppRoot(root)) return block(root) } finally { root.recycle() }
-            }
-        } finally { windows.forEach { it.recycle() } }
-        return null
+        val root = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return null
+        try { return block(root) } finally { root.recycle() }
     }
     private fun matches(node: AccessibilityNodeInfo, value: String): Boolean =
         node.text?.toString()?.lines()?.contains(value) == true || node.contentDescription?.toString() == value ||

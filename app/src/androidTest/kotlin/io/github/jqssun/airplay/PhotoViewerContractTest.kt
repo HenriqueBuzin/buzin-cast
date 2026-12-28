@@ -218,6 +218,45 @@ class PhotoViewerContractTest {
         assertFalse(PhotoActivity.isVisible())
     }
 
+    @Test fun urlLessIntentsPreserveThePhotoAndClosingStopsAnActiveSlideshow() {
+        Server(png(Color.RED), png(Color.BLUE)).use { server ->
+            ActivityScenario.launch<PhotoActivity>(intent(server.url("/photo?i=0"))).use { scenario ->
+                photo(scenario, 1, 1, Color.RED)
+                lateinit var first: Bitmap
+                scenario.onActivity {
+                    first = field(it, "bitmap")
+                    it.startActivity(intent())
+                }
+                await(scenario, "The new intent without a photo URL was not delivered") {
+                    it.intent.getStringExtra("url") == null
+                }
+                photo(scenario, 1, 1, Color.RED)
+                scenario.onActivity {
+                    assertSame(first, field<Bitmap>(it, "bitmap"))
+                    assertFalse(first.isRecycled)
+                    it.startActivity(intent(server.url("/photo?i=1")))
+                }
+                photo(scenario, 2, 2, Color.BLUE)
+                scenario.onActivity { click(it, R.string.media_next) }
+                photo(scenario, 1, 2, Color.RED)
+                scenario.onActivity { click(it, R.string.media_previous) }
+                photo(scenario, 2, 2, Color.BLUE)
+                lateinit var slideshow: Job
+                lateinit var displayed: Bitmap
+                scenario.onActivity {
+                    displayed = field(it, "bitmap")
+                    click(it, R.string.photo_slideshow)
+                    slideshow = field(it, "slideShow")
+                    assertTrue(slideshow.isActive)
+                    click(it, R.string.buzin_close)
+                }
+                awaitClosed()
+                assertFalse("Closing the viewer left its slideshow running", slideshow.isActive)
+                assertTrue("Closing the viewer retained the displayed bitmap", displayed.isRecycled)
+            }
+        }
+    }
+
     @Test fun supersededPhotosAndErrorsStayHiddenWhileTheNewSelectionLoads() {
         val red = png(Color.RED)
         val blue = png(Color.BLUE)

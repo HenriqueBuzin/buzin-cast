@@ -23,6 +23,7 @@ CONTRACTS = (
     ("UsbMdnsResponderContractTest", None),
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
+    ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
     ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
         "fcastPendingApproval", "fcastIdleListener", "fcastWriteWatchdog", "fcastErrorBackpressure")),
     ("DlnaControlBoundaryContractTest", None),
@@ -46,6 +47,8 @@ PROFILES = {
     "standard": CONTRACTS,
     "compat": (
         ("NativeAlacContractTest", None),
+        ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+        ("PhotoViewerContractTest", "urlLessIntentsPreserve"),
         ("NativeDnsContractTest", None),
         ("NetworkRecoveryContractTest", "realPlatformRegistration"),
         ("DisplayContractTest", None),
@@ -58,6 +61,10 @@ PROFILES = {
         ("DecoderSelectorContractTest", None),
         ("ExperienceProfilesContractTest", ("unavailableAndNonVideo", "aMissingOrUnavailableAvc", "implicitProfileUses")),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
+        ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
+    ),
+    "touch": (
+        ("ToolsScreenStateContractTest", ("relayTouchFormRejects", "relayTouchKeyboardMoves")),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
     ),
     "graphics": (

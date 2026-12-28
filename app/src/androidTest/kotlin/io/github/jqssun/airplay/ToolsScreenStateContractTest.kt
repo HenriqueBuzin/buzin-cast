@@ -548,7 +548,10 @@ class ToolsScreenStateContractTest {
                     await("Touch field $label did not accept text") {
                         withTouchRelayField(label) { it.performAction(AccessibilityNodeInfo.ACTION_SET_TEXT, args) }
                     }
-                    await("Touch field $label did not show the expected value") {
+                    // ACTION_SET_TEXT may move the dialog's scroll position back to a
+                    // previously focused editor (observed on Android 30). Re-reveal
+                    // the field using only scroll actions, never retype the value.
+                    revealToolsItem(label, "Touch field $label did not show the expected value") {
                         withTouchRelayField(label) { it.text?.toString() == expected }
                     }
                 }
@@ -898,7 +901,11 @@ class ToolsScreenStateContractTest {
     }
 
     @Suppress("DEPRECATION")
-    private fun revealToolsItem(label: String) {
+    private fun revealToolsItem(
+        label: String,
+        message: String = "Tools did not show $label",
+        ready: () -> Boolean = { has(label) },
+    ) {
         var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
         fun scroll(node: AccessibilityNodeInfo): Boolean {
             if (node.isScrollable && node.performAction(direction)) return true
@@ -908,9 +915,9 @@ class ToolsScreenStateContractTest {
             }
             return false
         }
-        await("Tools did not show $label") {
-            if (has(label)) return@await true
-            val tree = instrumentation.uiAutomation.rootInActiveWindow ?: return@await false
+        await(message) {
+            if (ready()) return@await true
+            val tree = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return@await false
             try {
                 if (tree.packageName?.toString() == context.packageName) {
                     if (scroll(tree)) Thread.sleep(250)
