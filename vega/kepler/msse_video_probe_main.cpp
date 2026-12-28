@@ -94,7 +94,8 @@ int main(int argc, char** argv) {
     const std::string mode = argc == 3 ? argv[2] : "";
     const bool relaySend = mode == "--relay-send";
     const bool recording = mode == "--av-transcode-record";
-    const bool avServe = recording || mode == "--av-transcode-serve";
+    const bool staticScene = mode == "--av-static-serve";
+    const bool avServe = recording || staticScene || mode == "--av-transcode-serve";
     const bool convertAlac = avServe || mode == "--av-transcode";
     const bool avMux = convertAlac || mode == "--av-mux" || relaySend;
     std::vector<std::vector<uint8_t>> audio;
@@ -313,8 +314,9 @@ int main(int argc, char** argv) {
         submit(0);
         size_t videoIndex = 1, audioIndex = 0;
         if (avServe) {
-          submit(videoIndex++);
-          submitAudio(worker,audioIndex++);
+          if (!staticScene) submit(videoIndex++);
+          const auto initialAudio = staticScene ? std::min<size_t>(16,audio.size()) : 1;
+          while (audioIndex < initialAudio) submitAudio(worker,audioIndex++);
         }
         AirPlayVideoCommand command;
         auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(15);
@@ -340,6 +342,7 @@ int main(int argc, char** argv) {
           if (capture.state() != "waiting") throw std::runtime_error("Recording was not armed");
         }
         const auto start = std::chrono::steady_clock::now();
+        auto lastReport = start;
         while (videoIndex < frames.size() || audioIndex < audio.size()) {
           const bool videoNext = videoIndex < frames.size() &&
             (audioIndex == audio.size() || uint64_t(frames[videoIndex].pts)*1000 <= audioPts(audioIndex));
@@ -348,7 +351,12 @@ int main(int argc, char** argv) {
           check();
           if (videoNext) submit(videoIndex++);
           else submitAudio(worker,audioIndex++);
-          if (videoNext || audioIndex == audio.size()) report();
+          const auto now = std::chrono::steady_clock::now();
+          if (videoNext || audioIndex == audio.size() ||
+              (staticScene && now-lastReport >= std::chrono::milliseconds(250))) {
+            report();
+            lastReport = now;
+          }
         }
         if (mirror) {
           deadline = std::chrono::steady_clock::now()+std::chrono::seconds(3);

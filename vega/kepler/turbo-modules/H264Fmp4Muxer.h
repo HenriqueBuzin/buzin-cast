@@ -19,6 +19,7 @@ public:
   H264Fmp4Muxer& operator=(const H264Fmp4Muxer&) = delete;
   void append(const std::vector<uint8_t>& annexB, int64_t ptsUs, int64_t dtsUs, int64_t durationUs);
   void appendAudio(const std::vector<uint8_t>& sample, int64_t ptsUs);
+  bool hasFragments() const noexcept;
   void finish();
 private:
   struct Impl;

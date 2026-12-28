@@ -31,6 +31,7 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--mirror', action='store_true', help='Pass a fixture with a public test key through the native loopback TCP/AES-CTR mirror parser, without FairPlay negotiation')
     modes.add_argument('--alac-conversion', action='store_true', help='Feed ALAC and H.264 callbacks to the production AAC-LC conversion and HTTP output')
+    modes.add_argument('--static-mirror', action='store_true', help='Play one mirror picture with audio before video frames resume')
     parser.add_argument('--recording', action='store_true', help='Save the live ALAC/H.264 output and verify the recording library')
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--runner', type=Path, required=True)
@@ -44,8 +45,10 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history, forwards, cycles, recordings = [], [], [], []
+    with_audio = args.alac_conversion or args.static_mirror
     result = {'passed': False, 'physicalValidation': False, 'transportOnly': args.transport_only, 'visualValidation': False,
-              'encryptedMirrorLoopback': args.mirror, 'fairPlayNegotiation': False, 'alacConversion': args.alac_conversion}
+              'staticMirror': args.static_mirror,
+              'encryptedMirrorLoopback': args.mirror, 'fairPlayNegotiation': False, 'alacConversion': with_audio}
     producer = log = client = None
 
     def run(*command, payload=None, timeout=30):
@@ -74,6 +77,22 @@ def main():
             time.sleep(0.1)
         raise RuntimeError(f'Observation did not match for {name}: {last}')
 
+    def observe_static_start():
+        deadline = time.monotonic() + 16
+        while time.monotonic() < deadline:
+            try:
+                snapshots = shell('-c', COMPONENT, 'cat /data/playback-state.json; echo; cat /data/local-video-state.json')
+                playing, active = [json.loads(line) for line in snapshots.splitlines() if line.startswith('{')]
+            except (RuntimeError, ValueError):
+                time.sleep(0.1)
+                continue
+            if active['framesFed'] > 1:
+                raise RuntimeError(f'Moving video arrived before static playback advanced: {playing}')
+            if playing['state'] == 'playing' and playing.get('seconds', 0) > 0.8:
+                return playing, active
+            time.sleep(0.1)
+        raise RuntimeError('Static mirror playback did not advance')
+
     def request(method, path, body=b''):
         client.request(method, path, body, {'Content-Type': 'text/parameters', 'X-Apple-Session-ID': '00112233-4455-6677-8899-aabbccddeeff'})
         response = client.getresponse()
@@ -85,10 +104,13 @@ def main():
         devices = run('exec', 'vda', 'devices')
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
-        _, fixture, frame_count = make_fixture(args.output, args.profile, True)
-        if args.alac_conversion:
+        _, fixture, frame_count = make_fixture(args.output, args.profile, True,
+                                               static_until_ms=6000 if args.static_mirror else None)
+        if with_audio:
             fixture, _, audio_packets = append_audio_fixture(args.output, fixture, 'alac-aac')
             mode = '--av-transcode-record' if args.recording else '--av-transcode-serve'
+            if args.static_mirror:
+                mode = '--av-static-serve'
         else:
             mode = '--mirror-serve' if args.mirror else '--serve'
         if COMPONENT in shell('vlcm', 'list', '--app-id', COMPONENT):
@@ -114,18 +136,21 @@ def main():
             client = http.client.HTTPConnection('127.0.0.1', control, timeout=5)
             client.response_class = AirPlayResponse
             request('POST', '/play', f'Content-Location: {url}\r\nStart-Position: 0\r\n'.encode())
-            playing = observe('/data/playback-state.json', lambda value: value.get('state') == 'playing' and value.get('seconds', 0) > 0.8)
+            if args.static_mirror:
+                playing, active = observe_static_start()
+            else:
+                playing = observe('/data/playback-state.json', lambda value: value.get('state') == 'playing' and value.get('seconds', 0) > 0.8)
+                active = read('/data/local-video-state.json')
             print(json.dumps({'observedPlayback': playing}), flush=True)
             quality = observe('/data/video-quality.json', lambda value: value.get('attached') and (args.transport_only or (value.get('available') and value.get('total', 0) > value.get('dropped', 0))))
-            active = read('/data/local-video-state.json')
             if active['framesFed'] >= frame_count or not active['connected']:
                 raise RuntimeError('Playback did not start while native frames were still being produced')
             if active.get('workerOwned') is not True or active.get('dropped') != 0 or not 0 <= active.get('callbackQueuedBytes', -1) <= 8 * 1024 * 1024:
                 raise RuntimeError('Expected the shared native callback worker with bounded queue and no fixture drops')
             if active.get('mirrorEncrypted') is not args.mirror:
                 raise RuntimeError('Native producer did not use the requested mirror transport')
-            if args.alac_conversion and (active.get('alacConversion') is not True or
-                                         active.get('audioAccepted', 0) <= 0 or active.get('audioDropped') != 0):
+            if with_audio and (active.get('alacConversion') is not True or
+                               active.get('audioAccepted', 0) <= 0 or active.get('audioDropped') != 0):
                 raise RuntimeError('ALAC callback flow did not run alongside video')
             entry = {'playing': playing, 'quality': quality, 'whileProducing': active, 'positiveFrameCounters': quality.get('available') is True and quality.get('total', 0) > quality.get('dropped', 0)}
             if cycle == 0:
@@ -133,8 +158,8 @@ def main():
                 entry['stream'] = observe('/data/local-video-state.json', lambda value: value.get('complete') and value.get('released'))
                 if entry['stream']['framesFed'] != frame_count or entry['stream']['error']:
                     raise RuntimeError('Native full stream did not complete cleanly')
-                if args.alac_conversion and (entry['stream'].get('audioAccepted') != len(audio_packets)
-                                             or entry['stream'].get('audioDropped') != 0):
+                if with_audio and (entry['stream'].get('audioAccepted') != len(audio_packets) or
+                                   entry['stream'].get('audioDropped') != 0):
                     raise RuntimeError('ALAC conversion did not consume the full audio fixture')
             shell('inputd-cli', 'button_press', 'KEY_BACK')
             entry['releasedPlayer'] = observe('/data/playback-state.json', lambda value: value.get('state') == 'released')

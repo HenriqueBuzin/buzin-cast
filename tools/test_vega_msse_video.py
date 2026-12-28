@@ -14,7 +14,7 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = 'com.buzincast.tv.main'
 
 
-def make_fixture(output, profile='baseline', annex_b=True):
+def make_fixture(output, profile='baseline', annex_b=True, static_until_ms=None):
     media = output / 'sample.mp4'
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(ROOT / 'vega/assets/raw/media/playback-sample.mp4'),
                     '-an', '-c:v', 'libx264', '-profile:v', profile, '-pix_fmt', 'yuv420p',
@@ -39,6 +39,10 @@ def make_fixture(output, profile='baseline', annex_b=True):
                 offset += size
         config = prefix
     packets = info['packets']
+    if static_until_ms is not None:
+        resume = next(index for index, packet in enumerate(packets)
+                      if 'K' in packet['flags'] and round(float(packet['pts_time']) * 1000) >= static_until_ms)
+        packets = [packets[0], *packets[resume:]]
     encoded = media.read_bytes()
     number = lambda n: struct.pack('<I', n)
     payload = lambda data: number(len(data)) + data

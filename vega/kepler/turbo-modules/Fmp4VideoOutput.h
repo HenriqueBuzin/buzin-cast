@@ -17,6 +17,8 @@ public:
                     int audioSamplesPerFrame = 0) override;
   void append(const std::vector<uint8_t>& sample, int64_t ptsUs, int64_t dtsUs, int64_t durationUs) override;
   void appendAudio(const std::vector<uint8_t>& sample, int64_t ptsUs) override;
+  void appendInitialStill(const std::vector<uint8_t>& sample, int64_t ptsUs) override;
+  void consumerConnected() override;
   void finish() override;
   void waitFinished(std::chrono::milliseconds timeout = std::chrono::seconds(15)) override;
   void cancel() noexcept override;

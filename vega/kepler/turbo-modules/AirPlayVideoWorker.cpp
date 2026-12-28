@@ -16,6 +16,7 @@ struct AirPlayVideoWorker::Impl {
   static constexpr int AudioRate = 44100;
   // Leave room before the static-frame deadline and the bounded mux queue.
   static constexpr size_t MaxAdaptivePrerollFrames = AudioRate * 200 / 1000;
+  static constexpr int64_t VideoLookaheadNs = 125000000;
   enum class Kind {Sample, Audio, Reset, End};
   struct Event {
     Kind kind = Kind::Reset;
@@ -88,7 +89,7 @@ struct AirPlayVideoWorker::Impl {
     const size_t fixedAudioFrames = (startupCushionMs * AudioRate + 999) / 1000;
     size_t minAudioFrames = fixedAudioFrames;
     std::optional<DelayTracker> audioDelay;
-    bool prepared = false, draining = false;
+    bool prepared = false, draining = false, consumerConnected = false;
     std::vector<uint8_t> sps, pps;
     std::deque<Event> pendingVideo, pendingAudio;
     auto connectionDeadline = std::chrono::steady_clock::now();
@@ -109,7 +110,7 @@ struct AirPlayVideoWorker::Impl {
         std::lock_guard lock(mutex); observation.output = state; observation.released = state.released;
         if (!state.released) throw std::runtime_error("Video output release was not confirmed");
       }
-      prepared = draining = false; epoch = 0;
+      prepared = draining = consumerConnected = false; epoch = 0;
       pendingUrl.clear();
       lastPts = firstVideoPts = lastVideoEnd = -1;
       outputAudioSamples = 0;
@@ -165,6 +166,13 @@ struct AirPlayVideoWorker::Impl {
       bufferDeadline = now + std::chrono::milliseconds(250);
       return url;
     };
+    auto failOutput = [&](uint64_t generation) {
+      if (cancelled(generation)) return;
+      const auto outputError = sink->state().error;
+      std::lock_guard lock(mutex);
+      if (!closing && generation == observation.generation)
+        errorLocked(outputError.empty() ? "nativeVideoFailure" : outputError.c_str());
+    };
     auto publish = [&](uint64_t generation, std::string url) {
       std::lock_guard lock(mutex);
       if (closing || generation != observation.generation || !observation.error.empty()) sink->cancel();
@@ -183,8 +191,9 @@ struct AirPlayVideoWorker::Impl {
     auto ptsUs = [&](const Event& sample) {
       return static_cast<int64_t>((sample.ntp-epoch)/1000);
     };
-    auto writeVideo = [&](const Event& frame, int64_t pts, int64_t duration) {
-      sink->append(frame.bytes,pts,pts,duration);
+    auto writeVideo = [&](const Event& frame, int64_t pts, int64_t duration, bool openingStill = false) {
+      if (openingStill) sink->appendInitialStill(frame.bytes,pts);
+      else sink->append(frame.bytes,pts,pts,duration);
       lastPts = pts;
       if (firstVideoPts < 0) firstVideoPts = pts;
       lastVideoEnd = pts + duration;
@@ -223,21 +232,28 @@ struct AirPlayVideoWorker::Impl {
       std::lock_guard lock(mutex);
       ++observation.audioDropped;
     };
+    auto videoReady = [&](bool final) {
+      return !pendingVideo.empty() && (final || pendingVideo.size() >= 2 ||
+        monoNs() - pendingVideo.front().arrivalNs >= VideoLookaheadNs);
+    };
     auto drainAv = [&](uint64_t generation, int samples, bool final) {
       if (!prepared) {
-        if (pendingAudio.empty() || pendingVideo.size() < (final ? 1u : 2u)) return;
+        if (pendingAudio.empty() || !videoReady(final)) return;
         pendingUrl = prepare(generation,std::min(pendingAudio.front().ntp,pendingVideo.front().ntp),samples);
         if (pendingUrl.empty()) return;
       }
-      while (!cancelled(generation) &&
-             ((!pendingVideo.empty() && (final || pendingVideo.size() >= 2)) || !pendingAudio.empty())) {
-        const bool videoReady = !pendingVideo.empty() && (final || pendingVideo.size() >= 2);
-        if (videoReady && (lastPts < 0 || pendingAudio.empty() ||
-                           (lastAudioTicks >= 0 && pendingVideo.front().ntp <= pendingAudio.front().ntp))) {
+      while (!cancelled(generation)) {
+        const bool ready = videoReady(final);
+        if (!ready && pendingAudio.empty()) break;
+        if (ready && (lastPts < 0 || pendingAudio.empty() ||
+                      (lastAudioTicks >= 0 && pendingVideo.front().ntp <= pendingAudio.front().ntp))) {
           const auto pts = ptsUs(pendingVideo.front());
+          // Use the minimum sample duration once lookahead expires, so a
+          // delayed picture can keep its original timestamp without overlap.
           const auto duration = pendingVideo.size() >= 2
-            ? std::min<int64_t>(ptsUs(pendingVideo[1])-pts,1000000) : defaultDuration;
-          writeVideo(pendingVideo.front(),pts,duration);
+            ? std::min<int64_t>(ptsUs(pendingVideo[1])-pts,1000000) : (final ? defaultDuration : 1);
+          const bool openingStill = lastPts < 0 && !final && pendingVideo.size() == 1;
+          writeVideo(pendingVideo.front(),pts,duration,openingStill);
           discardFront(pendingVideo);
         } else {
           writeAudio(pendingAudio.front());
@@ -339,8 +355,8 @@ struct AirPlayVideoWorker::Impl {
                   if (!prepared && pendingVideo.empty() && (!idr || sps.empty() || pps.empty() || !width || !height)) {
                     std::lock_guard lock(mutex); ++observation.dropped;
                   } else if (samples) {
-                    if (!event.ntp || (!pendingVideo.empty() &&
-                        event.ntp/1000 <= pendingVideo.back().ntp/1000+1)) {
+                    if (!event.ntp || (prepared && (event.ntp < epoch || ptsUs(event) < lastVideoEnd)) ||
+                        (!pendingVideo.empty() && event.ntp/1000 <= pendingVideo.back().ntp/1000+1)) {
                       std::lock_guard lock(mutex);
                       ++observation.dropped;
                     } else {
@@ -371,15 +387,17 @@ struct AirPlayVideoWorker::Impl {
               }
             }
           } catch (...) {
-            if (!cancelled(event.generation)) {
-              const auto outputError = sink->state().error;
-              std::lock_guard lock(mutex); errorLocked(outputError.empty() ? "nativeVideoFailure" : outputError.c_str());
-            }
+            failOutput(event.generation);
           }
           // Free the completed callback copy before making its budget available
           // to the next transport callback, including while output state waits.
           std::vector<uint8_t>().swap(event.bytes);
           {std::lock_guard lock(mutex); observation.queuedBytes -= inFlightBytes; inFlightBytes = 0; processing = false;}
+        }
+        if (samples && videoReady(false) && (prepared || !pendingAudio.empty())) {
+          const auto generation = pendingVideo.front().generation;
+          try {drainAv(generation,samples,false);}
+          catch (...) {failOutput(generation);}
         }
         if (!prepared && (!pendingVideo.empty() || !pendingAudio.empty()) &&
             std::chrono::steady_clock::now() >= avDeadline) {
@@ -391,6 +409,11 @@ struct AirPlayVideoWorker::Impl {
           // Some senders stop emitting frames when the mirrored screen is static.
           publishBuffered(outputGeneration, std::chrono::steady_clock::now() >= bufferDeadline);
           const auto state = sink->state();
+          if (state.connected && !consumerConnected) {
+            consumerConnected = true;
+            try {sink->consumerConnected();}
+            catch (...) {failOutput(outputGeneration);}
+          }
           {
             std::lock_guard lock(mutex); observation.output = state; observation.released = state.released;
             if (outputGeneration == observation.generation) {
@@ -466,12 +489,13 @@ void AirPlayVideoWorker::format(int width, int height) noexcept {
 }
 void AirPlayVideoWorker::sample(const uint8_t* bytes, size_t size, bool h265, uint64_t ntp) noexcept {
   try {
+    const auto arrivalNs = monoNs();
     std::lock_guard lock(impl->mutex);
     if (impl->closing || !impl->observation.error.empty()) return;
     if (h265) {impl->errorLocked("unsupportedVideoCodec"); return;}
     if (!bytes || !size || size > 2*1024*1024) {impl->errorLocked("invalidVideoSample"); return;}
     if (impl->inputEnded) {++impl->observation.dropped; return;}
-    impl->enqueueSampleLocked(Impl::Kind::Sample,bytes,size,ntp);
+    impl->enqueueSampleLocked(Impl::Kind::Sample,bytes,size,ntp,arrivalNs);
   } catch (...) {std::lock_guard lock(impl->mutex); impl->errorLocked("videoQueueFailure");}
 }
 void AirPlayVideoWorker::audioFormat(int codec, int samplesPerFrame) noexcept {

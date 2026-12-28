@@ -234,6 +234,7 @@ void H264Fmp4Muxer::appendAudio(const std::vector<uint8_t>& sample, int64_t ptsU
     impl->writeAudio(sample,dts);
   }
 }
+bool H264Fmp4Muxer::hasFragments() const noexcept {return impl->firstFragmentWritten;}
 void H264Fmp4Muxer::finish() {
   if (impl->ended) return;
   if (impl->failed) throw std::runtime_error("Video mux failed before finalization");

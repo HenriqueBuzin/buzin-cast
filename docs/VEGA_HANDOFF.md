@@ -411,6 +411,21 @@ buffer adaptativo ligado.
 Lint, TypeScript, 125 testes Jest e a validação ABI ARM64, ARMv7 e
 x86_64 passaram.
 
+## Espelhamento AirPlay com imagem parada e áudio
+
+O Vega usa uma janela de 125 ms para encontrar o quadro seguinte e
+determinar a duração do primeiro. Quando a imagem está parada, a prévia
+usa cópias temporárias do quadro inicial para o decodificador começar
+a reproduzir. Os quadros do emissor voltam a atualizar a tela na mesma
+sessão. O áudio e o vídeo
+mantêm o intervalo entre seus timestamps na prévia.
+
+No VVD 2.0, `tools/test_vega_local_video.py --static-mirror --transport-only`
+enviou áudio contínuo e deixou a imagem parada por seis segundos. O relógio
+do player avançou antes de chegar o segundo quadro do emissor. O ensaio
+também verificou a retomada do vídeo e a liberação do player ao voltar.
+A validação visual e sonora em aparelho físico segue pendente.
+
 ## Envio da retransmissão Buzin no Vega
 
 **Receber → Espelhamento AirPlay → Retransmitir** conecta o Vega ao

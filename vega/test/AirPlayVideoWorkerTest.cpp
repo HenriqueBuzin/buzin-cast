@@ -93,6 +93,33 @@ struct Test {
 };
 }
 int main() {
+  {
+    Test test(false,80,95);
+    constexpr uint64_t start = 1000000000;
+    test.worker.audioFormat(4,1024);
+    test.submit(initial(),start);
+    test.submitAudio({0x21},start);
+    test.submitAudio({0x22},start+23219954);
+    const auto first = test.play();
+    assert(test.worker.state().audioAccepted == 2);
+    test.inspect([](const Trace& trace) {
+      assert(trace.samples.size() == 1 && trace.samples[0].pts == 0);
+      assert(trace.audio.size() == 2 && trace.audio[1].pts == 23220);
+    });
+
+    // A delayed picture can have a timestamp less than one nominal frame after the IDR.
+    test.submit(delta,start+20000000);
+    await([&] {return test.worker.state().accepted == 2;});
+    test.submit(delta,start+10000000);
+    await([&] {return test.worker.state().dropped == 1;});
+    test.submit(delta,start+83000000);
+    test.worker.end();
+    await([&] {return test.worker.state().phase == "ended";});
+    assert(test.worker.state().generation == first.generation && test.worker.healthy());
+    test.inspect([](const Trace& trace) {
+      assert(trace.samples.size() == 3 && trace.samples[1].pts == 20000 && trace.samples[2].pts == 83000);
+    });
+  }
   struct BufferScenario {int percentile, delayMs, targetMs, packetsBeforePlay;};
   for (const auto scenario : {BufferScenario{0,95,25,2}, BufferScenario{99,95,118,6}, BufferScenario{99,450,200,9}}) {
     const auto percentile = scenario.percentile;

@@ -104,6 +104,8 @@ ALAC convertido para AAC. No VVD, os testes verificaram anúncio e
 encerramento, bloqueio de comandos sem PIN e transporte criptografado
 com amostras sintéticas. Ainda faltam testes de descoberta, pareamento e
 reprodução com um emissor Apple em aparelho físico.
+O espelhamento também abre quando o emissor começa com uma imagem
+parada e áudio.
 
 **Receber → DLNA** permite enviar mídia HTTP(S), consultar
 estado e posição, pausar, buscar, retomar, parar e ajustar volume ou mudo.
