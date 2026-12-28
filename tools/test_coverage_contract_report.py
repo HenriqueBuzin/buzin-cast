@@ -47,6 +47,21 @@ class FocusedCoverageReportTests(unittest.TestCase):
         self.assertEqual({"First-android.ec", "First-native.profraw"},
                          {file.name for file in self.destination.iterdir()})
 
+    def test_planned_or_interrupted_groups_cannot_measure_even_with_stale_raw_pairs(self):
+        self.entries[1].update(state="running", passed=False)
+        self.entries[2].update(state="not_run", passed=False)
+        included, omitted = self.select()
+        self.assertEqual([BASE + "First"], [entry["class"] for entry in included])
+        self.assertEqual(["no finalized runtime evidence", "not executed"],
+                         [entry["reason"] for entry in omitted])
+        self.assertEqual({"First-android.ec", "First-native.profraw"},
+                         {file.name for file in self.destination.iterdir()})
+        for index in (1, 2):
+            self.entries[index]["passed"] = True
+            with self.assertRaisesRegex(ValueError, "Non-terminal result"):
+                self.select()
+            self.entries[index]["passed"] = False
+
     def test_rejects_substituted_bytes_even_at_same_size(self):
         path = self.output / "coverage" / "First-native.profraw"
         path.write_bytes(b"X" * path.stat().st_size)

@@ -2,7 +2,6 @@
 import argparse
 import hashlib
 import json
-import os
 import re
 import shlex
 import subprocess
@@ -189,24 +188,49 @@ def diagnostic_summary(results):
     for entry in results:
         selected += entry["expected"]
         group = entry["class"].rsplit(".", 1)[-1]
-        verdict = "PASS" if entry["passed"] else "FAIL"
+        verdict = ("NOT RUN" if entry.get("state") == "not_run" else
+                   "UNCONFIRMED" if entry.get("state") == "running" else
+                   "PASS" if entry["passed"] else "FAIL")
         if "outcomes" not in entry:
             unresolved += entry["expected"]
-            lines.append(f"| {group} | {entry['expected']} | — | — | — | — | — | {verdict}: invalid evidence |")
+            reason = "no finalized evidence" if entry.get("state") == "running" else "invalid evidence"
+            lines.append(f"| {group} | {entry['expected']} | — | — | — | — | — | {verdict}: {reason} |")
             continue
         counts = [len(entry["outcomes"][key]) for key in keys]
         for key, count in zip(keys, counts):
             totals[key] += count
         lines.append(f"| {group} | {entry['expected']} | " +
                      " | ".join(map(str, counts)) + f" | {verdict} |")
+    verdict = ("NOT RUN" if all(entry.get("state") == "not_run" for entry in results) else
+               "PASS" if all(entry["passed"] for entry in results) else "FAIL")
     lines.append(f"| **Total** | {selected} | " +
                  " | ".join(str(totals[key]) for key in keys) +
-                 f" | {'PASS' if all(entry['passed'] for entry in results) else 'FAIL'} |")
+                 f" | {verdict} |")
     if unresolved:
         lines.append(f"\n{unresolved} selected methods have invalid/unclassified evidence; they are not counted as passed.")
     lines.append("\nA group is green only after strict complete-transcript validation and, where required, fresh raw profiles. "
                  "Method terminal statuses in a failed group do not certify the group or permit a partial sealed replay.")
     return "\n".join(lines) + "\n"
+
+
+def planned_results(suites):
+    """Inventory the complete selected cohort without claiming any execution."""
+    results = []
+    for name, prefix in suites:
+        _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+        results.append({"class": BASE + name, "expected": len(expected), "passed": False,
+                        "state": "not_run", "outcomes": diagnostic_outcomes(expected, "")})
+    return results
+
+
+def write_diagnostic_report(output, results):
+    """Publish whole snapshots; never truncate the existing report on interruption."""
+    output.mkdir(parents=True, exist_ok=True)
+    for name, contents in (("results.json", json.dumps(results, indent=2) + "\n"),
+                           ("summary.md", diagnostic_summary(results))):
+        temporary = output / (name + ".tmp")
+        temporary.write_text(contents)
+        temporary.replace(output / name)
 
 
 def collect_file(command, destination, timeout=45):
@@ -280,19 +304,25 @@ def main():
     parser.add_argument("--serial", required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--profile", choices=PROFILES, default="standard")
+    parser.add_argument("--initialize-report", action="store_true",
+                        help="Write the source-selected NOT RUN inventory without contacting an emulator")
     args = parser.parse_args()
     assert re.fullmatch(r"emulator-\d+", args.serial), "Only an isolated emulator is allowed"
-    args.output.mkdir(parents=True, exist_ok=True)
-    results = []
-    for class_name, prefix in PROFILES[args.profile]:
-        results.append(run_contract_group(args.serial, args.output, class_name, prefix,
-                                          coverage=args.profile == "compat"))
-        (args.output / "results.json").write_text(json.dumps(results, indent=2) + "\n")
-    summary = diagnostic_summary(results)
-    (args.output / "summary.md").write_text(summary)
-    if os.environ.get("GITHUB_STEP_SUMMARY"):
-        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as destination:
-            destination.write(summary)
+    suites = PROFILES[args.profile]
+    results = planned_results(suites)
+    write_diagnostic_report(args.output, results)
+    if args.initialize_report:
+        print(f"Inventoried {sum(entry['expected'] for entry in results)} selected methods (NOT RUN)", flush=True)
+        return
+    for index, (class_name, prefix) in enumerate(suites):
+        # An abrupt runner interruption must not label an active group as
+        # never started, nor claim a terminal outcome with no evidence.
+        results[index]["state"] = "running"
+        results[index].pop("outcomes")
+        write_diagnostic_report(args.output, results)
+        results[index] = run_contract_group(args.serial, args.output, class_name, prefix,
+                                            coverage=args.profile == "compat")
+        write_diagnostic_report(args.output, results)
     if not all(entry["passed"] for entry in results):
         raise SystemExit(1)
     print(f"PASS: {sum(entry['executed'] for entry in results)} focused Android contracts", flush=True)

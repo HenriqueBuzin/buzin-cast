@@ -5592,3 +5592,46 @@ invocations, retained logs and the seal dependency. Local automation:
 126/126 passed; YAML and diff validation passed. A complete Android SDK
 is not available in this local executor, so actual Kotlin recompilation
 and all runtime contracts remain pending in hosted CI.
+
+### Preserve the full focused method inventory through host failures (2026-12-28)
+
+Three additional artifacts from focused run 52302617604 on `5bfdf85`
+contain only failed compilation logs, confirming the same two private
+DACP setter errors before any method could execute:
+- API22 18052994634, SHA-256
+  `1ac2d413da90ec24d2e7b0a418e0baefe69fe66337616e64bb658fa334731bd1`.
+- API30 18051809743, SHA-256
+  `aeb874d2014f59f62583dafdd80be121784cca1e62537c98c2cf54594caf4f34`.
+- API32 18054835926, SHA-256
+  `2fe8a0a5ffc15d507a1c4cb1dd3efef863800a9e0bfd2037326245984a1c7855`.
+
+The older full DEAT/API30 replay in run 52290263121 on `16e38e8`
+also recorded 584/585 passing Android methods, one failure and 21/21
+native cases (artifact 18054111501, SHA-256
+`936f5973ad8e6b3eb67cb1c034108754d834058f952c054626579b0492360a97`).
+Its only failed test is the same connection-code viewport readback
+contract as Normal/API30, predating the `4680baa` scroll-only correction.
+Neither the failing replay nor any compilation failure contributes to
+coverage acceptance; the fixes still need their new hosted runs.
+
+Each focused workflow job now inventories the source-selected exact
+method names before validating the platform, installing build tools or
+compiling APKs. It saves a whole `results.json` and `summary.md` with
+all methods explicitly NOT RUN. Runtime preserves the complete ordered
+inventory, publishes the active class as unconfirmed before calling
+instrumentation and replaces its entry only with observed results.
+Each file is atomically replaced; the JSON ledger is the durable
+inventory. A GitHub summary step runs even after failure. Historical
+prefix ledgers remain readable, but neither planned nor interrupted
+groups can supply compatibility raw coverage, including if stale
+profile files exist. The strict sealed replay and 100% thresholds are
+unchanged.
+
+Host-only regression tests verify all six source profiles (API25 200,
+API22 80, API28 32, API30 6, API31/32 50 each and API37 25 methods),
+zero ADB calls on initialization, lossless ledger state after an
+interruption, continuation across a failed class, failure propagation,
+and refusal to measure non-terminal groups. All 130 local coverage
+automation tests pass. GitHub execution and actual APK coverage remain
+unverified for this revision; the local executor does not have the
+Android SDK.

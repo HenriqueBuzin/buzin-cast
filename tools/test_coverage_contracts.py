@@ -1,10 +1,11 @@
+import json
 import subprocess
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
-from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, diagnostic_outcomes, diagnostic_summary, run_contract_group, verify_contracts
+from ci_android_contracts import BASE, CONTRACTS, PROFILES, SOURCES, contract_selection, diagnostic_outcomes, diagnostic_summary, main, planned_results, run_contract_group, verify_contracts
 
 
 def transcript(*cases):
@@ -191,6 +192,87 @@ class FocusedContractTests(unittest.TestCase):
                 diagnostic_outcomes({case}, bad)
         self.assertIn("1 selected methods have invalid/unclassified evidence",
                       diagnostic_summary([{"class": case[0], "expected": 1, "passed": False}]))
+
+    def test_every_profile_initializes_exact_not_run_inventory_without_adb(self):
+        for profile, suites in PROFILES.items():
+            with self.subTest(profile=profile), TemporaryDirectory() as directory, \
+                    patch("sys.argv", ["contracts", "--serial", "emulator-5554", "--output", directory,
+                                       "--profile", profile, "--initialize-report"]), \
+                    patch("ci_android_contracts.subprocess.run") as adb:
+                main()
+                adb.assert_not_called()
+                output = Path(directory)
+                results = json.loads((output / "results.json").read_text())
+                self.assertEqual(planned_results(suites), results)
+                total = 0
+                for (name, prefix), entry in zip(suites, results):
+                    _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                    self.assertEqual(sorted("#".join(case) for case in expected), entry["outcomes"]["not_run"])
+                    self.assertEqual("not_run", entry["state"])
+                    self.assertFalse(entry["passed"])
+                    self.assertNotIn("profiles", entry)
+                    total += len(expected)
+                self.assertIn(f"| **Total** | {total} | 0 | 0 | 0 | 0 | {total} | NOT RUN |",
+                              (output / "summary.md").read_text())
+                self.assertEqual({"results.json", "summary.md"}, {path.name for path in output.iterdir()})
+
+    def test_interruption_retains_completed_active_and_remaining_group_identities(self):
+        suites = PROFILES["touch"]
+        with TemporaryDirectory() as directory, \
+                patch("sys.argv", ["contracts", "--serial", "emulator-5554", "--output", directory,
+                                   "--profile", "touch"]):
+            output = Path(directory)
+            count = 0
+            def run(serial, target, name, prefix, coverage=False):
+                nonlocal count
+                self.assertEqual(output, target)
+                snapshot = json.loads((output / "results.json").read_text())
+                self.assertEqual(len(suites), len(snapshot))
+                self.assertEqual("running", snapshot[count]["state"])
+                self.assertNotIn("outcomes", snapshot[count])
+                self.assertTrue(all(entry["state"] == "not_run" for entry in snapshot[count + 1:]))
+                if count == 1:
+                    raise KeyboardInterrupt()
+                _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                count += 1
+                return {"class": BASE + name, "expected": len(expected), "executed": len(expected),
+                        "passed": True, "outcomes": diagnostic_outcomes(expected, transcript(*sorted(expected)))}
+            with patch("ci_android_contracts.run_contract_group", side_effect=run), self.assertRaises(KeyboardInterrupt):
+                main()
+            results = json.loads((output / "results.json").read_text())
+            self.assertTrue(results[0]["passed"])
+            self.assertEqual("running", results[1]["state"])
+            self.assertFalse(results[1]["passed"])
+            self.assertEqual("not_run", results[2]["state"])
+            summary = (output / "summary.md").read_text()
+            self.assertIn("UNCONFIRMED: no finalized evidence", summary)
+            self.assertIn("NOT RUN", summary)
+            self.assertIn("invalid/unclassified evidence", summary)
+
+    def test_failed_group_does_not_stop_remaining_groups_or_make_the_cohort_green(self):
+        suites = PROFILES["touch"]
+        with TemporaryDirectory() as directory, \
+                patch("sys.argv", ["contracts", "--serial", "emulator-5554", "--output", directory,
+                                   "--profile", "touch"]):
+            def run(serial, output, name, prefix, coverage=False):
+                _, expected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                valid = transcript(*sorted(expected))
+                passed = name != suites[1][0]
+                observed = valid if passed else valid.replace("STATUS_CODE: 0", "STATUS_CODE: -2", 1)
+                return {"class": BASE + name, "expected": len(expected), "passed": passed,
+                        "outcomes": diagnostic_outcomes(expected, observed)}
+            with patch("ci_android_contracts.run_contract_group", side_effect=run) as groups, \
+                    self.assertRaises(SystemExit) as failure:
+                main()
+            self.assertEqual(1, failure.exception.code)
+            self.assertEqual(len(suites), groups.call_count)
+            results = json.loads((Path(directory) / "results.json").read_text())
+            self.assertEqual([True, False] + [True] * (len(suites) - 2),
+                             [entry["passed"] for entry in results])
+            self.assertFalse(any(entry.get("state") or entry["outcomes"]["not_run"] for entry in results))
+            total = sum(entry["expected"] for entry in results)
+            self.assertIn(f"| **Total** | {total} | {total - 1} | 1 | 0 | 0 | 0 | FAIL |",
+                          (Path(directory) / "summary.md").read_text())
 
     def test_failed_profile_reset_cannot_attribute_a_stale_transcript_to_the_new_run(self):
         name = "NativeAlacContractTest"

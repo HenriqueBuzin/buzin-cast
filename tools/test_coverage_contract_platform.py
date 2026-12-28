@@ -100,8 +100,12 @@ esac
                 self.assertEqual("", trace)
                 self.assertFalse((self.root / "build").exists())
         workflow = WORKFLOW.read_text()
+        self.assertLess(workflow.index("--initialize-report"),
+                        workflow.index("bash tools/ci_relay_contract.sh --validate-platform"))
         self.assertLess(workflow.index("bash tools/ci_relay_contract.sh --validate-platform"),
                         workflow.index(":app:assembleDebug"))
+        self.assertRegex(workflow, r"Publish the focused method ledger[^\n]*\n        if: always\(\)")
+        self.assertIn('cat build/android-contracts/summary.md >> "$GITHUB_STEP_SUMMARY"', workflow)
 
     def test_every_workflow_row_dispatches_the_intended_profile_and_apks(self):
         rows = workflow_platforms()

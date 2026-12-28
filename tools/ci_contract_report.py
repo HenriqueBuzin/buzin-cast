@@ -28,7 +28,7 @@ def selected_profiles(output, destination, sources=SOURCES, suites=PROFILES["com
     entries = json.loads((output / "results.json").read_text())
     if not isinstance(entries, list) or not entries or len(entries) > len(suites):
         raise ValueError("Invalid focused result inventory")
-    # A runner interrupted mid-cohort records a prefix of the ordered plan.
+    # Accept historical prefix ledgers and current complete planned inventories.
     if [entry.get("class") for entry in entries] != [BASE + name for name, _ in suites[:len(entries)]]:
         raise ValueError("Unexpected or duplicate focused result class")
     included, omitted = [], []
@@ -41,8 +41,13 @@ def selected_profiles(output, destination, sources=SOURCES, suites=PROFILES["com
         if type(entry.get("passed")) is not bool or entry.get("expected") != len(expected):
             raise ValueError(f"Invalid result for {name}")
         if not entry["passed"]:
-            omitted.append({"class": BASE + name, "reason": "did not pass", "expected": len(expected)})
+            reason = ("not executed" if entry.get("state") == "not_run" else
+                      "no finalized runtime evidence" if entry.get("state") == "running" else
+                      "did not pass")
+            omitted.append({"class": BASE + name, "reason": reason, "expected": len(expected)})
             continue
+        if entry.get("state") in {"not_run", "running"}:
+            raise ValueError(f"Non-terminal result for {name} cannot pass")
         transcript = output / f"{name}.txt"
         count = verify_contracts(expected, transcript.read_text(errors="replace"))
         if entry.get("executed") != count:
