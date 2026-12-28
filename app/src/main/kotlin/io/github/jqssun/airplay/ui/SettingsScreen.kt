@@ -24,8 +24,6 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.input.InputMode
-import androidx.compose.ui.platform.LocalInputModeManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
 import androidx.compose.ui.semantics.Role
@@ -43,6 +41,7 @@ import io.github.jqssun.airplay.viewmodel.MainViewModel
 import androidx.compose.ui.res.stringArrayResource
 import androidx.compose.ui.res.stringResource
 import kotlin.math.roundToInt
+import kotlinx.coroutines.launch
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
@@ -96,11 +95,13 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
         Prefs.OFF to stringResource(R.string.chip_off),
     )
 
-    // Phone-style settings also support a hardware keyboard. If IME Done
-    // clears the root's focus in keyboard mode, older devices may immediately
-    // restore focus to the same editor. Hand it to a real non-editable row.
+    // Phone-style settings also support a hardware keyboard. On older
+    // Android, the reported touch mode can disagree with focus restoration
+    // during IME dismissal. Use observed focus on a real non-editable row.
     val serverDoneFocus = remember { FocusRequester() }
     val advancedDoneFocus = remember { FocusRequester() }
+    var serverDoneFocused by remember { mutableStateOf(false) }
+    var advancedDoneFocused by remember { mutableStateOf(false) }
 
     Column(
         modifier = Modifier
@@ -124,7 +125,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
             label = stringResource(R.string.setting_server_name),
             value = serverName,
             onCommit = { viewModel.set(Prefs.SERVER_NAME, it.trim()) },
-            doneFocus = serverDoneFocus
+            doneFocus = serverDoneFocus,
+            doneFocused = { serverDoneFocused }
         )
 
         SettingTextField(
@@ -132,7 +134,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
             value = serverPort.toString(),
             onCommit = { viewModel.set(Prefs.SERVER_PORT, it.toInt()) },
             range = Prefs.SERVER_PORT.range,
-            doneFocus = serverDoneFocus
+            doneFocus = serverDoneFocus,
+            doneFocused = { serverDoneFocused }
         )
 
         SettingSwitch(
@@ -140,7 +143,7 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
             description = stringResource(R.string.setting_boot_auto_start_desc),
             checked = bootAutoStart,
             onCheckedChange = { viewModel.set(Prefs.BOOT_AUTO_START, it) },
-            modifier = Modifier.focusRequester(serverDoneFocus)
+            modifier = Modifier.focusRequester(serverDoneFocus).onFocusChanged { serverDoneFocused = it.hasFocus }
         )
 
         SettingSwitch(
@@ -499,7 +502,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                     onCommit = { viewModel.set(Prefs.AUDIO_CUSHION_MS, it.toInt()) },
                     description = stringResource(R.string.setting_audio_cushion_ms_desc),
                     range = Prefs.AUDIO_CUSHION_MS.range,
-                    doneFocus = advancedDoneFocus
+                    doneFocus = advancedDoneFocus,
+                    doneFocused = { advancedDoneFocused }
                 )
             }
 
@@ -509,7 +513,8 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                 onCommit = { viewModel.set(Prefs.OBOE_BUFFER_FRAMES, it.toInt()) },
                 description = stringResource(R.string.setting_oboe_buffer_frames_desc),
                 range = Prefs.OBOE_BUFFER_FRAMES.range,
-                doneFocus = advancedDoneFocus
+                doneFocus = advancedDoneFocus,
+                doneFocused = { advancedDoneFocused }
             )
 
 
@@ -518,7 +523,7 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                 description = stringResource(R.string.setting_debug_overlay_desc),
                 checked = debugEnabled,
                 onCheckedChange = { viewModel.set(Prefs.DEBUG_ENABLED, it) },
-                modifier = Modifier.focusRequester(advancedDoneFocus)
+                modifier = Modifier.focusRequester(advancedDoneFocus).onFocusChanged { advancedDoneFocused = it.hasFocus }
             )
 
             SettingSwitch(
@@ -685,7 +690,8 @@ private fun SettingTextField(
     onCommit: (String) -> Unit,
     description: String? = null,
     range: IntRange? = null,
-    doneFocus: FocusRequester
+    doneFocus: FocusRequester,
+    doneFocused: () -> Boolean
 ) {
     if (isTv()) {
         TvEditField(label, value, onCommit,
@@ -697,7 +703,7 @@ private fun SettingTextField(
         return
     }
     val focusManager = LocalFocusManager.current
-    val inputMode = LocalInputModeManager.current
+    val scope = rememberCoroutineScope()
     var text by remember(value) { mutableStateOf(value) }
     fun isValid(input: String) = range == null || input.toIntOrNull()?.let { it in range } == true
     val valid = isValid(text)
@@ -720,13 +726,14 @@ private fun SettingTextField(
         ),
         keyboardActions = doneAndHide {
             save()
-            // Finishing a touch edit must release the editor before the user
-            // scrolls elsewhere; otherwise its bring-into-view request can
-            // drag the settings list back as the IME closes.
-            if (inputMode.inputMode == InputMode.Touch) {
-                focusManager.clearFocus(force = true)
-            } else {
-                doneFocus.requestFocus()
+            // Clearing root focus alone can immediately refocus this editor
+            // even when Compose reports Touch input on older Android. Wait
+            // across composition frames for the real row to own focus, using
+            // the same bounded observed-focus retry as the TV controls.
+            scope.launch {
+                if (!doneFocus.requestFocusUntilLanded(attempts = 8, isFocused = doneFocused)) {
+                    focusManager.clearFocus(force = true)
+                }
             }
         },
         modifier = Modifier

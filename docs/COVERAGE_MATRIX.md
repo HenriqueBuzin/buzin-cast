@@ -5045,3 +5045,34 @@ The focused cohorts now select 174 API25, 60 API22, 45 each API31/32 and
 19 API37 methods. All 111 local coverage-automation regressions pass.
 There is no local Android SDK; new instrumentation build, execution and
 coverage changes are pending hosted verification.
+
+### First hosted results from the GPU/DNS change
+
+Two artifacts from workflow 52290588779 on `d1e97e57fb0b2d336f47ffe88c03aabc3ee5c4c3`
+arrived during the next round and were independently downloaded and
+checksum-verified:
+
+| API | Successful / selected | Artifact and SHA-256 |
+|---|---:|---|
+| 22 compat | 53/54 | 18046719159 / `e600f53731f23a3ee9e0b8a238d6ab1c3278ecd3f6f2084da3484648da4b1da0` |
+| 25 normal | 167/167 | 18049000926 / `5eeb5f7a30e3f68e139a2f7c5e5ce18facb70ab311b7c06273c1a1b457031c81` |
+
+API25's complete selected cohort is green, including ten selected video
+contracts and the receiver rebind contract. API22's real DNS-TXT contracts
+both passed. The partial native map proves every true/false side of the
+compressed-codec selection at android_dnssd_shim.c:320 now has an
+execution count (15/10, 10/5, 5/5). This closes the four previously
+uncovered sides in that function in this diagnostic; do not merge it into
+an older sealed report. Full current native 100% remains to be measured.
+
+The sole API22 focused failure now occurs *after* the receiver value was
+correctly saved and displayed: the old editor is still focused after IME
+Done. The prior touch-mode/keyboard-mode distinction proved insufficient
+on that image. Phone-style Done now always requests focus on the existing
+non-editor row, checks its observed focus state and retries for at most
+eight composition frames using the existing focus helper. The fallback
+remains clearFocus if the target cannot be reached. The actual rebind
+contract now requires the row to gain focus without toggling its setting,
+in addition to the original focus release, persistence and model-routing
+assertions. This follow-up is not yet hosted-validated; the preceding
+API25 pass cannot validate the new source revision.

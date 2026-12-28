@@ -637,11 +637,22 @@ class SettingsScreenStateContractTest {
                 reveal("First receiver")
                 instrumentation.runOnMainSync { current.value = replacement }
                 reveal("Second receiver")
+                val bootBefore = Prefs.BOOT_AUTO_START.read(replacementPrefs)
                 edit("Second receiver", "Renamed receiver", touch = true)
                 done()
                 await("The receiver edit did not reach the replacement model") {
                     Prefs.SERVER_NAME.read(replacementPrefs) == "Renamed receiver"
                 }
+                val boot = label(R.string.setting_boot_auto_start)
+                await("IME Done did not hand focus to the existing non-editor row") {
+                    tree { root ->
+                        find(root) { node ->
+                            node.isVisibleToUser && node.isFocused && !node.isEditable &&
+                                find(node) { matches(it, boot) }?.let { it.recycle(); true } == true
+                        }?.let { it.recycle(); true } == true
+                    } == true
+                }
+                assertEquals("Focus transfer changed the boot setting", bootBefore, Prefs.BOOT_AUTO_START.read(replacementPrefs))
                 reveal("Renamed receiver")
                 await("IME Done retained focus on the receiver editor") {
                     withEditor("Renamed receiver") { !it.isFocused }
