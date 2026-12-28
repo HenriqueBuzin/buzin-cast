@@ -531,6 +531,24 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Evidência CI de regressão
 
+O [CI 52366029131](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52366029131)
+de `7ddd65b` aprovou os 64 cenários das prévias. Nas quatro combinações de
+edição e API, a instrumentação confirmou a capa antes do título, a abertura
+dos controles no serviço de URL e no FCast, a posição por AirPlay, o zoom
+por pinça simulada e a transformação da textura nos quatro modos de imagem.
+
+| Edição | API 17 | API 22 | Testes unitários do Gradle | Lint |
+| --- | --- | --- | --- | --- |
+| Geral | 16/16 | 16/16 | 228/228 | 0 erros, 52 avisos |
+| DE/AT | 16/16 | 16/16 | 228/228 | 0 erros, 52 avisos |
+
+Os dois ZIPs conferiram com os SHA-256 informados pelo GitHub e o verificador
+local reproduziu os 32 resultados de cada edição. Nenhum teste unitário foi
+ignorado. Os dois avisos novos de Lint são o construtor de `LegacyVideoTouch`
+para ferramentas de layout e a formatação da porcentagem de zoom.
+Continuam pendentes a comparação em aparelhos físicos, os testes com
+emissores reais e a migração sobre APKs publicados com assinatura válida.
+
 O [CI 52357148334](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52357148334)
 de `39fb07c` aprovou 32 cenários por edição nas APIs 17 e 22, incluindo
 volume, FCast, vídeo nativo e o serviço de URL. Os 214 testes unitários de
