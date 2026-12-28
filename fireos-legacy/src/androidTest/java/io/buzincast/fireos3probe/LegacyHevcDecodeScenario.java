@@ -22,7 +22,8 @@ public final class LegacyHevcDecodeScenario {
         }
         return out.toByteArray();
     }
-    private static boolean decoderAvailable() {
+    public static boolean decoderAvailable() {
+        if(Build.VERSION.SDK_INT<21)return false;
         for(int i=0;i<MediaCodecList.getCodecCount();i++) {
             MediaCodecInfo info=MediaCodecList.getCodecInfoAt(i);
             if(!info.isEncoder())for(String mime:info.getSupportedTypes())
@@ -30,15 +31,27 @@ public final class LegacyHevcDecodeScenario {
         }
         return false;
     }
+    public static byte[][] relayFixture() {
+        return new byte[][]{annex("QAEMAf//AWAAAAMAkAAAAwAAAwA8ugJA"),
+            annex("QgEBAWAAAAMAkAAAAwAAAwA8oAqIBAcREZbpKTC8BaAgAAADACAAAAMDIQ=="),
+            annex("RAHAc8CJ"),
+            annex("AgHQCXiDsJgAAKiA"),
+            annex("KAGsdiQr/tyXYJ58Zad/ymfE0AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAArYA=")};
+    }
+    public static byte[] captureFixture() {
+        byte[][] units=relayFixture();
+        HevcConfig.Collector collector=new HevcConfig.Collector();
+        collector.accept(units[0]);collector.accept(units[1]);
+        HevcConfig config=collector.accept(units[2]);
+        if(config==null || config.width!=322 || config.height!=242)throw new AssertionError("Invalid synthetic HEVC configuration");
+        return config.capturePacket(units[4]);
+    }
     public static String check(Instrumentation runner) throws Exception {
         if(Build.VERSION.SDK_INT<21)return "unsupported_api";
         if(!decoderAvailable())return "no_decoder";
         // x265 synthetic color frame; real VPS/SPS/PPS and a cropped 322x242 IDR.
-        byte[] vps=annex("QAEMAf//AWAAAAMAkAAAAwAAAwA8ugJA");
-        byte[] sps=annex("QgEBAWAAAAMAkAAAAwAAAwA8oAqIBAcREZbpKTC8BaAgAAADACAAAAMDIQ==");
-        byte[] pps=annex("RAHAc8CJ");
-        byte[] inter=annex("AgHQCXiDsJgAAKiA");
-        byte[] idr=annex("KAGsdiQr/tyXYJ58Zad/ymfE0AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAArYA=");
+        byte[][] units=relayFixture();
+        byte[] vps=units[0],sps=units[1],pps=units[2],inter=units[3],idr=units[4];
         AtomicReference<SurfaceTexture> texture=new AtomicReference<>();
         runner.runOnMainSync(()-> {
             SurfaceTexture target=new SurfaceTexture(0);
@@ -91,11 +104,8 @@ public final class LegacyHevcDecodeScenario {
     public static String checkRelay(Instrumentation runner) throws Exception {
         // The relay accepts only on API21+ with an installed decoder, even
         // though the authenticated transport itself can carry the codec bit.
-        byte[] vps=annex("QAEMAf//AWAAAAMAkAAAAwAAAwA8ugJA");
-        byte[] sps=annex("QgEBAWAAAAMAkAAAAwAAAwA8oAqIBAcREZbpKTC8BaAgAAADACAAAAMDIQ==");
-        byte[] pps=annex("RAHAc8CJ");
-        byte[] inter=annex("AgHQCXiDsJgAAKiA");
-        byte[] idr=annex("KAGsdiQr/tyXYJ58Zad/ymfE0AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAArYA=");
+        byte[][] units=relayFixture();
+        byte[] vps=units[0],sps=units[1],pps=units[2],inter=units[3],idr=units[4];
         LegacyRelayPlayback playback=new LegacyRelayPlayback(()->{});
         AtomicReference<SurfaceTexture> texture=new AtomicReference<>();
         AtomicBoolean retired=new AtomicBoolean();

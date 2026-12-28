@@ -64,7 +64,10 @@ final class LegacyRelayAppScenario {
             channel.send("hello".getBytes("US-ASCII"));if(!java.util.Arrays.equals(channel.receive(),"ready".getBytes("US-ASCII")))throw new AssertionError("Service relay handshake");
             await(()->playback(runner,service)!=null);
         }
-        void video(byte[] frame,long pts) {channel.send(MirrorPacketCodec.INSTANCE.encode(new MirrorPacket.Video(frame,pts,160,90,false)));}
+        void video(byte[] frame,long pts) {video(frame,pts,160,90,false);}
+        void video(byte[] frame,long pts,int width,int height,boolean hevc) {
+            channel.send(MirrorPacketCodec.INSTANCE.encode(new MirrorPacket.Video(frame,pts,width,height,hevc)));
+        }
         void pcm(long pts) {byte[] data=new byte[441*4];for(int i=0;i<441;i++) {short v=(short)(Math.sin(i*.1)*1000);data[i*4]=(byte)v;data[i*4+1]=(byte)(v>>8);data[i*4+2]=(byte)v;data[i*4+3]=(byte)(v>>8);}channel.send(MirrorPacketCodec.INSTANCE.encode(new MirrorPacket.Audio(data,pts,44100,2)));}
         void stream(byte[] frame,int count,long base) throws Exception {for(int i=0;i<count;i++) {video(frame,base+i*30_000_000L);for(int n=0;n<3;n++)pcm(base+i*30_000_000L+n*10_000_000L);SystemClock.sleep(30);}}
         @Override public void close() throws IOException {socket.close();}

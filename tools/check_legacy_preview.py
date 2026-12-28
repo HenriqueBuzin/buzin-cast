@@ -18,6 +18,7 @@ INSTRUMENTATION = {
     "controls": "controls=native_rtsp_mdns_http_touch_media_keys_and_sender_replacement",
     "dlna": "dlna=shared_soap_playback_photos_and_lifecycle",
     "fcast": "fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle",
+    "hevc_transport": "hevc_scenario=authenticated_relay_codec_switch_avc_recovery_mkv_local_playback",
 }
 
 
@@ -127,6 +128,22 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing DLNA relative/absolute position evidence")
                 if scenario == "dlna" and item.get("photo_safety_runtime") != "pass":
                     raise ValueError("Missing DLNA photo heap, redirect and cancellation evidence")
+                if scenario == "hevc_transport":
+                    capability=item.get("hevc_transport")
+                    valid=("unsupported_api",) if api<21 else ("decoded_cropped_main","no_decoder")
+                    local=json.loads((evidence / f"api{api}" / "media_settings" / "report.json").read_text(encoding="utf-8"))
+                    if capability not in valid or capability!=local.get("hevc_preview") or item.get("hevc_avc_recovery")!="pass":
+                        raise ValueError("Missing or inconsistent authenticated HEVC/AVC recovery evidence")
+                    recording="restricted_disabled" if restricted else ("recorded_cropped_main" if capability=="decoded_cropped_main" else capability)
+                    if item.get("hevc_recording")!=recording:
+                        raise ValueError("Missing or inconsistent HEVC recording evidence")
+                    path=evidence / name / "synthetic-hevc-recording.mkv"
+                    if recording=="recorded_cropped_main":
+                        expected={"video_codec":"hevc","width":322,"height":242,"video_packets":60,"audio_codec":"pcm_s16le","sample_rate":44100,"channels":2,"pcm_packets":60,"independent_decode":"pass","sha256":digest(path)}
+                        if item.get("hevc_recording_check")!=expected:
+                            raise ValueError("HEVC recording independent codec/packet/decode/digest evidence differs")
+                    elif path.exists() or "hevc_recording_check" in item:
+                        raise ValueError("Unavailable or restricted edition produced an HEVC recording")
                 if scenario == "recording":
                     if restricted:
                         if (evidence / name / "synthetic-recording.mkv").exists():

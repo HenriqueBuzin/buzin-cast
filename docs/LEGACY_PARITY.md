@@ -137,9 +137,20 @@ reais nas duas versões e nos dispositivos-alvo.
   o worker de saída. A instrumentação exige decodificação real via
   LegacyRelayPlayback após overflow pré-Surface, ou rejeição explícita em
   API/decoder incompatível, separada da evidência de prévia local.
-  RAOP continua AVC-only; gravação HEVC, teste relay autenticado ponta a
-  ponta com HEVC, negociação nativa e validação em aparelhos físicos ainda
-  pendentes. Inventário de decoder não certifica dimensões/desempenho.
+  Uma etapa independente `hevc_transport` foi acrescentada às duas
+  matrizes de CI: canal BZCAST02 autenticado pelo serviço real, HEVC→AVC→HEVC
+  quando disponível, rejeição explícita em API/decoder incompatível e nova
+  sessão AVC sem substituir o receptor nativo. Na edição geral capaz,
+  o tap sintético usa o mesmo packet builder do runtime, grava 60 quadros
+  HEVC 322×242 e 60 blocos PCM estéreo 44,1 kHz, exige playback local,
+  acesso via URI, exclusão, ffprobe e decodificação FFmpeg independentes,
+  com SHA-256 vinculado ao relatório. A edição DE/AT deve impedir a
+  gravação. O gate compara a capacidade com a prévia local e não aceita
+  a ausência de evidências ou gravação em SDK/edição incompatível.
+  Esses novos cenários ainda exigem CI verde; não são captura AirPlay
+  nativa nem interoperabilidade física. RAOP continua AVC-only;
+  negociação nativa, validação em aparelhos físicos e paridade final
+  continuam pendentes. Inventário de decoder não certifica desempenho.
   Não anunciar H.265 por RAOP.
 - Calibração: o controle remoto é interceptado pela Activity enquanto a
   prévia está aberta, inclusive sem foco no botão e em touch mode. A

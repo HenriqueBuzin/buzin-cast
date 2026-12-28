@@ -34,15 +34,19 @@ def uninstall_verified(adb, package):
     raise RuntimeError('Could not verify removal of test APK '+package) from last_error
 
 
-def hevc_preview_evidence(result, sdk, key="hevc_preview"):
+def instrumentation_value(result, key, valid):
     # adb shell commonly uses CRLF, even on a Linux host. Require exactly one
     # complete, SDK-appropriate result line without normalizing its value.
     prefix = 'INSTRUMENTATION_RESULT: ' + key + '='
     values = [line[len(prefix):] for line in result.splitlines() if line.startswith(prefix)]
-    valid = ('unsupported_api',) if sdk < 21 else ('decoded_cropped_main', 'no_decoder')
     if len(values) != 1 or values[0] not in valid:
-        raise AssertionError('Missing actual HEVC capability/decode evidence: ' + key)
+        raise AssertionError('Missing or invalid instrumentation evidence: ' + key)
     return values[0]
+
+
+def hevc_preview_evidence(result, sdk, key="hevc_preview"):
+    valid = ('unsupported_api',) if sdk < 21 else ('decoded_cropped_main', 'no_decoder')
+    return instrumentation_value(result, key, valid)
 
 
 def main():
@@ -75,6 +79,7 @@ def main():
     parser.add_argument('--castv2',action='store_true',help='Verify shared Cast V2 over actual API17 TLS1.2, discovery, protobuf, playback, approval and private identity persistence/recovery.')
     parser.add_argument('--https',action='store_true',help='Verify authenticated public HTTPS media/photo/export and negative certificate/hostname fixtures on API17; requires Internet access.')
     parser.add_argument('--relay',action='store_true',help='Verify shared Buzin relay transport with native GCM and independent host peers in both directions; not rendering or service integration.')
+    parser.add_argument('--hevc-transport',action='store_true',help='Verify authenticated HEVC relay, AVC recovery and HEVC MKV/local playback or edition/API rejection.')
     parser.add_argument('--relay-app',action='store_true',help='Verify relay Tools UI, real service, AVC/PCM output, Surface leases, background/return and native capture/takeover.')
     parser.add_argument('--ffprobe',type=Path,help='Optional ffprobe executable for independent packet/track validation of the synthetic recording.')
     parser.add_argument('--ffmpeg',type=Path,help='Optional FFmpeg executable for independent decoding of exported download fixtures.')
@@ -82,15 +87,15 @@ def main():
         'com.buzincast.tv.legacy.preview','com.buzincast.tv.deat.legacy.preview'])
     parser.add_argument('--output',type=Path,default=Path('outputs/legacy-gesture-checks'))
     args=parser.parse_args()
-    if args.https and not args.package.endswith('deat.legacy.preview') and (not args.ffprobe or not args.ffmpeg):
-        parser.error('--https on the general edition requires --ffprobe and --ffmpeg to validate the public export independently.')
+    if (args.https or args.hevc_transport) and not args.package.endswith('deat.legacy.preview') and (not args.ffprobe or not args.ffmpeg):
+        parser.error('--https/--hevc-transport on the general edition require --ffprobe and --ffmpeg for independent media validation.')
     for path in (args.apk,args.test_apk):
         with ZipFile(path) as archive:
             if not {'AndroidManifest.xml','classes.dex'}.issubset(archive.namelist()) or archive.testzip() is not None:
                 parser.error('APK is incomplete or corrupt: '+str(path))
-    if sum((args.url_service,args.discovery,args.media_settings,args.advertisement,args.orientation,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
-    if args.device_sdk==22 and (args.metadata or args.system_media or not any((args.controls,args.discovery,args.media_settings,args.advertisement,args.orientation,args.dlna,args.fcast,args.recording,args.download))):
-        parser.error('API22 supports the core preview scenarios: controls, discovery, media settings, advertisement, orientation, DLNA, FCast, recording, download.')
+    if sum((args.url_service,args.discovery,args.media_settings,args.advertisement,args.orientation,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,args.hevc_transport,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
+    if args.device_sdk==22 and (args.metadata or args.system_media or not any((args.controls,args.discovery,args.media_settings,args.advertisement,args.orientation,args.dlna,args.fcast,args.recording,args.download,args.hevc_transport))):
+        parser.error('API22 supports the core preview scenarios: controls, discovery, media settings, advertisement, orientation, DLNA, FCast, recording, download, HEVC transport.')
     if args.system_media:args.metadata=True
     if args.metadata:args.controls=True
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -132,6 +137,7 @@ def main():
     if args.castv2:report['scope']='Actual API17 TLS1.2 with the owned experimental identity, shared Cast V2 discovery/protobuf/media/approval and key persistence/recovery; synthetic sender, no Google certification or protected services'
     if args.https:report['scope']='Public HTTPS media playback, photo redirect and permitted MP4 export with default Android roots; owned untrusted/wrong-hostname rejection; not universal server or physical-device validation'
     if args.relay:report['scope']='Shared BZCAST02 relay transport on API17 with native AES-GCM and independent PBKDF2/AES-GCM host peers; both roles, malformed frames, admission, queue bounds and teardown; not service/UI/decoded media or physical interoperability'
+    if args.hevc_transport:report['scope']=f'API{actual_sdk} authenticated local BZCAST02 sender, codec-switch/rejection and AVC recovery; synthetic HEVC capture tap, MKV/local playback/export/delete; not native HEVC negotiation or physical relay'
     if args.relay_app:report['scope']='Actual API17 relay Tools UI/service, decoded AVC Surface, timestamped PCM AudioTrack, native capture, native takeover, background/return and cleanup; synthetic local sender/receiver, not a physical multi-TV test'
     if display:report['display_init']=display
     def capture_native_view(source='legacy-metadata.b64',target='metadata-ui.png'):
@@ -221,6 +227,7 @@ def main():
         if args.castv2:options=['-e','checks','castv2']
         if args.https:options=['-e','checks','https']
         if args.relay_app:options=['-e','checks','relay_app']
+        if args.hevc_transport:options=['-e','checks','hevc_transport']
         if args.relay:
             from legacy_relay_client import run_instrument
             result=run_instrument(args,adb)
@@ -230,7 +237,7 @@ def main():
         elif args.castv2:
             from legacy_cast_client import run_instrument
             result=run_instrument(args,adb)
-        else:result=system_instrument(options) if args.system_media else adb('shell','am','instrument','-w',*options,args.package+'.test/io.buzincast.legacy.LegacyGestureChecks',timeout=420 if args.advertisement else 300 if args.https or args.orientation or args.media_settings else 180)
+        else:result=system_instrument(options) if args.system_media else adb('shell','am','instrument','-w',*options,args.package+'.test/io.buzincast.legacy.LegacyGestureChecks',timeout=420 if args.advertisement else 300 if args.https or args.orientation or args.media_settings or args.hevc_transport else 180)
         (args.output/'instrumentation.txt').write_text(result,encoding='utf-8')
         if 'INSTRUMENTATION_RESULT: status=pass' not in result or 'INSTRUMENTATION_CODE: -1' not in result:
             print(result[-12000:],flush=True)
@@ -251,6 +258,13 @@ def main():
         if args.https:expected='https=public_media_export_photos_and_certificate_rejection'
         if args.relay:expected='relay=shared_channel_native_gcm_independent_peer_both_directions_and_bounds'
         if args.relay_app:expected='relay_app=tools_service_avc_pcm_surface_focus_native_capture_and_takeover'
+        if args.hevc_transport:
+            expected='hevc_scenario=authenticated_relay_codec_switch_avc_recovery_mkv_local_playback'
+            report['hevc_transport']=hevc_preview_evidence(result,args.device_sdk,'hevc_transport')
+            report['hevc_avc_recovery']=instrumentation_value(result,'hevc_avc_recovery',('pass',))
+            restricted=args.package.endswith('deat.legacy.preview')
+            recording='restricted_disabled' if restricted else ('recorded_cropped_main' if report['hevc_transport']=='decoded_cropped_main' else report['hevc_transport'])
+            report['hevc_recording']=instrumentation_value(result,'hevc_recording',(recording,))
         if 'INSTRUMENTATION_RESULT: '+expected not in result:raise AssertionError('Test APK did not run the requested scenario')
         report['instrumentation_result']=expected
         if args.recording and not args.package.endswith('deat.legacy.preview'):
@@ -371,6 +385,26 @@ def main():
                         record['aac_presentation']=check_audio_presentation(path,audio_source,args.ffmpeg,args.ffprobe,repetitions=2 if index==11 else 1,gap=index==12)
                 artifacts.append(record)
             report['download_artifacts']=artifacts
+        if args.hevc_transport:
+            path=args.output/'synthetic-hevc-recording.mkv'
+            artifact_name='legacy-hevc-recording.b64'
+            if report['hevc_recording']=='recorded_cropped_main':
+                payload=base64.b64decode(adb('shell','run-as',args.package,'cat','files/'+artifact_name,timeout=30).strip(),validate=True)
+                if not payload.startswith(bytes.fromhex('1a45dfa3')) or len(payload)>8*1024*1024:
+                    raise AssertionError('Invalid HEVC recording artifact')
+                path.write_bytes(payload)
+                probe=json.loads(subprocess.check_output([str(args.ffprobe),'-v','error','-count_packets','-show_streams','-of','json',str(path)],timeout=30))
+                video=next((stream for stream in probe['streams'] if stream.get('codec_type')=='video'),{})
+                audio=next((stream for stream in probe['streams'] if stream.get('codec_type')=='audio'),{})
+                if (video.get('codec_name'),video.get('width'),video.get('height'),int(video.get('nb_read_packets',0)))!=('hevc',322,242,60):
+                    raise AssertionError('HEVC recording video track or packet count differs')
+                if (audio.get('codec_name'),int(audio.get('sample_rate',0)),audio.get('channels'),int(audio.get('nb_read_packets',0)))!=('pcm_s16le',44100,2,60):
+                    raise AssertionError('HEVC recording PCM track or packet count differs')
+                subprocess.run([str(args.ffmpeg),'-hide_banner','-loglevel','error','-xerror','-i',str(path),'-map','0:v:0','-map','0:a:0','-f','null','-'],check=True,timeout=60,stdout=subprocess.DEVNULL,stderr=subprocess.PIPE)
+                (args.output/'hevc-ffprobe.json').write_text(json.dumps(probe,indent=2),encoding='utf-8')
+                report['hevc_recording_check']={'video_codec':'hevc','width':322,'height':242,'video_packets':60,'audio_codec':'pcm_s16le','sample_rate':44100,'channels':2,'pcm_packets':60,'independent_decode':'pass','sha256':hashlib.sha256(payload).hexdigest()}
+            elif artifact_name in adb('shell','run-as',args.package,'ls','files',timeout=30).split():
+                raise AssertionError('An unavailable or restricted HEVC recording produced an artifact')
         if args.recording and not args.package.endswith('deat.legacy.preview'):
             payload=base64.b64decode(adb('shell','run-as',args.package,'cat','files/legacy-recording.b64',timeout=30))
             if not payload.startswith(bytes.fromhex('1a45dfa3')):raise AssertionError('Recording artifact was not Matroska')
@@ -428,6 +462,8 @@ def main():
             report.pop('touch_and_dpad_across_receiver_restart',None)
             report['castv2_tls_transport_playback_approval_identity']='pass'
             report['independent_tls']=json.loads((args.output/'host-tls.json').read_text(encoding='utf-8'))
+        if args.hevc_transport:
+            report.pop('touch_and_dpad_across_receiver_restart',None)
         if args.relay_app:
             report.pop('touch_and_dpad_across_receiver_restart',None)
             report['relay_ui_service_av_output_capture_and_arbitration']='pass'
@@ -462,6 +498,14 @@ def main():
         raise
     finally:
         try:
+            if args.hevc_transport and args.package in installed and not (args.output/'synthetic-hevc-recording.mkv').exists():
+                try:
+                    payload=base64.b64decode(adb('shell','run-as',args.package,'cat','files/legacy-hevc-recording.b64',timeout=30).strip(),validate=True)
+                    if payload.startswith(bytes.fromhex('1a45dfa3')) and len(payload)<=8*1024*1024:
+                        (args.output/'diagnostic-hevc-recording.mkv').write_bytes(payload)
+                        report['diagnostic_hevc_recording']='diagnostic-hevc-recording.mkv'
+                except Exception as diagnostic:
+                    report['diagnostic_hevc_recording_error']=type(diagnostic).__name__
             if args.relay_app and args.package in installed:
                 try:report['relay_app_diagnostic']=json.loads(adb('shell','run-as',args.package,'cat','files/legacy-relay-app.json',timeout=30))
                 except Exception as diagnostic:report['relay_app_diagnostic_error']=type(diagnostic).__name__

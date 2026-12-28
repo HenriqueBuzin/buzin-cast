@@ -20,7 +20,7 @@ import java.util.concurrent.atomic.AtomicReference;
 public final class LegacyGestureChecks extends Instrumentation {
     private Activity activity;
     void activeActivity(Activity current) {activity=current;}
-    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp,discovery,mediaSettings,advertisement,orientation;
+    private boolean controls,metadata,systemMedia,url,fcast,dlna,nativeUrl,recording,download,downloadWebm,approval,pin,castV2,https,relay,relayApp,hevcTransport,discovery,mediaSettings,advertisement,orientation;
     private String downloadCaseTimeout;
     @Override public void onCreate(Bundle arguments) {
         androidx.multidex.MultiDex.installInstrumentation(getContext(),getTargetContext());
@@ -43,6 +43,7 @@ public final class LegacyGestureChecks extends Instrumentation {
         mediaSettings=arguments!=null && "media_settings".equals(arguments.getString("checks"));
         discovery=arguments!=null && "discovery".equals(arguments.getString("checks"));
         relayApp=arguments!=null && "relay_app".equals(arguments.getString("checks"));
+        hevcTransport=arguments!=null && "hevc_transport".equals(arguments.getString("checks"));
         metadata=systemMedia || arguments!=null && "metadata".equals(arguments.getString("checks"));
         controls=metadata || arguments!=null && "controls".equals(arguments.getString("checks"));
         super.onCreate(arguments);start();
@@ -78,6 +79,9 @@ public final class LegacyGestureChecks extends Instrumentation {
             } else if(discovery) {
                 LegacyDiscoveryScenario.check(this,activity);
                 result.putString("discovery","usb_no_fallback_wire_listener_retirement_and_launch_policy");
+            } else if(hevcTransport) {
+                LegacyHevcTransportScenario.check(this,activity,result);
+                result.putString("hevc_scenario","authenticated_relay_codec_switch_avc_recovery_mkv_local_playback");
             } else if(relayApp) {
                 LegacyRelayAppScenario.check(this,activity);
                 result.putString("relay_app","tools_service_avc_pcm_surface_focus_native_capture_and_takeover");
