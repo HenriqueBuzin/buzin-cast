@@ -96,6 +96,7 @@
   "rewind": "cd_rewind",
   "save": "tv_edit_save",
   "scaleOriginal": "scale_hundred_percent",
+  "scaleStretch": "scale_stretch",
   "secondsShort": "seconds_short",
   "settingCastV2": "setting_castv2",
   "settingCastV2Help": "setting_castv2_desc",

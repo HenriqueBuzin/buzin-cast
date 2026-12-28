@@ -52,6 +52,7 @@ public:
   void setMirrorHevcEnabled(bool enabled) override;
   double getVideoMargin() override;
   void setVideoMargin(double percent) override;
+  bool setVideoScaling(double tag, std::string mode, double zoom, double dstWidth, double dstHeight) override;
   double startAirPlayVideo(double width, double height, double fps, bool hevc) override;
   double startAirPlayCombined(double width, double height, double fps, bool hevc) override;
   bool supportsMediaSaving() override;

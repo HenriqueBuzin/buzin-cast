@@ -34,7 +34,13 @@ kepler_add_turbo_module_library(BuzinNetwork SHARED
   kepler/AutoLinkInit.cpp)
 target_compile_definitions(BuzinNetwork PRIVATE BUZIN_MEDIA_SAVING=$<BOOL:${BUZIN_MEDIA_SAVING}>)
 target_link_options(BuzinNetwork PRIVATE "LINKER:--no-undefined" "LINKER:-z,defs")
-apmf_add_idl_import_library(BuzinMediaIdl PACKAGES com.amazon.kepler.w3cmedia)
+# The legacy 1.1 runtime has no native lookup by React view tag.
+file(STRINGS "${_manifest}" _legacy_runtime REGEX "^runtime-module[ \t]*=[ \t]*\"/com[.]amazon[.]kepler[.]keplerscript[.]runtime[.]loader_2@")
+set(_media_interfaces com.amazon.kepler.w3cmedia)
+if(NOT _legacy_runtime)
+  list(APPEND _media_interfaces com.amazon.kepler.uitoolkit.react)
+endif()
+apmf_add_idl_import_library(BuzinMediaIdl PACKAGES ${_media_interfaces})
 target_link_libraries(BuzinNetwork PRIVATE BuzinMediaIdl)
 target_sources(BuzinNetwork PRIVATE kepler/turbo-modules/MsseAudioPlayer.cpp
   kepler/turbo-modules/AirPlayAudioWorker.cpp kepler/turbo-modules/AirPlayVideoWorker.cpp)

@@ -1,10 +1,22 @@
 # Retomada — 28 de dezembro de 2026
 
+## Enquadramento na tela cheia do Vega
+
+O build 71 acrescenta pinça com dois dedos para vídeos com duração conhecida.
+O controle e o toque mudam o enquadramento. No Vega 1.2 e 2.0, Esticar
+ocupa toda a área disponível e a pinça permite ampliar além dos limites
+da tela. O Vega 1.1 mantém Ajustar, Preencher e 100% com redução até 25%
+nos modos ajustáveis. Passaram 245 testes Jest, nove testes de leitura
+de quadros, TypeScript e lint. O ensaio no simulador mede um vídeo 4:3
+em movimento, confere a pausa entre as mudanças e verifica a retomada.
+Veja [Tela cheia, enquadramento e pinça](VEGA_HANDOFF.md#tela-cheia-enquadramento-e-pinça).
+
 ## Descoberta AirPlay e pareamento no Vega
 
 O build 70 permite escolher vídeo, espelhamento, música e os formatos
-ALAC e AAC do receptor principal. No simulador 2.0, as escolhas persistiram
-ao reabrir o app. A tela de espera e os registros do receptor acompanharam
+ALAC e AAC do receptor principal. Nos simuladores 1.1, 1.2 e 2.0 as escolhas
+persistiram ao reabrir as duas edições. Os 17 cenários de validação do
+receptor passaram. A tela de espera e os registros acompanharam
 as mudanças. O PIN permaneceu obrigatório. A correção para recusas
 intermitentes de pareamento passou em duas rodadas locais de 2.048
 sessões válidas. Passaram também 243 testes Jest, TypeScript e lint.

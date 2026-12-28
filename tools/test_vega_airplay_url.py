@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 import xml.etree.ElementTree as ET
 from vega_receiver_navigation import open_receiver
+from vega_video_scale import expected_sizes, measure_video, scale_fixture
 from legacy_download_timing import check_audio_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,6 +151,9 @@ def main():
                         help='Verify fullscreen controls and Back with an indexed MP4 at least 16 seconds long')
     parser.add_argument('--fullscreen-touch', action='store_true',
                         help='Include --fullscreen and drag the seek bar using the Appium layout on the VVD')
+    parser.add_argument('--fullscreen-scale', action='store_true',
+                        help='Include --fullscreen-touch, check the available framing modes and pinch on a synthetic MP4 '
+                             '(HLS on 1.x, local FFmpeg, isolated VVD, Appium response logging off)')
     parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, *VP8_FIXTURES, 'opus'],
                         help='Save the active on-demand video and verify its MP4')
@@ -161,6 +165,10 @@ def main():
         parser.error('Only the VVD is allowed')
     if not 1 <= args.appium_port <= 65535:
         parser.error('--appium-port must be between 1 and 65535')
+    if args.fullscreen_scale:
+        if args.media_file is not None or args.https_fixture is not None:
+            parser.error('--fullscreen-scale generates its own 4:3 MP4')
+        args.fullscreen_touch = True
     if args.fullscreen_touch:
         args.fullscreen = True
     if args.receiver_port is not None and not 1 <= args.receiver_port <= 65535:
@@ -209,6 +217,16 @@ def main():
     release_download = threading.Event()
     touch_cleanup = ExitStack()
 
+    def run(*command, timeout=30):
+        completed = subprocess.run([sdk, *command], capture_output=True, text=True, env=os.environ.copy(), timeout=timeout)
+        history.append({'args': command, 'exit': completed.returncode, 'stdout': completed.stdout, 'stderr': completed.stderr})
+        if completed.returncode:
+            raise RuntimeError(completed.stderr or completed.stdout)
+        return completed.stdout
+
+    def shell(*command):
+        return run('exec', 'vda', '-s', args.serial, 'shell', *command)
+
     fixture_dir = ROOT / 'fireos3-probe/src/main/assets/download_formats'
     conversion_fixture = (VORBIS_FIXTURES | VP8_FIXTURES).get(args.download)
     converted_fixture = None
@@ -223,9 +241,18 @@ def main():
         if codec != 'opus':
             parser.error('--download opus requires an Opus audio track')
     content = b''
-    if args.https_fixture is None:
-        content = (DEFAULT_MEDIA_FILE if converted_fixture else args.media_file or DEFAULT_MEDIA_FILE).read_bytes()
+    scale_files = {}
     location = converted_fixture.name if converted_fixture else {'hls': 'movie.m3u8', 'dash': 'movie.mpd'}.get(args.download, 'playback-sample.mp4')
+    if args.fullscreen_scale:
+        version = re.search(r'^OS_VERSION="?([\d.]+)"?\s*$', shell('cat', '/etc/os-release'), re.M)
+        if not version:
+            raise RuntimeError('Cannot identify the virtual device OS')
+        result['osVersion'] = version[1]
+        hls = version[1].startswith('1.')
+        scale_files = scale_fixture(hls)
+        location = 'scale.m3u8' if hls else 'scale.mp4'
+    elif args.https_fixture is None:
+        content = (DEFAULT_MEDIA_FILE if converted_fixture else args.media_file or DEFAULT_MEDIA_FILE).read_bytes()
     adaptive_types = {'.m3u8': 'application/vnd.apple.mpegurl', '.mpd': 'application/dash+xml',
                       '.ts': 'video/mp2t', '.mp4': 'video/mp4', '.m4s': 'video/iso.segment'}
 
@@ -238,7 +265,10 @@ def main():
             self.serve(True)
         def serve(self, body):
             filename = self.path.removeprefix('/')
-            if filename == 'playback-sample.mp4' and not args.reverse_hls:
+            if filename in scale_files:
+                source = scale_files[filename]
+                content_type = adaptive_types[Path(filename).suffix]
+            elif filename == 'playback-sample.mp4' and not args.reverse_hls and not scale_files:
                 source = content
                 content_type = 'video/mp4'
             elif converted_fixture and filename == location:
@@ -290,16 +320,6 @@ def main():
         server = ThreadingHTTPServer(('127.0.0.1', 40881), Media)
         threading.Thread(target=server.serve_forever, daemon=True).start()
 
-    def run(*command, timeout=30):
-        completed = subprocess.run([sdk, *command], capture_output=True, text=True, env=os.environ.copy(), timeout=timeout)
-        history.append({'args': command, 'exit': completed.returncode, 'stdout': completed.stdout, 'stderr': completed.stderr})
-        if completed.returncode:
-            raise RuntimeError(completed.stderr or completed.stdout)
-        return completed.stdout
-
-    def shell(*command):
-        return run('exec', 'vda', '-s', args.serial, 'shell', *command)
-
     def appium(path, body=None, method=None):
         call = Request(f'http://127.0.0.1:{args.appium_port}{path}',
                        data=json.dumps(body).encode() if body is not None else None,
@@ -307,23 +327,25 @@ def main():
         with build_opener(ProxyHandler({})).open(call, timeout=20) as response:
             return json.load(response)['value']
 
-    def seek_bar_bounds():
+    def fullscreen_bounds(identifier, visible=True):
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             tree = ET.fromstring(appium(f'/session/{touch_session}/source'))
             app = tree.find(f".//app[@appName='{package_id}']")
             if app is not None:
-                bar = app.find(".//*[@test_id='fullscreen-seek']")
-                if bar is None:
-                    bar = app.find(".//*[@role='slider']")
-                if bar is None:
-                    bar = app.find(".//*[@role='adjustable']")
-                if bar is not None:
-                    bounds = {key: int(bar.attrib[key]) for key in ('x', 'y', 'width', 'height')}
+                node = app.find(f".//*[@test_id='{identifier}']")
+                if identifier == 'fullscreen-seek' and node is None:
+                    node = app.find(".//*[@role='slider']")
+                    if node is None:
+                        node = app.find(".//*[@role='adjustable']")
+                if not visible and node is None:
+                    return
+                if visible and node is not None:
+                    bounds = {key: int(node.attrib[key]) for key in ('x', 'y', 'width', 'height')}
                     if min(bounds['width'], bounds['height']) > 0:
                         return bounds
-            time.sleep(0.2)
-        raise RuntimeError('Appium could not find the visible fullscreen seek bar')
+            time.sleep(0.1)
+        raise RuntimeError(f'Appium did not observe {identifier} with visible={visible}')
 
     def download_files():
         files = shell('-c', component, 'if test -d /data/downloads; then ls /data/downloads; fi')
@@ -372,7 +394,7 @@ def main():
         return {'sender': sender, 'native': native}
 
     def drag_seek_bar(duration):
-        bounds = seek_bar_bounds()
+        bounds = fullscreen_bounds('fullscreen-seek')
         result['checks']['fullscreenSeekBounds'] = bounds
         y = bounds['y'] + bounds['height'] // 2
         start = bounds['x'] + round(bounds['width'] * 3 / duration)
@@ -385,6 +407,84 @@ def main():
         ):
             shell('inputd-cli', 'swipe', str(source), str(y), str(destination), str(y))
             result['checks'][label] = paused_position(target, label)
+
+    def check_fullscreen_scale():
+        viewport = fullscreen_bounds('fullscreen-video')
+        sizes = expected_sizes(viewport)
+        observed = result['checks']['fullscreenScale'] = {'viewport': viewport}
+
+        def capture(label, expected=None):
+            # Only keep measured dimensions. Never write the UI or images to disk.
+            if fullscreen_bounds('fullscreen-video') != viewport:
+                raise RuntimeError('The gesture layer moved with the video')
+            png = base64.b64decode(appium(f'/session/{touch_session}/screenshot'), validate=True)
+            measured = observed[label] = measure_video(png, viewport)
+            if expected and any(abs(a - b) > b * 0.03 for a, b in zip(measured, expected)):
+                raise RuntimeError(f'{label}: expected video size {expected}, observed {measured}')
+            return measured
+
+        def wait_indicator():
+            fullscreen_bounds('fullscreen-scale-indicator')
+            fullscreen_bounds('fullscreen-scale-indicator', visible=False)
+
+        # The system compositor retains the last decoded frame while paused.
+        # Verify each choice on fresh frames without changing the held time.
+        def resume():
+            request('POST', '/rate?value=1')
+            wait(lambda state: state.get('rate', 0) > 0 and state.get('position', 0) > 3.4)
+
+        def hold():
+            request('POST', '/rate?value=0')
+            wait(lambda state: state.get('rate') == 0)
+            request('POST', '/scrub?position=3')
+            paused_position(3, 'paused after scaling')
+
+        resume()
+        initial = capture('fit', sizes['fit'])
+        # Pinch inward during playback. The VVD accepts simultaneous pointer
+        # paths in one swipe. The Appium driver serialises them into two taps.
+        y = viewport['y'] + round(0.4 * viewport['height'])
+
+        def pinch(start, end, label):
+            path = []
+            for fraction in (start, end, 1 - start, 1 - end):
+                path.extend((str(viewport['x'] + round(fraction * viewport['width'])), str(y)))
+            shell('inputd-cli', 'swipe', *path)
+            # The zoom percentage only appears while the fingers are down.
+            time.sleep(0.35)
+            measured = capture(label)
+            ratios = [a / b for a, b in zip(measured, initial)]
+            if abs(ratios[0] - ratios[1]) > 0.04:
+                raise RuntimeError(f'Pinch changed the aspect ratio: {initial} -> {measured}')
+            return ratios[0]
+
+        before = info()
+        started = time.monotonic()
+        if not 0.55 < pinch(0.30, 0.375, 'pinch') < 0.72:
+            raise RuntimeError('Pinch did not shrink the video to about 62.5%')
+        if result['osVersion'] != '1.1' and not 1.10 < pinch(0.40, 0.30, 'zoomIn') < 1.40:
+            raise RuntimeError('Reverse pinch did not enlarge the video to about 125%')
+        after = info()
+        elapsed = time.monotonic() - started
+        advanced = after['position'] - before['position']
+        if after['rate'] <= 0 or advanced < 0.3 or abs(advanced - elapsed) > 1:
+            raise RuntimeError('Pinching paused or jumped the playback clock')
+        observed['pinchPlaying'] = wait_native_playback(
+            lambda state: state['state'] == 'playing' and abs(state['seconds'] - after['position']) < 1,
+            'continuous playback after pinch')
+        hold()
+
+        # Changing the scale must clear the previous pinch zoom.
+        modes = ('crop', 'original', 'fit') if result['osVersion'] == '1.1' else ('stretch', 'crop', 'original', 'fit')
+        for mode in modes:
+            button = fullscreen_bounds('fullscreen-scale')
+            shell('inputd-cli', 'touch', str(button['x'] + button['width'] // 2),
+                  str(button['y'] + button['height'] // 2), 'short')
+            wait_indicator()
+            paused_position(3, mode)
+            resume()
+            capture('fitAgain' if mode == 'fit' else mode, sizes[mode])
+            hold()
 
     def set_volume(sequence, db, gain):
         log_path = args.output / 'receiver-stream.log'
@@ -608,6 +708,8 @@ def main():
                     result['checks'][label] = paused_position(target, label)
                 if args.fullscreen_touch:
                     drag_seek_bar(held['duration'])
+                if args.fullscreen_scale:
+                    check_fullscreen_scale()
                 shell('inputd-cli', 'button_press', 'KEY_BACK')
                 result['checks']['fullscreenBack'] = paused_position(3, 'fullscreenBack')
             if args.seek_keys:

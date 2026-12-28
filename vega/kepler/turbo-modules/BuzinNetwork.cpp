@@ -4,6 +4,7 @@
 #include "NetworkProbe.h"
 #include "ReceiverSettings.h"
 #include "ProtocolProbe.h"
+#include <algorithm>
 #include <cerrno>
 #include <cmath>
 #include <cstdio>
@@ -16,6 +17,18 @@
 #include <stdexcept>
 #include <random>
 #include <openssl/evp.h>
+#if __has_include(<apmf/iface/com/amazon/kepler/uitoolkit/react/IReactModule.h>)
+#include <apmf/process.h>
+#include <apmf/ptr.h>
+#include <apmf/iface/com/amazon/kepler/graphics/IMediaSurface2.h>
+#include <apmf/iface/com/amazon/kepler/graphics/IWindow.h>
+#include <apmf/iface/com/amazon/kepler/uitoolkit/view/IKeplerWindowProvider.h>
+#include <apmf/iface/com/amazon/kepler/graphics/ScalingMode.h>
+#include <apmf/iface/com/amazon/kepler/uitoolkit/react/IReactModule.h>
+#include <apmf/iface/com/amazon/kepler/uitoolkit/react/IUIManager.h>
+#include <apmf/iface/com/amazon/kepler/uitoolkit/view/IKeplerMediaSurfaceProvider.h>
+#include <apmf/iface/com/amazon/kepler/uitoolkit/view/IView.h>
+#endif
 
 namespace BuzinNetworkTurboModule {
 namespace {
@@ -107,6 +120,62 @@ bool BuzinNetwork::getMirrorHevcEnabled() {return readBooleanSetting(MirrorHevcP
 void BuzinNetwork::setMirrorHevcEnabled(bool enabled) {writeBooleanSetting(MirrorHevcPath, enabled);}
 double BuzinNetwork::getVideoMargin() {return readVideoMargin("/data/video-margin");}
 void BuzinNetwork::setVideoMargin(double percent) {writeVideoMargin("/data/video-margin", percent);}
+bool BuzinNetwork::setVideoScaling(double tag, std::string mode, double zoom, double dstWidth, double dstHeight) {
+#if __has_include(<apmf/iface/com/amazon/kepler/uitoolkit/react/IReactModule.h>)
+  namespace ui = apmf::iface::com::amazon::kepler::uitoolkit;
+  using namespace apmf::iface::com::amazon::kepler::graphics;
+  if (!(dstWidth > 0 && dstHeight > 0 && dstWidth <= 16384 && dstHeight <= 16384)) return false;
+  if (!std::isfinite(zoom) || zoom < 1 || zoom > 4) return false;
+  if (!std::isfinite(tag) || tag <= 0 || tag > std::numeric_limits<uint32_t>::max() || std::floor(tag) != tag)
+    return false;
+  // The JS "strech" mode keeps the aspect ratio on Vega. FIT_TO_DST_RECT
+  // instead scales both axes independently, as the player requests.
+  auto scaling = ScalingMode::FIT_TO_DST_RECT_ASPECT_RATIO;
+  if (mode == "stretch") scaling = ScalingMode::FIT_TO_DST_RECT;
+  else if (mode == "fill") scaling = ScalingMode::BEST_FILL;
+  else if (mode != "fit") return false;
+  try {
+    // Look up each mounted view by React tag. Never retain a handle across
+    // surface destruction or a playback session change.
+    auto component = apmf::GetProcessObject()->tryGetComponent("/com.amazon.kepler.uitoolkit.react");
+    if (!component) return false;
+    auto react = component.TryQueryInterface<ui::react::IReactModule>();
+    if (!react) return false;
+    auto manager = react->getUIManager();
+    if (!manager) return false;
+    auto view = manager->tryGetViewFromTag(static_cast<uint32_t>(tag));
+    if (!view) return false;
+    auto provider = view.TryQueryInterface<ui::view::IKeplerMediaSurfaceProvider>();
+    if (!provider) return false;
+    auto surface = provider->getMediaSurface();
+    if (!surface) return false;
+    auto scalable = surface.TryQueryInterface<IMediaSurface2>();
+    if (!scalable) return false;
+    scalable->setScalingMode(scaling);
+    // Magnify a centred region of the video child window. Resizing its
+    // layout beyond the display would clamp the decoder to the screen.
+    auto windows = view.TryQueryInterface<ui::view::IKeplerWindowProvider>();
+    if (!windows) return false;
+    auto window = windows->getWindow();
+    if (!window) return false;
+    window->setSize(static_cast<int>(dstWidth), static_cast<int>(dstHeight));
+    const auto width = window->getWidth();
+    const auto height = window->getHeight();
+    if (width < 2 || height < 2) return false;
+    const auto w = std::max(1, static_cast<int>(std::round(width / zoom)));
+    const auto h = std::max(1, static_cast<int>(std::round(height / zoom)));
+    return window->setViewportSource((width - w) / 2, (height - h) / 2, w, h);
+  } catch (...) {return false;}
+#else
+  // The Vega 1.1 SDK has no React view lookup API.
+  (void)tag;
+  (void)mode;
+  (void)zoom;
+  (void)dstWidth;
+  (void)dstHeight;
+  return false;
+#endif
+}
 double BuzinNetwork::startAirPlayVideo(double width, double height, double fps, bool hevc) {
   return startMirror(width, height, fps, false, hevc);
 }

@@ -17,6 +17,7 @@ export type PlaybackState =
 export type PlaybackSnapshot = {
   state: PlaybackState;
   seconds: number;
+  sourceId?: number;
   retryAttempt?: number;
   duration?: number;
   seekRange?: {start: number; end: number};
@@ -74,6 +75,8 @@ export function createPlaybackSession(
   let initialized = false;
   let surface: string | undefined;
   let sourceGeneration = 0;
+  // Network retries keep the presentation of the current video.
+  let sourceId = 0;
   let sourceStarted = false;
   let sourceReady = false;
   let adaptive: ReturnType<typeof createAdaptivePlayback> | undefined;
@@ -130,6 +133,7 @@ export function createPlaybackSession(
     cancelRetry();
     retryAttempt = 0;
     currentSource = source;
+    ++sourceId;
     mediaSessionId = mediaControls && !source.liveMirror ? allocateMediaControlId() : 0;
     position = source.position || undefined;
     speed = source.speed;
@@ -309,6 +313,7 @@ export function createPlaybackSession(
     } else {
       snapshot = {state, seconds: snapshot.seconds};
     }
+    if (controls && hasSource && sourceId) {snapshot.sourceId = sourceId;}
     try {
       Network.recordPlaybackState(state, snapshot.seconds);
     } catch {

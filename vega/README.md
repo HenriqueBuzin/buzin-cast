@@ -455,7 +455,34 @@ com pelo menos cinco segundos. Passe `--edition deat` para usar a edição
 regional. Use `--reverse-hls` para exercitar a troca de playlists pelo
 canal reverso e a reprodução dos segmentos sintéticos.
 
-O script recusa TVs físicas. Exercita o controle real, os oito resultados
+### Enquadramento e zoom no vídeo
+
+Na tela cheia, o botão de enquadramento alterna entre **Ajustar**,
+**Esticar**, **Preencher** e **100%**. Ajustar preserva a imagem inteira.
+Esticar ocupa a área disponível alterando a proporção. Preencher mantém
+a proporção e corta as bordas que sobrarem. O último modo usa as dimensões
+originais. Em vídeos com duração conhecida, junte ou afaste dois dedos
+para variar o zoom entre 25% e 400% nos modos ajustáveis. Trocar de modo
+desfaz o zoom. O modo **100%** mantém o tamanho original. Se o vídeo estiver
+pausado, o reprodutor pode aplicar o novo enquadramento ao retomar.
+
+O Vega 1.1 permite **Ajustar**, **Preencher** e **100%**. Nos modos
+ajustáveis a pinça vai de 25% até o tamanho da janela. Essa versão
+não oferece a interface que permite ao app esticar a imagem ou ampliar
+uma região central. As legendas e a barra de controle mantêm o tamanho.
+
+Para medir a imagem no VVD, use FFmpeg local e o Appium com o registro
+das respostas desativado. O teste gera um vídeo 4:3 de 30 segundos e
+mede a marca central em memória. No sistema 2.0 usa MP4. Nos sistemas
+1.1 e 1.2 usa HLS local. Ajuste o pacote e a porta conforme o ambiente.
+
+```sh
+python3 tools/test_vega_airplay_url.py --serial emulator-5554 \
+  --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
+  --fullscreen-scale --appium-port 4723 --output build/vega-fullscreen-scale
+```
+
+O roteiro geral `tools/test_vega.py` recusa TVs físicas. Exercita o controle real, os oito resultados
 nativos, consulta de mídia, Sobre/Voltar e repetição. Resultados e comandos ficam
 no diretório indicado. Também verifica a amostra local, pausa/retomada,
 fim, reabertura e segundo plano. Os relatórios do sandbox

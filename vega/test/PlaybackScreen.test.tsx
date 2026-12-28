@@ -2,6 +2,7 @@ import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
 import {AppState, AppStateStatus} from 'react-native';
 import PlaybackScreen from '../src/PlaybackScreen';
+import VideoPlayerView from '../src/VideoPlayerView';
 import {createPlaybackSession, PlaybackSnapshot} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import {encode} from 'base-64';
@@ -24,6 +25,7 @@ jest.mock('@amazon-devices/react-native-kepler', () => ({
 jest.mock('../src/playbackSession', () => ({MEDIA_SEEK_STEP_SECONDS: 10, createPlaybackSession: jest.fn()}));
 
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
+  getVegaOsVersion: jest.fn(() => '2.0'),
   startSubtitleUpload: jest.fn(),
   pollSubtitleUpload: jest.fn(),
   stopSubtitleUpload: jest.fn(),
@@ -132,9 +134,17 @@ test('a tela cheia usa a janela de busca, mantém os atalhos e sai ao terminar',
     fireEvent.press(screen.getByText('+0.1'));
     expect(setSpeed).toHaveBeenCalledWith(1.1);
     act(() => exitFullscreenRef.current?.());
-    fireEvent.press(screen.getByText('Ajustar'));
-    expect(screen.getByText('Preencher')).toBeTruthy();
-    act(() => jest.advanceTimersByTime(4100));
+    const scale = () => screen.getByTestId('fullscreen-scale');
+    expect(scale()).toHaveAccessibleName('Ajustar');
+    for (const label of ['Esticar', 'Preencher', '100%', 'Ajustar']) {
+      fireEvent.press(scale());
+      expect(scale()).toHaveAccessibleName(label);
+      act(() => jest.advanceTimersByTime(999));
+      expect(screen.getByTestId('fullscreen-scale-indicator')).toHaveTextContent(label);
+    }
+    act(() => jest.advanceTimersByTime(1));
+    expect(screen.queryByTestId('fullscreen-scale-indicator')).toBeNull();
+    act(() => jest.advanceTimersByTime(3100));
     expect(screen.queryByText('Pausar')).toBeNull();
     for (const key of ['Right', 'Left', 'Select']) {
       act(() => {
@@ -152,6 +162,87 @@ test('a tela cheia usa a janela de busca, mantém os atalhos e sai ao terminar',
     screen.unmount();
     subscription.mockRestore();
     jest.useRealTimers();
+  }
+});
+
+test('a pinça exige duração, limita o zoom e não aciona o toque simples ao soltar', () => {
+  const onTogglePause = jest.fn();
+  const player = (duration?: number, sourceId = 1) => (
+    <VideoPlayerView ready onCreated={jest.fn()} onDestroyed={jest.fn()} caption="Legenda"
+      fullscreen={{snapshot: {state: 'playing', seconds: 1, duration, sourceId}, onTogglePause, onExit: jest.fn()}} />
+  );
+  const screen = render(player());
+  const video = () => screen.getByTestId('fullscreen-video');
+  const indicator = () => screen.queryByTestId('fullscreen-scale-indicator');
+  const touch = (event: string, ...positions: number[]) =>
+    fireEvent(video(), event, {nativeEvent: {touches: positions.map(pageX => ({pageX, pageY: 120}))}});
+  const pinch = (distance: number) => {
+    touch('touchStart', 200);
+    touch('touchStart', 200, 300);
+    touch('touchMove', 200, 200 + distance);
+  };
+
+  pinch(200);
+  expect(indicator()).toBeNull();
+  touch('touchEnd');
+  screen.rerender(player(90));
+  pinch(200);
+  expect(indicator()).toHaveTextContent('200%');
+  touch('touchEnd', 200);
+  expect(indicator()).toBeNull();
+  touch('touchEnd');
+  fireEvent.press(video());
+  expect(screen.getByTestId('fullscreen-scale')).toHaveAccessibleName('Ajustar');
+  expect(screen.getByText('Legenda')).toBeTruthy();
+
+  pinch(150);
+  expect(indicator()).toHaveTextContent('300%');
+  touch('touchMove', 200, 700);
+  expect(indicator()).toHaveTextContent('400%');
+  touch('touchCancel');
+  expect(indicator()).toBeNull();
+  fireEvent.press(screen.getByTestId('fullscreen-scale'));
+  pinch(150);
+  expect(indicator()).toHaveTextContent('150%');
+  touch('touchMove', 200, 210);
+  expect(indicator()).toHaveTextContent('25%');
+  touch('touchEnd');
+  fireEvent.press(screen.getByTestId('fullscreen-scale'));
+  fireEvent.press(screen.getByTestId('fullscreen-scale'));
+  expect(screen.getByTestId('fullscreen-scale')).toHaveAccessibleName('100%');
+  pinch(150);
+  expect(indicator()).toHaveTextContent('100%');
+  touch('touchEnd');
+  screen.rerender(player(90, 2));
+  expect(screen.getByTestId('fullscreen-scale')).toHaveAccessibleName('Ajustar');
+  pinch(150);
+  expect(indicator()).toHaveTextContent('150%');
+  touch('touchEnd');
+  touch('touchStart', 200);
+  touch('touchEnd');
+  fireEvent.press(video());
+  expect(screen.queryByTestId('fullscreen-scale')).toBeNull();
+  expect(onTogglePause).not.toHaveBeenCalled();
+});
+
+test('o Vega 1.1 usa os três modos disponíveis e limita a pinça à área visível', () => {
+  jest.mocked(Network.getVegaOsVersion).mockReturnValueOnce('1.1');
+  const screen = render(<VideoPlayerView ready onCreated={jest.fn()} onDestroyed={jest.fn()}
+    fullscreen={{snapshot: {state: 'paused', seconds: 3, duration: 30}, onTogglePause: jest.fn(), onExit: jest.fn()}} />);
+  const video = screen.getByTestId('fullscreen-video');
+  const touch = (event: string, distance: number) => fireEvent(video, event, {
+    nativeEvent: {touches: [{pageX: 0, pageY: 10}, {pageX: distance, pageY: 10}]},
+  });
+  touch('touchStart', 200);
+  touch('touchMove', 100);
+  expect(screen.getByTestId('fullscreen-scale-indicator')).toHaveTextContent('50%');
+  touch('touchMove', 400);
+  expect(screen.getByTestId('fullscreen-scale-indicator')).toHaveTextContent('100%');
+  fireEvent(video, 'touchEnd', {nativeEvent: {touches: []}});
+  const button = screen.getByTestId('fullscreen-scale');
+  for (const label of ['Preencher', '100%', 'Ajustar']) {
+    fireEvent.press(button);
+    expect(button).toHaveAccessibleName(label);
   }
 });
 

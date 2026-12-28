@@ -1,5 +1,31 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Tela cheia, enquadramento e pinça
+
+O controle e o toque alternam **Ajustar**, **Esticar**, **Preencher** e
+**100%**. A pinça aplica o zoom no centro, sem ampliar as legendas nem os
+controles. O modo escolhido volta a 1× ao trocar de enquadramento. A
+substituição do vídeo reinicia o enquadramento. Uma nova tentativa de
+rede da mesma sessão preserva a escolha.
+
+O SDK chama uma das opções de `strech`. No simulador, ela manteve a
+proporção e deslocou o vídeo. A integração nativa usa a janela de vídeo
+do próprio app para ajustar os eixos e ampliar uma região central.
+O SDK do Vega 1.1 não oferece a consulta da janela pela identificação
+da visualização. Essa versão conserva os três modos originais e permite
+reduzir e voltar ao tamanho da área disponível.
+
+O [teste visual](../vega/README.md#enquadramento-e-zoom-no-vídeo) usa
+um vídeo 480 × 360 com uma marca central. O teste confere a posição em
+pausa e mede a imagem durante a reprodução. O simulador pode manter o
+último quadro até a retomada. O relatório guarda medidas, sem capturas
+da tela. A validação em aparelho físico segue pendente.
+
+A janela de vídeo do Vega conserva o recorte depois de uma ampliação.
+Por isso a pinça reaproveita a superfície e o modo **100%** usa uma
+superfície própria nas versões com recorte. O player e a sessão do emissor
+permanecem ativos. O modo **100%** fixa a imagem no tamanho original.
+
 ## Opções de descoberta AirPlay no receptor principal
 
 No build 70, **Configurações** permite oferecer vídeo por link, espelhamento

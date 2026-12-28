@@ -324,7 +324,24 @@ def main():
             return wait_for('advertisement_' + step, matches)
 
         def open_settings(home, step):
-            touch(home[settings])
+            # A return from the receiver can expose the focused tab while
+            # the menu is still moving. Tap once, using its settled position.
+            previous = center(home[settings]) if settings in home else None
+
+            def stable_home(buttons, _):
+                nonlocal previous
+                if (settings not in buttons or words['back'] in buttons or
+                        not flag(buttons, receive, 'focused') or not flag(buttons, receive, 'selected')):
+                    previous = None
+                    return False
+                position = center(buttons[settings])
+                stable = position == previous
+                previous = position
+                return stable
+
+            current = wait_for('advertisement_' + step + '_home', stable_home)
+            touch(current[settings])
+
             # The VVD omits switches outside the visible scroll area from
             # the accessibility tree. Reveal the group before reading it.
             def loaded(buttons, app):

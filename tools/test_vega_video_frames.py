@@ -4,8 +4,38 @@ from random import Random
 
 if __package__:
     from .vega_video_frames import match_frames
+    from .vega_video_scale import expected_sizes, measure_marker
 else:
     from vega_video_frames import match_frames
+    from vega_video_scale import expected_sizes, measure_marker
+
+
+class MeasureVideoTest(unittest.TestCase):
+    bounds = dict(x=32, y=18, width=576, height=324)
+
+    @staticmethod
+    def frame(width, height, shift=0):
+        # The composited frame may extend vertically beyond the display.
+        left = (640 - width) // 2 + shift
+        red, green = bytes((255, 0, 0)), bytes((0, 255, 0))
+        margin = bytes(left * 3)
+        tail = bytes((640 - left - width) * 3)
+        marked = red * (width // 4) + green * (width // 2) + red * (width // 4)
+        return b''.join(margin + (marked if abs(y - 180) <= height // 4 else red * width) + tail
+                        for y in range(360))
+
+    def test_measures_all_four_framings_behind_controls(self):
+        expected = {'fit': (432, 324), 'stretch': (576, 324), 'crop': (576, 432), 'original': (480, 360)}
+        self.assertEqual(expected_sizes(self.bounds), expected)
+        for mode, size in expected.items():
+            with self.subTest(mode=mode):
+                rgb = self.frame(*size)
+                self.assertEqual(measure_marker(rgb, 640, 360, self.bounds), size)
+
+    def test_rejects_shifted_and_missing_frames(self):
+        for rgb in (self.frame(432, 324, shift=30), bytes(640 * 360 * 3), b''):
+            with self.assertRaises(ValueError):
+                measure_marker(rgb, 640, 360, self.bounds)
 
 
 class MatchFramesTest(unittest.TestCase):
