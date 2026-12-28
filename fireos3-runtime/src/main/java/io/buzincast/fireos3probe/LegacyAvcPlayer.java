@@ -149,6 +149,11 @@ final class LegacyAvcPlayer {
 
     private void processHevc(VideoFrameQueue.Frame frame,StopSignal stop) throws IOException,InterruptedException {
         if(android.os.Build.VERSION.SDK_INT<21)throw new IOException("HEVC decoding unavailable below API21");
+        if(frame.hevcRecoveryConfig!=null) {
+            hevcCollector.restore(frame.hevcRecoveryConfig);
+            if(!frame.hevcRecoveryConfig.matches(hevcConfig))releaseCodec();
+            hevcConfig=frame.hevcRecoveryConfig;
+        }
         HevcConfig received=hevcCollector.accept(frame.data);
         if(!hevcCollector.complete() && hevcConfig!=null) {releaseCodec();hevcConfig=null;}
         if(received!=null && !received.matches(hevcConfig)) {

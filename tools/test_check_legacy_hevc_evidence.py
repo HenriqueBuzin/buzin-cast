@@ -24,3 +24,10 @@ class HevcEvidenceTest(unittest.TestCase):
         for sdk, value in ((17, "decoded_cropped_main"), (17, "no_decoder"), (22, "unsupported_api")):
             with self.assertRaises(AssertionError):
                 hevc_preview_evidence("INSTRUMENTATION_RESULT: hevc_preview=" + value, sdk)
+
+    def test_relay_evidence_is_a_separate_required_line(self):
+        local = "INSTRUMENTATION_RESULT: hevc_preview=decoded_cropped_main\r\n"
+        relay = "INSTRUMENTATION_RESULT: hevc_relay=decoded_cropped_main\r\n"
+        self.assertEqual("decoded_cropped_main", hevc_preview_evidence(local + relay, 22, "hevc_relay"))
+        with self.assertRaises(AssertionError):
+            hevc_preview_evidence(local, 22, "hevc_relay")

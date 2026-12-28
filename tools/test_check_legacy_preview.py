@@ -88,6 +88,7 @@ class PreviewGateTest(unittest.TestCase):
                 if scenario == "media_settings":
                     data["media_settings_runtime"] = "pass"
                     data["hevc_preview"] = "unsupported_api" if api<21 else "decoded_cropped_main"
+                    data["hevc_relay"] = data["hevc_preview"]
                 if scenario == "discovery":
                     data["usb_no_fallback_wire_listener_retirement_and_launch_policy"] = "pass"
                 if scenario == "dlna":
@@ -267,10 +268,18 @@ class PreviewGateTest(unittest.TestCase):
 
     def test_distinguishes_api22_device_without_hevc_decoder(self):
         self.write_reports(PACKAGES[0])
-        self.modify(22, "media_settings", hevc_preview="no_decoder")
+        self.modify(22, "media_settings", hevc_preview="no_decoder", hevc_relay="no_decoder")
         report = self.gate(PACKAGES[0])
         self.assertEqual([], report["errors"])
         self.assertEqual(22, len(report["verified"]))
+
+    def test_requires_hevc_relay_output_matching_local_capability(self):
+        self.write_reports(PACKAGES[0])
+        self.modify(17, "media_settings", hevc_relay=None)
+        self.modify(22, "media_settings", hevc_relay="no_decoder")
+        report = self.gate(PACKAGES[0])
+        self.assertEqual(2, len(report["errors"]))
+        self.assertEqual(20, len(report["verified"]))
 
     def test_requires_wire_advertisements_in_both_apis(self):
         self.write_reports(PACKAGES[0])

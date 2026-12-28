@@ -15,6 +15,10 @@ final class VideoFrameQueue {
     private volatile int relayEpoch;
     private boolean waitingForRelayIdr;
     private AvcConfig relayRecoveryConfig;
+    private final HevcConfig.Collector relayHevcCollector=new HevcConfig.Collector();
+    private HevcConfig relayHevcConfig;
+    private Boolean relayHevc;
+    private boolean relayOutputReady=true;
     private volatile boolean closed;
     private volatile int activeConnections;
     interface Pin {void display(String code);}
@@ -104,14 +108,13 @@ final class VideoFrameQueue {
 
     VideoFrameQueue() { this(null); }
     VideoFrameQueue(boolean recoverRelayOverflow) { this(null,null,null,recoverRelayOverflow,false); }
-    /** Deliberate opt-in for local decoder validation only. Native and relay
-     * sessions keep the default AVC-only path until all consumers support HEVC. */
+    /** Explicit opt-in for a capable relay or local decoder validation.
+     * Native RAOP still uses the default AVC-only constructors. */
     VideoFrameQueue(boolean recoverRelayOverflow,boolean allowHevc) {this(null,null,null,recoverRelayOverflow,allowHevc);}
     VideoFrameQueue(AudioPacketQueue audio) { this(audio,null); }
     VideoFrameQueue(AudioPacketQueue audio, Runnable reset) { this(audio,reset,null); }
     VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror) {this(audio,reset,mirror,false,false);}
     private VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror,boolean recoverRelayOverflow,boolean allowHevc) {
-        if(recoverRelayOverflow && allowHevc)throw new IllegalArgumentException("HEVC relay recovery not supported");
         this.audio=audio;this.reset=reset;this.mirror=mirror;this.recoverRelayOverflow=recoverRelayOverflow;this.allowHevc=allowHevc;
     }
     private void mirrorMode(boolean active) {
@@ -146,10 +149,11 @@ final class VideoFrameQueue {
         final int generation;
         final int relayEpoch;
         final AvcConfig recoveryConfig;
+        final HevcConfig hevcRecoveryConfig;
         final boolean hevc;
-        Frame(byte[] data,long timeNs,int generation,int relayEpoch,AvcConfig recoveryConfig,boolean hevc) {
+        Frame(byte[] data,long timeNs,int generation,int relayEpoch,AvcConfig recoveryConfig,HevcConfig hevcRecoveryConfig,boolean hevc) {
             this.data=data;this.timeNs=timeNs;this.generation=generation;
-            this.relayEpoch=relayEpoch;this.recoveryConfig=recoveryConfig;this.hevc=hevc;
+            this.relayEpoch=relayEpoch;this.recoveryConfig=recoveryConfig;this.hevcRecoveryConfig=hevcRecoveryConfig;this.hevc=hevc;
         }
     }
 
@@ -162,8 +166,18 @@ final class VideoFrameQueue {
         } else if (data.length > MAX_BYTES) {
             failure = "Receiver video queue exceeded its budget";
         } else {
+            if(recoverRelayOverflow && allowHevc) {
+                selectRelayCodec(h265);
+                if(h265)try {
+                    HevcConfig next=relayHevcCollector.accept(data);
+                    if(!relayHevcCollector.complete())relayHevcConfig=null;
+                    else if(next!=null)relayHevcConfig=next;
+                } catch(IllegalArgumentException malformed) {
+                    failure="Invalid HEVC relay packet";
+                }
+            }
             stats.input(generation,data.length,System.nanoTime(),h265);
-            if (frames.size() >= MAX_FRAMES || data.length > MAX_BYTES - bytes) {
+            if (failure==null && (frames.size() >= MAX_FRAMES || data.length > MAX_BYTES - bytes)) {
                 if (!recoverRelayOverflow) {
                     failure = "Receiver video queue exceeded its budget";
                     stats.discarded(generation,1);
@@ -172,13 +186,19 @@ final class VideoFrameQueue {
                 }
             }
             if (failure==null) {
-                if (waitingForRelayIdr && !AvcConfig.containsIdr(data)) {
-                    AvcConfig config=AvcConfig.fromAnnexB(data);
-                    if (config!=null) relayRecoveryConfig=config;
-                    stats.discarded(generation,1);return;
+                if (waitingForRelayIdr) {
+                    boolean ready=h265?relayHevcConfig!=null && HevcConfig.containsRandomAccess(data):AvcConfig.containsIdr(data);
+                    if(!ready) {
+                        if(!h265) {
+                            AvcConfig config=AvcConfig.fromAnnexB(data);
+                            if(config!=null)relayRecoveryConfig=config;
+                        }
+                        stats.discarded(generation,1);return;
+                    }
                 }
                 mirrorMode(true);
-                frames.addLast(new Frame(data,timeNs,generation,relayEpoch,relayRecoveryConfig,h265));
+                HevcConfig recovery=h265 && waitingForRelayIdr?relayHevcConfig:null;
+                frames.addLast(new Frame(data,timeNs,generation,relayEpoch,relayRecoveryConfig,recovery,h265));
                 bytes+=data.length;
                 waitingForRelayIdr=false;
                 relayRecoveryConfig=null;
@@ -188,10 +208,23 @@ final class VideoFrameQueue {
         notifyAll();
     }
 
+    private void selectRelayCodec(boolean hevc) {
+        if(relayHevc!=null && relayHevc==hevc)return;
+        if(relayHevc!=null) {
+            // Never let an old codec's parameter sets cross a codec switch,
+            // even if the decoder worker never sees the intermediate stream.
+            frames.clear();bytes=0;relayEpoch++;generation++;stats.reset(generation);
+            waitingForRelayIdr=true;
+        } else if(hevc)waitingForRelayIdr=true;
+        relayHevc=hevc;relayRecoveryConfig=null;relayHevcConfig=null;relayHevcCollector.reset();
+    }
+
     private void discardRelayBacklog() {
         // Gaps invalidate dependent pictures. Save parameter sets from the
         // newest queued packet that has them, in case the next IDR omits them.
-        for (java.util.Iterator<Frame> iterator=frames.descendingIterator();iterator.hasNext();) {
+        // HEVC keeps a bounded collector of all received parameter sets,
+        // including those already consumed and those dropped during recovery.
+        if(!Boolean.TRUE.equals(relayHevc))for (java.util.Iterator<Frame> iterator=frames.descendingIterator();iterator.hasNext();) {
             Frame frame=iterator.next();
             AvcConfig config=AvcConfig.fromAnnexB(frame.data);
             if (config==null) config=frame.recoveryConfig;
@@ -221,7 +254,7 @@ final class VideoFrameQueue {
         bytes = 0;
         failure = null;
         waitingForRelayIdr=false;
-        relayRecoveryConfig=null;
+        relayRecoveryConfig=null;relayHevcConfig=null;relayHevc=null;relayHevcCollector.reset();
         generation++;stats.reset(generation);
         mirrorMode(false);
         if (reset != null) reset.run();
@@ -230,15 +263,25 @@ final class VideoFrameQueue {
 
     synchronized int generation() { return generation; }
 
+    /** Hold encoded input, not the worker: surface retirement still runs
+     * while the UI has not attached its first Surface. */
+    synchronized void holdRelayOutput() {
+        if(!recoverRelayOverflow)throw new IllegalStateException("Not a relay queue");
+        relayOutputReady=false;
+    }
+    synchronized void activateRelayOutput() {
+        relayOutputReady=true;notifyAll();
+    }
+
     synchronized Frame take(long timeoutMs) throws InterruptedException {
         long remaining = timeoutMs;
         long start = System.nanoTime();
-        while (frames.isEmpty() && !closed && failure == null && remaining > 0) {
+        while ((!relayOutputReady || frames.isEmpty()) && !closed && failure == null && remaining > 0) {
             wait(remaining);
             remaining = timeoutMs - (System.nanoTime() - start) / 1_000_000L;
         }
         if (failure != null) throw new IllegalStateException(failure);
-        if (frames.isEmpty()) return null;
+        if (!relayOutputReady || frames.isEmpty()) return null;
         Frame frame = frames.removeFirst();
         bytes -= frame.data.length;
         return frame;
@@ -253,7 +296,7 @@ final class VideoFrameQueue {
         controls=null;
         media=null;
         frames.clear();
-        relayRecoveryConfig=null;
+        relayRecoveryConfig=null;relayHevcConfig=null;relayHevc=null;relayHevcCollector.reset();
         bytes = 0;
         notifyAll();
     }

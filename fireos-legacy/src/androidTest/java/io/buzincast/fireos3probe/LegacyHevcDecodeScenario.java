@@ -12,7 +12,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Local HEVC proof only; the production RAOP and relay offers remain AVC-only. */
+/** Local HEVC and production relay output proof; RAOP remains AVC-only. */
 public final class LegacyHevcDecodeScenario {
     private static byte[] annex(String... parts) {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -88,4 +88,55 @@ public final class LegacyHevcDecodeScenario {
         }
         return "decoded_cropped_main";
     }
+    public static String checkRelay(Instrumentation runner) throws Exception {
+        // The relay accepts only on API21+ with an installed decoder, even
+        // though the authenticated transport itself can carry the codec bit.
+        byte[] vps=annex("QAEMAf//AWAAAAMAkAAAAwAAAwA8ugJA");
+        byte[] sps=annex("QgEBAWAAAAMAkAAAAwAAAwA8oAqIBAcREZbpKTC8BaAgAAADACAAAAMDIQ==");
+        byte[] pps=annex("RAHAc8CJ");
+        byte[] inter=annex("AgHQCXiDsJgAAKiA");
+        byte[] idr=annex("KAGsdiQr/tyXYJ58Zad/ymfE0AAAAwAAAwAAAwAAAwAAAwAAAwAAAwAArYA=");
+        LegacyRelayPlayback playback=new LegacyRelayPlayback(()->{});
+        AtomicReference<SurfaceTexture> texture=new AtomicReference<>();
+        AtomicBoolean retired=new AtomicBoolean();
+        try {
+            long pts=System.nanoTime();
+            if(Build.VERSION.SDK_INT<21 || !decoderAvailable()) {
+                try {
+                    playback.video(idr,pts,322,242,true);
+                    throw new AssertionError("Relay accepted unavailable HEVC");
+                } catch(IllegalArgumentException expected) {return Build.VERSION.SDK_INT<21?"unsupported_api":"no_decoder";}
+            }
+            playback.video(vps,pts,322,242,true);playback.video(sps,pts+1,322,242,true);
+            playback.video(pps,pts+2,322,242,true);playback.video(idr,pts+3,322,242,true);
+            // Saturate the pre-Surface queue with dependent pictures. The next
+            // bare IDR must recover using the separately delivered parameters.
+            for(int i=0;i<VideoFrameQueue.MAX_FRAMES;i++)playback.video(inter,pts+4+i,322,242,true);
+            if(playback.videoStats().drops<VideoFrameQueue.MAX_FRAMES || playback.decodedFrames!=0)
+                throw new AssertionError("Relay did not bound the pre-Surface HEVC queue");
+            runner.runOnMainSync(()->{
+                SurfaceTexture target=new SurfaceTexture(0);target.setDefaultBufferSize(322,242);texture.set(target);
+                playback.surface(new Surface(target),()->retired.set(true));
+            });
+            long base=System.nanoTime();
+            for(int i=0;i<20 && playback.decodedFrames==0 && playback.failure==null;i++) {
+                playback.video(idr,base+i*40_000_000L,322,242,true);
+                SystemClock.sleep(80);
+            }
+            long until=SystemClock.elapsedRealtime()+10000;
+            while(playback.decodedFrames==0 && playback.failure==null && SystemClock.elapsedRealtime()<until)SystemClock.sleep(20);
+            if(playback.failure!=null)throw new AssertionError("HEVC relay output failed",playback.failure);
+            if(playback.decodedFrames==0 || playback.width!=322 || playback.height!=242 || !playback.videoStats().hevc)
+                throw new AssertionError("HEVC relay failed to decode after pre-Surface overflow");
+            return "decoded_cropped_main";
+        } finally {
+            playback.close();
+            long until=SystemClock.elapsedRealtime()+7000;
+            while(!playback.closed && SystemClock.elapsedRealtime()<until)SystemClock.sleep(20);
+            if(!playback.closed || (texture.get()!=null && !retired.get()))
+                throw new AssertionError("HEVC relay did not retire output");
+            if(texture.get()!=null)runner.runOnMainSync(()->texture.get().release());
+        }
+    }
+
 }

@@ -73,6 +73,9 @@ final class HevcConfig {
     private static void checkSize(byte[] data) {
         if(data==null || data.length==0 || data.length>VideoFrameQueue.MAX_BYTES)
             throw new IllegalArgumentException("Invalid HEVC packet size");
+        int start=startCode(data,0);
+        if(start<0)throw new IllegalArgumentException("Missing HEVC Annex-B start code");
+        for(int i=0;i<start;i++)if(data[i]!=0)throw new IllegalArgumentException("Invalid leading HEVC data");
     }
     static boolean containsRandomAccess(byte[] data) {return containsPicture(data,true);}
     static boolean containsPicture(byte[] data) {return containsPicture(data,false);}
@@ -92,6 +95,7 @@ final class HevcConfig {
     static final class Collector {
         private byte[] vps,sps,pps;
         void reset() {vps=sps=pps=null;}
+        void restore(HevcConfig config) {vps=config.vps.clone();sps=config.sps.clone();pps=config.pps.clone();}
         boolean complete() {return vps!=null && sps!=null && pps!=null;}
         HevcConfig accept(byte[] data) {
             checkSize(data);

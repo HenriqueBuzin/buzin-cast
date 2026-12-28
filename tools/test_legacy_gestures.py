@@ -34,14 +34,14 @@ def uninstall_verified(adb, package):
     raise RuntimeError('Could not verify removal of test APK '+package) from last_error
 
 
-def hevc_preview_evidence(result, sdk):
+def hevc_preview_evidence(result, sdk, key="hevc_preview"):
     # adb shell commonly uses CRLF, even on a Linux host. Require exactly one
     # complete, SDK-appropriate result line without normalizing its value.
-    prefix = 'INSTRUMENTATION_RESULT: hevc_preview='
+    prefix = 'INSTRUMENTATION_RESULT: ' + key + '='
     values = [line[len(prefix):] for line in result.splitlines() if line.startswith(prefix)]
     valid = ('unsupported_api',) if sdk < 21 else ('decoded_cropped_main', 'no_decoder')
     if len(values) != 1 or values[0] not in valid:
-        raise AssertionError('Missing actual local HEVC capability/decode evidence')
+        raise AssertionError('Missing actual HEVC capability/decode evidence: ' + key)
     return values[0]
 
 
@@ -241,6 +241,9 @@ def main():
         if args.media_settings:expected='media_settings=manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc'
         if args.media_settings:
             report['hevc_preview']=hevc_preview_evidence(result,args.device_sdk)
+            report['hevc_relay']=hevc_preview_evidence(result,args.device_sdk,'hevc_relay')
+            if report['hevc_relay']!=report['hevc_preview']:
+                raise AssertionError('Local and relay HEVC capability evidence disagree')
         if args.discovery:expected='discovery=usb_no_fallback_wire_listener_retirement_and_launch_policy'
         if args.approval:expected='approval=native_fcast_dlna_allow_deny_timeout_stop_background_and_protocol_grants'
         if args.pin:expected='pin=native_srp_proofs_ui_txt_background_disabled_and_stop'

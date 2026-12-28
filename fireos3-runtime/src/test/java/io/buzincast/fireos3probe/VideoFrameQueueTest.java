@@ -179,6 +179,17 @@ public class VideoFrameQueueTest {
         assertThrows(IllegalStateException.class, () -> queue.take(1));
     }
 
+    @Test public void relaySurfaceHoldPreservesBoundedAvcAndCanCloseWithoutActivation() throws Exception {
+        VideoFrameQueue queue=new VideoFrameQueue(true);
+        queue.holdRelayOutput();
+        byte[] frame={0,0,1,0x65,1};
+        queue.onVideoData(frame,0,false);assertNull(queue.take(0));
+        queue.activateRelayOutput();assertSame(frame,queue.take(0).data);
+        queue.holdRelayOutput();queue.onVideoData(frame,1,false);
+        FutureTask<VideoFrameQueue.Frame> pending=new FutureTask<>(()->queue.take(10000));
+        new Thread(pending).start();queue.close();
+        assertNull(pending.get(1,TimeUnit.SECONDS));
+    }
     @Test public void closingWakesWaitingDecoderAndRejectsLateCallbacks() throws Exception {
         VideoFrameQueue queue = new VideoFrameQueue();
         FutureTask<VideoFrameQueue.Frame> read = new FutureTask<>(() -> queue.take(10000));

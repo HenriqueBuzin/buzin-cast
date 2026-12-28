@@ -73,6 +73,7 @@ public final class LegacyGestureChecks extends Instrumentation {
             } else if(mediaSettings) {
                 LegacyMediaSettingsScenario.check(this,activity);
                 result.putString("hevc_preview",io.buzincast.fireos3probe.LegacyHevcDecodeScenario.check(this));
+                result.putString("hevc_relay",io.buzincast.fireos3probe.LegacyHevcDecodeScenario.checkRelay(this));
                 result.putString("media_settings","manual_resolution_fps_live_audio_buffer_and_preserved_surface_fullscreen_live_picture_fit_calibration_connected_idle_preview_real_stream_diagnostics_live_hardware_output_buffer_aligned_frame_pacing_effective_software_audio_api_gated_decoder_hints_focus_safe_calibration_local_hevc");
             } else if(discovery) {
                 LegacyDiscoveryScenario.check(this,activity);

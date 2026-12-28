@@ -9,7 +9,7 @@ import java.util.ArrayDeque;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
-/** Owned API17 AVC/PCM output for authenticated Buzin relay packets. */
+/** Owned AVC/HEVC (API21+) and PCM output for authenticated Buzin relay packets. */
 public final class LegacyRelayPlayback implements java.io.Closeable {
     public interface Listener {void changed();}
     private static final int AUDIO_BYTES=256*1024,AUDIO_PACKETS=64;
@@ -21,12 +21,11 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
     private final AtomicBoolean closing=new AtomicBoolean();
     private final AtomicInteger retired=new AtomicInteger();
     private final AudioPlaybackClock clock=new AudioPlaybackClock();
-    private final VideoFrameQueue queue=new VideoFrameQueue(true);
+    private final boolean hevcAvailable=LegacyHevcCapability.decoderAvailable();
+    private final VideoFrameQueue queue=new VideoFrameQueue(true,hevcAvailable);
     private final ArrayDeque<Pcm> audio=new ArrayDeque<>();
     private int audioBytes;
     private boolean activated;
-    private byte[] priming;
-    private long primingPts;
     private final LegacyAvcPlayer video;
     private final Thread videoWorker,audioWorker;
     public volatile long decodedFrames,writtenFrames,playedFrames;
@@ -37,6 +36,7 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
     public volatile Exception failure;
     public LegacyRelayPlayback(Listener listener) {
         this.listener=listener;
+        queue.holdRelayOutput();
         video=new LegacyAvcPlayer(null,queue,new LegacyAvcPlayer.Listener() {
             @Override public void decodedFrame() {if(decodedFrames++==0)listener.changed();}
             @Override public void resized(int w,int h) {width=w;height=h;listener.changed();}
@@ -57,7 +57,7 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
     public synchronized void surface(Surface surface,Runnable retired) {
         if(closing.get()) {if(surface!=null)surface.release();if(retired!=null)retired.run();return;}
         video.setSurface(surface,retired);
-        if(surface!=null && !activated) {activated=true;if(priming!=null) {queue.onVideoData(priming,primingPts,false);priming=null;}}
+        if(surface!=null && !activated) {activated=true;queue.activateRelayOutput();}
     }
     public void detach(Runnable retired) {video.detachSurface(retired);}
     public LegacyVideoStats.Snapshot videoStats() {return queue.stats.snapshot(System.nanoTime());}
@@ -67,11 +67,10 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
     /** Packet arrays are owned by the caller and must not be mutated after handoff. */
     public synchronized void video(byte[] bytes,long pts,int width,int height,boolean hevc) {
         timestamp(pts);
-        if(hevc || width<1 || height<1 || width>1920 || height>1920 || (long)width*height>1920L*1080 || bytes==null || bytes.length<5 || bytes.length>VideoFrameQueue.MAX_BYTES)
+        if(hevc && !hevcAvailable || width<1 || height<1 || width>1920 || height>1920 || (long)width*height>1920L*1080 || bytes==null || bytes.length<5 || bytes.length>VideoFrameQueue.MAX_BYTES)
             throw new IllegalArgumentException("Unsupported relay video");
         if(closing.get())return;
-        if(!activated) {if(priming==null) {priming=bytes;primingPts=pts;}return;}
-        queue.onVideoData(bytes,pts,false);
+        queue.onVideoData(bytes,pts,hevc);
     }
     public synchronized void audio(byte[] bytes,long pts,int rate,int channels) {
         timestamp(pts);
@@ -123,6 +122,6 @@ public final class LegacyRelayPlayback implements java.io.Closeable {
     private synchronized void fail(Exception error) {if(failure==null) {failure=error;android.util.Log.e("LegacyRelayPlayback","Relay output failed",error);}close();listener.changed();}
     @Override public synchronized void close() {
         if(!closing.compareAndSet(false,true))return;
-        queue.close();priming=null;audio.clear();audioBytes=0;notifyAll();videoWorker.interrupt();audioWorker.interrupt();
+        queue.close();audio.clear();audioBytes=0;notifyAll();videoWorker.interrupt();audioWorker.interrupt();
     }
 }

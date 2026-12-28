@@ -128,9 +128,19 @@ reais nas duas versões e nos dispositivos-alvo.
   dentro do limite de 4 MiB, preservando a marca HEVC para o muxer MKV
   e o relay de saída. O diagnóstico usa o codec de entrada, não H.264
   fixo. A prévia local exige callback com configuração e dimensões
-  válidas, além da saída real. RAOP e recepção relay continuam AVC-only;
-  gravação e relay HEVC ponta a ponta, negociação, capacidade efetiva e
-  validação nos aparelhos alvo continuam pendentes. Não anunciar H.265.
+  válidas, além da saída real. O CI 52014565274 passou nas duas edições.
+  A recepção relay aceita HEVC Main em API21+ com decoder anunciado pelo
+  sistema, sem modificar o protocolo BZCAST02. A fila de 16 pacotes/4 MiB
+  mantém a configuração limitada mesmo durante overflow/stall e aguarda
+  um quadro de acesso aleatório; troca de codec invalida configurações
+  antigas. Antes da primeira Surface, a mesma fila fica retida sem bloquear
+  o worker de saída. A instrumentação exige decodificação real via
+  LegacyRelayPlayback após overflow pré-Surface, ou rejeição explícita em
+  API/decoder incompatível, separada da evidência de prévia local.
+  RAOP continua AVC-only; gravação HEVC, teste relay autenticado ponta a
+  ponta com HEVC, negociação nativa e validação em aparelhos físicos ainda
+  pendentes. Inventário de decoder não certifica dimensões/desempenho.
+  Não anunciar H.265 por RAOP.
 - Calibração: o controle remoto é interceptado pela Activity enquanto a
   prévia está aberta, inclusive sem foco no botão e em touch mode. A
   margem só persiste na liberação de OK; Voltar cancela. O cenário exige
