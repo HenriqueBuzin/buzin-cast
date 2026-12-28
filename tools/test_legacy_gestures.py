@@ -301,6 +301,7 @@ def main():
             report['url_title']=instrumentation_value(result,'url_title',('fcast_embedded_title_and_untitled_replacement',))
             report['url_seek']=instrumentation_value(result,'url_seek',('paused_drag_dpad_clock_cancel_and_replacement',))
             report['url_options']=instrumentation_value(result,'url_options',('paused_speed_steps_presets_silence_and_replacement',))
+            report['url_reveal']=instrumentation_value(result,'url_reveal',('hidden_until_ok_after_each_fcast_play',))
         if args.recording:
             action='restricted_disabled' if args.package.endswith('deat.legacy.preview') else 'armed_recording_stop_and_stale_action_retirement'
             report['recording_notification']=instrumentation_value(result,'recording_notification',(action,))
@@ -454,10 +455,12 @@ def main():
         if args.native_url:
             instrumentation_value(result,'native_fcup',('reverse_upgrade_playlists_local_hls_playback_and_controls',))
             instrumentation_value(result,'native_url_audio',('active_track_parked_during_url_restored_on_stop',))
+            instrumentation_value(result,'video_controls',('loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position',))
             report['native_fcup']='PTTH upgrade, real reverse /event requests, binary /action master/media playlists, local native HLS proxy, remote segments and playback controls'
         if args.url_service:
             instrumentation_value(result,'native_output',('same_receiver_rtsp_surface_gate_and_native_audio_takeover',))
             instrumentation_value(result,'url_selector',('paused_selection_focus_back_and_close',))
+            instrumentation_value(result,'url_initial',('hidden_paused_and_media_pause_reveal',))
             report['native_output']='Same native receiver and RTSP listener during URL, retired native decoder/Surface before URL output, native ALAC takeover after URL close'
             instrumentation_value(result,'subtitles',('content_import_srt_vtt_pause_caption_disable_and_bounds',))
             report['external_subtitles']='ContentResolver SRT/BOM VTT import, actual text cues and native caption UI, paused position, disable, invalid UTF8/format/size/remote rejection, picker lifetime without background playback'
@@ -465,6 +468,7 @@ def main():
             report['post_url_audio']='native ALAC decode, muted AudioTrack and focus recovery after URL playback in the same service/process'
         if args.metadata:
             report['track_progress']=instrumentation_value(result,'track_progress',('native_position_pause_resume_and_sender_reset',))
+            report['track_placeholders']=instrumentation_value(result,'track_placeholders',('cover_before_tags_unknown_duration_and_hour_clock',))
             capture_native_view()
             report['metadata']='synthetic packets through native worker callbacks, artwork pixels/size, unsigned progress, pause, invalid packets and source cleanup'
         if args.system_media:

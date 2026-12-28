@@ -303,6 +303,7 @@ final class LegacyFcastScenario {
                 receiveMatching(client,7,body->Math.abs(body.getDouble("volume")-.35)<.001);
                 JSONObject update=receiveMatching(client,6,body->body.getInt("state")==2);
                 if(update.getDouble("duration")<3)throw new AssertionError("FCast did not report media duration");
+                LegacyOverlayScenario.reveal(runner,activity,KeyEvent.KEYCODE_DPAD_CENTER);
                 checkSeek(runner,activity,service,client);
                 frame(client,3,"");await(()->state(runner,service).playing);
                 frame(client,2,"");await(()->!state(runner,service).playing);
@@ -318,6 +319,7 @@ final class LegacyFcastScenario {
                 frame(client,10,"{\"speed\":0.5}");await(()->state(runner,service).speed==.5f);
                 receiveMatching(client,6,body->Math.abs(body.getDouble("speed")-.5)<.001);
                 frame(client,2,"");await(()->!state(runner,service).playing);
+                LegacyOverlayScenario.reveal(runner,activity,KeyEvent.KEYCODE_DPAD_CENTER);
                 expectTitle(runner,activity,service,TITLE);
                 request.put("url",plainUrl);
                 // Consecutive wire commands also have to survive an in-flight
@@ -339,6 +341,7 @@ final class LegacyFcastScenario {
                     expectTitle(runner,activity,service,"");
                 } finally {pointer(runner,down,held,MotionEvent.ACTION_UP);}
                 unchanged(runner,service,2000);
+                LegacyOverlayScenario.reveal(runner,activity,KeyEvent.KEYCODE_DPAD_CENTER);
                 LegacyUrlPlayer.State previous=checkSpeed(runner,activity,service,client);
                 // Direct Play must retire the open dialog and its per-item settings even without Stop.
                 frame(client,1,request.put("url",namedUrl).put("speed",1.25).toString());
@@ -347,6 +350,7 @@ final class LegacyFcastScenario {
                     LegacyUrlPlayer.State value=state(runner,service);
                     return pausedAt(value,1000) && value.itemId!=previous.itemId && value.speed==1.25f && !value.skipSilence;
                 });
+                LegacyOverlayScenario.reveal(runner,activity,KeyEvent.KEYCODE_DPAD_CENTER);
                 expectTitle(runner,activity,service,TITLE);
                 receiveMatching(client,6,body->body.getInt("state")==2 && Math.abs(body.getDouble("speed")-1.25)<.001 &&
                     Math.abs(body.getDouble("time")-1)<=.25);

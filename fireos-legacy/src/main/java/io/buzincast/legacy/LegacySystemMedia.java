@@ -100,13 +100,15 @@ final class LegacySystemMedia implements java.io.Closeable {
         return true;
     }
     boolean suppressed() {return suppressed;}
-    void key(KeyEvent event,int owner) {
-        if(!registered || owner!=epoch || url==null && !controls.ready)return;
+    // True only for an accepted key press targeting the current local player.
+    boolean key(KeyEvent event,int owner) {
+        if(!registered || owner!=epoch || url==null && !controls.ready)return false;
         if(url!=null && event.getKeyCode()==KeyEvent.KEYCODE_MEDIA_STOP) {
-            if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0)sink.stopLocal();return;
+            if(event.getAction()==KeyEvent.ACTION_DOWN && event.getRepeatCount()==0)sink.stopLocal();return false;
         }
         LegacyDacp.Command command=LegacyMediaKeys.command(event.getKeyCode(),event.getAction()==KeyEvent.ACTION_DOWN,event.getRepeatCount(),!suppressed && (url==null?controls.playing:url.playing));
         if(command!=null)sink.command(command);
+        return url!=null && command!=null && event.getAction()==KeyEvent.ACTION_DOWN;
     }
     private void publish() {
         if(!registered)return;

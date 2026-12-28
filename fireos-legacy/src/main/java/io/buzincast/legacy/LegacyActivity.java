@@ -11,6 +11,8 @@ import android.content.ComponentName;
 import android.content.Context;
 import android.content.ServiceConnection;
 import android.os.IBinder;
+import android.os.SystemClock;
+import android.view.MotionEvent;
 import android.content.Intent;
 import android.content.res.Configuration;
 import android.graphics.Canvas;
@@ -60,6 +62,13 @@ public final class LegacyActivity extends Activity {
     private TextView urlTime,urlTitle;
     private final LegacyVideoTimeline timeline=new LegacyVideoTimeline();
     private LegacySlider urlSeek;
+    private final LegacyVideoOverlay overlay=new LegacyVideoOverlay();
+    private final Runnable overlayTick=this::drawOverlay;
+    private LegacyVideoTouch videoTouch;
+    private TextView seekFeedback;
+    private long dragStart=-1;
+    private int revealKey=-1;
+    private boolean controlTouch;
     private boolean showRemaining;
     private TextView urlCaption;
     private long subtitleRequest;
@@ -149,6 +158,7 @@ public final class LegacyActivity extends Activity {
         FrameLayout.LayoutParams debugPosition=new FrameLayout.LayoutParams(-2,-2,Gravity.TOP|Gravity.START);
         debugPosition.setMargins(dp(this,8),dp(this,8),dp(this,8),dp(this,8));
         videoLayer.addView(debugVideo,debugPosition);
+        installVideoGestures();
         root.addView(videoLayer,new FrameLayout.LayoutParams(-1,-1));
         root.getViewTreeObserver().addOnGlobalLayoutListener(this::layoutVideo);
         root.getViewTreeObserver().addOnScrollChangedListener(this::layoutVideo);
@@ -173,10 +183,14 @@ public final class LegacyActivity extends Activity {
     }
     @Override protected void onStop() {
         cancelVolumeGestures();
+        videoTouch.cancel();revealKey=-1;controlTouch=false;
         if(urlSeek!=null)urlSeek.cancel();
         if(speedPanel!=null)speedPanel.modal.dismiss();
         timeline.cancel();
-        foreground=false;if(approvalModal!=null)approvalModal.dismiss();if(pinModal!=null)pinModal.dismiss();root.removeCallbacks(mediaTick);if(service!=null)service.detach(serviceOwner);video=false;updateAwake();super.onStop();
+        foreground=false;if(approvalModal!=null)approvalModal.dismiss();if(pinModal!=null)pinModal.dismiss();root.removeCallbacks(mediaTick);if(service!=null)service.detach(serviceOwner);video=false;updateAwake();
+        overlay.update(null,false,false,false,0);
+        root.removeCallbacks(overlayTick);
+        super.onStop();
     }
     @Override protected void onDestroy() {
         LegacySettingChanges.unregister(settingsListener);
@@ -198,6 +212,7 @@ public final class LegacyActivity extends Activity {
             while(!modals.isEmpty())modals.peekLast().dismiss();
             finishCalibration(false);displayLocale=config.locale;
             idleCover.setText(getString(R.string.waiting_for_playback));
+            videoTouch.setContentDescription(getString(R.string.legacy_video_controls));
         }
         buildShell();fitVideo();refreshUrlUi();
     }
@@ -225,6 +240,35 @@ public final class LegacyActivity extends Activity {
     @Override public boolean dispatchKeyEvent(KeyEvent event) {
         LegacyCalibrationView active=calibration;
         if(active!=null && active.handleRemoteKey(event))return true;
+        int key=event.getKeyCode();
+        boolean horizontal=key==KeyEvent.KEYCODE_DPAD_LEFT || key==KeyEvent.KEYCODE_DPAD_RIGHT;
+        if(horizontal && event.getAction()==KeyEvent.ACTION_UP)overlay.releaseKey();
+        if(key==revealKey) {
+            if(event.getAction()==KeyEvent.ACTION_UP) {revealKey=-1;return true;}
+            if(event.getRepeatCount()!=0)return true;
+            revealKey=-1;
+        }
+        if(videoInteractive() && event.getAction()==KeyEvent.ACTION_DOWN) {
+            boolean hidden=!overlay.visible();
+            boolean center=key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER || key==KeyEvent.KEYCODE_NUMPAD_ENTER;
+            boolean vertical=key==KeyEvent.KEYCODE_DPAD_UP || key==KeyEvent.KEYCODE_DPAD_DOWN;
+            boolean playerKey=center || vertical || horizontal || LegacyMediaKeys.handles(key) || key==KeyEvent.KEYCODE_SPACE;
+            if(playerKey)videoTouch.cancel();
+            if(hidden && horizontal) {
+                int direction=key==KeyEvent.KEYCODE_DPAD_LEFT?-1:1;
+                if(overlay.press(direction,event.getRepeatCount()!=0))videoStep(direction,false);
+                return true;
+            }
+            if(playerKey) {
+                overlay.reveal(SystemClock.uptimeMillis());drawOverlay();
+                if(key==KeyEvent.KEYCODE_SPACE || hidden && (center || vertical)) {
+                    // Never pass the release of a wake-up key to the newly focused button.
+                    revealKey=key;
+                    if(key==KeyEvent.KEYCODE_SPACE && event.getRepeatCount()==0)toggleUrlPlayback();
+                    return true;
+                }
+            }
+        }
         return super.dispatchKeyEvent(event);
     }
     @Override public boolean onKeyDown(int key,KeyEvent event) {
@@ -247,6 +291,9 @@ public final class LegacyActivity extends Activity {
     private void startIfNeeded() {
         if(!foreground || service==null)return;
         service.attach(serviceOwner,state-> {
+            // A platform media button can arrive through the service without a window KeyEvent.
+            boolean mediaKey=receiverState!=null && state.urlKeyRevision!=receiverState.urlKeyRevision &&
+                state.url!=null && urlState!=null && state.url.itemId==urlState.itemId;
             receiverState=state;desired=state.desired;running=state.running;busy=state.busy;shownName=state.name;
             networkWaiting=state.networkWaiting;audioSuppressed=state.audioSuppressed;
             if(controlState.ready && !controlState.sameSender(state.controls))cancelVolumeGestures();
@@ -258,6 +305,10 @@ public final class LegacyActivity extends Activity {
             video=presentation.update(state.video,state.url!=null,state.pin!=null,prefs.autoFullscreen());
             videoWidth=state.width;videoHeight=state.height;
             shell.setVisibility(video?View.GONE:View.VISIBLE);refreshReceiverUi();refreshUrlUi();refreshCaptureUi();refreshDownloadUi();refreshRelayUi();layoutVideo();fitVideo();updateAwake();
+            if(mediaKey && videoInteractive()) {
+                videoTouch.cancel();
+                overlay.reveal(SystemClock.uptimeMillis());drawOverlay();
+            }
             refreshApproval(state.approval);
             if(state.approval==null || state.pin==null)refreshPin(state.pin);
         });
@@ -320,6 +371,105 @@ public final class LegacyActivity extends Activity {
         return error!=null?error:getString(busy?R.string.waiting_for_connection:running?R.string.buzin_ready:R.string.buzin_stopped);
     }
     private boolean senderPlaying() {return (urlState==null?controlState.playing:urlState.playing) && !audioSuppressed;}
+    private boolean videoInteractive() {
+        return foreground && service!=null && video && urlState!=null && urlState.phase==LegacyUrlPlayer.Phase.READY &&
+            modals.isEmpty() && calibration==null;
+    }
+    private void toggleUrlPlayback() {
+        if(videoInteractive())service.toggleUrl(serviceOwner,urlState,!senderPlaying());
+    }
+    private void videoStep(int direction,boolean tap) {
+        if(!videoInteractive() || !timeline.enabled())return;
+        long now=SystemClock.uptimeMillis();
+        long position=timeline.step(direction,SystemClock.elapsedRealtime());
+        if(position>=0)scrub(position);
+        overlay.seek(direction,tap,timeline.shown(),now);
+        drawOverlay();
+    }
+    private void installVideoGestures() {
+        videoTouch=new LegacyVideoTouch(this,new LegacyVideoTouch.Sink() {
+            @Override public void toggle() {
+                if(!videoInteractive())return;
+                overlay.toggle(SystemClock.uptimeMillis());drawOverlay();
+            }
+            @Override public void doubleTap(int direction) {
+                if(!videoInteractive() || urlState.durationMs<=0)return;
+                if(direction==0)toggleUrlPlayback();else videoStep(direction,true);
+            }
+            @Override public void drag(float dx) {
+                if(!videoInteractive() || !timeline.enabled())return;
+                if(dragStart<0)dragStart=timeline.shown();
+                long position=timeline.drag(dragStart,dx);
+                if(position<0)return;
+                scrub(position);
+                overlay.drag(dragStart,position,SystemClock.uptimeMillis());drawOverlay();
+            }
+            @Override public void finishDrag(boolean committed) {
+                if(dragStart<0)return;
+                dragStart=-1;
+                if(committed)timeline.release(SystemClock.elapsedRealtime());
+                else {timeline.cancel();overlay.clearFeedback();}
+                drawUrlTime();drawOverlay();
+            }
+        });
+        videoTouch.setTag("url-video-touch");
+        videoTouch.setContentDescription(getString(R.string.legacy_video_controls));
+        videoTouch.setVisibility(View.GONE);
+        videoLayer.addView(videoTouch,new FrameLayout.LayoutParams(-1,-1));
+        seekFeedback=text(this,"",20,WHITE,true);seekFeedback.setTag("url-seek-feedback");
+        seekFeedback.setBackground(shape(this,0xd9111e2a,MINT,1,16));
+        seekFeedback.setPadding(dp(this,20),dp(this,12),dp(this,20),dp(this,12));
+        seekFeedback.setVisibility(View.GONE);
+        videoLayer.addView(seekFeedback,new FrameLayout.LayoutParams(-2,-2,Gravity.CENTER));
+    }
+    @Override public boolean dispatchTouchEvent(MotionEvent event) {
+        int action=event.getActionMasked();
+        if(action==MotionEvent.ACTION_DOWN && videoInteractive() && overlay.visible()) {
+            Rect bounds=new Rect();
+            controlTouch=urlControls.getGlobalVisibleRect(bounds) && bounds.contains((int)event.getRawX(),(int)event.getRawY());
+            if(controlTouch) {videoTouch.cancel();overlay.touch(true,SystemClock.uptimeMillis());drawOverlay();}
+        }
+        boolean handled=super.dispatchTouchEvent(event);
+        if(controlTouch && (action==MotionEvent.ACTION_CANCEL || action==MotionEvent.ACTION_UP)) {
+            controlTouch=false;overlay.touch(false,SystemClock.uptimeMillis());drawOverlay();
+        }
+        return handled;
+    }
+    private void captionMargin() {
+        FrameLayout.LayoutParams params=(FrameLayout.LayoutParams)urlCaption.getLayoutParams();
+        int margin=urlControls.getVisibility()==View.VISIBLE?urlControls.getHeight()+dp(this,28):dp(this,32);
+        if(params.bottomMargin!=margin) {params.bottomMargin=margin;urlCaption.setLayoutParams(params);}
+    }
+    private void drawOverlay() {
+        if(urlControls==null)return;
+        root.removeCallbacks(overlayTick);
+        long now=SystemClock.uptimeMillis();
+        boolean picture=urlState!=null && video && urlState.phase==LegacyUrlPlayer.Phase.READY;
+        boolean busy=!modals.isEmpty() || videoTouch.dragging() || urlSeek.dragging ||
+            urlDownload!=null && service!=null && service.downloads().busy();
+        overlay.update(urlState==null?null:urlState.itemId,picture,picture && urlState.playing,busy,now);
+        boolean wasVisible=urlControls.getVisibility()==View.VISIBLE;
+        boolean visible=overlay.visible();
+        videoTouch.setVisibility(picture?View.VISIBLE:View.GONE);
+        videoTouch.setFocusableInTouchMode(!visible && picture);
+        videoTouch.setFocusable(!visible && picture);
+        urlControls.setVisibility(visible?View.VISIBLE:View.GONE);
+        captionMargin();
+        if(modals.isEmpty() && calibration==null) {
+            if(visible && !wasVisible) {
+                if(urlToggle.isEnabled())urlToggle.requestFocus();else urlControls.findViewWithTag("url-stop").requestFocus();
+            } else if(!visible && picture && !videoTouch.hasFocus())videoTouch.requestFocus();
+        }
+        boolean feedback=picture && overlay.feedback() && modals.isEmpty();
+        if(feedback) {
+            long seconds=overlay.offset()/1000;
+            String label="\u202a"+(seconds>0?"+":"")+seconds+" s · "+LegacyVideoTimeline.clock(overlay.target())+"\u202c";
+            if(!label.contentEquals(seekFeedback.getText()))seekFeedback.setText(label);
+        }
+        seekFeedback.setVisibility(feedback?View.VISIBLE:View.GONE);
+        long deadline=overlay.nextDeadline();
+        if(deadline!=0 && foreground)root.postDelayed(overlayTick,Math.max(1,deadline-now));
+    }
     private void drawUrlTime() {
         String time=timeline.time(showRemaining);
         if(!time.contentEquals(urlTime.getText()))urlTime.setText(time);
@@ -336,7 +486,7 @@ public final class LegacyActivity extends Activity {
         LegacyUrlPlayer.State item=urlState;
         boolean reset=item==null?timeline.update(null,0,0,false,0):
             timeline.update(item.itemId,item.durationMs,item.positionMs,item.seekable,android.os.SystemClock.elapsedRealtime());
-        if(reset)urlSeek.cancel();
+        if(reset) {urlSeek.cancel();videoTouch.cancel();}
         if(item!=null && !timeline.enabled() && urlSeek.hasFocus())urlToggle.requestFocus();
         urlSeek.setEnabled(timeline.enabled());
         urlSeek.setAlpha(timeline.enabled()?1f:.55f);
@@ -345,7 +495,7 @@ public final class LegacyActivity extends Activity {
     }
     private void refreshUrlUi() {
         if(urlControls==null) {
-            urlControls=column(this);urlControls.setTag("url-controls");
+            urlControls=column(this);urlControls.setTag("url-controls");urlControls.setClickable(true);
             urlControls.setPadding(dp(this,16),dp(this,8),dp(this,16),dp(this,8));urlControls.setBackgroundColor(0xee111e2a);
             LinearLayout summary=new LinearLayout(this);summary.setGravity(Gravity.CENTER_VERTICAL);urlControls.addView(summary);
             urlTime=text(this,"",13,WHITE,false);urlTime.setTag("url-time");focus(urlTime,false);
@@ -386,22 +536,17 @@ public final class LegacyActivity extends Activity {
             urlCaption=text(this,"",22,WHITE,true);urlCaption.setTag("url-caption");urlCaption.setGravity(Gravity.CENTER);
             urlCaption.setPadding(dp(this,12),dp(this,8),dp(this,12),dp(this,8));urlCaption.setBackground(shape(this,0xbf000000,0,0,8));
             FrameLayout.LayoutParams captionParams=new FrameLayout.LayoutParams(-1,-2,Gravity.BOTTOM);captionParams.setMargins(dp(this,48),0,dp(this,48),dp(this,180));root.addView(urlCaption,captionParams);
-            urlControls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)-> {
-                int margin=b-t+dp(this,28);
-                if(captionParams.bottomMargin!=margin) {captionParams.bottomMargin=margin;urlCaption.setLayoutParams(captionParams);}
-            });
+            urlControls.addOnLayoutChangeListener((v,l,t,r,b,ol,ot,or,ob)->captionMargin());
             urlCaption.setVisibility(View.GONE);
         }
         syncUrlTime();
         if(speedPanel!=null)speedPanel.sync();
-        boolean wasVisible=urlControls.getVisibility()==View.VISIBLE;
         if(urlState==null) {
             urlTitle.setText("");urlTitle.setVisibility(View.GONE);
             urlCaption.setText("");urlCaption.setVisibility(View.GONE);
-            if(urlControls.hasFocus()) {View nav=shell.findViewWithTag("nav-overview");if(nav!=null)nav.requestFocus();}
-            urlControls.setVisibility(View.GONE);return;
+            if(urlControls.hasFocus() || videoTouch.hasFocus()) {View nav=shell.findViewWithTag("nav-overview");if(nav!=null)nav.requestFocus();}
+            drawOverlay();return;
         }
-        urlControls.setVisibility(View.VISIBLE);
         if(!urlState.title.contentEquals(urlTitle.getText()))urlTitle.setText(urlState.title);
         urlTitle.setVisibility(urlState.title.isEmpty()?View.GONE:View.VISIBLE);
         urlCaption.setText(urlState.caption);urlCaption.setVisibility(urlState.caption.isEmpty()?View.GONE:View.VISIBLE);
@@ -418,9 +563,7 @@ public final class LegacyActivity extends Activity {
             urlDownload.setContentDescription(getString(downloading?R.string.cd_cancel_download:R.string.cd_download));
         }
         urlSpeed.setEnabled(ready);urlToggle.setEnabled(ready);urlRewind.setEnabled(urlState.seekable);urlForward.setEnabled(urlState.seekable);
-        if(!wasVisible) {
-            if(ready)urlToggle.requestFocus();else urlControls.findViewWithTag("url-stop").requestFocus();
-        }
+        drawOverlay();
     }
     private void subtitleDialog() {
         if(service==null || urlState==null)return;
@@ -559,7 +702,7 @@ public final class LegacyActivity extends Activity {
         }
         if(diagnosticView!=null)diagnosticView.setText(diagnosticText(true));
     }
-    private static String clock(long millis) {long seconds=Math.max(0,millis)/1000;return String.format(Locale.US,"%d:%02d",seconds/60,seconds%60);}
+    private static String clock(long millis) {return io.leancast.domain.cast.OsdFormatter.INSTANCE.formatClock(millis);}
     private void cancelVolumeGestures() {
         if(receiverVolume!=null)receiverVolume.cancelGesture();
         if(senderVolume!=null)senderVolume.cancelGesture();
@@ -633,10 +776,13 @@ public final class LegacyActivity extends Activity {
         }
         mediaPanel.setVisibility(!mirror && audio?View.VISIBLE:View.GONE);
         connectionSteps.setVisibility(!mirror && !idle && !audio?View.VISIBLE:View.GONE);
-        trackTitle.setText(mediaState.track.title.isEmpty()?getString(R.string.waiting_for_playback):mediaState.track.title);
+        trackTitle.setText(mediaState.track.title.isEmpty()?getString(audio?R.string.unknown_track:R.string.waiting_for_playback):mediaState.track.title);
         trackArtist.setText(mediaState.track.artist);trackAlbum.setText(mediaState.track.album);
+        trackArtist.setVisibility(mediaState.track.artist.isEmpty()?View.GONE:View.VISIBLE);
+        trackAlbum.setVisibility(mediaState.track.album.isEmpty()?View.GONE:View.VISIBLE);
+        trackArtwork.setContentDescription(mediaState.artwork==null?null:getString(R.string.cd_cover_art));
         trackTime.setText("\u202a"+clock(mediaState.positionMs)+"\u202c");
-        trackDuration.setText("\u202a"+clock(mediaState.durationMs)+"\u202c");
+        trackDuration.setText("\u202a"+(audio && mediaState.durationMs<=0?"--:--":clock(mediaState.durationMs))+"\u202c");
         double elapsed=mediaState.durationMs>0?(double)mediaState.positionMs/mediaState.durationMs:0;
         trackProgress.setProgress((int)Math.round(trackProgress.getMax()*Math.min(1,Math.max(0,elapsed))));
         emptyArtwork.setVisibility(mediaState.artwork==null?View.VISIBLE:View.GONE);
@@ -1392,6 +1538,7 @@ public final class LegacyActivity extends Activity {
             int width=Math.min(dp(LegacyActivity.this,620),Math.round(getResources().getDisplayMetrics().widthPixels*.94f));
             FrameLayout.LayoutParams size=new FrameLayout.LayoutParams(width,height,Gravity.CENTER);layer.addView(body,size);
             root.addView(layer,new FrameLayout.LayoutParams(-1,-1));modals.addLast(this);
+            if(urlState!=null) {overlay.releaseKey();videoTouch.cancel();drawOverlay();}
         }
         void dismiss() {
             if(dismissed)return;dismissed=true;
@@ -1411,6 +1558,7 @@ public final class LegacyActivity extends Activity {
             if(modals.isEmpty() && urlControls!=null)urlControls.setDescendantFocusability(ViewGroup.FOCUS_AFTER_DESCENDANTS);
             if(previous!=null && previous.isShown())previous.requestFocus();
             if(onDismiss!=null)onDismiss.run();
+            if(urlState!=null)drawOverlay();
         }
     }
     private void message(int title,String value) {

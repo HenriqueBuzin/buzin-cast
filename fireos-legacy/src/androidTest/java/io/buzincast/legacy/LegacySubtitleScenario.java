@@ -28,6 +28,7 @@ final class LegacySubtitleScenario {
     }
     private static Uri fixture(String name) {return Uri.parse("content://com.buzincast.legacy.subtitle.fixture/"+name);}
     private static void choose(Instrumentation runner,Activity activity,String name) throws Exception {
+        LegacyOverlayScenario.ensureVisible(runner,activity);
         IntentFilter filter=new IntentFilter(Intent.ACTION_GET_CONTENT);filter.addCategory(Intent.CATEGORY_OPENABLE);filter.addDataType("*/*");
         Instrumentation.ActivityMonitor monitor=runner.addMonitor(filter,new Instrumentation.ActivityResult(Activity.RESULT_OK,new Intent().setData(fixture(name))),true);
         try {
@@ -67,6 +68,7 @@ final class LegacySubtitleScenario {
         }
         try {LegacySubtitleImport.read(activity,Uri.parse("https://example.invalid/sub.srt"));throw new AssertionError("Remote import accepted");}
         catch(IllegalArgumentException expected) { }
+        LegacyOverlayScenario.ensureVisible(runner,activity);
         ui(runner,()-> {
             View root=activity.findViewById(android.R.id.content);root.findViewWithTag("url-subtitles").performClick();root.findViewWithTag("subtitle-disable").performClick();
         });

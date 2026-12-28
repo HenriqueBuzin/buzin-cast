@@ -26,11 +26,13 @@ def url_log(scenario):
             "post_url_audio=native_decode_focus_after_url_shutdown_in_same_process",
             "subtitles=content_import_srt_vtt_pause_caption_disable_and_bounds",
             "url_selector=paused_selection_focus_back_and_close",
+            "url_initial=hidden_paused_and_media_pause_reveal",
         ],
         "native_url": [
             "native_url=native_http_play_info_rate_seek_stop_and_lifecycle",
             "native_fcup=reverse_upgrade_playlists_local_hls_playback_and_controls",
             "native_url_audio=active_track_parked_during_url_restored_on_stop",
+            "video_controls=loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position",
         ],
     }[scenario]
     return "".join(f"INSTRUMENTATION_RESULT: {entry}\r\n" for entry in markers+["status=pass"]) + "INSTRUMENTATION_CODE: -1\r\n"
@@ -175,6 +177,7 @@ class PreviewGateTest(unittest.TestCase):
                     render = folder / "metadata-ui.png"
                     render.write_bytes(metadata_png())
                     data["track_progress"] = "native_position_pause_resume_and_sender_reset"
+                    data["track_placeholders"] = "cover_before_tags_unknown_duration_and_hour_clock"
                     data["ui_render"] = render.name + "; synthetic gate fixture"
                     data["ui_render_sha256"] = digest(render)
                 if scenario in ("native_url", "url_service"):
@@ -185,6 +188,7 @@ class PreviewGateTest(unittest.TestCase):
                     data["url_title"] = "fcast_embedded_title_and_untitled_replacement"
                     data["url_seek"] = "paused_drag_dpad_clock_cancel_and_replacement"
                     data["url_options"] = "paused_speed_steps_presets_silence_and_replacement"
+                    data["url_reveal"] = "hidden_until_ok_after_each_fcast_play"
                 if scenario == "recording":
                     data["recording_notification"] = ("restricted_disabled" if regional else
                                                      "armed_recording_stop_and_stale_action_retirement")
@@ -284,6 +288,21 @@ class PreviewGateTest(unittest.TestCase):
                 self.assertEqual(("pass", "uninstalled", api), (report["status"], report["cleanup"], report["device_sdk"]))
                 self.assertEqual(INSTRUMENTATION[scenario], report["instrumentation_result"])
                 self.assertEqual(digest(folder/"instrumentation.txt"), report["url_instrumentation_sha256"])
+
+    def test_player_controls_and_unknown_track_need_explicit_evidence_on_both_apis(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            for api in (17, 22):
+                bad = None if api == 17 else "pass"
+                self.modify(api, "metadata", track_placeholders=bad)
+                self.modify(api, "fcast", url_reveal=bad)
+                for scenario, marker in (("native_url", "video_controls"), ("url_service", "url_initial")):
+                    log = self.path(api, scenario).parent / "instrumentation.txt"
+                    log.write_bytes(url_log(scenario).replace(marker+"=", "absent=").encode())
+                    self.modify(api, scenario, url_instrumentation_sha256=digest(log))
+            result = self.gate(package)
+            self.assertEqual(8, len(result["errors"]))
+            self.assertEqual(REPORTS_PER_EDITION - 8, len(result["verified"]))
 
     def test_url_logs_must_match_digest_and_scenario(self):
         for package in PACKAGES:

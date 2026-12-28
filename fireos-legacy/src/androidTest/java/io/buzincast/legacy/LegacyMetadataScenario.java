@@ -28,12 +28,28 @@ final class LegacyMetadataScenario {
         ink.setColor(Color.rgb(17,60,90));painter.drawRect(1024,0,2048,1024,ink);
         ByteArrayOutputStream encoded=new ByteArrayOutputStream();art.compress(Bitmap.CompressFormat.PNG,100,encoded);art.recycle();
         replay(activity,encoded.toByteArray(),2,0,0,0);
+        // Let the cover reach the UI before sending any track tags or RTP timestamps.
+        await(runner,()-> {
+            ImageView cover=(ImageView)find(activity,"track-artwork");
+            return cover.isShown() && cover.getDrawable()!=null && find(activity,"now-playing").isShown();
+        });
+        ui(runner,()-> {
+            if(!bool(activity,"active") || number(activity,"durationMs")!=0 || progress(activity).getProgress()!=0 ||
+                    !clock(activity,"track-time").equals("00:00") || !clock(activity,"track-duration").equals("--:--"))
+                throw new AssertionError("Cover-only audio must have zero progress and an unknown duration");
+            if(!text(activity,"track-title").equals(activity.getString(R.string.unknown_track)) ||
+                    find(activity,"track-artist").getVisibility()!=View.GONE || find(activity,"track-album").getVisibility()!=View.GONE)
+                throw new AssertionError("Missing audio tags should leave only the localized unknown title");
+            if(!activity.getString(R.string.cd_cover_art).equals(find(activity,"track-artwork").getContentDescription()))
+                throw new AssertionError("Cover art lacks its localized accessibility label");
+        });
         byte[] metadata=item("mlit",join(item("minm",TITLE.getBytes("UTF-8")),item("asar",ARTIST.getBytes("UTF-8")),
             item("asal",ALBUM.getBytes("UTF-8")),item("asgn","Demo".getBytes("UTF-8")),item("astm",new byte[]{0,2,-26,48})));
         replay(activity,metadata,1,0,0,0);
         long start=0xffff0000L;
         replay(activity,new byte[0],3,start,(start+30*44100)&0xffffffffL,(start+190*44100)&0xffffffffL);
-        await(runner,()->text(activity,"track-title").equals(TITLE) && text(activity,"track-artist").equals(ARTIST) &&
+        await(runner,()->text(activity,"track-title").equals(TITLE) && find(activity,"track-artist").isShown() &&
+            find(activity,"track-album").isShown() && text(activity,"track-artist").equals(ARTIST) &&
             text(activity,"track-album").equals(ALBUM) && ((ImageView)find(activity,"track-artwork")).getDrawable()!=null);
         ui(runner,()-> {
             Bitmap image=((BitmapDrawable)((ImageView)find(activity,"track-artwork")).getDrawable()).getBitmap();
@@ -46,7 +62,7 @@ final class LegacyMetadataScenario {
         await(runner,()-> {
             ProgressBar bar=progress(activity);
             return bar.isShown() && bar.getWidth()>0 && !bar.isFocusable() && !bar.isClickable() &&
-                bar.getProgress()>=1578 && text(activity,"track-duration").contains("3:10");
+                bar.getProgress()>=1578 && clock(activity,"track-duration").equals("03:10");
         });
         long before=number(activity,"positionMs");
         int first=level(runner,activity);
@@ -78,16 +94,19 @@ final class LegacyMetadataScenario {
         Object previous=failure(activity);replay(activity,new byte[]{1,2,3},2,0,0,0);
         await(runner,()->failure(activity)!=null && failure(activity)!=previous && ((ImageView)find(activity,"track-artwork")).getDrawable()!=null);
         rejected(activity,new byte[64*1024+1],1);rejected(activity,new byte[4*1024*1024+1],2);
+        replay(activity,new byte[0],3,start,(start+60L*44100)&0xffffffffL,(start+3723L*44100)&0xffffffffL);
+        await(runner,()->clock(activity,"track-duration").equals("1:02:03"));
         replay(activity,new byte[0],3,start,(start+80*44100)&0xffffffffL,(start+190*44100)&0xffffffffL);
-        await(runner,()->text(activity,"sender-1").equals("Ⅱ") && progress(activity).getProgress()>=4210);
+        await(runner,()->text(activity,"sender-1").equals("Ⅱ") && progress(activity).getProgress()>=4210 &&
+            clock(activity,"track-duration").equals("03:10"));
         int resumed=level(runner,activity);
         await(runner,()->progress(activity).getProgress()>resumed);
     }
     static void cleared(Instrumentation runner,Activity activity) throws Exception {
         try {await(runner,()->!find(activity,"now-playing").isShown() && ((ImageView)find(activity,"track-artwork")).getDrawable()==null);}
         catch(AssertionError error) {throw new AssertionError(error.getMessage()+"; active="+bool(activity,"active")+"; artwork="+value(activity,"artwork"),error);}
-        await(runner,()->progress(activity).getProgress()==0 && text(activity,"track-time").contains("0:00") &&
-            text(activity,"track-duration").contains("0:00"));
+        await(runner,()->progress(activity).getProgress()==0 && clock(activity,"track-time").equals("00:00") &&
+            clock(activity,"track-duration").equals("00:00"));
         if(number(activity,"durationMs")!=0 || number(activity,"positionMs")!=0)throw new AssertionError("Old sender progress survived replacement");
     }
     private static ProgressBar progress(Activity activity) {
@@ -126,6 +145,7 @@ final class LegacyMetadataScenario {
     }
     private static View find(Activity activity,String tag) {View view=activity.findViewById(android.R.id.content).findViewWithTag(tag);if(view==null)throw new AssertionError("Missing "+tag);return view;}
     private static String text(Activity activity,String tag) {return ((TextView)find(activity,tag)).getText().toString();}
+    private static String clock(Activity activity,String tag) {return text(activity,tag).replace("\u202a","").replace("\u202c","");}
     private static void ui(Instrumentation runner,Runnable action) {
         AtomicReference<Throwable> failure=new AtomicReference<>();runner.runOnMainSync(()-> {try {action.run();}catch(Throwable error) {failure.set(error);}});
         if(failure.get()!=null)throw new AssertionError(failure.get());

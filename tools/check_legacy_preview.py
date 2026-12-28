@@ -46,10 +46,12 @@ def check_url_output(scenario, item, folder):
             "post_url_audio": "native_decode_focus_after_url_shutdown_in_same_process",
             "subtitles": "content_import_srt_vtt_pause_caption_disable_and_bounds",
             "url_selector": "paused_selection_focus_back_and_close",
+            "url_initial": "hidden_paused_and_media_pause_reveal",
         },
         "native_url": {
             "native_fcup": "reverse_upgrade_playlists_local_hls_playback_and_controls",
             "native_url_audio": "active_track_parked_during_url_restored_on_stop",
+            "video_controls": "loading_audio_focus_remote_keys_taps_drag_timeout_and_wire_position",
         },
     }[scenario]
     evidence[scenario] = INSTRUMENTATION[scenario].split("=", 1)[1]
@@ -66,6 +68,8 @@ def check_url_output(scenario, item, folder):
 def check_metadata(item, folder):
     if item.get("track_progress") != "native_position_pause_resume_and_sender_reset":
         raise ValueError("Missing native track progress, pause, resume or sender reset evidence")
+    if item.get("track_placeholders") != "cover_before_tags_unknown_duration_and_hour_clock":
+        raise ValueError("Missing cover-only audio and duration evidence")
     path = folder / "metadata-ui.png"
     if not item.get("ui_render", "").startswith(path.name + ";"):
         raise ValueError("Missing metadata screen capture reference")
@@ -183,6 +187,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing paused URL seek and replacement evidence")
                 if scenario == "fcast" and item.get("url_options") != "paused_speed_steps_presets_silence_and_replacement":
                     raise ValueError("Missing speed, silence and replacement evidence")
+                if scenario == "fcast" and item.get("url_reveal") != "hidden_until_ok_after_each_fcast_play":
+                    raise ValueError("Missing control visibility on FCast replacement")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario in ("url_service", "native_url"):

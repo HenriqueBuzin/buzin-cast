@@ -79,7 +79,7 @@ final class LegacyUrlScenario {
         });
         options(peer);
     }
-    private static long pausedPosition(Instrumentation runner,LegacyReceiverService service) throws Exception {
+    static long pausedPosition(Instrumentation runner,LegacyReceiverService service) throws Exception {
         long end=SystemClock.elapsedRealtime()+1500,last=-1,stable=SystemClock.elapsedRealtime();
         while(SystemClock.elapsedRealtime()<end) {
             LegacyUrlPlayer.State value=state(runner,service);
@@ -110,6 +110,7 @@ final class LegacyUrlScenario {
                 service.control(LegacyDacp.Command.PAUSE,null);
             });
             await(()-> {LegacyUrlPlayer.State state=state(runner,service);return state!=null && state.phase==LegacyUrlPlayer.Phase.READY && state.width==160 && !state.playing;});
+            LegacyOverlayScenario.hidden(runner,activity);
             long initiallyPaused=state(runner,service).positionMs;SystemClock.sleep(200);
             if(Math.abs(state(runner,service).positionMs-initiallyPaused)>60)throw new AssertionError("Pause during output handoff was lost");
             ui(runner,()->service.control(LegacyDacp.Command.PLAY,null));await(()->state(runner,service).playing);
@@ -155,6 +156,7 @@ final class LegacyUrlScenario {
             long paused=pausedPosition(runner,service);SystemClock.sleep(350);
             if(Math.abs(state(runner,service).positionMs-paused)>60)throw new AssertionError("Service pause kept advancing: "+paused+" -> "+state(runner,service).positionMs);
             LegacySubtitleScenario.check(runner,activity,service);
+            LegacyOverlayScenario.ensureVisible(runner,activity);
             ui(runner,()-> {
                 View root=activity.findViewById(android.R.id.content);
                 if(!root.findViewWithTag("url-speed").requestFocus())throw new AssertionError("Speed control cannot receive remote focus");

@@ -49,7 +49,7 @@ public final class LegacyReceiverService extends Service {
     static final class State {
         final boolean desired,running,busy,video,networkWaiting,audioSuppressed,audioActive,alternatePlayback,hevcEnabled;
         final String name,address,pin;
-        final int port,width,height,connections;
+        final int port,width,height,connections,urlKeyRevision;
         final Exception failure;
         final List<String> events;
         final LegacyDacp.State controls;
@@ -62,7 +62,7 @@ public final class LegacyReceiverService extends Service {
         State(LegacyReceiverService service) {
             approval=service.approval.getRequest().getValue();
             pin=service.pinCode;
-            url=service.urlState();urlError=service.urlFailure!=null;
+            url=service.urlState();urlError=service.urlFailure!=null;urlKeyRevision=service.urlKeyRevision;
             desired=service.desired;running=service.running;busy=service.busy;
             io.buzincast.fireos3probe.LegacyRelayPlayback relay=service.relay==null?null:service.relay.playback();
             video=relay!=null && !relay.closed?relay.decodedFrames>0:url==null?service.video:url.width>0 && url.height>0;
@@ -212,6 +212,7 @@ public final class LegacyReceiverService extends Service {
     private final ExecutorService subtitleWorker=Executors.newSingleThreadExecutor(action->new Thread(action,"buzin-legacy-subtitles"));
     private int urlInstance;
     private boolean urlRequested,urlStopping,urlPlay=true;
+    private int urlKeyRevision;
     private LegacyReceiverSession parkedNative,detachingNative;
     private int outputEpoch;
     private float systemGain,airplayGain=1;
@@ -359,6 +360,9 @@ public final class LegacyReceiverService extends Service {
         if(current==null || !current.seekable || current.durationMs!=expected.durationMs)return;
         urlPlayer.scrub(expected,positionMs);
     }
+    void toggleUrl(Object owner,LegacyUrlPlayer.State expected,boolean playing) {
+        if(ownedUrl(owner,expected)!=null)control(playing?LegacyDacp.Command.PLAY:LegacyDacp.Command.PAUSE,null);
+    }
     void localSpeed(Object owner,LegacyUrlPlayer.State expected,float rate) {
         if(ownedUrl(owner,expected)!=null)urlPlayer.localSpeed(expected,rate);
     }
@@ -482,7 +486,7 @@ public final class LegacyReceiverService extends Service {
         else if(CONFIGURE.equals(action))configureReceiver();
         else if(Intent.ACTION_MEDIA_BUTTON.equals(action)) {
             Object event=intent.getParcelableExtra(Intent.EXTRA_KEY_EVENT);
-            if(event instanceof KeyEvent)systemMedia.key((KeyEvent)event,intent.getIntExtra("media_epoch",-1));
+            if(event instanceof KeyEvent && systemMedia.key((KeyEvent)event,intent.getIntExtra("media_epoch",-1)))urlKeyRevision++;
         }
         prefs.serviceRequested(desired);reconcile();
         return desired && (prefs.background() || bootSession)?START_STICKY:START_NOT_STICKY;

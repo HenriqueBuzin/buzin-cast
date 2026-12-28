@@ -28,6 +28,11 @@ final class LegacyVideoTimeline {
         if(next==target)return -1;
         return target=next;
     }
+    long drag(long start,float dx) {
+        if(!enabled || Float.isNaN(dx) || Float.isInfinite(dx))return -1;
+        // Same 50 ms per physical pixel as the current player's horizontal gesture.
+        return move((start+dx*50.0)/duration);
+    }
     void release(long now) {dragging=false;deadline=now+3000;}
     void cancel() {dragging=false;target=-1;deadline=0;}
     long step(int direction,long now) {

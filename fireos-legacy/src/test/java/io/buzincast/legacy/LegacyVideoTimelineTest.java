@@ -116,4 +116,19 @@ public class LegacyVideoTimelineTest {
         timeline.move(1);
         assertEquals("\u202a-0:00 / 1:01:01\u202c",timeline.time(true));
     }
+
+    @Test public void surfaceDragUsesTotalDisplacementWithFiftyMillisecondsPerPixel() {
+        assertEquals(-1,timeline.drag(1000,100));
+        timeline.update(item,40000,10000,true,0);
+        assertEquals(15000,timeline.drag(10000,100));
+        assertEquals(-1,timeline.drag(10000,100));
+        assertEquals(5000,timeline.drag(10000,-100));
+        assertEquals(0,timeline.drag(10000,-300));
+        assertEquals(40000,timeline.drag(10000,900));
+        assertEquals(-1,timeline.drag(10000,Float.NaN));
+        assertEquals(-1,timeline.drag(10000,Float.POSITIVE_INFINITY));
+        assertEquals(40000,timeline.shown());
+        timeline.cancel();
+        assertEquals(10000,timeline.shown());
+    }
 }

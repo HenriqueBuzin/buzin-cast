@@ -78,11 +78,32 @@ final class LegacyNativeUrlScenario {
                 wire.request("POST","/stop","");idle(runner,service);
                 if(read(runner,service,"session")!=initial || initial.isClosed())throw new AssertionError("Native URL stop restarted the receiver");
                 if(initial.audioOutputParked())throw new AssertionError("Native URL stop left audio output parked");
+                // Use the same 40 s baseline MP4 as the current app so both 10 s jumps
+                // land inside the media instead of stopping at the end of the 8 s clip.
+                wire.play(base+"/remote-seek.mp4",0);
+                wire.request("POST","/rate?value=0","");
+                wire.request("POST","/scrub?position=0","");
+                await(()-> {
+                    LegacyUrlPlayer.State current=state(runner,service);
+                    return current!=null && current.phase==LegacyUrlPlayer.Phase.READY && !current.playing &&
+                        !current.buffering && current.width==64 && current.durationMs>=39000 &&
+                        current.seekable && current.positionMs<100;
+                });
+                LegacyOverlayScenario.check(runner,activity,service,state(runner,service).itemId,position->await(()-> {
+                    String current=wire.request("GET","/playback-info","").body;
+                    return ready(current) && number(current,"rate")==0 && Math.abs(number(current,"position")*1000-position)<=250;
+                }));
+                await(()-> {
+                    String current=wire.request("GET","/playback-info","").body;
+                    return ready(current) && number(current,"rate")==1 && number(current,"position")>=4;
+                });
+                wire.request("POST","/stop","");idle(runner,service);
                 wire.play(base+"/stream.m3u8",0);await(()-> {LegacyUrlPlayer.State current=state(runner,service);return current!=null && current.playing && current.width==160 && current.durationMs>=7900;});
                 wire.request("POST","/stop","");idle(runner,service);
                 Response invalid=wire.request("POST","/play","Content-Location: file:///private.mp4\r\nStart-Position: 0\r\n");
                 if(invalid.code!=400 || state(runner,service)!=null)throw new AssertionError("Malformed native source was not rejected");
                 wire.play(base+"/silence.m4a",0);await(()->state(runner,service)!=null && state(runner,service).playing && state(runner,service).positionMs>100);
+                LegacyOverlayScenario.visible(runner,activity);
                 wire.request("POST","/scrub?position=7.8","");await(()->read(runner,service,"urlPlayer")==null);
                 if(read(runner,service,"urlFailure")!=null)throw new AssertionError("Native audio URL ended with a player error");
             }
@@ -116,6 +137,10 @@ final class LegacyNativeUrlScenario {
                     catch(IOException stopped) { /* A stopped server may close before writing the response. */ }
                     catch(Exception e) {throw new RuntimeException(e);}});
                 if(!fixture.held.await(10,TimeUnit.SECONDS))throw new AssertionError("Media fixture did not enter the held request");
+                LegacyOverlayScenario.visible(runner,activity);
+                LegacyUrlPlayer.State loading=state(runner,service);
+                if(loading==null || loading.phase!=LegacyUrlPlayer.Phase.LOADING)
+                    throw new AssertionError("The loading controls check did not run while the media was held");
                 ui(runner,()->activity.startService(new Intent(activity,LegacyReceiverService.class).setAction(LegacyReceiverService.STOP)));
                 held.get(3,TimeUnit.SECONDS);fixture.release.countDown();
                 await(restarted::isClosed);idle(runner,service);
@@ -217,7 +242,9 @@ final class LegacyNativeUrlScenario {
         Fixture(Instrumentation runner) throws Exception {
             Map<String,byte[]> assets=new HashMap<>();List<String> names=new ArrayList<>(Arrays.asList("sample.mp4","silence.m4a","stream.m3u8"));
             for(int i=0;i<4;i++)names.add(String.format(Locale.US,"hls-%02d.ts",i));
-            for(String name:names)try(InputStream input=runner.getContext().getAssets().open("url_formats/"+name);ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
+            names.add("remote-seek.mp4");
+            for(String name:names)try(InputStream input=runner.getContext().getAssets().open(
+                    name.equals("remote-seek.mp4")?name:"url_formats/"+name);ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
                 byte[] chunk=new byte[4096];int count;while((count=input.read(chunk))!=-1)bytes.write(chunk,0,count);assets.put("/"+name,bytes.toByteArray());
             }
             mediaPlaylist=assets.get("/stream.m3u8");

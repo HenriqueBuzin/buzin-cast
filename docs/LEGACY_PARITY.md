@@ -321,6 +321,10 @@ reais nas duas versões e nos dispositivos-alvo.
   O DACP do aplicativo atual permite avançar e retroceder mantendo o botão
   pressionado. A barra é informativa porque esse player não oferece salto
   direto para uma posição.
+- Quando a capa chega antes do texto, a faixa usa o título desconhecido
+  traduzido, oculta artista e álbum vazios e identifica a capa para o leitor
+  de tela. A duração aparece como `--:--` até o emissor informá-la. O relógio
+  compartilhado com o app atual inclui horas nas faixas longas.
 - O cenário `metadata` injeta pacotes sintéticos nos callbacks nativos. Ele
   confere capa e texto, a passagem do contador RTP pelo limite de 32 bits,
   o avanço na tela, a pausa, a retomada e a limpeza na troca de emissor.
@@ -353,6 +357,25 @@ reais nas duas versões e nos dispositivos-alvo.
   confere a posição comunicada ao emissor e alterna o relógio. Um toque
   cancelado e outro iniciado antes da troca de vídeo não devem reposicionar
   a mídia. A troca utiliza dois arquivos de duração idêntica.
+
+### Controles sobre o vídeo
+
+- O vídeo pronto inicia sem a faixa. OK, Enter, cima ou baixo revelam os
+  controles e levam o foco a reproduzir/pausar. Um novo OK aciona o botão.
+  A faixa fica disponível durante a carga e em mídias apenas de áudio.
+  Quando a faixa está oculta, esquerda e direita buscam dez segundos e
+  mostram o deslocamento e o destino por um segundo.
+- A faixa aberta fecha após quatro segundos de reprodução sem interação.
+  Pausa, arrasto, diálogos e download suspendem a contagem. As legendas
+  acompanham a borda inferior disponível e permanecem quando a faixa fecha.
+- Um toque alterna a faixa. Dois toques no centro alternam a reprodução.
+  Nas laterais, dois toques buscam dez segundos. Um arrasto horizontal
+  altera o destino em 50 ms por pixel. A troca de mídia invalida os gestos,
+  a repetição de teclas e a indicação de busca do item anterior.
+- O teste `native_url` usa um vídeo de 40 segundos para conferir os gestos,
+  o foco e a ocultação, além da posição de pausa em `/playback-info`.
+  Os testes `url_service` e `fcast` verificam a abertura da faixa e a
+  substituição da mídia. A navegação com controles físicos segue pendente.
 
 ### Velocidade de reprodução e silêncio
 
@@ -498,6 +521,14 @@ reais nas duas versões e nos dispositivos-alvo.
   dos gates não substitui a execução Android.
 
 ### Evidência CI de regressão
+
+O [CI 52357148334](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52357148334)
+de `39fb07c` aprovou 32 cenários por edição nas APIs 17 e 22, incluindo
+volume, FCast, vídeo nativo e o serviço de URL. Os 214 testes unitários de
+cada edição passaram sem testes ignorados. Os arquivos das duas edições
+conferiram com os hashes do GitHub e a reexecução do verificador reproduziu
+os 64 resultados. Os testes de ocultação da faixa e de capa sem título
+foram acrescentados depois dessa execução.
 
 O [CI 52352625426](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52352625426)
 de `ae61674` aprovou 24 dos 28 cenários da edição geral e 26 de 28 da DE/AT.

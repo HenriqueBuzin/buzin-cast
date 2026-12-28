@@ -143,13 +143,13 @@ x86 (17 e 22).
 | `about`, `tools` | Identidade da prévia, inicialização, telas Sobre e Ferramentas e disponibilidade de gravação por edição |
 | `settings` | As 45 preferências públicas e seus padrões, entradas inválidas, atualização em tempo real da tela e do RTSP, continuidade da conexão e persistência após reinício |
 | `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão, busca de áudio por toque e OK, cancelamento, troca de emissor e barras de volume da TV e do emissor com retorno DACP |
-| `metadata` | Capa, título, posição, pausa, retomada e troca de emissor com captura da tela nativa e SHA-256 do PNG |
+| `metadata` | Capa antes do título, duração desconhecida e acima de uma hora, posição, pausa, retomada e troca de emissor com captura da tela nativa e SHA-256 do PNG |
 | `media_settings`, `orientation` | Vídeo e áudio, calibração, diagnósticos, decodificação HEVC e modos de exibição anunciados |
 | `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
 | `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica título, busca por toque e direcional, tempo restante, velocidade, salto de silêncio e troca de mídia durante o gesto ou com o seletor aberto |
 | `url_service` | HTTP, foco e seleção de velocidade em pausa, legendas SRT e WebVTT, fechamento após Voltar, erro HTTP e Stop, conexão RTSP preservada e retomada de áudio nativo |
-| `native_url` | AirPlay por HTTP, passagem de áudio ALAC ativo para o player de vídeo, MP4, HLS, AAC, listas FCUP pelo canal reverso e encerramento |
+| `native_url` | AirPlay por HTTP, passagem de áudio ALAC ativo para o player de vídeo, MP4, HLS, AAC, listas FCUP pelo canal reverso, gestos, foco e ocultação dos controles, confirmação da posição e encerramento |
 | `recording`, `download` | Gravação, parada pela notificação, rejeição de ações antigas, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
 O comando `tools/check_legacy_preview.py` exige 32 relatórios por edição,

@@ -91,7 +91,11 @@ final class LegacyDownloadScenario {
                     ui(runner,service::stopUrl);return;
                 }
                 LegacyUrlDownload.State previous=downloads.state();
-                if(index>=4)downloads.start(request);else ui(runner,()->click(activity,"url-download"));
+                if(index>=4)downloads.start(request);
+                else {
+                    LegacyOverlayScenario.ensureVisible(runner,activity);
+                    ui(runner,()->click(activity,"url-download"));
+                }
                 terminal(downloads,LegacyUrlDownload.Phase.SAVED,previous,timeoutMs,traceProgress);
                 File saved=downloads.state().file;
                 try(InputStream input=new FileInputStream(saved);ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
