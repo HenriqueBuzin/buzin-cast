@@ -77,4 +77,65 @@ public class LegacyVolumePolicyTest {
         policy.connected(true);policy.sender(-144,0);assertEquals(8,audio.index);assertEquals(0,audio.gain,0);
         policy.sender(0,1);assertEquals(1,audio.gain,0);policy.connected(false);assertEquals(8,audio.index);
     }
+    @Test public void independentSliderWaitsForFeedbackAndAppliesEveryIntermediateGain() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.configure(false);policy.connected(true);policy.sender(-12,0);
+        policy.setClient(.25f,10);policy.setClient(.2f,11);
+        assertEquals(Arrays.asList(-1),audio.steps);assertEquals(.6f,policy.client(),.0001);
+        policy.sender(-15,20);
+        assertEquals(Arrays.asList(-1,-1),audio.steps);
+        assertEquals(.5f,policy.client(),.0001);assertEquals(.8f,policy.receiver(),.0001);
+        assertEquals(LegacyVolumePolicy.gain(.5f),audio.gain,.0001);
+        assertEquals(-15,policy.query(),.0001);
+        policy.sender(-24,30);assertEquals(2,audio.steps.size());
+        assertEquals(.2f,policy.client(),.0001);
+        assertEquals(8,audio.index);assertEquals(0,audio.writes);
+    }
+    @Test public void clientRemoteUsesSixteenthsWithoutOvershootingOrWritingSystemVolume() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.configure(false);policy.connected(true);policy.sender(-15,0);
+        policy.stepClient(1,1);policy.sender(LegacyVolumePolicy.db(.5625f),2);
+        policy.stepClient(-1,3);policy.sender(-15,4);
+        assertEquals(Arrays.asList(1,-1),audio.steps);
+        policy.sender(0,5);policy.stepClient(1,6);
+        policy.sender(-144,7);policy.stepClient(-1,8);
+        assertEquals(2,audio.steps.size());assertEquals(0,audio.writes);
+    }
+    @Test public void synchronizedSliderDistinguishesRequestedIndexAndConfirmedSender() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-15,0);policy.setClient(.8f,1);
+        assertEquals(8,audio.index);assertEquals(.5f,policy.client(),.0001);
+        assertEquals(-6,policy.query(),.0001);assertEquals(Arrays.asList(1),audio.steps);
+        policy.sender(-6,2);assertEquals(.8f,policy.client(),.0001);
+        policy.poll(100);assertEquals(1,audio.steps.size());
+    }
+    @Test public void replacingLiveSenderRetiresPendingStepsAndIndependentGain() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.configure(false);policy.connected(true);policy.sender(-24,0);
+        policy.setClient(.9f,1);policy.senderChanged();
+        assertEquals(1,policy.client(),0);assertEquals(1,audio.gain,0);
+        assertEquals(0,policy.query(),0);assertEquals(0,audio.writes);
+        policy.sender(-15,2);
+        assertEquals(Arrays.asList(1),audio.steps);
+        assertEquals(.5f,policy.client(),.0001);
+        assertEquals(LegacyVolumePolicy.gain(.5f),audio.gain,.0001);
+    }
+    @Test public void replacingMutedSenderPreservesRestorationAtFinalDisconnect() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.connected(true);policy.sender(-144,0);policy.senderChanged();
+        assertEquals(0,audio.index);assertEquals(-144,policy.query(),0);
+        assertEquals(1,audio.writes);assertTrue(audio.steps.isEmpty());
+        policy.connected(false);
+        assertEquals(8,audio.index);assertEquals(2,audio.writes);
+    }
+    @Test public void invalidOrDetachedSliderAndRetiredFeedbackCannotSendCommands() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.setClient(.2f,0);policy.connected(true);
+        policy.setClient(Float.NaN,1);policy.setClient(Float.POSITIVE_INFINITY,2);
+        policy.stepClient(0,3);policy.stepClient(2,4);
+        assertTrue(audio.steps.isEmpty());assertEquals(0,audio.writes);
+        policy.configure(false);policy.setClient(.2f,5);policy.endDrive();
+        policy.sender(-15,6);policy.connected(false);policy.stepClient(1,7);
+        assertEquals(Arrays.asList(-1),audio.steps);
+    }
 }

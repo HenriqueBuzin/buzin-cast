@@ -55,6 +55,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 activity=LegacyControlScenario.run(this,metadata,systemMedia);result.putString("status","pass");
                 result.putString("controls","native_rtsp_mdns_http_touch_media_keys_and_sender_replacement");
                 if(!metadata)result.putString("sender_scan","touch_dpad_cancel_sender_replacement");
+                if(!metadata)result.putString("volume_sliders","receiver_dpad_sender_feedback_touch_and_cancel");
                 if(!metadata)result.putString("sender_volume","rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore");
                 if(metadata)result.putString("metadata","synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup");
                 if(systemMedia) {
@@ -129,6 +130,7 @@ public final class LegacyGestureChecks extends Instrumentation {
             } else if(fcast) {
                 LegacyFcastScenario.check(this,activity);
                 result.putString("fcast","shared_transport_dns_txt_tcp_http_controls_and_lifecycle");
+                result.putString("url_title","fcast_embedded_title_and_untitled_replacement");
             } else if(url) {
                 LegacyUrlScenario.check(this,activity);
                 result.putString("url_service","native_handoff_http_controls_error_recovery_and_cleanup");

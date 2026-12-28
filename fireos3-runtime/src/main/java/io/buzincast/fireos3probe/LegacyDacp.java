@@ -33,11 +33,14 @@ public final class LegacyDacp implements java.io.Closeable {
     public static final class State {
         public final boolean ready,playing,identified,resolving;
         public final Exception failure;
-        State(boolean ready,boolean playing,boolean identified,boolean resolving,Exception failure) {
+        private final Object owner;
+        State(boolean ready,boolean playing,boolean identified,boolean resolving,Exception failure,Object owner) {
+            this.owner=owner;
             this.ready=ready;this.playing=playing;this.identified=identified;this.resolving=resolving;this.failure=failure;
         }
+        public boolean sameSender(State other) {return owner!=null && other!=null && owner==other.owner;}
     }
-    public static State inactive() {return new State(false,false,false,false,null);}
+    public static State inactive() {return new State(false,false,false,false,null,null);}
     private final Resolver resolver;
     private final Runnable changed;
     private final ThreadPoolExecutor worker=new ThreadPoolExecutor(1,1,0,TimeUnit.MILLISECONDS,
@@ -45,19 +48,26 @@ public final class LegacyDacp implements java.io.Closeable {
     private String id="",token="";
     private Endpoint endpoint;
     private long generation,playbackRevision;
+    private Object sender;
     private boolean closed,resolving,scanning,playing=true;
     private Exception failure;
 
     LegacyDacp(Resolver resolver,Runnable changed) {this.resolver=resolver;this.changed=changed;}
-    public synchronized State state() {return new State(!closed && endpoint!=null,playing,!id.isEmpty(),resolving,failure);}
+    public synchronized State state() {return new State(!closed && endpoint!=null,playing,!id.isEmpty(),resolving,failure,sender);}
+    synchronized boolean volumeStep(State expected,int direction) {
+        if(closed || endpoint==null || expected==null || !expected.ready || expected.owner!=sender ||
+                (direction!=1 && direction!=-1))return false;
+        command(direction>0?Command.VOLUME_UP:Command.VOLUME_DOWN,null);
+        return true;
+    }
     void update(String id,String token) {
         final long owner;
         synchronized(this) {
             if(closed)return;
             if(this.id.equals(id) && this.token.equals(token) && (endpoint!=null || resolving))return;
-            generation++;owner=generation;endpoint=null;resolving=false;failure=null;this.id="";this.token="";playing=true;scanning=false;
+            generation++;owner=generation;sender=null;endpoint=null;resolving=false;failure=null;this.id="";this.token="";playing=true;scanning=false;
             if(id==null || !id.matches("[A-Za-z0-9_-]{1,48}") || !validToken(token)) {changed.run();return;}
-            this.id=id;this.token=token;resolving=true;
+            this.id=id;this.token=token;resolving=true;sender=new Object();
         }
         changed.run();
         try {worker.execute(()-> {
@@ -124,7 +134,7 @@ public final class LegacyDacp implements java.io.Closeable {
         } finally {connection.disconnect();}
     }
     @Override public void close() {
-        synchronized(this) {if(closed)return;closed=true;generation++;endpoint=null;resolving=false;id=token="";}
+        synchronized(this) {if(closed)return;closed=true;generation++;sender=null;endpoint=null;resolving=false;id=token="";}
         for(Runnable task:worker.shutdownNow())if(task instanceof FutureTask<?>)((FutureTask<?>)task).cancel(false);
     }
 }

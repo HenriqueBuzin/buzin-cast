@@ -53,7 +53,8 @@ public class LegacyAirPlayIdentityTest {
             files.existing(files.app);
             for(LegacyAirPlayIdentity.Hardware source:new LegacyAirPlayIdentity.Hardware[]{
                     ()->null,()->new byte[0],()->new byte[6],()->new byte[]{2,0,0,0,0,0},
-                    ()->{throw new SocketException();},()->{throw new SecurityException();}}) {
+                    ()->{throw new SocketException();},()->{throw new SecurityException();},
+                    ()->{throw new IllegalStateException();}}) {
                 LegacyAirPlayIdentity identity=LegacyAirPlayIdentity.resolve(files.root,SAVED,NO_WRITE,source);
                 assertEquals(files.app,identity.key);assertEquals("AA:00:CC:DD:EE:01",identity.address);
             }

@@ -34,12 +34,13 @@ public final class LegacyAirPlayIdentity {
         if(key.exists() && (!key.isFile() || !key.canRead() || key.length()==0))
             throw new IOException("Existing AirPlay identity is unavailable");
         if(!preview) {
+            byte[] hardwareAddress=null;
             try {
-                byte[] mac=hardware.first();
-                if(usable(mac))return new LegacyAirPlayIdentity(key,format(mac));
-            } catch(IOException | SecurityException unavailable) {
-                // Restricted devices use the same persisted fallback as AirPlayService.
+                hardwareAddress=hardware.first();
+            } catch(IOException | RuntimeException unavailable) {
+                // Interface enumeration can also fail inside a vendor network provider.
             }
+            if(usable(hardwareAddress))return new LegacyAirPlayIdentity(key,format(hardwareAddress));
         }
         if(saved!=null && saved.matches("[0-9A-Fa-f]{2}(:[0-9A-Fa-f]{2}){5}") &&
                 !"00:00:00:00:00:00".equals(saved) && !"02:00:00:00:00:00".equals(saved))

@@ -1,10 +1,11 @@
 """Exercise the external settings harness without claiming emulator evidence."""
 import json
+import plistlib
 import socket
 import unittest
 from unittest.mock import patch
 from check_legacy_settings import CHANGES, DEFAULTS, INVALID
-from test_legacy_settings import exercise, options, write_setting
+from test_legacy_settings import exercise, options, wait_for_native, write_setting
 
 
 class SettingsHarnessTest(unittest.TestCase):
@@ -44,6 +45,24 @@ class SettingsHarnessTest(unittest.TestCase):
         self.assertEqual(dict(DEFAULTS, **CHANGES), prefs)
         self.assertNotIn("A0:BB", json.dumps(result))
         self.assertEqual(45, len(result["initial"]))
+
+    def test_native_timeout_names_the_failed_check_without_raw_values(self):
+        valid = dict(deviceID="A0:BB:CC:DD:EE:FF", pk=bytes(range(32)), name="Ready",
+                     _display=dict(overscanned=False, fps=30))
+        for response, cause in (
+            (ConnectionError("private"), "connection unavailable"),
+            (ValueError("private"), "invalid RTSP"),
+            (plistlib.InvalidFileException("private"), "invalid RTSP"),
+            (dict(valid, pk=b"private"), "invalid AirPlay"),
+            (dict(valid, name="private"), "server_name differs"),
+            (valid, "max_fps differs"),
+        ):
+            with self.subTest(cause=cause), patch("test_legacy_settings.rtsp_info", side_effect=[response]), \
+                 patch("test_legacy_settings.time.monotonic", side_effect=[0, 0, 61]), \
+                 patch("test_legacy_settings.time.sleep"), self.assertRaisesRegex(AssertionError, cause) as caught:
+                wait_for_native(1234, b"key", "Ready", 24)
+            self.assertNotIn("private", str(caught.exception))
+            self.assertNotIn(valid["deviceID"], str(caught.exception))
 
     def test_rejected_setting_must_have_explicit_reason(self):
         for response in ("Broadcast completed: result=0", "Broadcast completed: result=-1", "No receivers"):

@@ -53,24 +53,22 @@ final class LegacyControlScenario {
             touch(runner,activity,"sender-1");first.expect(base+1,"play");await(runner,()->text(activity,"sender-1").equals("Ⅱ"));
             touch(runner,activity,"sender-0");first.expect(base+2,"previtem");
             touch(runner,activity,"sender-2");first.expect(base+3,"nextitem");
-            touch(runner,activity,"sender-3");first.expect(base+4,"volumedown");
-            touch(runner,activity,"sender-4");first.expect(base+5,"volumeup");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PAUSE);first.expect(base+6,"pause");await(runner,()->text(activity,"sender-1").equals("▶"));
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PLAY);first.expect(base+7,"play");await(runner,()->text(activity,"sender-1").equals("Ⅱ"));
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_NEXT);first.expect(base+8,"nextitem");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PREVIOUS);first.expect(base+9,"previtem");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);first.expect(base+10,"beginff");first.expect(base+11,"playresume");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_REWIND);first.expect(base+12,"beginrew");first.expect(base+13,"playresume");
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);first.expect(base+14,"pause");await(runner,()->text(activity,"sender-1").equals("▶"));
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PAUSE);first.expect(base+4,"pause");await(runner,()->text(activity,"sender-1").equals("▶"));
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PLAY);first.expect(base+5,"play");await(runner,()->text(activity,"sender-1").equals("Ⅱ"));
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_NEXT);first.expect(base+6,"nextitem");
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PREVIOUS);first.expect(base+7,"previtem");
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_FAST_FORWARD);first.expect(base+8,"beginff");first.expect(base+9,"playresume");
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_REWIND);first.expect(base+10,"beginrew");first.expect(base+11,"playresume");
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE);first.expect(base+12,"pause");await(runner,()->text(activity,"sender-1").equals("▶"));
             // Failure cannot make the UI claim that playback resumed.
-            first.code=500;touch(runner,activity,"sender-1");first.expect(base+15,"play");SystemClock.sleep(200);
+            first.code=500;touch(runner,activity,"sender-1");first.expect(base+13,"play");SystemClock.sleep(200);
             if(!textOnUi(runner,activity,"sender-1").equals("▶"))throw new AssertionError("Failed command changed the playback state");
             first.code=204;
             long scanDown=SystemClock.uptimeMillis();
             try {
                 if(!metadata) {
                     runner.sendKeySync(new KeyEvent(scanDown,scanDown,KeyEvent.ACTION_DOWN,KeyEvent.KEYCODE_MEDIA_FAST_FORWARD,0));
-                    first.expect(base+16,"beginff");
+                    first.expect(base+14,"beginff");
                 }
                 second.identify();await(runner,()->find(activity,"sender-0").isShown() && text(activity,"sender-1").equals("Ⅱ"));
             } finally {
@@ -80,7 +78,7 @@ final class LegacyControlScenario {
             // The replacement did not start the scan. Its first request must
             // be the explicit next-item action, never the previous key-up.
             touch(runner,activity,"sender-2");second.expect(0,"nextitem");
-            if(first.size()!=base+(metadata?16:17))throw new AssertionError("Replacement command reached the old sender");
+            if(first.size()!=base+(metadata?14:15))throw new AssertionError("Replacement command reached the old sender");
             touch(runner,activity,"receiver-toggle");
             await(runner,()->!find(activity,"sender-0").isShown());
             if(systemMedia)LegacySystemMediaScenario.stopped(runner,activity);
@@ -144,7 +142,10 @@ final class LegacyControlScenario {
                 exchange(connection,"SET_PARAMETER * RTSP/1.0",2,"","volume: "+halfDb+"\r\n");
                 LegacyApprovalScenario.await(()->audio.getStreamVolume(stream)==half && (Float)LegacyApprovalScenario.read(runner,player,"clientGain")==1f);
                 expectVolume(connection,3,halfDb);
-                int base=peer.size();audio.setStreamVolume(stream,next,0);peer.expect(base,"volumeup");
+                // A system change outside the app must also drive the sender.
+                int base=peer.size();
+                audio.setStreamVolume(stream,next,0);
+                peer.expect(base,"volumeup");
                 exchange(connection,"SET_PARAMETER * RTSP/1.0",4,"","volume: "+nextDb+"\r\n");
                 SystemClock.sleep(1000);
                 if(peer.size()!=base+1 || audio.getStreamVolume(stream)!=next)throw new AssertionError("Local volume caused an echo or changed after acknowledgement");
@@ -158,14 +159,17 @@ final class LegacyControlScenario {
                 LegacyApprovalScenario.await(()->Math.abs((Float)LegacyApprovalScenario.read(runner,player,"clientGain")-(float)Math.pow(10,-12.0/20))<.001f);
                 if(audio.getStreamVolume(stream)!=next)throw new AssertionError("Unsynced sender changed system volume");
                 expectVolume(connection,7,-12);
-                exchange(connection,"SET_PARAMETER * RTSP/1.0",8,"","volume: -30.0\r\n");
+                ui(runner,()->LegacyRecordingScenario.click(activity,"nav-overview"));
+                independentSliders(runner,activity,peer,connection,audio,next);
+                ui(runner,()->LegacyRecordingScenario.click(activity,"nav-settings"));
+                exchange(connection,"SET_PARAMETER * RTSP/1.0",18,"","volume: -30.0\r\n");
                 LegacyApprovalScenario.await(()->(Float)LegacyApprovalScenario.read(runner,player,"clientGain")==0f);
-                expectVolume(connection,9,-144);
+                expectVolume(connection,19,-144);
                 ui(runner,()->LegacyRecordingScenario.click(activity,"sync_client_volume"));
                 LegacyApprovalScenario.await(()->prefs.syncClientVolume() && audio.getStreamVolume(stream)==0 &&
                     (Float)LegacyApprovalScenario.read(runner,player,"clientGain")==1f);
                 if(LegacyApprovalScenario.read(runner,service,"session")!=live)throw new AssertionError("Volume toggle restarted receiver");
-                expectVolume(connection,10,-144);
+                expectVolume(connection,20,-144);
             }
             LegacyApprovalScenario.await(()->live.connectionCount()==0 && audio.getStreamVolume(stream)==next);
         } finally {
@@ -175,6 +179,66 @@ final class LegacyControlScenario {
             });
             audio.setStreamVolume(stream,original,0);
         }
+    }
+    private static void focusBar(Instrumentation runner,Activity activity,String tag) throws Exception {
+        await(runner,()-> {
+            View bar=find(activity,tag);
+            if(!bar.isEnabled() || !bar.isShown() || bar.getWidth()==0)return false;
+            bar.requestFocus();
+            bar.requestRectangleOnScreen(new android.graphics.Rect(0,0,bar.getWidth(),bar.getHeight()),true);
+            android.graphics.Rect visible=new android.graphics.Rect();
+            return bar.hasFocus() && bar.getLocalVisibleRect(visible) && visible.height()==bar.getHeight();
+        });
+        runner.waitForIdleSync();
+    }
+    private static int level(Activity activity,String tag) {
+        return ((android.widget.SeekBar)find(activity,tag)).getProgress();
+    }
+    private static void independentSliders(Instrumentation runner,Activity activity,Peer peer,Socket connection,
+            android.media.AudioManager audio,int index) throws Exception {
+        int stream=android.media.AudioManager.STREAM_MUSIC;
+        focusBar(runner,activity,"volume-sender");
+        int base=peer.size();
+        await(runner,()->level(activity,"volume-sender")==60);
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        peer.expect(base,"volumedown");
+        // Display the confirmed gain until the sender reports the new value.
+        await(runner,()->level(activity,"volume-sender")==60);
+        exchange(connection,"SET_PARAMETER * RTSP/1.0",8,"","volume: -13.875\r\n");
+        await(runner,()->level(activity,"volume-sender")==54);
+        expectVolume(connection,9,-13.875f);
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        peer.expect(base+1,"volumeup");
+        exchange(connection,"SET_PARAMETER * RTSP/1.0",10,"","volume: -12.0\r\n");
+        await(runner,()->level(activity,"volume-sender")==60);
+        expectVolume(connection,11,-12);
+        int[] location=point(runner,activity,"volume-sender");
+        long down=SystemClock.uptimeMillis();
+        pointer(runner,down,location,MotionEvent.ACTION_DOWN);
+        pointer(runner,down,location,MotionEvent.ACTION_CANCEL);
+        if(peer.size()!=base+2)throw new AssertionError("Cancelled contact changed sender volume");
+        ui(runner,()-> {
+            View bar=find(activity,"volume-sender");
+            int width=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
+            location[0]+=Math.round(width*(bar.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?-.2f:.2f));
+        });
+        down=SystemClock.uptimeMillis();
+        pointer(runner,down,location,MotionEvent.ACTION_DOWN);
+        int[] center=point(runner,activity,"volume-sender");
+        pointer(runner,down,center,MotionEvent.ACTION_MOVE);
+        pointer(runner,down,center,MotionEvent.ACTION_UP);
+        peer.expect(base+2,"volumedown");
+        exchange(connection,"SET_PARAMETER * RTSP/1.0",12,"","volume: -15.0\r\n");
+        await(runner,()->level(activity,"volume-sender")==50);
+        expectVolume(connection,13,-15);
+        if(audio.getStreamVolume(stream)!=index)throw new AssertionError("Sender gesture altered the unsynced receiver");
+        focusBar(runner,activity,"volume-receiver");
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
+        await(runner,()->audio.getStreamVolume(stream)==index-1);
+        runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
+        await(runner,()->audio.getStreamVolume(stream)==index);
+        expectVolume(connection,14,-15);
+        if(peer.size()!=base+3)throw new AssertionError("Independent receiver sent DACP or repeated a step");
     }
     private static String exchange(Socket socket,String first,int seq,String extra,String body) throws Exception {
         socket.getOutputStream().write((first+"\r\nCSeq: "+seq+"\r\n"+extra+

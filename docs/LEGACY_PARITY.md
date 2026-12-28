@@ -301,13 +301,30 @@ reais nas duas versões e nos dispositivos-alvo.
   é restaurado quando o último cliente sai após silenciar o stream, desde
   que ele ainda esteja silenciado. A política não modifica playback local,
   FCast/DLNA ou relé quando estes são donos da saída.
+- As barras da TV e do emissor aceitam o direcional, toque, arrasto e ações
+  de acessibilidade. O valor do emissor volta ao último nível confirmado ao
+  soltar a barra. Quando muda o emissor, o serviço descarta o alvo anterior e
+  a interface cancela o gesto. Um toque cancelado antes do arrasto não envia
+  comandos. O mudo da TV só é restaurado quando a última conexão termina.
 - O cenário `controls` agora exige a evidência de volume com RTSP persistente,
   índices reais de AudioManager, alteração de configuração sem reinício,
-  consultas, ganho configurado, retorno DACP e restauração após mute, nas
+  consultas, ganho, direcional, arrasto, cancelamento, retorno DACP e
+  restauração após mute, nas
   duas APIs e edições. Não mede amplitude física de HDMI, controle remoto
   real ou rotas de volume fixo; estas continuam pendentes de validação.
   A consulta usa um snapshot atualizado no thread principal; mudanças
   externas de volume são observadas a cada 200 ms durante a conexão.
+
+### Título de mídia por URL
+
+- O player usa o título recebido do Media3 na tela e nos controles do Android.
+  Se a próxima mídia vier sem título, a tela oculta o campo e o Android recebe
+  o nome do aplicativo. O player descarta textos longos, caminhos absolutos,
+  URLs com esquema e títulos com parâmetros de consulta identificáveis.
+- O cenário `fcast` alterna dois MP4 com a mesma duração, áudio e vídeo.
+  O teste verifica o título incorporado e sua remoção após trocar de mídia
+  na tela e em `RemoteControlClient`. A validação com emissores e aparelhos
+  físicos continua pendente.
 
 ### Transição de áudio nativo para URL/gravação e posição DLNA
 

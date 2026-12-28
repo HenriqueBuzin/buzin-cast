@@ -52,9 +52,10 @@ import static io.buzincast.legacy.LegacyUi.*;
 public final class LegacyActivity extends Activity {
     private LegacyDacp.State controlState=LegacyDacp.inactive();
     private LinearLayout senderControls;
+    private LegacyVolumeRow receiverVolume,senderVolume;
     private LegacyUrlPlayer.State urlState;
     private LinearLayout urlControls;
-    private TextView urlTime;
+    private TextView urlTime,urlTitle;
     private TextView urlCaption;
     private long subtitleRequest;
     private static final int SUBTITLE_FILE=6509;
@@ -163,6 +164,7 @@ public final class LegacyActivity extends Activity {
         super.onResume();foreground=true;LegacyReceiverService.dispatch(this,LegacyReceiverService.OPEN);startIfNeeded();
     }
     @Override protected void onStop() {
+        cancelVolumeGestures();
         foreground=false;if(approvalModal!=null)approvalModal.dismiss();if(pinModal!=null)pinModal.dismiss();root.removeCallbacks(mediaTick);if(service!=null)service.detach(serviceOwner);video=false;updateAwake();super.onStop();
     }
     @Override protected void onDestroy() {
@@ -235,6 +237,7 @@ public final class LegacyActivity extends Activity {
         service.attach(serviceOwner,state-> {
             receiverState=state;desired=state.desired;running=state.running;busy=state.busy;shownName=state.name;
             networkWaiting=state.networkWaiting;audioSuppressed=state.audioSuppressed;
+            if(controlState.ready && !controlState.sameSender(state.controls))cancelVolumeGestures();
             controlState=state.controls;
             mediaState=state.media;
             urlState=state.url;
@@ -309,7 +312,12 @@ public final class LegacyActivity extends Activity {
         if(urlControls==null) {
             urlControls=column(this);urlControls.setTag("url-controls");
             urlControls.setPadding(dp(this,16),dp(this,8),dp(this,16),dp(this,8));urlControls.setBackgroundColor(0xee111e2a);
-            urlTime=text(this,"",13,WHITE,false);urlTime.setTag("url-time");urlControls.addView(urlTime);
+            LinearLayout summary=new LinearLayout(this);summary.setGravity(Gravity.CENTER_VERTICAL);urlControls.addView(summary);
+            urlTime=text(this,"",13,WHITE,false);urlTime.setTag("url-time");summary.addView(urlTime);
+            urlTitle=text(this,"",13,WHITE,true);urlTitle.setTag("url-title");
+            urlTitle.setSingleLine();urlTitle.setEllipsize(android.text.TextUtils.TruncateAt.END);
+            LinearLayout.LayoutParams titleSize=new LinearLayout.LayoutParams(0,-2,1);
+            titleSize.setMarginStart(dp(this,16));summary.addView(urlTitle,titleSize);
             LinearLayout buttons=new LinearLayout(this);urlControls.addView(buttons);
             urlRewind=button(this,R.string.cd_rewind,false,()->senderCommand(LegacyDacp.Command.REWIND));urlRewind.setTag("url-rewind");
             urlToggle=button(this,R.string.cd_play_pause,false,()->senderCommand(senderPlaying()?LegacyDacp.Command.PAUSE:LegacyDacp.Command.PLAY));urlToggle.setTag("url-toggle");
@@ -333,11 +341,14 @@ public final class LegacyActivity extends Activity {
         }
         boolean wasVisible=urlControls.getVisibility()==View.VISIBLE;
         if(urlState==null) {
+            urlTitle.setText("");urlTitle.setVisibility(View.GONE);
             urlCaption.setText("");urlCaption.setVisibility(View.GONE);
             if(urlControls.hasFocus()) {View nav=shell.findViewWithTag("nav-overview");if(nav!=null)nav.requestFocus();}
             urlControls.setVisibility(View.GONE);return;
         }
         urlControls.setVisibility(View.VISIBLE);
+        if(!urlState.title.contentEquals(urlTitle.getText()))urlTitle.setText(urlState.title);
+        urlTitle.setVisibility(urlState.title.isEmpty()?View.GONE:View.VISIBLE);
         urlCaption.setText(urlState.caption);urlCaption.setVisibility(urlState.caption.isEmpty()?View.GONE:View.VISIBLE);
         urlControls.findViewWithTag("url-subtitles").setSelected(urlState.externalSubtitle);
         urlRewind.setText(R.string.cd_rewind);urlForward.setText(R.string.cd_fast_forward);
@@ -408,6 +419,7 @@ public final class LegacyActivity extends Activity {
             senderControls.setVisibility(controlState.ready?View.VISIBLE:View.GONE);
             Button toggle=senderControls.findViewWithTag("sender-1");if(toggle!=null)toggle.setText(senderPlaying()?"Ⅱ":"▶");
         }
+        refreshVolumeUi();
         if(receiverStatus!=null) {receiverStatus.setText(statusLabel());receiverStatus.setTextColor(error!=null?0xffffab91:MINT);}
         if(receiverLabel!=null)receiverLabel.setText(shownName);
         if(receiverToggle!=null) {
@@ -417,6 +429,36 @@ public final class LegacyActivity extends Activity {
         if(diagnosticView!=null)diagnosticView.setText(diagnosticText(true));
     }
     private static String clock(long millis) {long seconds=Math.max(0,millis)/1000;return String.format(Locale.US,"%d:%02d",seconds/60,seconds%60);}
+    private void cancelVolumeGestures() {
+        if(receiverVolume!=null)receiverVolume.cancelGesture();
+        if(senderVolume!=null)senderVolume.cancelGesture();
+    }
+    private void refreshVolumeUi() {
+        if(receiverVolume==null || senderVolume==null)return;
+        boolean visible=foreground && service!=null && receiverState!=null && receiverState.connections>0 &&
+            !receiverState.alternatePlayback && !presentation.mirroring() && (audioPresentation() || controlState.ready);
+        if(!visible && (receiverVolume.hasFocus() || senderVolume.hasFocus())) {
+            View nav=shell.findViewWithTag("nav-overview");
+            if(nav!=null)nav.requestFocus();
+        } else if(visible && !controlState.ready && senderVolume.hasFocus()) {
+            View bar=receiverVolume.findViewWithTag("volume-receiver");
+            if(bar!=null)bar.requestFocus();
+        }
+        receiverVolume.setVisibility(visible?View.VISIBLE:View.GONE);
+        senderVolume.setVisibility(visible?View.VISIBLE:View.GONE);
+        receiverVolume.update(visible?receiverState.receiverLevel:0,visible);
+        senderVolume.update(visible?receiverState.senderLevel:0,visible && controlState.ready);
+    }
+    private LegacyVolumeRow volumeRow(boolean sender) {
+        return new LegacyVolumeRow(this,sender,new LegacyVolumeRow.Sink() {
+            private void change(float level,int direction) {
+                if(foreground && service!=null && (!sender || controlState.ready))
+                    service.adjustVolume(controlState,sender,level,direction);
+            }
+            public void set(float level) {change(level,0);}
+            public void step(int direction) {change(0,direction);}
+        });
+    }
     private boolean audioPresentation() {
         return mediaState.active || receiverState!=null && receiverState.connections>0 && receiverState.audioActive && !receiverState.alternatePlayback;
     }
@@ -541,7 +583,7 @@ public final class LegacyActivity extends Activity {
         relayStatus=relayDetails=relayAddress=null;relayListen=relayConnect=relayStop=null;
         downloadStatus=null;downloadLibrary=null;downloadCancel=null;downloadFilesKey=null;
         receiverStatus=receiverLabel=diagnosticView=hevcSettingTitle=null;receiverToggle=null;
-        senderControls=null;
+        cancelVolumeGestures();receiverVolume=senderVolume=null;senderControls=null;
         root.removeCallbacks(mediaTick);mediaPanel=connectionSteps=previewPanel=null;previewFullscreen=null;previewFrame=null;debugPage=null;shownArtwork=null;
         View previous=getCurrentFocus();if(previous!=null && previous.getTag() instanceof String)lastFocus=(String)previous.getTag();
         sidebar.removeAllViews();
@@ -622,25 +664,29 @@ public final class LegacyActivity extends Activity {
         page.addView(columns);
         senderControls=column(this);senderControls.setVisibility(controlState.ready?View.VISIBLE:View.GONE);
         LinearLayout transport=new LinearLayout(this);
-        int[] labels={R.string.media_previous,R.string.cd_play_pause,R.string.media_next,R.string.volume_client,R.string.volume_client};
+        int[] labels={R.string.media_previous,R.string.cd_play_pause,R.string.media_next};
         LegacyDacp.Command[] commands={LegacyDacp.Command.PREVIOUS,null,
-            LegacyDacp.Command.NEXT,LegacyDacp.Command.VOLUME_DOWN,LegacyDacp.Command.VOLUME_UP};
-        for(int i=0;i<labels.length;i++) {
-            if(i==0 || i==3) {
-                LegacyScanButton scan=new LegacyScanButton(this,i==3,command-> {
+            LegacyDacp.Command.NEXT};
+        for(int i=0;i<=labels.length;i++) {
+            if(i==0 || i==labels.length) {
+                LegacyScanButton scan=new LegacyScanButton(this,i==labels.length,command-> {
                     if(controlState.ready && urlState==null)senderCommand(command);
                 });
                 LinearLayout.LayoutParams scanSize=new LinearLayout.LayoutParams(dp(this,58),dp(this,54));
                 scanSize.setMarginEnd(dp(this,8));transport.addView(scan,scanSize);
             }
+            if(i==labels.length)break;
             final int index=i;Button control=button(this,labels[i],false,()->senderCommand(commands[index]==null?
                 (senderPlaying()?LegacyDacp.Command.PAUSE:LegacyDacp.Command.PLAY):commands[index]));
             control.setTag("sender-"+i);
             if(i==1) {control.setText(senderPlaying()?"Ⅱ":"▶");control.setContentDescription(getString(R.string.cd_play_pause));}
-            if(i>=3) {String label=getString(R.string.volume_client)+(i==3?" \u2212":" +");control.setText(label);control.setContentDescription(label);}
             LinearLayout.LayoutParams size=new LinearLayout.LayoutParams(0,dp(this,54),1);size.setMarginEnd(dp(this,8));transport.addView(control,size);
         }
         senderControls.addView(transport);page.addView(senderControls);
+        receiverVolume=volumeRow(false);senderVolume=volumeRow(true);
+        page.addView(receiverVolume,new LinearLayout.LayoutParams(-1,-2));
+        page.addView(senderVolume,new LinearLayout.LayoutParams(-1,-2));
+        refreshVolumeUi();
     }
     private void settings() {
         LinearLayout body=page(R.string.tab_settings);

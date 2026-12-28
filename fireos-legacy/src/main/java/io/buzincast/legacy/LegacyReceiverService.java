@@ -52,6 +52,7 @@ public final class LegacyReceiverService extends Service {
         final Exception failure;
         final List<String> events;
         final LegacyDacp.State controls;
+        final float receiverLevel,senderLevel;
         final LegacyMedia.State media;
         final LegacyUrlPlayer.State url;
         final boolean urlError;
@@ -76,6 +77,8 @@ public final class LegacyReceiverService extends Service {
             address=service.session==null?(service.selectedNetwork==null?null:service.selectedNetwork.address.getHostAddress()):service.session.localAddress();
             port=service.session==null?0:service.session.listeningPort();
             controls=service.controlState();
+            receiverLevel=service.volume.receiver();
+            senderLevel=service.volume.client();
             media=service.mediaState();
             diagnostics=service.prefs.debugEnabled()?service.diagnostics():null;
             events=new ArrayList<>(service.events);
@@ -238,7 +241,7 @@ public final class LegacyReceiverService extends Service {
             AudioManager audio=(AudioManager)getSystemService(AUDIO_SERVICE);
             int max=Math.max(1,audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC));
             receiverVolume=Math.round(100f*audio.getStreamVolume(AudioManager.STREAM_MUSIC)/max);
-            senderVolume=Math.round(100*LegacyVolumePolicy.fraction((float)volume.query()));
+            senderVolume=Math.round(100*volume.client());
         }
         return new LegacyDiagnostics(videoStats,audioStats,relayActive?playback.width:width,
             relayActive?playback.height:height,clients,receiverVolume,senderVolume);
@@ -262,10 +265,13 @@ public final class LegacyReceiverService extends Service {
         else if(!needed && diagnosticsScheduled) {diagnosticsScheduled=false;main.removeCallbacks(diagnosticsTick);}
     }
 
+    private LegacyDacp.State volumePeer=LegacyDacp.inactive();
     private final Runnable volumePoll=new Runnable() {
         @Override public void run() {
             if(destroyed || stopping || session==null || session.connectionCount()==0)return;
+            float previous=volume.receiver();
             updateVolumeOwner();volume.poll(SystemClock.elapsedRealtime());
+            if(previous!=volume.receiver() && observer!=null)publish();
             main.postDelayed(this,200);
         }
     };
@@ -273,7 +279,34 @@ public final class LegacyReceiverService extends Service {
         return !stopping && session!=null && session.connectionCount()>0 &&
             (!urlRequested || urlOwner==Protocol.AIRPLAY) && !relay.receiving();
     }
-    private void updateVolumeOwner() {volume.connected(ownsAirplayVolume());}
+    private void updateVolumeOwner() {
+        boolean active=ownsAirplayVolume();
+        LegacyDacp.State next=active?session.controls():LegacyDacp.inactive();
+        if(active && volumePeer.identified && !volumePeer.sameSender(next))volume.senderChanged();
+        volumePeer=next;
+        volume.connected(active);
+    }
+    void adjustVolume(LegacyDacp.State expected,boolean sender,float fraction,int direction) {
+        if(!ownsAirplayVolume() || urlRequested || session.mirroring() || !visible || destroyed)return;
+        updateVolumeOwner();
+        if(sender) {
+            if(!volumePeer.ready || !volumePeer.sameSender(expected) || !expected.ready)return;
+            if(direction==0)volume.setClient(fraction,SystemClock.elapsedRealtime());
+            else volume.stepClient(direction,SystemClock.elapsedRealtime());
+        } else {
+            AudioManager audio=(AudioManager)getSystemService(AUDIO_SERVICE);
+            int stream=AudioManager.STREAM_MUSIC;
+            try {
+                int flags=audio.isWiredHeadsetOn() || audio.isBluetoothA2dpOn() || audio.isBluetoothScoOn()?AudioManager.FLAG_SHOW_UI:0;
+                if(direction==0) {
+                    int percent=Math.max(0,Math.min(100,Math.round(fraction*100)));
+                    audio.setStreamVolume(stream,percent*audio.getStreamMaxVolume(stream)/100,flags);
+                } else audio.adjustStreamVolume(stream,direction>0?AudioManager.ADJUST_RAISE:AudioManager.ADJUST_LOWER,flags);
+            } catch(RuntimeException unavailable) {record("Receiver volume unavailable: "+unavailable.getClass().getSimpleName());}
+            volume.poll(SystemClock.elapsedRealtime());
+        }
+        publish();
+    }
     private void applyUrlGain() {
         if(urlPlayer!=null && !urlStopping)urlPlayer.gain(urlGain*(urlOwner==Protocol.AIRPLAY?airplayGain:1));
     }
@@ -374,9 +407,7 @@ public final class LegacyReceiverService extends Service {
             }
             public boolean step(int direction) {
                 LegacyReceiverSession current=session;
-                if(!ownsAirplayVolume() || !current.controls().ready)return false;
-                current.control(direction>0?LegacyDacp.Command.VOLUME_UP:LegacyDacp.Command.VOLUME_DOWN,null);
-                return true;
+                return ownsAirplayVolume() && current.volumeStep(volumePeer,direction);
             }
         });
         volume.configure(prefs.syncClientVolume());
@@ -863,9 +894,10 @@ public final class LegacyReceiverService extends Service {
                 else if(count==1) {
                     updateVolumeOwner();main.removeCallbacks(volumePoll);main.post(volumePoll);
                 }
+                publish();
             });}
             @Override public void senderVolumeChanged(float db) {post(()-> {
-                if(ownsAirplayVolume()) {updateVolumeOwner();volume.sender(db,SystemClock.elapsedRealtime());}
+                if(ownsAirplayVolume()) {updateVolumeOwner();volume.sender(db,SystemClock.elapsedRealtime());publish();}
             });}
             @Override public double senderVolumeQuery(double raw) {
                 return owner==generation && !stopping && !destroyed?volume.query():raw;
@@ -897,6 +929,7 @@ public final class LegacyReceiverService extends Service {
             @Override public void videoSize(int w,int h) {post(()-> {if(!stopping) {width=w;height=h;publish();}});}
             @Override public void controlsChanged() {post(()-> {
                 if(stopping)return;
+                updateVolumeOwner();
                 Exception current=session==null?null:session.controls().failure;
                 if(current!=null && current!=controlFailure)record("DACP: "+current.getClass().getSimpleName());
                 controlFailure=current;publish();

@@ -22,7 +22,32 @@ final class LegacyVolumePolicy {
     static float gain(float fraction) {return fraction<=0?0:(float)Math.pow(10,db(fraction)/20);}
     private int max() {return Math.max(1,output.maximum());}
     double query() {return queryDb;}
-    private void snapshot() {queryDb=sync?db(Math.max(0,Math.min(1,(float)observed/max()))):db(Float.isNaN(fraction)?1:fraction);}
+    float receiver() {return Math.max(0,Math.min(1,(float)observed/max()));}
+    // GET_PARAMETER uses the receiver index when synchronized. The slider
+    // instead shows the sender's last confirmed value, even between steps.
+    float client() {return Float.isNaN(fraction)?(sync?receiver():1):fraction;}
+    private void snapshot() {queryDb=db(sync?receiver():client());}
+    void setClient(float value,long now) {
+        if(!active || Float.isNaN(value) || Float.isInfinite(value))return;
+        value=Math.max(0,Math.min(1,value));
+        if(sync) {
+            int index=Math.round(value*max());
+            if(output.index()!=index)output.index(index);
+            poll(now);
+            return;
+        }
+        if(now>=deadline)endDrive();
+        boolean waiting=target>=0;
+        if(!waiting && value==client())return;
+        target=value;direction=steps=0;
+        if(!waiting) {
+            if(Float.isNaN(fraction))send(value>client()?1:-1,now);
+            else step(now);
+        }
+    }
+    void stepClient(int direction,long now) {
+        if(direction==1 || direction==-1)setClient(client()+direction/16f,now);
+    }
     void connected(boolean value) {
         if(active==value)return;
         active=value;endDrive();fraction=Float.NaN;
@@ -33,6 +58,13 @@ final class LegacyVolumePolicy {
         }
         observed=output.index();output.gain(value?1:-1);snapshot();
     }
+    void senderChanged() {
+        endDrive();
+        fraction=Float.NaN;
+        // Reset software attenuation without restoring a muted TV mid-session.
+        // The last disconnect still owns the pre-mute stream index.
+        if(active)apply();
+    }
     void configure(boolean enabled) {
         if(sync==enabled)return;
         sync=enabled;endDrive();
@@ -41,7 +73,11 @@ final class LegacyVolumePolicy {
     void sender(float value,long now) {
         if(!active || Float.isNaN(value) || Float.isInfinite(value))return;
         fraction=fraction(value);
-        if(target>=0 && now<deadline) {step(now);snapshot();}
+        if(target>=0 && now<deadline) {
+            step(now);
+            // Independent volume still needs software gain during a drag.
+            if(sync)snapshot();else apply();
+        }
         else {endDrive();apply();}
     }
     private void apply() {

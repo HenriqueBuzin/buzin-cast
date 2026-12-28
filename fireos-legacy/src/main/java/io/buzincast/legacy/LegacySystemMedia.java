@@ -30,6 +30,7 @@ final class LegacySystemMedia implements java.io.Closeable {
     private LegacyDacp.State controls=LegacyDacp.inactive();
     private LegacyUrlPlayer.State url;
     private boolean lastWasUrl;
+    private String lastUrlTitle;
     private LegacyTrack lastTrack;
     private Bitmap lastArtwork;
     private long lastDuration=-1;
@@ -123,10 +124,11 @@ final class LegacySystemMedia implements java.io.Closeable {
         else if(state!=lastState)client.setPlaybackState(state);
         lastState=state;
         if(url!=null) {
-            if(!lastWasUrl || lastDuration!=url.durationMs) {
-                client.editMetadata(true).putString(MediaMetadataRetriever.METADATA_KEY_TITLE,context.getString(R.string.app_name))
+            if(!lastWasUrl || lastDuration!=url.durationMs || !url.title.equals(lastUrlTitle)) {
+                String title=url.title.isEmpty()?context.getString(R.string.app_name):url.title;
+                client.editMetadata(true).putString(MediaMetadataRetriever.METADATA_KEY_TITLE,title)
                     .putLong(MediaMetadataRetriever.METADATA_KEY_DURATION,url.durationMs).apply();
-                lastDuration=url.durationMs;lastTrack=null;lastArtwork=null;
+                lastUrlTitle=url.title;lastDuration=url.durationMs;lastTrack=null;lastArtwork=null;
             }
             lastWasUrl=true;return;
         }
@@ -144,7 +146,7 @@ final class LegacySystemMedia implements java.io.Closeable {
             }
             editor.apply();lastTrack=media.track;lastArtwork=media.artwork;lastDuration=media.durationMs;
         }
-        lastWasUrl=false;
+        lastWasUrl=false;lastUrlTitle=null;
     }
     private void cleanup(Runnable action) {try {action.run();}catch(RuntimeException error) {sink.failure(error);}}
     private void unregisterClient() {
@@ -154,7 +156,7 @@ final class LegacySystemMedia implements java.io.Closeable {
             if(Build.VERSION.SDK_INT>=18)Api18.unregister(audio,buttons);else audio.unregisterMediaButtonEventReceiver(component);
         });}
         if(buttons!=null) {buttons.cancel();buttons=null;}
-        lastTrack=null;lastArtwork=null;lastDuration=-1;lastState=-1;lastWasUrl=false;
+        lastTrack=null;lastArtwork=null;lastDuration=-1;lastState=-1;lastWasUrl=false;lastUrlTitle=null;
     }
     private void deactivate() {deactivate(true);}
     private void deactivate(boolean clearPermanentLoss) {

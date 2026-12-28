@@ -7,6 +7,7 @@ import android.view.Surface;
 import androidx.media3.common.AudioAttributes;
 import androidx.media3.common.C;
 import androidx.media3.common.MediaItem;
+import androidx.media3.common.MediaMetadata;
 import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.VideoSize;
@@ -40,12 +41,12 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
         public final float speed;
         public final int width,height;
         public final Exception failure;
-        public final String caption;
+        public final String caption,title;
         public final boolean externalSubtitle;
-        State(Phase phase,long generation,long positionMs,long durationMs,boolean playing,boolean buffering,float speed,int width,int height,Exception failure,String caption,boolean externalSubtitle) {
+        State(Phase phase,long generation,long positionMs,long durationMs,boolean playing,boolean buffering,float speed,int width,int height,Exception failure,String caption,boolean externalSubtitle,String title) {
             this.phase=phase;this.generation=generation;this.positionMs=positionMs;this.durationMs=durationMs;
             this.playing=playing;this.buffering=buffering;this.speed=speed;this.width=width;this.height=height;this.failure=failure;
-            this.caption=caption;this.externalSubtitle=externalSubtitle;
+            this.caption=caption;this.externalSubtitle=externalSubtitle;this.title=title;
         }
     }
     public interface Listener {void changed(State state);}
@@ -61,7 +62,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     private ExoPlayer player;
     private DefaultMediaSourceFactory sources;
     private MediaItem item;
-    private String caption="";
+    private String caption="",title="";
     private byte[] subtitle;
     private String subtitleMime;
     private long generation;
@@ -69,7 +70,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     private float gain=1,focusGain,speed=1;
     private int width,height;
     private Phase phase=Phase.IDLE;
-    private volatile State state=new State(Phase.IDLE,0,0,0,false,false,1,0,0,null,"",false);
+    private volatile State state=new State(Phase.IDLE,0,0,0,false,false,1,0,0,null,"",false,"");
     private final Runnable tick=new Runnable() {
         @Override public void run() {if(closing.get())return;if(player!=null) {publish(null);worker.postDelayed(this,250);}}
     };
@@ -118,6 +119,11 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
                     publish(null);
                 }
                 @Override public void onIsPlayingChanged(boolean playing) {if(current(next))publish(null);}
+                @Override public void onMediaMetadataChanged(MediaMetadata metadata) {
+                    if(!current(next))return;
+                    String value=LegacyUrlTitle.display(metadata.title);
+                    if(!title.equals(value)) {title=value;publish(null);}
+                }
                 // A seek may be adjusted by the demuxer after seekTo() returns.
                 // Publish the committed discontinuity rather than waiting for the next tick.
                 @Override public void onPositionDiscontinuity(Player.PositionInfo previous,Player.PositionInfo position,int reason) {
@@ -208,7 +214,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
             position=Math.max(0,player.getCurrentPosition());duration=Math.max(0,player.getDuration());playing=player.isPlaying();
             speed=player.getPlaybackParameters().speed;
         }}catch(RuntimeException invalid) {fail(invalid);return;}
-        state=new State(phase,generation,position,duration,playing,buffering,speed,width,height,error,caption,subtitle!=null);listener.changed(state);
+        state=new State(phase,generation,position,duration,playing,buffering,speed,width,height,error,caption,subtitle!=null,title);listener.changed(state);
     }
     private void fail(Exception error) {
         try {releasePlayer();}catch(RuntimeException release) {error.addSuppressed(release);}
@@ -216,7 +222,7 @@ public final class LegacyUrlPlayer implements java.io.Closeable {
     }
     private void releasePlayer() {
         worker.removeCallbacks(tick);ExoPlayer previous=player;player=null;
-        sources=null;item=null;subtitle=null;subtitleMime=null;caption="";
+        sources=null;item=null;subtitle=null;subtitleMime=null;caption="";title="";
         if(previous!=null)previous.release();
     }
     @Override public void close() {

@@ -125,6 +125,10 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing wire advertisement evidence")
                 if scenario == "controls" and item.get("sender_scan") != "touch_dpad_cancel_sender_replacement":
                     raise ValueError("Missing sender scan gesture and ownership evidence")
+                if scenario == "controls" and item.get("volume_sliders") != "receiver_dpad_sender_feedback_touch_and_cancel":
+                    raise ValueError("Missing receiver and sender volume slider evidence")
+                if scenario == "fcast" and item.get("url_title") != "fcast_embedded_title_and_untitled_replacement":
+                    raise ValueError("Missing URL title and untitled replacement evidence")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":

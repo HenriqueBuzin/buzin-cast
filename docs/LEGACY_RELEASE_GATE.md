@@ -142,11 +142,11 @@ x86 (17 e 22).
 | --- | --- |
 | `about`, `tools` | Identidade da prévia, inicialização, telas Sobre e Ferramentas e disponibilidade de gravação por edição |
 | `settings` | As 45 preferências públicas e seus padrões, entradas inválidas, atualização em tempo real da tela e do RTSP, continuidade da conexão e persistência após reinício |
-| `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão, busca de áudio por toque e OK, cancelamento e troca de emissor |
+| `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão, busca de áudio por toque e OK, cancelamento, troca de emissor e barras de volume da TV e do emissor com retorno DACP |
 | `media_settings`, `orientation` | Vídeo e áudio, calibração, diagnósticos, decodificação HEVC e modos de exibição anunciados |
 | `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
-| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos |
+| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica o título na tela e no Android ao trocar para mídia sem título |
 | `recording`, `download` | Gravação, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
 O comando `tools/check_legacy_preview.py` exige 26 relatórios por edição,

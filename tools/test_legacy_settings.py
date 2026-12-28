@@ -1,4 +1,5 @@
 """Real, permission-protected settings round trip for a fresh, isolated preview."""
+import plistlib
 import re
 import secrets
 import socket
@@ -33,6 +34,33 @@ def options(sock, seq):
         raise AssertionError("Missing continuous OPTIONS response")
 
 
+def wait_for_native(local, comparison, name, fps, timeout=60):
+    """Retry during startup without copying identifiers or exception payloads into CI."""
+    deadline = time.monotonic()+timeout
+    reason = "no response"
+    while time.monotonic() < deadline:
+        try:
+            info = rtsp_info(local)
+        except (ValueError, plistlib.InvalidFileException):
+            reason = "invalid RTSP /info response or display"
+        except OSError:
+            reason = "RTSP connection unavailable"
+        else:
+            try:
+                item = receiver_snapshot(info, comparison, port=7000)
+            except ValueError:
+                reason = "invalid AirPlay device ID or public key"
+            else:
+                if item["name"] != name:
+                    reason = "server_name differs"
+                elif item["max_fps"] != fps:
+                    reason = "max_fps differs"
+                else:
+                    return item
+        time.sleep(.25)
+    raise AssertionError("Settings not reflected by native receiver: "+reason)
+
+
 def exercise(adb, package, local, expect, ready):
     evidence = {}
     def observe(stage, changes):
@@ -44,17 +72,7 @@ def exercise(adb, package, local, expect, ready):
     comparison = secrets.token_bytes(32)
     observations = []
     def native(name, fps):
-        deadline = time.monotonic()+60
-        while time.monotonic() < deadline:
-            try:
-                item = receiver_snapshot(rtsp_info(local), comparison, port=7000)
-                if item["name"] == name and item["max_fps"] == fps:
-                    observations.append(item)
-                    return
-            except (OSError, ValueError):
-                pass
-            time.sleep(.25)
-        raise AssertionError("Settings not reflected by native receiver")
+        observations.append(wait_for_native(local, comparison, name, fps))
 
     observe("initial", {})
     native("Buzin Cast", 30)

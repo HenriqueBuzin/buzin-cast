@@ -3,8 +3,11 @@ package io.buzincast.legacy;
 import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Intent;
+import android.media.MediaMetadataRetriever;
+import android.os.Bundle;
 import android.os.SystemClock;
 import android.view.View;
+import android.widget.TextView;
 import io.buzincast.fireos3probe.LegacyNetwork;
 import io.buzincast.fireos3probe.LegacyReceiverSession;
 import io.buzincast.fireos3probe.LegacyUrlPlayer;
@@ -73,6 +76,38 @@ final class LegacyFcastScenario {
     private static void disabled(Instrumentation runner,LegacyReceiverService service) throws Exception {
         await(()->read(runner,service,"fcast")==null && !(Boolean)read(runner,service,"fcastClosing"));
     }
+    private static final String TITLE="Vídeo teste";
+    private static byte[] titled(byte[] sample) throws Exception {
+        // Convert the fixture's MP4 encoder tag (©too) to an equal-length
+        // title tag (©nam). Keep the actual tracks, duration and offsets.
+        byte[] copy=sample.clone();
+        String atoms=new String(copy,"ISO-8859-1");
+        int tag=atoms.indexOf("©too");
+        byte[] title=TITLE.getBytes("UTF-8");
+        if(tag<4 || !atoms.startsWith("data",tag+8) || java.nio.ByteBuffer.wrap(copy).getInt(tag-4)!=24+title.length)
+            throw new AssertionError("Review the test MP4 metadata layout");
+        copy[tag+1]='n';copy[tag+2]='a';copy[tag+3]='m';
+        System.arraycopy(title,0,copy,tag+20,title.length);
+        return copy;
+    }
+    private static void expectTitle(Instrumentation runner,Activity activity,LegacyReceiverService service,String expected) throws Exception {
+        await(()-> {
+            LegacyUrlPlayer.State media=state(runner,service);
+            if(media==null || media.phase!=LegacyUrlPlayer.Phase.READY || !expected.equals(media.title))return false;
+            AtomicReference<Boolean> shown=new AtomicReference<>(false);
+            ui(runner,()-> {
+                TextView label=activity.findViewById(android.R.id.content).findViewWithTag("url-title");
+                shown.set(label!=null && expected.contentEquals(label.getText()) &&
+                    (expected.isEmpty()?label.getVisibility()==View.GONE:label.isShown() && label.getWidth()>0));
+            });
+            if(!shown.get())return false;
+            Object client=read(runner,read(runner,service,"systemMedia"),"client");
+            if(client==null)return false;
+            Bundle metadata=(Bundle)read(runner,client,"mMetadata");
+            String title=expected.isEmpty()?activity.getString(R.string.app_name):expected;
+            return metadata!=null && title.equals(metadata.getString(Integer.toString(MediaMetadataRetriever.METADATA_KEY_TITLE)));
+        });
+    }
     static void check(Instrumentation runner,Activity activity) throws Exception {
         AtomicReference<LegacyReceiverService> owner=new AtomicReference<>();
         await(()-> {owner.set((LegacyReceiverService)read(runner,activity,"service"));return owner.get()!=null;});
@@ -80,10 +115,12 @@ final class LegacyFcastScenario {
         if(new LegacyPreferences(activity).fcast())throw new AssertionError("FCast must start disabled");
         InetAddress address=LegacyNetwork.select().address;
         byte[] sample;
-        try(InputStream input=runner.getContext().getAssets().open("url_sample.mp4");ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
+        try(InputStream input=runner.getContext().getAssets().open("download_formats/movie.mp4");ByteArrayOutputStream bytes=new ByteArrayOutputStream()) {
             byte[] chunk=new byte[4096];int count;while((count=input.read(chunk))!=-1)bytes.write(chunk,0,count);sample=bytes.toByteArray();
         }
-        try(JmDNS observer=JmDNS.create(address,"legacy-fcast-test-"+UUID.randomUUID().toString().substring(0,8));LegacyUrlScenario.Fixture fixture=new LegacyUrlScenario.Fixture(sample)) {
+        try(JmDNS observer=JmDNS.create(address,"legacy-fcast-test-"+UUID.randomUUID().toString().substring(0,8));
+            LegacyUrlScenario.Fixture fixture=new LegacyUrlScenario.Fixture(sample);
+            LegacyUrlScenario.Fixture named=new LegacyUrlScenario.Fixture(titled(sample))) {
             // Enable through the actual settings callback used by touch/remote.
             ui(runner,()-> {
                 View root=activity.findViewById(android.R.id.content);root.findViewWithTag("nav-settings").performClick();
@@ -130,12 +167,18 @@ final class LegacyFcastScenario {
                 frame(client,3,"");await(()->state(runner,service).playing);
                 frame(client,2,"");await(()->!state(runner,service).playing);
                 frame(client,4,"");
-                await(()-> {LegacyReceiverSession session=(LegacyReceiverSession)read(runner,service,"session");return session!=null && session.listeningPort()>0;});
+                await(()-> {LegacyReceiverSession session=(LegacyReceiverSession)read(runner,service,"session");return state(runner,service)==null && session!=null && session.listeningPort()>0;});
+                SystemClock.sleep(550); // Respect FCast's 500 ms new-item rate limit.
+                String plainUrl=request.getString("url");
+                request.put("url","http://127.0.0.1:"+named.socket.getLocalPort()+"/sample.mp4");
                 request.put("speed",1.25);frame(client,1,request.toString());
                 await(()->state(runner,service)!=null && state(runner,service).playing && state(runner,service).speed==1.25f);
                 receiveMatching(client,6,body->Math.abs(body.getDouble("speed")-1.25)<.001);
                 frame(client,10,"{\"speed\":0.5}");await(()->state(runner,service).speed==.5f);
                 receiveMatching(client,6,body->Math.abs(body.getDouble("speed")-.5)<.001);
+                frame(client,2,"");await(()->!state(runner,service).playing);
+                expectTitle(runner,activity,service,TITLE);
+                request.put("url",plainUrl);
                 // Consecutive wire commands also have to survive an in-flight
                 // Stop/Play replacement; do not wait for a new native listener.
                 SystemClock.sleep(550); // Respect FCast's 500 ms new-item rate limit.
@@ -143,6 +186,7 @@ final class LegacyFcastScenario {
                 frame(client,5,"{\"time\":2}");frame(client,8,"{\"volume\":0.4}");frame(client,10,"{\"speed\":0.75}");
                 await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.phase==LegacyUrlPlayer.Phase.READY && !value.playing && value.speed==.75f && Math.abs(value.positionMs-2000)<100;});
                 receiveMatching(client,7,body->Math.abs(body.getDouble("volume")-.4)<.001);
+                expectTitle(runner,activity,service,"");
                 frame(client,4,"");
                 await(()-> {LegacyReceiverSession session=(LegacyReceiverSession)read(runner,service,"session");return state(runner,service)==null && session!=null && session.listeningPort()>0;});
                 configure(runner,activity,false);disabled(runner,service);

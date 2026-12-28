@@ -292,10 +292,13 @@ def main():
             if 'INSTRUMENTATION_RESULT: photo_safety=shared_heap_limits_redirect_validation_memory_only_cancelled_bitmap_recycled' not in result:
                 raise AssertionError('Missing DLNA photo heap and cancellation evidence')
             report['photo_safety_runtime']='pass'
+        if args.fcast:
+            report['url_title']=instrumentation_value(result,'url_title',('fcast_embedded_title_and_untitled_replacement',))
         if args.controls and not args.metadata and not args.system_media:
             if 'INSTRUMENTATION_RESULT: sender_volume=rtsp_android_stream_gain_toggle_dacp_feedback_and_mute_restore' not in result:
                 raise AssertionError('Missing AirPlay sender volume scenario')
             report['sender_scan']=instrumentation_value(result,'sender_scan',('touch_dpad_cancel_sender_replacement',))
+            report['volume_sliders']=instrumentation_value(result,'volume_sliders',('receiver_dpad_sender_feedback_touch_and_cancel',))
             report['sender_volume_runtime']='pass'
         if args.orientation or args.advertisement:
             from check_legacy_wire_settings import evidence, filenames, hevc_setting_states

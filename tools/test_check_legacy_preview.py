@@ -135,6 +135,9 @@ class PreviewGateTest(unittest.TestCase):
                 if scenario == "controls":
                     data["sender_volume_runtime"] = "pass"
                     data["sender_scan"] = "touch_dpad_cancel_sender_replacement"
+                    data["volume_sliders"] = "receiver_dpad_sender_feedback_touch_and_cancel"
+                if scenario == "fcast":
+                    data["url_title"] = "fcast_embedded_title_and_untitled_replacement"
                 if scenario == "media_settings":
                     data["media_settings_runtime"] = "pass"
                     data["hevc_preview"] = "unsupported_api" if api<21 else "decoded_cropped_main"
@@ -217,6 +220,16 @@ class PreviewGateTest(unittest.TestCase):
                 evidence["observations"][-1][key] = "d"*64
                 self.modify(api, "settings", settings=evidence)
                 self.modify(api, "controls", sender_scan=None)
+            result = self.gate(package)
+            self.assertEqual(4, len(result["errors"]))
+            self.assertEqual(22, len(result["verified"]))
+
+    def test_requires_volume_sliders_and_url_title_replacement_on_both_apis(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            for api in (17, 22):
+                self.modify(api, "controls", volume_sliders=None)
+                self.modify(api, "fcast", url_title="pass")
             result = self.gate(package)
             self.assertEqual(4, len(result["errors"]))
             self.assertEqual(22, len(result["verified"]))

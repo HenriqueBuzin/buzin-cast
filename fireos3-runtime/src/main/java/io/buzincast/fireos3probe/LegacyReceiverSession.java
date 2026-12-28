@@ -312,6 +312,10 @@ public final class LegacyReceiverSession {
     public int connectionCount() {return queue.connectionCount();}
     public String localAddress() { return network == null ? null : network.address.getHostAddress(); }
     public LegacyDacp.State controls() {LegacyDacp current=controls;return current==null?LegacyDacp.inactive():current.state();}
+    public boolean volumeStep(LegacyDacp.State expected,int direction) {
+        LegacyDacp current=controls;
+        return current!=null && current.volumeStep(expected,direction);
+    }
     public LegacyMedia.State media() {return media.state();}
     public boolean mirroring() {return mirrorActive.get();}
     public LegacyVideoStats.Snapshot videoStats() {return queue.stats.snapshot(System.nanoTime());}

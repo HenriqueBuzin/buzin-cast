@@ -131,6 +131,29 @@ public class LegacyDacpTest {
             assertTrue(peer.requests.get(5).contains("Active-Remote: two\r\n"));
         }
     }
+    @Test public void staleVolumeGesturesCannotDriveNewSenderOrNewSession() throws Exception {
+        try(Peer peer=new Peer();LegacyDacp first=new LegacyDacp(name->peer.endpoint(),()->{});
+                LegacyDacp second=new LegacyDacp(name->peer.endpoint(),()->{})) {
+            first.update("ID","initial");ready(first);
+            LegacyDacp.State old=first.state();
+            first.update("ID","initial");assertTrue(old.sameSender(first.state()));
+            assertTrue(first.volumeStep(old,-1));
+            assertNull(command(first,LegacyDacp.Command.RESUME));
+            first.update("ID","replacement");ready(first);
+            assertFalse(old.sameSender(first.state()));assertFalse(first.volumeStep(old,1));
+            second.update("ID","initial");ready(second);
+            assertFalse(old.sameSender(second.state()));assertFalse(second.volumeStep(old,1));
+            assertFalse(first.volumeStep(LegacyDacp.inactive(),1));
+            assertFalse(first.volumeStep(first.state(),0));
+            assertTrue(first.volumeStep(first.state(),1));
+            assertNull(command(first,LegacyDacp.Command.RESUME));
+            assertEquals(2,peer.requests.size());
+            assertTrue(peer.requests.get(0).contains("/volumedown "));
+            assertTrue(peer.requests.get(0).contains("Active-Remote: initial\r\n"));
+            assertTrue(peer.requests.get(1).contains("/volumeup "));
+            assertTrue(peer.requests.get(1).contains("Active-Remote: replacement\r\n"));
+        }
+    }
     @Test public void httpErrorsAndRedirectsDoNotChangePlayingState() throws Exception {
         try(Peer peer=new Peer();LegacyDacp control=new LegacyDacp(name->peer.endpoint(),()->{})) {
             control.update("ID","token");ready(control);
