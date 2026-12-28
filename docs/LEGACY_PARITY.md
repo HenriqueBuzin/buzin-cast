@@ -413,6 +413,22 @@ reais nas duas versões e nos dispositivos-alvo.
   áudio no Dalvik; **a eliminação do crash de plataforma não está comprovada**
   até o novo CI e o hardware físico.
 
+### Reprodução nativa de URL e legendas na matriz automática
+
+- `url_service` testa a seleção da velocidade em pausa, a devolução do foco,
+  a importação de legendas e a disputa pelo áudio entre os players. Após
+  Voltar, erro HTTP 404 e Stop, exige o fechamento do player e a liberação
+  do serviço antes de iniciar outro vídeo. A conexão RTSP original precisa
+  responder a cada etapa. O Stop é testado com o vídeo pausado para excluir
+  o encerramento natural do arquivo.
+- `native_url` inicia com ALAC em uma saída nativa ativa, confere sua
+  liberação durante o MP4 e a disponibilidade após Stop. Também testa HLS
+  direto, AAC, o canal reverso FCUP e a interrupção durante uma carga.
+  Cada sequência ALAC anuncia o formato uma vez para preservar a fila.
+- A matriz de desenvolvimento passa de 56 para 64 execuções, com os dois
+  cenários nas APIs 17 e 22 de cada edição. Os resultados anteriores
+  conservam o total original. A inclusão na matriz não comprova aprovação.
+
 ### Oferta de codecs e PCM de entrada
 
 - As opções avançadas usam as mesmas chaves `alac_enabled` e `aac_enabled`,

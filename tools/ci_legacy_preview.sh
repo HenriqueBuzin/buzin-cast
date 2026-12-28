@@ -40,6 +40,8 @@ run_case controls "${gestures[@]}" --controls
 run_case metadata "${gestures[@]}" --metadata
 run_case dlna "${gestures[@]}" --dlna
 run_case fcast "${gestures[@]}" --fcast
+run_case url_service "${gestures[@]}" --url-service
+run_case native_url "${gestures[@]}" --native-url
 run_case recording "${gestures[@]}" --recording --ffprobe "$(command -v ffprobe)"
 run_case download "${gestures[@]}" --download --ffprobe "$(command -v ffprobe)" \
     --ffmpeg "$(command -v ffmpeg)" --download-case-timeout 180 --adb-timeout 1800

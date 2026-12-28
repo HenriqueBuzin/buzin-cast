@@ -125,6 +125,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 LegacyNativeUrlScenario.check(this,activity);
                 result.putString("native_url","native_http_play_info_rate_seek_stop_and_lifecycle");
                 result.putString("native_fcup","reverse_upgrade_playlists_local_hls_playback_and_controls");
+                result.putString("native_url_audio","active_track_parked_during_url_restored_on_stop");
             } else if(dlna) {
                 LegacyDlnaScenario.check(this,activity);
                 result.putString("dlna","shared_soap_playback_photos_and_lifecycle");
@@ -142,6 +143,7 @@ public final class LegacyGestureChecks extends Instrumentation {
                 result.putString("post_url_audio","native_decode_focus_after_url_shutdown_in_same_process");
                 result.putString("native_output","same_receiver_rtsp_surface_gate_and_native_audio_takeover");
                 result.putString("subtitles","content_import_srt_vtt_pause_caption_disable_and_bounds");
+                result.putString("url_selector","paused_selection_focus_back_and_close");
             } else {checkGesture(false);checkGesture(true);result.putString("gestures","touch_and_dpad_across_receiver_restart");}
             result.putString("status","pass");
             }

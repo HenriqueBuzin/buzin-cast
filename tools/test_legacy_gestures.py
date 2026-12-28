@@ -94,8 +94,8 @@ def main():
             if not {'AndroidManifest.xml','classes.dex'}.issubset(archive.namelist()) or archive.testzip() is not None:
                 parser.error('APK is incomplete or corrupt: '+str(path))
     if sum((args.url_service,args.discovery,args.media_settings,args.advertisement,args.orientation,args.fcast,args.dlna,args.native_url,args.recording,args.download,args.approval,args.pin,args.castv2,args.https,args.relay,args.relay_app,args.hevc_transport,bool(args.controls or args.metadata or args.system_media)))>1:parser.error('Transport and native-control scenarios must run separately.')
-    if args.device_sdk==22 and (args.system_media or not any((args.controls,args.metadata,args.discovery,args.media_settings,args.advertisement,args.orientation,args.dlna,args.fcast,args.recording,args.download,args.hevc_transport))):
-        parser.error('API22 supports the core preview scenarios: controls, metadata, discovery, media settings, advertisement, orientation, DLNA, FCast, recording, download, HEVC transport.')
+    if args.device_sdk==22 and (args.system_media or not any((args.controls,args.metadata,args.discovery,args.media_settings,args.advertisement,args.orientation,args.dlna,args.fcast,args.url_service,args.native_url,args.recording,args.download,args.hevc_transport))):
+        parser.error('API22 supports the core preview scenarios: controls, metadata, discovery, media settings, advertisement, orientation, DLNA, FCast, URL service, native URL, recording, download, HEVC transport.')
     if args.system_media:args.metadata=True
     if args.metadata:args.controls=True
     local=re.fullmatch(r'127\.0\.0\.1:(\d+)',args.serial)
@@ -122,14 +122,14 @@ def main():
         'apk_sha256':hashlib.sha256(args.apk.read_bytes()).hexdigest(),
         'test_apk_sha256':hashlib.sha256(args.test_apk.read_bytes()).hexdigest()}
     if args.download_case_timeout is not None:report['download_case_timeout_seconds']=args.download_case_timeout
-    if args.url_service:report['scope']='Real API17 receiver service to HTTP platform player handoff, UI/media keys, HTTP failure and native restart; synthetic MP4, not physical sender interoperability'
+    if args.url_service:report['scope']=f'API{actual_sdk} receiver handoff to HTTP playback, UI and media keys, subtitles, HTTP failure and native recovery with synthetic MP4'
     if args.orientation:report['scope']=f'API{actual_sdk} actual RTSP /info display plists, fixed/auto resolution and simulated Android orientation callbacks on one receiver and Surface; not physical rotation or portrait decoder certification'
     if args.advertisement:report['scope']=f'API{actual_sdk} real DNS-SD queries, native /server-info feature bits, receiver restart, H.265 preference in AirPlay TXT and /info, wire codec offers/overscan/Audio-Latency and exact PCM callback-to-AudioTrack capture; no encrypted PCM sender or physical timing/overscan measurement'
     if args.media_settings:report['scope']=f'API{actual_sdk} explicit receiver resolution/FPS, native ALAC buffer reconfiguration and live AudioTrack buffer allocation, live picture fit/calibration, connected idle preview, real stream diagnostics, requested decoder hints gated by SDK, AVC preview/fullscreen, local and relay HEVC, native HEVC offer/admission and synthetic JNI output; not Apple sender negotiation or physical decoder/orientation parity'
     if args.discovery:report['scope']=f'API{actual_sdk} installed Wi-Fi feature, simulated absent Wi-Fi service, real RTSP launch policy and USB-only listener retirement/restoration on emulator; no physical Ethernet/USB validation'
     if args.fcast:report['scope']='Shared production FCast v2 TCP transport, DNS-SD/TXT, synthetic HTTP MP4 playback, controls and lifecycle; not physical sender interoperability'
     if args.dlna:report['scope']=f'Shared DLNA SOAP transport, synthetic HTTP playback, photo controls and lifecycle on API{actual_sdk}; not physical sender interoperability'
-    if args.native_url:report['scope']='Native UxPlay HTTP URL callbacks through JNI/service/Media3 on API17; synthetic direct MP4/HLS/AAC and FCUP reverse-channel HLS, not a physical Apple sender test'
+    if args.native_url:report['scope']=f'Native UxPlay HTTP URL callbacks through JNI/service/Media3 on API{actual_sdk} with synthetic direct MP4/HLS/AAC and FCUP reverse-channel HLS'
     if args.recording:report['scope']='Synthetic native H.264/ALAC through bounded capture/shared Matroska writer, actual local playback/export/delete; DE/AT negative gate; not physical mirroring'
     if args.download:report['scope']='Synthetic MP4/HLS/DASH remux, repeated periods/B frames, VP8/Vorbis and mixed-track codec conversion -> MP4 export/local playback/library/cancellation; DE/AT disabled; not physical or real HTTPS validation'
     if args.approval:report['scope']='Actual API17 native RTSP, FCast and DLNA admission and remote-focus UI; grants, refusal, timeout, lifecycle and background prompt; not PIN pairing or a physical sender test'
@@ -449,19 +449,19 @@ def main():
                     raise AssertionError('Independent recording packet/codec checks failed')
                 (args.output/'ffprobe.json').write_text(json.dumps(probe,indent=2),encoding='utf-8')
                 report['independent_recording_check']={'video_packets':int(video['nb_read_packets']),'pcm_packets':int(audio['nb_read_packets'])}
+        if args.native_url or args.url_service:
+            report['url_instrumentation_sha256']=hashlib.sha256((args.output/'instrumentation.txt').read_bytes()).hexdigest()
         if args.native_url:
-            if 'INSTRUMENTATION_RESULT: native_fcup=reverse_upgrade_playlists_local_hls_playback_and_controls' not in result:
-                raise AssertionError('Test APK did not verify FCUP reverse-channel playback')
+            instrumentation_value(result,'native_fcup',('reverse_upgrade_playlists_local_hls_playback_and_controls',))
+            instrumentation_value(result,'native_url_audio',('active_track_parked_during_url_restored_on_stop',))
             report['native_fcup']='PTTH upgrade, real reverse /event requests, binary /action master/media playlists, local native HLS proxy, remote segments and playback controls'
         if args.url_service:
-            if 'INSTRUMENTATION_RESULT: native_output=same_receiver_rtsp_surface_gate_and_native_audio_takeover' not in result:
-                raise AssertionError('Test APK did not verify persistent native transport and output arbitration')
+            instrumentation_value(result,'native_output',('same_receiver_rtsp_surface_gate_and_native_audio_takeover',))
+            instrumentation_value(result,'url_selector',('paused_selection_focus_back_and_close',))
             report['native_output']='Same native receiver and RTSP listener during URL, retired native decoder/Surface before URL output, native ALAC takeover after URL close'
-            if 'INSTRUMENTATION_RESULT: subtitles=content_import_srt_vtt_pause_caption_disable_and_bounds' not in result:
-                raise AssertionError('Test APK did not run external subtitle checks')
+            instrumentation_value(result,'subtitles',('content_import_srt_vtt_pause_caption_disable_and_bounds',))
             report['external_subtitles']='ContentResolver SRT/BOM VTT import, actual text cues and native caption UI, paused position, disable, invalid UTF8/format/size/remote rejection, picker lifetime without background playback'
-            if 'INSTRUMENTATION_RESULT: post_url_audio=native_decode_focus_after_url_shutdown_in_same_process' not in result:
-                raise AssertionError('Test APK did not verify native audio after URL cleanup')
+            instrumentation_value(result,'post_url_audio',('native_decode_focus_after_url_shutdown_in_same_process',))
             report['post_url_audio']='native ALAC decode, muted AudioTrack and focus recovery after URL playback in the same service/process'
         if args.metadata:
             report['track_progress']=instrumentation_value(result,'track_progress',('native_position_pause_resume_and_sender_reset',))

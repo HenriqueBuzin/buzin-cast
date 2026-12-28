@@ -18,9 +18,11 @@ import java.net.InetAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
 import java.util.Collections;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Real service arbitration, TextureView, platform media focus and UI controls on API17. */
+/** Real service arbitration, TextureView, platform media focus and UI controls on API17 and API22. */
 final class LegacyUrlScenario {
     private static Object field(Object object,String name) throws Exception {
         java.lang.reflect.Field field=object.getClass().getDeclaredField(name);field.setAccessible(true);return field.get(object);
@@ -47,6 +49,35 @@ final class LegacyUrlScenario {
     private static LegacyReceiverSession nativeSession(Instrumentation runner,LegacyReceiverService service) {
         AtomicReference<LegacyReceiverSession> result=new AtomicReference<>();
         ui(runner,()-> {try {result.set((LegacyReceiverSession)field(service,"session"));}catch(Exception error) {throw new AssertionError(error);}});return result.get();
+    }
+    private static LegacyUrlPlayer activePlayer(Instrumentation runner,LegacyReceiverService service) {
+        AtomicReference<LegacyUrlPlayer> result=new AtomicReference<>();
+        ui(runner,()-> {try {result.set((LegacyUrlPlayer)field(service,"urlPlayer"));}catch(Exception error) {throw new AssertionError(error);}});
+        if(result.get()==null)throw new AssertionError("No URL player to retire");
+        return result.get();
+    }
+    private static void awaitRelease(Instrumentation runner,LegacyReceiverService service,LegacyReceiverSession initial,
+            Socket peer,LegacyUrlPlayer player,boolean failed) throws Exception {
+        // The RTSP listener stays up during playback and urlState() clears as soon as
+        // shutdown starts. Neither proves the worker and the service released the item.
+        if(!player.awaitClosed(10000) || player.state().phase!=LegacyUrlPlayer.Phase.CLOSED || player.state().failure!=null)
+            throw new AssertionError("URL player did not close cleanly");
+        await(()-> {
+            AtomicReference<Boolean> released=new AtomicReference<>(false);
+            ui(runner,()-> {try {
+                if(field(service,"session")!=initial || initial.isClosed() || initial.listeningPort()!=peer.getPort())
+                    throw new AssertionError("URL shutdown replaced the native receiver or its listener");
+                released.set(field(service,"urlPlayer")==null && field(service,"pendingUrl")==null &&
+                    !(Boolean)field(service,"urlRequested") && !(Boolean)field(service,"urlStopping") &&
+                    service.urlState()==null);
+            }catch(Exception error) {throw new AssertionError(error);}});
+            return released.get();
+        });
+        ui(runner,()-> {
+            if(new LegacyReceiverService.State(service).urlError!=failed)
+                throw new AssertionError("Wrong URL error state after shutdown");
+        });
+        options(peer);
     }
     private static long pausedPosition(Instrumentation runner,LegacyReceiverService service) throws Exception {
         long end=SystemClock.elapsedRealtime()+1500,last=-1,stable=SystemClock.elapsedRealtime();
@@ -184,34 +215,34 @@ final class LegacyUrlScenario {
             await(()->!state(runner,service).playing);
             ui(runner,()->service.control(LegacyDacp.Command.REWIND,null));
             await(()->state(runner,service).positionMs<60);
-            AtomicReference<LegacyUrlPlayer> player=new AtomicReference<>();
-            ui(runner,()-> {try {player.set((LegacyUrlPlayer)field(service,"urlPlayer"));}catch(Exception error) {throw new AssertionError(error);}activity.onBackPressed();});
-            await(()->nativeSession(runner,service)!=null && nativeSession(runner,service).listeningPort()>0);
-            if(!player.get().awaitClosed(1000) || state(runner,service)!=null)throw new AssertionError("URL player retained ownership after Back");
-            if(nativeSession(runner,service)!=initial || initial.isClosed())throw new AssertionError("Closing URL replaced the native receiver");
-            options(nativePeer);
-            // An invalid HTTP source must return to the receiver without leaking its URL into UI metadata.
+            LegacyUrlPlayer back=activePlayer(runner,service);
+            ui(runner,activity::onBackPressed);
+            awaitRelease(runner,service,initial,nativePeer,back,false);
+            // Capture the player before the HTTP fixture is allowed to send its 404.
             ui(runner,()->service.loadUrl(new LegacyUrlRequest(location+"/missing",0,request.headers)));
-            await(()-> {AtomicReference<Boolean> failed=new AtomicReference<>(false);ui(runner,()->failed.set(new LegacyReceiverService.State(service).urlError));return failed.get();});
-            await(()->nativeSession(runner,service)!=null && nativeSession(runner,service).listeningPort()>0);
-            if(state(runner,service)!=null)throw new AssertionError("Failed URL retained its session");
-            options(nativePeer);
-            ui(runner,()->service.loadUrl(request));
-            await(()->state(runner,service)!=null && state(runner,service).phase==LegacyUrlPlayer.Phase.READY);
-            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_STOP);
-            await(()->nativeSession(runner,service)!=null && nativeSession(runner,service).listeningPort()>0);
+            LegacyUrlPlayer missing;
+            try {
+                if(!fixture.missingRequested.await(10,TimeUnit.SECONDS))throw new AssertionError("Missing URL was never requested");
+                missing=activePlayer(runner,service);
+            } finally {fixture.sendMissing.countDown();}
+            awaitRelease(runner,service,initial,nativePeer,missing,true);
+            // A paused clip cannot reach EOF and falsely satisfy the Stop check.
+            ui(runner,()-> {service.loadUrl(request);service.control(LegacyDacp.Command.PAUSE,null);});
+            await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.phase==LegacyUrlPlayer.Phase.READY && !value.playing;});
             ui(runner,()-> {if(new LegacyReceiverService.State(service).urlError)throw new AssertionError("Previous URL failure survived a successful replacement");});
+            LegacyUrlPlayer stopped=activePlayer(runner,service);
+            runner.sendKeyDownUpSync(KeyEvent.KEYCODE_MEDIA_STOP);
+            awaitRelease(runner,service,initial,nativePeer,stopped,false);
             ui(runner,()->service.loadUrl(request));
             await(()-> {LegacyUrlPlayer.State value=state(runner,service);return value!=null && value.phase==LegacyUrlPlayer.Phase.READY;});
             // A real native ALAC stream must take output back from URL playback,
             // with the same listener/session and without simultaneous audible output.
-            AtomicReference<LegacyUrlPlayer> retiredUrl=new AtomicReference<>();
-            ui(runner,()-> {try {retiredUrl.set((LegacyUrlPlayer)field(service,"urlPlayer"));}catch(Exception error) {throw new AssertionError(error);}});
+            LegacyUrlPlayer retiredUrl=activePlayer(runner,service);
             LegacyPlainAudioScenario.check(runner,activity,()-> {
                 if(state(runner,service)!=null || nativeSession(runner,service)!=initial || initial.isClosed())
                     throw new AssertionError("Native audio takeover did not preserve the receiver");
                 try {
-                    if(!retiredUrl.get().awaitClosed(0))throw new AssertionError("Native audio gained output before URL release");
+                    if(!retiredUrl.awaitClosed(0))throw new AssertionError("Native audio gained output before URL release");
                     options(nativePeer);
                 }catch(Exception error) {throw new AssertionError(error);}
             });
@@ -228,6 +259,7 @@ final class LegacyUrlScenario {
     }
     static final class Fixture implements java.io.Closeable {
         final ServerSocket socket=new ServerSocket(0,8,InetAddress.getByName("127.0.0.1"));
+        final CountDownLatch missingRequested=new CountDownLatch(1),sendMissing=new CountDownLatch(1);
         final Thread worker;volatile boolean closed;
         Fixture(byte[] sample) throws Exception {
             worker=new Thread(()-> {
@@ -236,13 +268,16 @@ final class LegacyUrlScenario {
                     while(raw.size()<8192 && !header.endsWith("\r\n\r\n")) {int value=client.getInputStream().read();if(value<0)break;raw.write(value);header=raw.toString("US-ASCII");}
                     if(header.isEmpty())continue;
                     boolean found=header.startsWith("GET /sample.mp4 ") && header.toLowerCase(java.util.Locale.US).contains("\r\nx-legacy-fixture: fixture\r\n");
+                    if(header.startsWith("GET /missing ")) {
+                        missingRequested.countDown();sendMissing.await(10,TimeUnit.SECONDS);
+                    }
                     String response=found?"HTTP/1.1 200 OK\r\nContent-Type: video/mp4\r\nContent-Length: "+sample.length+"\r\nConnection: close\r\n\r\n":"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
                     client.getOutputStream().write(response.getBytes("US-ASCII"));if(found)client.getOutputStream().write(sample);
                 }catch(Exception error) {if(closed)break;}
             },"legacy-url-service-fixture");worker.start();
         }
         @Override public void close() throws java.io.IOException {
-            closed=true;socket.close();try {worker.join(4000);}catch(InterruptedException error) {Thread.currentThread().interrupt();throw new java.io.IOException(error);}
+            closed=true;sendMissing.countDown();socket.close();try {worker.join(4000);}catch(InterruptedException error) {Thread.currentThread().interrupt();throw new java.io.IOException(error);}
             if(worker.isAlive())throw new java.io.IOException("HTTP fixture did not close");
         }
     }

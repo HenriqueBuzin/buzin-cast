@@ -20,6 +20,8 @@ INSTRUMENTATION = {
     "metadata": "metadata=synthetic_native_worker_packets_artwork_progress_pause_ui_and_sender_cleanup",
     "dlna": "dlna=shared_soap_playback_photos_and_lifecycle",
     "fcast": "fcast=shared_transport_dns_txt_tcp_http_controls_and_lifecycle",
+    "url_service": "url_service=native_handoff_http_controls_error_recovery_and_cleanup",
+    "native_url": "native_url=native_http_play_info_rate_seek_stop_and_lifecycle",
     "hevc_transport": "hevc_scenario=authenticated_relay_codec_switch_avc_recovery_mkv_local_playback",
 }
 
@@ -32,6 +34,33 @@ def digest(path):
 def in_range(value, minimum, maximum):
     # Comparisons also reject NaN and infinities. bool is not a measurement.
     return type(value) in (float, int) and minimum <= value <= maximum
+
+
+def check_url_output(scenario, item, folder):
+    path = folder / "instrumentation.txt"
+    if item.get("url_instrumentation_sha256") != digest(path):
+        raise ValueError("URL instrumentation digest mismatch")
+    evidence = {
+        "url_service": {
+            "native_output": "same_receiver_rtsp_surface_gate_and_native_audio_takeover",
+            "post_url_audio": "native_decode_focus_after_url_shutdown_in_same_process",
+            "subtitles": "content_import_srt_vtt_pause_caption_disable_and_bounds",
+            "url_selector": "paused_selection_focus_back_and_close",
+        },
+        "native_url": {
+            "native_fcup": "reverse_upgrade_playlists_local_hls_playback_and_controls",
+            "native_url_audio": "active_track_parked_during_url_restored_on_stop",
+        },
+    }[scenario]
+    evidence[scenario] = INSTRUMENTATION[scenario].split("=", 1)[1]
+    evidence["status"] = "pass"
+    lines = path.read_text(encoding="utf-8").splitlines()
+    if [line for line in lines if line.startswith("INSTRUMENTATION_CODE:")] != ["INSTRUMENTATION_CODE: -1"]:
+        raise ValueError("URL instrumentation did not finish successfully")
+    for key, expected in evidence.items():
+        prefix = "INSTRUMENTATION_RESULT: " + key + "="
+        if [line[len(prefix):] for line in lines if line.startswith(prefix)] != [expected]:
+            raise ValueError("Missing, duplicate or incorrect URL evidence for " + key)
 
 
 def check_metadata(item, folder):
@@ -156,6 +185,8 @@ def check(apk, test_apk, package, evidence):
                     raise ValueError("Missing speed, silence and replacement evidence")
                 if scenario == "controls" and item.get("sender_volume_runtime") != "pass":
                     raise ValueError("Missing AirPlay sender volume evidence")
+                if scenario in ("url_service", "native_url"):
+                    check_url_output(scenario, item, evidence / name)
                 if scenario == "metadata":
                     check_metadata(item, evidence / name)
                 if scenario == "media_settings" and item.get("media_settings_runtime") != "pass":

@@ -6,7 +6,7 @@ import tempfile
 import unittest
 
 SCRIPT = Path(__file__).with_name("ci_legacy_preview.sh").resolve()
-SCENARIOS = ("about", "tools", "settings", "discovery", "media_settings", "hevc_transport", "advertisement", "orientation", "controls", "metadata", "dlna", "fcast", "recording", "download")
+SCENARIOS = ("about", "tools", "settings", "discovery", "media_settings", "hevc_transport", "advertisement", "orientation", "controls", "metadata", "dlna", "fcast", "url_service", "native_url", "recording", "download")
 
 
 class PreviewMatrixDispatchTest(unittest.TestCase):
@@ -46,7 +46,8 @@ done
                     self.assertIn(f"--output build/legacy-ci/api{api}/{scenario}", call)
                     self.assertIn("--apk legacy-build/outputs/apk/debug/fireos-legacy-debug.apk", call)
                 self.assertIn("--metadata", calls[SCENARIOS.index("metadata")].split())
-                self.assertIn("--controls", calls[SCENARIOS.index("controls")].split())
+                for name in ("controls", "url_service", "native_url"):
+                    self.assertIn("--"+name.replace("_", "-"), calls[SCENARIOS.index(name)].split())
                 self.assertIn("--ffprobe", calls[SCENARIOS.index("hevc_transport")])
                 self.assertIn("--ffmpeg", calls[SCENARIOS.index("hevc_transport")])
                 self.assertIn("--ffprobe", calls[-1])

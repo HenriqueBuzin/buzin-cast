@@ -8,11 +8,32 @@ from check_legacy_wire_settings import (evidence as wire_evidence, ORIENTATION_N
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
+from zipfile import ZipFile
+import test_legacy_gestures
 
 from check_legacy_settings import DEFAULTS, CHANGES, INVALID
 from check_legacy_preview import PACKAGES, INSTRUMENTATION, check, digest
 
-REPORTS_PER_EDITION = 28
+REPORTS_PER_EDITION = 32
+
+
+def url_log(scenario):
+    markers = {
+        "url_service": [
+            "url_service=native_handoff_http_controls_error_recovery_and_cleanup",
+            "native_output=same_receiver_rtsp_surface_gate_and_native_audio_takeover",
+            "post_url_audio=native_decode_focus_after_url_shutdown_in_same_process",
+            "subtitles=content_import_srt_vtt_pause_caption_disable_and_bounds",
+            "url_selector=paused_selection_focus_back_and_close",
+        ],
+        "native_url": [
+            "native_url=native_http_play_info_rate_seek_stop_and_lifecycle",
+            "native_fcup=reverse_upgrade_playlists_local_hls_playback_and_controls",
+            "native_url_audio=active_track_parked_during_url_restored_on_stop",
+        ],
+    }[scenario]
+    return "".join(f"INSTRUMENTATION_RESULT: {entry}\r\n" for entry in markers+["status=pass"]) + "INSTRUMENTATION_CODE: -1\r\n"
 
 
 def metadata_png():
@@ -156,6 +177,10 @@ class PreviewGateTest(unittest.TestCase):
                     data["track_progress"] = "native_position_pause_resume_and_sender_reset"
                     data["ui_render"] = render.name + "; synthetic gate fixture"
                     data["ui_render_sha256"] = digest(render)
+                if scenario in ("native_url", "url_service"):
+                    output = folder / "instrumentation.txt"
+                    output.write_bytes(url_log(scenario).encode())
+                    data["url_instrumentation_sha256"] = digest(output)
                 if scenario == "fcast":
                     data["url_title"] = "fcast_embedded_title_and_untitled_replacement"
                     data["url_seek"] = "paused_drag_dpad_clock_cancel_and_replacement"
@@ -230,6 +255,64 @@ class PreviewGateTest(unittest.TestCase):
 
     def gate(self, package):
         return check(self.apk, self.test_apk, package, self.root)
+
+    def test_url_runner_dispatches_expected_checks_on_both_sdks(self):
+        for apk in (self.apk, self.test_apk):
+            with ZipFile(apk, "w") as archive:
+                archive.writestr("classes.dex", b"test")
+                archive.writestr("AndroidManifest.xml", b"test")
+        for api in (17, 22):
+            for scenario, mode in (("native_url", "native_url"), ("url_service", "url")):
+                folder = self.path(api, scenario).parent
+                def adb(command, **kwargs):
+                    args = command[5:]
+                    if args[:2] == ["shell", "getprop"]:
+                        return {"ro.build.version.sdk": str(api).encode(), "ro.kernel.qemu": b"1",
+                                "ro.product.cpu.abi": b"x86"}[args[2]]
+                    if args[0] == "install":
+                        return b"Success"
+                    if args[:3] == ["shell", "am", "instrument"]:
+                        self.assertEqual(["-w", "-e", "checks", mode], args[3:7])
+                        return url_log(scenario).encode()
+                    return b""
+                argv = ["test_legacy_gestures.py", "--adb", "adb", "--serial", "emulator-5554",
+                        "--device-sdk", str(api), "--apk", str(self.apk), "--test-apk", str(self.test_apk),
+                        "--output", str(folder), "--"+scenario.replace("_", "-")]
+                with patch("sys.argv", argv), patch("subprocess.check_output", side_effect=adb), patch("builtins.print"):
+                    test_legacy_gestures.main()
+                report = json.loads((folder/"report.json").read_text())
+                self.assertEqual(("pass", "uninstalled", api), (report["status"], report["cleanup"], report["device_sdk"]))
+                self.assertEqual(INSTRUMENTATION[scenario], report["instrumentation_result"])
+                self.assertEqual(digest(folder/"instrumentation.txt"), report["url_instrumentation_sha256"])
+
+    def test_url_logs_must_match_digest_and_scenario(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            self.modify(17, "url_service", url_instrumentation_sha256="0"*64)
+            (self.path(22, "url_service").parent/"instrumentation.txt").unlink()
+            wrong = self.path(17, "native_url").parent/"instrumentation.txt"
+            wrong.write_bytes(url_log("url_service").encode())
+            self.modify(17, "native_url", url_instrumentation_sha256=digest(wrong))
+            self.modify(22, "native_url", instrumentation_result=INSTRUMENTATION["url_service"])
+            result = self.gate(package)
+            self.assertEqual(4, len(result["errors"]))
+            self.assertEqual(REPORTS_PER_EDITION - 4, len(result["verified"]))
+
+    def test_url_logs_reject_incomplete_duplicate_or_failed_results_even_with_matching_hash(self):
+        for package in PACKAGES:
+            self.write_reports(package)
+            for api, scenario, before, after in (
+                (17, "url_service", "subtitles=", "missing="),
+                (22, "url_service", "url_selector=", "url_selector=paused_selection_focus_back_and_close\nINSTRUMENTATION_RESULT: url_selector="),
+                (17, "native_url", "native_fcup=", "missing="),
+                (22, "native_url", "INSTRUMENTATION_CODE: -1", "INSTRUMENTATION_CODE: 0"),
+            ):
+                log = self.path(api, scenario).parent/"instrumentation.txt"
+                log.write_bytes(url_log(scenario).replace(before, after).encode())
+                self.modify(api, scenario, url_instrumentation_sha256=digest(log))
+            result = self.gate(package)
+            self.assertEqual(4, len(result["errors"]))
+            self.assertEqual(REPORTS_PER_EDITION - 4, len(result["verified"]))
 
     def test_requires_the_installed_receiver_permission(self):
         self.write_reports(PACKAGES[0])

@@ -61,17 +61,12 @@ final class LegacyNativeUrlScenario {
                 if(!features.testBit(0) || !features.testBit(4) || features.testBit(1))throw new AssertionError("Wrong native URL/photo feature advertisement");
                 // Exercise RTP audio -> URL, not just an idle receiver. The
                 // old audio generation must flush without cancelling the new URL.
-                ByteArrayOutputStream fixtureBytes=new ByteArrayOutputStream();
-                try(InputStream input=runner.getContext().getAssets().open("audio_samples.json")) {
-                    byte[] chunk=new byte[4096];int count;while((count=input.read(chunk))!=-1)fixtureBytes.write(chunk,0,count);
-                }
-                org.json.JSONObject audio=new org.json.JSONArray(fixtureBytes.toString("UTF-8")).getJSONObject(0);
-                byte[] packet=android.util.Base64.decode(audio.getJSONArray("packets").getString(0),android.util.Base64.DEFAULT);
-                java.lang.reflect.Method replay=initial.getClass().getDeclaredMethod("replayAudio",byte[].class,int.class,int.class,long.class,float.class,boolean.class);replay.setAccessible(true);
-                for(int i=0;i<12;i++)replay.invoke(initial,packet,audio.getInt("codec"),audio.getInt("samplesPerFrame"),System.nanoTime(),-144f,i==0);
-                await(initial::audioActive);
+                LegacyPlainAudioScenario.playMuted(runner,initial);
+                await(()->initial.audioActive() && initial.audioOutputActive() && !initial.audioOutputParked());
                 wire.play(base+"/sample.mp4",1);
                 await(()-> {LegacyUrlPlayer.State current=state(runner,service);return current!=null && current.phase==LegacyUrlPlayer.Phase.READY && current.playing && current.positionMs>=1000;});
+                if(read(runner,service,"session")!=initial || !initial.audioOutputParked() || initial.audioOutputActive())
+                    throw new AssertionError("Native URL playback did not retire AudioTrack on the original receiver");
                 info=wire.request("GET","/playback-info","").body;
                 if(!ready(info) || number(info,"duration")<7.9 || number(info,"position")<1 || number(info,"rate")!=1)throw new AssertionError("Native snapshot was not prepared: "+info);
                 wire.request("POST","/rate?value=0","");await(()->!state(runner,service).playing);
@@ -82,6 +77,7 @@ final class LegacyNativeUrlScenario {
                 await(()->number(wire.request("GET","/playback-info","").body,"rate")==0);
                 wire.request("POST","/stop","");idle(runner,service);
                 if(read(runner,service,"session")!=initial || initial.isClosed())throw new AssertionError("Native URL stop restarted the receiver");
+                if(initial.audioOutputParked())throw new AssertionError("Native URL stop left audio output parked");
                 wire.play(base+"/stream.m3u8",0);await(()-> {LegacyUrlPlayer.State current=state(runner,service);return current!=null && current.playing && current.width==160 && current.durationMs>=7900;});
                 wire.request("POST","/stop","");idle(runner,service);
                 Response invalid=wire.request("POST","/play","Content-Location: file:///private.mp4\r\nStart-Position: 0\r\n");

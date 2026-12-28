@@ -135,7 +135,7 @@ comprovou build, Sobre e controles nativos em x86/API17 para as duas edições.
 
 A matriz de prévia reutiliza o **mesmo APK** e o mesmo APK de instrumentação
 em todos os cenários de cada edição, sem recompilar entre emuladores.
-O script `tools/ci_legacy_preview.sh` executa 14 cenários em cada API
+O script `tools/ci_legacy_preview.sh` executa 16 cenários em cada API
 x86 (17 e 22).
 
 | Cenários | Evidências exigidas |
@@ -148,12 +148,16 @@ x86 (17 e 22).
 | `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
 | `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
 | `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos. O FCast também verifica título, busca por toque e direcional, tempo restante, velocidade, salto de silêncio e troca de mídia durante o gesto ou com o seletor aberto |
+| `url_service` | HTTP, foco e seleção de velocidade em pausa, legendas SRT e WebVTT, fechamento após Voltar, erro HTTP e Stop, conexão RTSP preservada e retomada de áudio nativo |
+| `native_url` | AirPlay por HTTP, passagem de áudio ALAC ativo para o player de vídeo, MP4, HLS, AAC, listas FCUP pelo canal reverso e encerramento |
 | `recording`, `download` | Gravação, parada pela notificação, rejeição de ações antigas, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
-O comando `tools/check_legacy_preview.py` exige 28 relatórios por edição,
-56 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
+O comando `tools/check_legacy_preview.py` exige 32 relatórios por edição,
+64 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
 API e cenário. Nos casos instrumentados, o hash do APK de testes também
-deve corresponder. O verificador confere as evidências de rede, os hashes
+deve corresponder. Para `url_service` e `native_url`, o verificador confere o
+SHA-256 do log de instrumentação, o código de saída e a presença de um único
+resultado por verificação obrigatória. Também confere as evidências de rede, os hashes
 das gravações e dos 15 MP4 da edição geral, a temporização AAC, os quadros B
 e o erro de conversão. A presença de artefatos de gravação ou download na
 DE/AT reprova a matriz.

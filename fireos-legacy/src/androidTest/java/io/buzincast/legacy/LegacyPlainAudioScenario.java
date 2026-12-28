@@ -31,11 +31,7 @@ final class LegacyPlainAudioScenario {
                 throw new AssertionError("Unexpected platform focus registration for plain audio");
         }catch(Exception error) {throw new AssertionError(error);}});
     }
-    static void check(Instrumentation runner,Activity activity) throws Exception {
-        check(runner,activity,null);
-    }
-    static void check(Instrumentation runner,Activity activity,Runnable outputTaken) throws Exception {
-        Object service=field(activity,"service");LegacyReceiverSession session=(LegacyReceiverSession)field(service,"session");
+    static void playMuted(Instrumentation runner,LegacyReceiverSession session) throws Exception {
         Method replay=session.getClass().getDeclaredMethod("replayAudio",byte[].class,int.class,int.class,long.class,float.class,boolean.class);
         replay.setAccessible(true);
         ByteArrayOutputStream bytes=new ByteArrayOutputStream();
@@ -45,11 +41,21 @@ final class LegacyPlainAudioScenario {
         JSONObject fixture=new JSONArray(bytes.toString("UTF-8")).getJSONObject(0);
         byte[] packet=Base64.decode(fixture.getJSONArray("packets").getString(0),Base64.DEFAULT);
         int codec=fixture.getInt("codec"),spf=fixture.getInt("samplesPerFrame");
-        await(()->!session.audioActive() && LegacySystemMediaScenario.gain(activity)==0);
-        // Keep the synthetic tone muted at the sender volume independently of focus gain.
+        // Only the first packet announces the format and flushes the decoder.
+        // Later format events would drop the audio that we need to test the handoff.
         long time=System.nanoTime();
-        for(int i=0;i<12;i++)replay.invoke(session,packet,codec,spf,time+i*spf*1000000000L/44100,-144f,i==0);
-        await(()->session.audioActive() && LegacySystemMediaScenario.gain(activity)==1);
+        for(int i=0;i<12;i++)
+            replay.invoke(session,packet,codec,i==0?spf:0,time+i*spf*1000000000L/44100,-144f,i==0);
+    }
+    static void check(Instrumentation runner,Activity activity) throws Exception {
+        check(runner,activity,null);
+    }
+    static void check(Instrumentation runner,Activity activity,Runnable outputTaken) throws Exception {
+        Object service=field(activity,"service");LegacyReceiverSession session=(LegacyReceiverSession)field(service,"session");
+        await(()->!session.audioActive() && LegacySystemMediaScenario.gain(activity)==0);
+        playMuted(runner,session);
+        await(()->session.audioActive() && session.audioOutputActive() && !session.audioOutputParked() &&
+            LegacySystemMediaScenario.gain(activity)==1);
         if(outputTaken!=null)outputTaken.run();
         focusOwned(runner,service,true);
         if(session.media().active || session.controls().identified)throw new AssertionError("Fixture unexpectedly supplied metadata or controls");
@@ -66,14 +72,14 @@ final class LegacyPlainAudioScenario {
         } finally {LegacySystemMediaScenario.releaseFocus(runner);}
         await(()->!session.audioActive() && LegacySystemMediaScenario.gain(activity)==0);
         focusOwned(runner,service,false);
-        for(int i=0;i<12;i++)replay.invoke(session,packet,codec,spf,System.nanoTime(),-144f,i==0);
+        playMuted(runner,session);
         await(()->session.audioActive() && LegacySystemMediaScenario.gain(activity)==1);
         try {
             LegacySystemMediaScenario.requestFocus(runner,activity,AudioManager.AUDIOFOCUS_GAIN);
             await(()->LegacySystemMediaScenario.gain(activity)==0);
         } finally {LegacySystemMediaScenario.releaseFocus(runner);}
         await(()->!session.audioActive());focusOwned(runner,service,false);
-        for(int i=0;i<12;i++)replay.invoke(session,packet,codec,spf,System.nanoTime(),-144f,i==0);
+        playMuted(runner,session);
         await(session::audioActive);
         if(LegacySystemMediaScenario.gain(activity)!=0)throw new AssertionError("Idle input cleared permanent focus loss");
         focusOwned(runner,service,false);
@@ -84,7 +90,7 @@ final class LegacyPlainAudioScenario {
             LegacyReceiverSession next=restarted.get();return session.isClosed() && next!=null && next!=session && next.listeningPort()>0;
         });
         LegacyReceiverSession resumed=restarted.get();
-        for(int i=0;i<12;i++)replay.invoke(resumed,packet,codec,spf,System.nanoTime(),-144f,i==0);
+        playMuted(runner,resumed);
         await(()->resumed.audioActive() && LegacySystemMediaScenario.gain(activity)==1);
         await(()->!resumed.audioActive() && LegacySystemMediaScenario.gain(activity)==0);
         focusOwned(runner,service,false);
