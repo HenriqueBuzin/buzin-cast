@@ -5,6 +5,7 @@ type Track = {title?: string; artist?: string; album?: string};
 export type NowPlaying = Track & {
   artwork?: ReturnType<typeof photoSource>;
   progress?: {elapsed: number; duration: number};
+  positionClock?: {seconds: number; flushes: number};
 };
 const metadataLimit = 4 * Math.ceil(64 * 1024 / 3);
 const artworkLimit = 4 * Math.ceil(512 * 1024 / 3);
@@ -72,4 +73,26 @@ export function updateNowPlaying(current: NowPlaying, packet: string): NowPlayin
     }
   }
   return next;
+}
+
+// Progress updates are sparse. Use the actual decoder clock between updates
+// so pauses, underruns and time spent waiting for a sender don't add time.
+export function followNowPlaying(current: NowPlaying, packet: string, state: {
+  phase: string; seconds: number; flushes?: number;
+}): NowPlaying {
+  const next = packet ? updateNowPlaying(current, packet) : current;
+  const progress = next.progress;
+  if (!progress) {return next;}
+  const previous = current.positionClock;
+  const flushes = state.flushes ?? 0;
+  const seconds = Number.isFinite(state.seconds) && state.seconds >= 0 ? state.seconds : 0;
+  const playing = state.phase === 'playing';
+  const delta = playing && progress === current.progress && previous?.flushes === flushes
+    ? Math.max(0, seconds - previous.seconds) : 0;
+  if (previous?.seconds === seconds && previous.flushes === flushes && next === current) {return current;}
+  return {
+    ...next,
+    positionClock: {seconds, flushes},
+    progress: {...progress, elapsed: Math.min(progress.duration, progress.elapsed + delta)},
+  };
 }

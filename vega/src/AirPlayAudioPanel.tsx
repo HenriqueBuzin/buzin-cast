@@ -2,6 +2,7 @@ import React, {useState} from 'react';
 import {Image, StyleSheet, Text, View} from 'react-native';
 import Network from './turbo-modules/BuzinNetwork';
 import TvButton from './TvButton';
+import AudioLevelSlider from './AudioLevelSlider';
 import {useText} from './i18n/LocaleProvider';
 import type {NowPlaying} from './airPlayNowPlaying';
 import type {AirPlayAudioPhase} from './airPlayMediaControls';
@@ -9,6 +10,10 @@ import type {AirPlayAudioPhase} from './airPlayMediaControls';
 export type AirPlayAudioSnapshot = {
   phase: AirPlayAudioPhase;
   seconds: number;
+  flushes?: number;
+  playbackGain?: number;
+  volumeDb?: number;
+  remoteTarget?: number;
   advertising?: boolean;
   musicActive?: boolean;
   remoteReady?: boolean;
@@ -30,8 +35,9 @@ function clock(value: number) {
   return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 }
 
-function AudioControls({session, failed, compact}: {session?: number; failed?: boolean; compact: boolean}) {
+function AudioControls({snapshot, compact}: {snapshot: AirPlayAudioSnapshot; compact: boolean}) {
   const t = useText();
+  const {remoteSession: session, remoteFailed: failed, remoteTarget, volumeDb} = snapshot;
   const [remoteFocus, setRemoteFocus] = useState<string | null>(null);
   const [queueFailed, setQueueFailed] = useState(false);
   function send(action: string) {
@@ -45,6 +51,13 @@ function AudioControls({session, failed, compact}: {session?: number; failed?: b
   }
   return (
     <>
+      {session !== undefined && volumeDb !== undefined && Number.isFinite(volumeDb) &&
+        <AudioLevelSlider compact={compact} label={t('audioSenderVolume')} testID="airplay-sender-volume"
+          value={remoteTarget !== undefined && remoteTarget >= 0 ? remoteTarget : (volumeDb + 30) / 0.3}
+          onChange={value => {
+            try {setQueueFailed(!Network.setAirPlaySenderVolume(value, session));}
+            catch {setQueueFailed(true);}
+          }} />}
       <View style={[styles.controls, compact && styles.compactControls]}>
         {controls.map(control => (
           <TvButton key={control.action} role="button"
@@ -71,6 +84,9 @@ export default function AirPlayAudioPanel({snapshot, track, blocked, compact = f
   compact?: boolean;
 }) {
   const t = useText();
+  const adjustable = !blocked && snapshot.phase !== 'error' && snapshot.phase !== 'stopped';
+  const showGain = adjustable && snapshot.playbackGain !== undefined &&
+    (snapshot.remoteReady || snapshot.musicActive || snapshot.phase === 'preparing' || snapshot.phase === 'playing');
   const trackVisible = snapshot.phase !== 'error' && !!(track.title || track.artist || track.album || track.artwork || track.progress);
   const content = (
     <>
@@ -82,17 +98,27 @@ export default function AirPlayAudioPanel({snapshot, track, blocked, compact = f
             <Text style={[styles.trackTitle, compact && styles.compactTitle]} numberOfLines={2}>{track.title || t('audioUnknown')}</Text>
             {!!track.artist && <Text style={styles.details} numberOfLines={1}>{track.artist}</Text>}
             {!!track.album && <Text style={styles.details} numberOfLines={1}>{track.album}</Text>}
-            {track.progress && <Text style={styles.details}>{clock(track.progress.elapsed)} / {clock(track.progress.duration)}</Text>}
+            {track.progress && <>
+              <View style={styles.progress} accessible role="progressbar" aria-label={t('audioPosition')}
+                accessibilityValue={{min: 0, now: Math.round(track.progress.elapsed), max: Math.round(track.progress.duration)}}>
+                <View style={[styles.elapsed, {width: `${100 * track.progress.elapsed / track.progress.duration}%`}]} />
+              </View>
+              <Text style={styles.details}>{clock(track.progress.elapsed)} / {clock(track.progress.duration)}</Text>
+            </>}
           </View>
         </View>
       )}
-      <Text style={[styles.status, compact && styles.compactStatus]} aria-live="polite">
+      <Text style={[styles.status, (compact || showGain) && styles.compactStatus]} aria-live="polite">
         {snapshot.phase === 'error' ? t('audioError')
           : snapshot.phase === 'playing' ? t('audioPlaying', snapshot.seconds.toFixed(1))
           : snapshot.phase === 'preparing' ? t('audioPreparing') : t('audioWaiting')}
       </Text>
-      {snapshot.remoteReady === true && !blocked && snapshot.phase !== 'error' && (
-        <AudioControls key={snapshot.remoteSession} session={snapshot.remoteSession} failed={snapshot.remoteFailed} compact={compact} />
+      {showGain && (
+        <AudioLevelSlider compact={compact} label={t('audioReceiverVolume')} testID="airplay-playback-volume"
+          value={(snapshot.playbackGain ?? 1) * 100} onChange={value => Network.setAirPlayPlaybackGain(value / 100)} />
+      )}
+      {snapshot.remoteReady === true && adjustable && (
+        <AudioControls key={snapshot.remoteSession} snapshot={snapshot} compact={compact} />
       )}
     </>
   );
@@ -104,6 +130,8 @@ const styles = StyleSheet.create({
   nowPlaying: {flexDirection: 'row', alignItems: 'center', gap: 28, width: '80%', maxWidth: 760},
   artwork: {width: 144, height: 144, borderRadius: 10, backgroundColor: '#18334F'},
   track: {flex: 1, gap: 8, alignItems: 'center'},
+  progress: {height: 5, width: '90%', borderRadius: 3, backgroundColor: '#38516A', overflow: 'hidden'},
+  elapsed: {height: '100%', backgroundColor: '#69D8FF'},
   trackTitle: {fontSize: 30, color: 'white', fontWeight: '600', textAlign: 'center'},
   status: {fontSize: 24, color: 'white', marginVertical: 24},
   controls: {flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'center', gap: 8},

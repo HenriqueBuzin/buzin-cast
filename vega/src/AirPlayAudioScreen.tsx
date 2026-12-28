@@ -7,7 +7,7 @@ import TvButton from './TvButton';
 import {useText} from './i18n/LocaleProvider';
 import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
 import type {ConnectionApprovalRequest} from './connectionApproval';
-import {updateNowPlaying} from './airPlayNowPlaying';
+import {followNowPlaying} from './airPlayNowPlaying';
 import type {NowPlaying} from './airPlayNowPlaying';
 import {createAirPlayMediaControls} from './airPlayMediaControls';
 import AirPlayAudioPanel from './AirPlayAudioPanel';
@@ -50,7 +50,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
           setSnapshot(state);
           if (state.phase === 'error') {setApproval(null); stop(); return;}
           const update = Network.pollAirPlayNowPlaying();
-          if (update) {setTrack(current => updateNowPlaying(current, update));}
+          setTrack(current => followNowPlaying(current, update, state));
         } catch {
           setApproval(null);
           setSnapshot({phase: 'error', seconds: 0});
@@ -86,7 +86,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
   return (
     <View style={[styles.screen, remoteVisible && styles.withControls]}>
       <Text style={styles.title}>{t('experimental', t('airplayAudio'))}</Text>
-      {port > 0 && snapshot.phase !== 'error' && (
+      {port > 0 && snapshot.phase !== 'error' && !remoteVisible && !track.progress && !track.title && (
         <Text style={styles.details}>
           {snapshot.advertising
             ? t('audioInstructions')
@@ -108,7 +108,7 @@ export default function AirPlayAudioScreen({onBack}: {onBack: () => void}) {
 }
 const styles = StyleSheet.create({
   screen: {flex: 1, padding: 48, justifyContent: 'center', alignItems: 'center', backgroundColor: '#081323', gap: 24},
-  withControls: {gap: 10},
+  withControls: {gap: 8, paddingVertical: 18},
   title: {fontSize: 28, color: 'white'},
   details: {fontSize: 20, color: '#B7C9DD', textAlign: 'center', maxWidth: 900},
   button: {paddingVertical: 12, paddingHorizontal: 28, borderWidth: 3, borderColor: 'transparent', backgroundColor: '#18334F', borderRadius: 12},

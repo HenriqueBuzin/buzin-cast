@@ -61,6 +61,8 @@ jobs:
           ../build/vega-native-tests/airplay-audio-worker
           clang++ -std=c++23 -Wall -Wextra -Werror -pthread test/AirPlayAudioRouteTest.cpp -o ../build/vega-native-tests/airplay-audio-route
           ../build/vega-native-tests/airplay-audio-route
+          clang++ -std=c++23 -Wall -Wextra -Werror test/AirPlayVolumeDriveTest.cpp -o ../build/vega-native-tests/airplay-volume
+          ../build/vega-native-tests/airplay-volume
       - name: Testar servidor local de vídeo e cancelamento
         run: |
           mkdir -p ../build/vega-native-tests

@@ -9,6 +9,7 @@ struct AirPlayAudioState {
   std::string error;
   double seconds = 0;
   double volumeDb = 0;
+  double playbackGain = 1;
   uint64_t accepted = 0;
   uint64_t dropped = 0;
   uint64_t flushes = 0;
@@ -28,6 +29,7 @@ public:
   void sample(const uint8_t* data, size_t length, int codec, uint64_t localNtpNs, uint32_t rtpTime) noexcept;
   void flush() noexcept;
   void volume(double decibels) noexcept;
+  void setPlaybackGain(double linear) noexcept;
   AirPlayAudioState state() const;
   bool healthy() const;
 private:

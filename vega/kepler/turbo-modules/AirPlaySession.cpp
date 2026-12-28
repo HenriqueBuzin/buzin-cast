@@ -176,7 +176,10 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     auto& state = Impl::self(cls);
     if (state.route) {
       state.route->mirrorRunning(running);
-      if (running) state.resetTrack();
+      if (running) {
+        state.remote.cancelVolume();
+        state.resetTrack();
+      }
     } else if (state.video && !running) state.video->disconnect();
   };
   callbacks.audio_flush = [](void* cls) {
@@ -236,7 +239,10 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     auto& state = Impl::self(cls);
     if (state.route && (!std::isfinite(value) || (value != -144 && (value < -30 || value > 0)))) return;
     // A sender can set gain before announcing whether it is mirroring.
-    if (state.audio) state.audio->volume(value);
+    if (state.audio) {
+      state.audio->volume(value);
+      state.remote.observeVolume(value);
+    }
     if (!state.audio || state.route) state.setVolume(value);
   };
   callbacks.video_reset = [](void* cls, reset_type_t reason) {
@@ -372,6 +378,10 @@ void AirPlaySession::setApprovalPromptAvailable(bool available) {impl->approval.
 std::string AirPlaySession::pollApproval() {return impl->approval.poll();}
 AirPlayRemote::State AirPlaySession::remoteState() const {return impl->remote.state();}
 bool AirPlaySession::sendAudioCommand(std::string_view action, uint64_t generation) {return impl->remote.send(action, generation);}
+bool AirPlaySession::setSenderVolume(int percent, uint64_t generation) {
+  if (!impl->audio || (impl->route && !musicActive())) return false;
+  return impl->remote.requestVolume(percent, generation, impl->audio->state().volumeDb);
+}
 std::string AirPlaySession::pollNowPlaying() {
   Impl::NowPlaying update;
   {

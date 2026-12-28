@@ -3,7 +3,7 @@ import React, {useEffect, useMemo, useState} from 'react';
 import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import AirPlayAudioPanel, {AirPlayAudioSnapshot} from './AirPlayAudioPanel';
 import {createAirPlayMediaControls} from './airPlayMediaControls';
-import {NowPlaying, updateNowPlaying} from './airPlayNowPlaying';
+import {NowPlaying, followNowPlaying} from './airPlayNowPlaying';
 import Network from './turbo-modules/BuzinNetwork';
 
 // The combined listener continues consuming RTSP, PIN and approval messages.
@@ -22,7 +22,7 @@ export default function AirPlayHubMusic({component, blocked}: {
         if (!state.musicActive) {return;}
         setSnapshot(state);
         const update = Network.pollAirPlayNowPlaying();
-        if (update) {setTrack(current => updateNowPlaying(current, update));}
+        setTrack(current => followNowPlaying(current, update, state));
       } catch {
         setSnapshot({phase: 'error', seconds: 0});
       }

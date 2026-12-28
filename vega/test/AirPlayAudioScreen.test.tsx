@@ -4,8 +4,14 @@ import {AppState, AppStateStatus} from 'react-native';
 import {encode} from 'base-64';
 import AirPlayAudioScreen from '../src/AirPlayAudioScreen';
 import AirPlayAudioPanel from '../src/AirPlayAudioPanel';
+import {followNowPlaying} from '../src/airPlayNowPlaying';
 import Network from '../src/turbo-modules/BuzinNetwork';
-jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: () => undefined}));
+jest.mock('@amazon-devices/react-native-kepler', () => ({
+  TVFocusGuideView: jest.requireActual('react-native').View,
+  useComponentInstance: () => undefined,
+  UserInputEventName: {Left: 'Left', Right: 'Right'},
+  useAddUserInputListenerCallback: () => () => ({remove: jest.fn()}),
+}));
 jest.mock('../src/airPlayMediaControls', () => ({
   createAirPlayMediaControls: () => ({update: jest.fn(), clear: jest.fn()}),
 }));
@@ -15,6 +21,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default
   getAirPlayAudioState: jest.fn(() => '{"phase":"waiting","seconds":0}'),
   sendAirPlayAudioCommand: jest.fn(() => true),
   sendAirPlayMediaCommand: jest.fn(() => true),
+  setAirPlayPlaybackGain: jest.fn(), setAirPlaySenderVolume: jest.fn(() => true),
   pollAirPlayNowPlaying: jest.fn(() => ''),
   pollAirPlayApproval: jest.fn(() => ''), answerAirPlayApproval: jest.fn(),
 }}));
@@ -196,4 +203,63 @@ test('comandos do painel levam a geração do emissor e uma recusa não afeta o 
   fireEvent.press(screen.getByRole('button', {name: 'Aumentar volume'}));
   expect(Network.sendAirPlayMediaCommand).toHaveBeenCalledWith('volumeup', 8);
   expect(Network.sendAirPlayAudioCommand).not.toHaveBeenCalled();
+});
+
+test('o progresso acompanha o relógio do decodificador e respeita pausas, limpeza e troca de faixa', () => {
+  const packet = '{"progress":[441000,882000]}';
+  const tick = (seconds: number, flushes = 1) => ({phase: 'playing', seconds, flushes});
+  const first = followNowPlaying({}, packet, tick(145));
+  expect(first.progress).toEqual({elapsed: 10, duration: 20});
+  const next = followNowPlaying(first, '', tick(147.5));
+  expect(next.progress?.elapsed).toBe(12.5);
+  expect(followNowPlaying(next, '', tick(147.5))).toBe(next);
+  const paused = followNowPlaying(next, '', {phase: 'waiting', seconds: 149, flushes: 1});
+  expect(paused.progress?.elapsed).toBe(12.5);
+  const afterFlush = followNowPlaying(paused, '', tick(1, 2));
+  expect(afterFlush.progress?.elapsed).toBe(12.5);
+  expect(followNowPlaying(afterFlush, '', tick(22, 2)).progress?.elapsed).toBe(20);
+  const rewind = followNowPlaying(afterFlush, '{"progress":[44100,882000]}', tick(3, 2));
+  expect(rewind.progress?.elapsed).toBe(1);
+  expect(followNowPlaying(rewind, '{"reset":true}', tick(4, 2))).toEqual({});
+});
+
+test('separa ganho local e volume do emissor, mostra o alvo temporário e bloqueia durante autorização', () => {
+  const panel = (remoteSession: number, db: number, target = -1, blocked = false) => (
+    <AirPlayAudioPanel compact blocked={blocked} track={{progress: {elapsed: 3, duration: 60}}}
+      snapshot={{phase: 'playing', seconds: 15, playbackGain: 0.75, remoteReady: true, remoteSession,
+        volumeDb: db, remoteTarget: target}} />
+  );
+  const screen = render(panel(7, -18));
+  const slider = (name: string) => screen.getByRole('slider', {name});
+  const adjust = (name: string) => act(() => {
+    slider(name).props.onAccessibilityAction({nativeEvent: {actionName: 'increment'}});
+  });
+  expect(screen.getByRole('progressbar', {name: 'Posição da faixa'}).props.accessibilityValue.now).toBe(3);
+  expect(slider('Volume do app').props.accessibilityValue.now).toBe(75);
+  expect(slider('Volume de origem').props.accessibilityValue.now).toBe(40);
+  adjust('Volume do app');
+  expect(Network.setAirPlayPlaybackGain).toHaveBeenCalledWith(0.8);
+  expect(Network.setAirPlaySenderVolume).not.toHaveBeenCalled();
+  adjust('Volume de origem');
+  expect(Network.setAirPlaySenderVolume).toHaveBeenCalledWith(45, 7);
+  screen.rerender(panel(7, -18, 45));
+  expect(slider('Volume de origem').props.accessibilityValue.now).toBe(45);
+  screen.rerender(panel(7, -12));
+  expect(slider('Volume de origem').props.accessibilityValue.now).toBe(60);
+  screen.rerender(panel(7, -12, -1, true));
+  expect(screen.queryAllByRole('slider')).toHaveLength(0);
+  screen.rerender(panel(8, -144));
+  expect(slider('Volume de origem').props.accessibilityValue.now).toBe(0);
+  jest.mocked(Network.setAirPlaySenderVolume).mockReturnValueOnce(false);
+  adjust('Volume de origem');
+  expect(Network.setAirPlaySenderVolume).toHaveBeenLastCalledWith(5, 8);
+  expect(screen.getByText('O comando não foi confirmado pelo emissor.')).toBeTruthy();
+  expect(Network.setAirPlayPlaybackGain).toHaveBeenCalledTimes(1);
+});
+
+test('o volume do app continua disponível sem controle do emissor durante a reprodução', () => {
+  const screen = render(<AirPlayAudioPanel track={{}} blocked={false}
+    snapshot={{phase: 'playing', seconds: 10, playbackGain: 0, remoteReady: false}} />);
+  expect(screen.getByRole('slider', {name: 'Volume do app'}).props.accessibilityValue.now).toBe(0);
+  expect(screen.queryByRole('slider', {name: 'Volume de origem'})).toBeNull();
 });

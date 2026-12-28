@@ -1,5 +1,31 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Volume e progresso da música AirPlay
+
+O receptor principal e o atalho de áudio compartilham o painel de música.
+**Volume do app** multiplica o nível recebido pelo ganho local. Mudar esse
+ganho preserva os pacotes de áudio e o ajuste sobrevive a uma troca de
+formato ou a um `FLUSH`. Ao desligar o receptor, o ganho volta a 100%.
+**Volume de origem** só aparece quando o emissor aceita comandos DACP.
+O receptor aguarda uma mudança de nível via RTSP a cada passo. Interrompe
+o ajuste em caso de recusa, após 800 ms sem confirmação ou ao trocar de
+sessão. O progresso acompanha o relógio do áudio e respeita os novos
+valores de posição enviados pelo aparelho.
+
+No build 59, o teste `tools/test_vega_hub_audio.py` com `--dacp-probe`
+e `--volume` passou nas duas edições no VVD 2.0. A sequência cobre arrasto,
+duas setas sem perder o foco, dois passos confirmados pelo emissor de
+teste, recusa, recuperação e troca para o áudio do espelhamento. O atalho
+de áudio individual também passou com `--dacp --background --media-keys`
+na edição geral. O teste de interface não transmite pacotes de mídia.
+
+No VVD ARM64 2.0, `tools/test_vega_msse.py --rtp` executou dois ciclos
+por formato com AAC-LC, ALAC e AAC-ELD de 480 e 512 amostras. Os quatro
+níveis de ganho chegaram ao reprodutor em cada ciclo. O teste local
+de concorrência preservou a fila durante 1.024 mudanças de ganho.
+Esses testes usam amostras locais. A saída acústica, a sincronia e o
+comportamento de um aparelho Apple real ainda precisam de validação física.
+
 ## Música e espelhamento no receptor principal
 
 Em **Receber → Iniciar · Buzin Cast**, a música e o espelhamento usam

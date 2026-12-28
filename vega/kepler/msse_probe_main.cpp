@@ -2,12 +2,29 @@
 #include "turbo-modules/AirPlayAudioWorker.h"
 #include "turbo-modules/AirPlayAudioPlayer.h"
 #include "AirPlayRtpProbe.h"
+#include <atomic>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <stdexcept>
 #include <thread>
 #include <apmf/errors.h>
+
+// Record successful calls to the production PCM or AAC volume API. This does
+// not measure loudness at the speaker.
+class GainProbe final : public AirPlayAudioPlayer {
+public:
+  explicit GainProbe(std::atomic<int>& stage) : stage(stage) {}
+  void setVolume(double level) override {
+    AirPlayAudioPlayer::setVolume(level);
+    constexpr double gains[] = {1, 0.5, 0, 1};
+    const int index = stage.load();
+    if (index < 4 && std::abs(level - gains[index] * std::pow(10.0, -18.0 / 20)) < 1e-6) ++stage;
+  }
+private:
+  std::atomic<int>& stage;
+};
 
 int main(int argc, char** argv) {
   try {
@@ -68,8 +85,10 @@ int main(int argc, char** argv) {
     if (samples.empty()) throw std::runtime_error("Empty fixture");
     if (workerMode) {
       if (rate != 44100 || channels != 2) throw std::runtime_error("Worker fixture requires 44.1 kHz stereo");
-      AirPlayAudioWorker worker([] {return std::make_unique<AirPlayAudioPlayer>();});
+      std::atomic<int> gainStage{0};
+      AirPlayAudioWorker worker([&] {return std::make_unique<GainProbe>(gainStage);});
       for (int cycle = 0; cycle < 2; ++cycle) {
+        gainStage = 0;
         worker.start();
         std::unique_ptr<AirPlayRtpProbe> transport;
         if (rtpMode) {
@@ -86,6 +105,11 @@ int main(int argc, char** argv) {
           for (size_t i = 0; i < count; ++i) {
             std::this_thread::sleep_until(start + std::chrono::nanoseconds(i * static_cast<uint64_t>(frameSamples) * 1000000000ULL / rate));
             const auto ntp = epoch + i * static_cast<uint64_t>(frameSamples) * 1000000000ULL / rate;
+            if (count == samples.size()) {
+              if (i == count / 4) worker.setPlaybackGain(0.5);
+              if (i == count / 2) worker.setPlaybackGain(0);
+              if (i == 3 * count / 4) worker.setPlaybackGain(1);
+            }
             if (transport) transport->send(i, i % 97 == 0);
             else worker.sample(samples[i].data(), samples[i].size(), codec, ntp,
               static_cast<uint32_t>(0xfffff000ULL + i * frameSamples));
@@ -123,7 +147,9 @@ int main(int argc, char** argv) {
         worker.stop(); worker.stop();
         const auto state = worker.state();
         if (!state.released || state.phase != "stopped" || !state.error.empty()) throw std::runtime_error("Worker release failed");
+        if (gainStage != 4) throw std::runtime_error("Playback gain changes did not reach the native player");
         std::cout << "{\"cycle\":" << cycle+1 << ",\"frames\":" << state.accepted
+          << ",\"gainStages\":" << gainStage.load()
           << ",\"seconds\":" << state.seconds << ",\"flushes\":" << state.flushes
           << ",\"rtpSocketsReleased\":" << (transport && transport->socketsReleased() ? "true" : "false")
           << ",\"rtpFrames\":" << (transport ? transport->received() : 0)

@@ -1,5 +1,14 @@
 # Retomada — 28 de dezembro de 2026
 
+## Controles da música no Vega
+
+O volume do app e o volume de origem agora têm controles separados por
+toque e setas. A barra de progresso segue o relógio do áudio. Passaram
+158 testes Jest, TypeScript, lint sem avisos e os testes nativos da fila,
+do roteamento e do controle de volume. No VVD 2.0 o reprodutor recebeu
+os quatro ajustes de ganho nos oito ciclos com mídia de teste.
+Veja [Volume e progresso](VEGA_HANDOFF.md#volume-e-progresso-da-música-airplay).
+
 ## Receptor AirPlay no Vega
 
 A opção **Iniciar · Buzin Cast** recebe música e espelhamento com o mesmo

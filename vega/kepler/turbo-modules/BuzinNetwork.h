@@ -83,6 +83,8 @@ public:
   void stopRelaySender() override;
   void stopAirPlayAudio() override;
   std::string getAirPlayAudioState() override;
+  void setAirPlayPlaybackGain(double gain) override;
+  bool setAirPlaySenderVolume(double percent, double session) override;
   bool sendAirPlayAudioCommand(std::string action) override;
   bool sendAirPlayMediaCommand(std::string action, double session) override;
   std::string pollAirPlayNowPlaying() override;

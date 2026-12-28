@@ -85,6 +85,7 @@ export const localizedCopy = {
   permitDlna: ['Allow {0} to control DLNA for five minutes?', 'Permitir que {0} controle o DLNA por cinco minutos?'],
   permitConnection: ['Allow the {0} connection from {1}?', 'Permitir a conexão {0} de {1}?'],
   audioInstructions: ['Select this AirPlay audio receiver on the sending device on the same network.', 'No dispositivo de origem, selecione este receptor na saída de áudio AirPlay da mesma rede.'],
+  audioPosition: ['Track position', 'Posição da faixa'],
   audioManual: ['Manual connection on the local network • TCP {0}.', 'Conexão manual na rede local • TCP {0}.'],
   audioCodecs: ['Stereo ALAC, AAC-LC and AAC-ELD at 44.1 kHz.', 'ALAC, AAC-LC e AAC-ELD estéreo a 44,1 kHz.'],
   audioError: ['Could not receive this audio. Check the format or restart the app.', 'Não foi possível receber este áudio. Confira o formato ou reinicie o app.'],
@@ -145,6 +146,7 @@ export const localizedCopy = {
 
 // Preserve existing Brazilian Portuguese wording where the Vega screens differ.
 export const portugueseShared = {
+  audioReceiverVolume: 'Volume do app',
   approval: 'Aprovar conexões dos receptores',
   approvalHelp: 'Pede confirmação na TV antes de aceitar uma conexão',
   audioUnknown: 'Faixa desconhecida',

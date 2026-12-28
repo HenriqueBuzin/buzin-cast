@@ -6,6 +6,7 @@ logging disabled. UI text and pairing material stay in memory. This tests
 RTSP negotiation and metadata. The separate MSSE probes exercise media packets.
 """
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack
 import json
 import os
@@ -124,6 +125,94 @@ def send_track(peer, title):
     rtsp(peer, 'SET_PARAMETER', body, 'application/x-dmap-tagged')
 
 
+def check_volume(peer, observe, expected, read, shell, screen, checks):
+    def track(kind, percent):
+        def locate():
+            root = screen()
+            if root is None:
+                return None
+            node = root.find(f".//*[@test_id='airplay-{kind}-volume']")
+            if node is None:
+                return None
+            if min(int(node.get(key, 0)) for key in ('width', 'height')) <= 0:
+                return None
+            label = f'{percent}%'
+            if label in node.attrib.values() or any((item.text or '').strip() == label for item in root.iter('text')):
+                return node.attrib
+        return wait_for(locate, bool, f'the {kind} slider at {percent}%')
+
+    def point(bar, percent):
+        x = int(bar['x']) + round(int(bar['width']) * percent / 100)
+        return str(x), str(center(bar)[1])
+
+    def no_extra_commands():
+        if observe() != expected:
+            raise CheckFailed('Unexpected or repeated volume command')
+
+    def settled(gain, db, description, failed=False):
+        state = wait_for(lambda: read(AUDIO), lambda s:
+                         s.get('musicActive') is True and s.get('remoteReady') is True and
+                         s.get('remoteTarget') == -1 and s.get('remoteFailed') is failed and
+                         s.get('volumeDb') == db and abs(s.get('playbackGain', -1) - gain / 100) < 0.015,
+                         description, timeout=6)
+        no_extra_commands()
+        return round(state['playbackGain'] * 100)
+
+    settled(100, -18, 'initial local gain and sender level')
+    track('sender', 40)
+    local = track('playback', 100)
+    shell('inputd-cli', 'swipe', *point(local, 90), *point(local, 50))
+    level = settled(50, -18, 'local gain after drag')
+    # Touch release focuses the track. Exercise the D-pad independently of
+    # the gesture and wait for each confirmed value before the next press.
+    track('playback', level)
+    shell('inputd-cli', 'button_press', 'KEY_LEFT')
+    lower = settled(level - 5, -18, 'local gain after Left')
+    track('playback', lower)
+    shell('inputd-cli', 'button_press', 'KEY_RIGHT')
+    settled(level, -18, 'local gain after Right')
+    track('playback', level)
+    no_extra_commands()
+    checks['localVolumeDragAndKeys'] = True
+
+    def adjust(current, target, feedback):
+        position = point(track('sender', current), target)
+        no_extra_commands()
+        # The sender drive waits 800 ms for each RTSP level. Monitor the probe
+        # while inputd-cli returns, with no UI or shell polls between steps.
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            touch = pool.submit(shell, 'inputd-cli', 'touch', *position, 'short')
+            for db in feedback:
+                expected.append(b'volumeup 742300' if target > current else b'volumedown 742300')
+                deadline = time.monotonic() + 3
+                while observe() != expected:
+                    if time.monotonic() >= deadline:
+                        raise CheckFailed('Missing or unexpected sender volume step')
+                    time.sleep(0.01)
+                if db is not None:
+                    # HTTP success alone must not trigger a second command.
+                    time.sleep(0.08)
+                    no_extra_commands()
+                    rtsp(peer, 'SET_PARAMETER', f'volume: {db:.6f}\r\n'.encode())
+            touch.result()
+        final = current if feedback[-1] is None else target
+        db = -30 + final * 0.3
+        settled(level, db, f'sender volume at {final}%', failed=feedback[-1] is None)
+        wait_for(lambda: read(VIDEO), lambda s: s.get('volumeDb') == db, 'shared gain after sender feedback')
+        track('sender', final)
+        no_extra_commands()
+
+    adjust(40, 60, (-15, -12))
+    checks['senderVolumeTwoSteps'] = True
+    # The VVD sender deliberately returns HTTP 403 for volumedown.
+    adjust(60, 40, (None,))
+    checks['senderVolumeRejection'] = True
+    adjust(60, 70, (-9,))
+    time.sleep(1)  # Observe beyond the native feedback timeout.
+    settled(level, -9, 'stable gain after sender recovery')
+    checks['senderVolumeRecoveryNoLoop'] = True
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
@@ -133,12 +222,16 @@ def main():
     parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--auto-start', action='store_true', help='Launch straight into the combined receiver')
     parser.add_argument('--dacp-probe', type=Path, help='Check touch and media keys using the VVD sender probe')
+    parser.add_argument('--volume', action='store_true',
+                        help='Check local gain and sender volume feedback using --dacp-probe')
     parser.add_argument('--output', type=Path, default=Path('build/vega-hub-audio'))
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-[0-9]+', args.serial) or not args.vpkg.is_file():
         parser.error('Supply an isolated emulator-N VVD and its built Vega package')
     if not 1 <= args.appium_port <= 65535:
         parser.error('Invalid local Appium port')
+    if args.volume and not args.dacp_probe:
+        parser.error('--volume requires --dacp-probe')
     if args.dacp_probe and not args.dacp_probe.is_file():
         parser.error('Missing DACP sender probe')
     try:
@@ -236,8 +329,9 @@ def main():
         shell('inputd-cli', 'touch', *map(str, center(button)), 'short')
         wait_for(observe, lambda lines: lines == [b'ready', b'nextitem 742300'], 'touch command')
         shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
-        wait_for(observe, lambda lines: lines == [b'ready', b'nextitem 742300', b'playpause 742300'], 'media key')
+        lines = wait_for(observe, lambda lines: lines == [b'ready', b'nextitem 742300', b'playpause 742300'], 'media key')
         checks['touchAndMediaKey'] = True
+        return lines
 
     def terminate():
         if component in shell('vlcm', 'list', '--app-id', component):
@@ -311,7 +405,10 @@ def main():
                 checks['trackUpdated'] = True
                 if observe:
                     stage = 'music controls'
-                    check_controls(observe)
+                    expected = check_controls(observe)
+                    if args.volume:
+                        stage = 'local and sender volume'
+                        check_volume(peer, observe, expected, read, shell, screen, checks)
                 stage = 'music teardown'
                 rtsp(peer, 'TEARDOWN', {'streams': [{'type': 96}]})
                 wait_for(lambda: read(AUDIO), lambda s: s.get('musicActive') is False and

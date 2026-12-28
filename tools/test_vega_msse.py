@@ -76,6 +76,8 @@ def main():
             raise RuntimeError('Two completed native playback/release cycles were not observed')
         if args.worker and cycles[1].get('flushes') != 1:
             raise RuntimeError('Native worker flush was not observed')
+        if args.worker and any(value.get('gainStages') != 4 for value in cycles):
+            raise RuntimeError('Native playback did not apply full, half, mute and restored gain')
         if args.rtp and any(value.get('rtpFrames') != value.get('frames') or value.get('ntpFrames') != value.get('frames') or value.get('duplicatesSent', 0) <= 0 or value.get('rtpSocketsReleased') is not True for value in cycles):
             raise RuntimeError('RTP/AES/NTP did not cover every decoded sample')
         result.update(passed=True, worker=args.worker, rtp=args.rtp, eldSamplesPerFrame=args.eld, alac=args.alac, cycles=cycles)

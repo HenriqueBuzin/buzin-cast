@@ -5,6 +5,7 @@
 #include <chrono>
 #include <cmath>
 #include <latch>
+#include <limits>
 #include <mutex>
 #include <thread>
 
@@ -19,16 +20,19 @@ struct Trace {
 };
 struct Sink : AudioSampleSink {
   std::shared_ptr<Trace> trace;
+  const std::thread::id owner = std::this_thread::get_id();
   bool active = false;
   explicit Sink(std::shared_ptr<Trace> value) : trace(std::move(value)) {}
   void startAac(int rate, int channels, const std::vector<uint8_t>& config) override {
     assert(rate == 44100 && channels == 2);
     assert(config == std::vector<uint8_t>({0x12, 0x10}) || config == std::vector<uint8_t>({0x12, 0x14}) ||
       config == std::vector<uint8_t>({0xf8, 0xe8, 0x50, 0}) || config == std::vector<uint8_t>({0xf8, 0xe8, 0x40, 0}));
-    std::lock_guard lock(trace->mutex); ++trace->starts; trace->configs.push_back(config); trace->seconds = 0; active = true;
+    std::lock_guard lock(trace->mutex); ++trace->starts; trace->configs.push_back(config);
+    trace->seconds = 0; trace->gain = 1; active = true;
   }
   void startAlac() override {
-    std::lock_guard lock(trace->mutex); ++trace->starts; trace->configs.push_back({2}); trace->seconds = 0; active = true;
+    std::lock_guard lock(trace->mutex); ++trace->starts; trace->configs.push_back({2});
+    trace->seconds = 0; trace->gain = 1; active = true;
   }
   bool append(const std::vector<uint8_t>& bytes, int64_t pts, int64_t duration) override {
     assert(active && !bytes.empty() && duration >= 7 && duration <= 24);
@@ -38,7 +42,10 @@ struct Sink : AudioSampleSink {
     trace->pts.push_back(pts); trace->seconds = (pts + duration) / 1000.0; return true;
   }
   double position() override {std::lock_guard lock(trace->mutex); return trace->seconds;}
-  void setVolume(double value) override {std::lock_guard lock(trace->mutex); trace->gain = value;}
+  void setVolume(double value) override {
+    assert(active && owner == std::this_thread::get_id());
+    std::lock_guard lock(trace->mutex); trace->gain = value;
+  }
   void stop() override {
     std::lock_guard lock(trace->mutex);
     if (active && trace->releaseFails) throw std::runtime_error("release failed");
@@ -134,7 +141,84 @@ void testRoutedPlayback() {
   assert(trace->pts == std::vector<int64_t>({0,23,0,7,15}));
 }
 
+void testPlaybackGain() {
+  auto trace = std::make_shared<Trace>();
+  AirPlayAudioWorker worker([=] {return std::make_unique<Sink>(trace);});
+  const uint8_t aac[] = {0x21,0x10,0,0,0,0x1c};
+  auto send = [&](uint32_t index) {worker.sample(aac,sizeof(aac),4,0,index*1024);};
+  auto expectGain = [&](double expected) {
+    waitFor([&] {std::lock_guard lock(trace->mutex); return std::abs(trace->gain - expected) < 1e-9;});
+  };
+  worker.setPlaybackGain(0.25);
+  assert(worker.state().phase == "stopped" && worker.state().playbackGain == 1);
+  worker.start();
+  worker.setPlaybackGain(0.5);
+  worker.volume(-20);
+  worker.format(4,1024);
+  send(0);
+  waitFor([&] {return worker.state().phase == "playing";});
+  expectGain(0.05);
+  assert(worker.state().volumeDb == -20 && worker.state().playbackGain == 0.5);
+  for (double invalid : {-0.01, 1.01, std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()})
+    worker.setPlaybackGain(invalid);
+  assert(worker.healthy() && worker.state().playbackGain == 0.5);
+
+  // Either control can independently mute the same active sink without
+  // waiting for another packet or changing the other control's value.
+  worker.volume(-144); expectGain(0);
+  worker.setPlaybackGain(0.75);
+  assert(worker.state().volumeDb == -144 && worker.state().playbackGain == 0.75);
+  worker.volume(-20); expectGain(0.075);
+  worker.setPlaybackGain(0); expectGain(0);
+  worker.volume(0);
+  waitFor([&] {return worker.state().volumeDb == 0;});
+  assert(worker.state().playbackGain == 0);
+  worker.setPlaybackGain(1); expectGain(1);
+
+  // The next append cannot complete yet. Repeated adjustments must reach
+  // the sink without filling, flushing or reordering the audio queue.
+  trace->blocked = true;
+  send(1);
+  waitFor([&] {std::lock_guard lock(trace->mutex); return trace->attempts >= 2;});
+  std::latch begin(2);
+  std::thread controls([&] {
+    begin.arrive_and_wait();
+    for (int i = 0; i < 1024; ++i) worker.setPlaybackGain((i % 101) / 100.0);
+    worker.setPlaybackGain(0.25);
+  });
+  begin.arrive_and_wait();
+  for (uint32_t index = 2; index < 10; ++index) send(index);
+  controls.join();
+  expectGain(0.25);
+  assert(worker.healthy() && worker.state().queuedBytes == 8 * sizeof(aac));
+  trace->blocked = false;
+  waitFor([&] {return worker.state().accepted == 10;});
+  assert(worker.state().dropped == 0 && worker.state().flushes == 0);
+  {std::lock_guard lock(trace->mutex);
+    assert(trace->starts == 1 && trace->stops == 0);
+    for (int i = 0; i < 10; ++i) assert(trace->pts.at(i) == i*1024*1000/44100);
+  }
+  worker.volume(-20);
+  worker.flush(); send(0);
+  waitFor([&] {return worker.state().accepted == 11;});
+  expectGain(0.025);
+  worker.format(4,960); send(0);
+  waitFor([&] {return worker.state().accepted == 12;});
+  expectGain(0.025);
+  assert(worker.state().flushes == 1 && worker.state().playbackGain == 0.25);
+  worker.stop();
+  assert(worker.state().playbackGain == 1 && worker.state().released);
+  worker.setPlaybackGain(0);
+  assert(worker.state().playbackGain == 1);
+  worker.start(); worker.format(4,1024); send(0);
+  waitFor([&] {return worker.state().accepted == 1;});
+  expectGain(1);
+  assert(worker.state().playbackGain == 1 && worker.state().volumeDb == 0);
+  worker.stop();
+}
+
 int main() {
+  testPlaybackGain();
   testRoutedPlayback();
   const uint8_t data[] = {1,2,3};
   // Hold sink creation so SETUP and FLUSH are guaranteed to be queued together.

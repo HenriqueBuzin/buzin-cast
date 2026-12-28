@@ -1,4 +1,5 @@
 #include "AirPlayRemote.h"
+#include "AirPlayVolumeDrive.h"
 #include "MdnsDiscovery.h"
 
 #include <algorithm>
@@ -112,6 +113,7 @@ struct AirPlayRemote::Impl {
   std::atomic<uint64_t> generation{0};
   std::optional<Sender> sender;
   std::deque<std::string_view> commands;
+  AirPlayVolumeDrive volume;
   uint16_t port = 0;
   bool failed = false;
   bool stopping = true;
@@ -121,6 +123,7 @@ struct AirPlayRemote::Impl {
     ++generation;
     sender.reset();
     commands.clear();
+    volume.cancel();
     port = 0;
     failed = false;
     changed.notify_all();
@@ -129,14 +132,21 @@ struct AirPlayRemote::Impl {
   void run() {
     std::unique_lock lock(mutex);
     while (!stopping) {
-      changed.wait(lock, [&] {return stopping || (sender && (!port || !commands.empty()));});
-      if (stopping) return;
+      if (volume.expire(Clock::now())) failed = true;
+      if (!sender || (port && commands.empty() && !volume.ready())) {
+        if (volume.waiting()) changed.wait_until(lock, volume.deadline());
+        else changed.wait(lock);
+        continue;
+      }
       const Sender target = *sender;
       const auto session = generation.load();
       const auto cancelled = [&] {return generation.load() != session;};
       const auto destination = port;
       std::string_view command;
-      if (destination) {
+      const bool adjusting = destination && commands.empty();
+      if (adjusting) {
+        command = volume.take(Clock::now()) > 0 ? "volumeup" : "volumedown";
+      } else if (destination) {
         command = commands.front();
         commands.pop_front();
       }
@@ -150,6 +160,7 @@ struct AirPlayRemote::Impl {
       lock.lock();
       if (cancelled()) continue;
       if (destination) {
+        if (adjusting && !sent) volume.cancel();
         failed = !sent;
       } else {
         port = resolved;
@@ -204,13 +215,37 @@ bool AirPlayRemote::send(std::string_view action, uint64_t generation) {
   if (command == std::end(Actions)) return false;
   std::lock_guard lock(impl->mutex);
   if (!impl->port || impl->commands.size() >= 8 || (generation && generation != impl->generation.load())) return false;
+  if (action == "volumeup" || action == "volumedown") impl->volume.cancel();
   impl->commands.push_back(*command);
   impl->failed = false;
   impl->changed.notify_one();
   return true;
 }
 
+bool AirPlayRemote::requestVolume(int percent, uint64_t generation, double currentDb) {
+  std::lock_guard lock(impl->mutex);
+  if (!impl->port || !generation || generation != impl->generation.load() || percent < 0 || percent > 100) return false;
+  impl->volume.request(percent, currentDb);
+  impl->failed = false;
+  impl->changed.notify_one();
+  return true;
+}
+
+void AirPlayRemote::observeVolume(double db) {
+  std::lock_guard lock(impl->mutex);
+  if (impl->volume.target() < 0) return;
+  if (impl->volume.expire(Clock::now())) impl->failed = true;
+  else impl->volume.observe(db);
+  impl->changed.notify_one();
+}
+
+void AirPlayRemote::cancelVolume() {
+  std::lock_guard lock(impl->mutex);
+  impl->volume.cancel();
+  impl->changed.notify_one();
+}
+
 AirPlayRemote::State AirPlayRemote::state() const {
   std::lock_guard lock(impl->mutex);
-  return {impl->port != 0, impl->failed, impl->generation.load()};
+  return {impl->port != 0, impl->failed, impl->generation.load(), impl->volume.target()};
 }

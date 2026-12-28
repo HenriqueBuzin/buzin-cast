@@ -28,6 +28,7 @@ struct AirPlayAudioWorker::Impl {
   AirPlayAudioState observation;
   uint64_t generation = 0;
   double desiredVolumeDb = 0;
+  bool gainPending = false;
   bool closing = true;
 
   void error(const char* reason) {
@@ -72,26 +73,33 @@ struct AirPlayAudioWorker::Impl {
     uint32_t lastRtp = 0;
     int64_t lastPts = -1;
     bool haveEpoch = false;
-    double gain = 1;
     try {
       sink = factory();
       if (!sink) throw std::runtime_error("Missing native sink");
-      auto applyVolume = [&](bool active) {
-        double db;
-        {std::lock_guard lock(mutex); db = desiredVolumeDb; observation.volumeDb = db;}
-        gain = db == -144 ? 0 : std::pow(10.0, db / 20.0);
-        if (active) sink->setVolume(gain);
+      auto applyVolume = [&](bool active, bool force = true) {
+        double db, linear;
+        {
+          std::lock_guard lock(mutex);
+          if (!force && !gainPending) return;
+          db = desiredVolumeDb;
+          observation.volumeDb = db;
+          linear = observation.playbackGain;
+          gainPending = false;
+        }
+        if (active) sink->setVolume(db == -144 ? 0 : linear * std::pow(10.0, db / 20.0));
       };
       for (;;) {
         Event event{};
         bool available = false;
         {
           std::unique_lock lock(mutex);
-          changed.wait_for(lock, std::chrono::milliseconds(25), [&] {return closing || !queue.empty() || !observation.error.empty();});
+          changed.wait_for(lock, std::chrono::milliseconds(25), [&] {return closing || gainPending || !queue.empty() || !observation.error.empty();});
           if (closing || !observation.error.empty()) break;
           if (!queue.empty()) {
             event = std::move(queue.front()); queue.pop_front();
             observation.queuedBytes -= event.bytes.size(); available = true;
+          } else if (gainPending) {
+            event.kind = Kind::Volume; available = true;
           }
         }
         if (available && (event.kind == Kind::Format || event.kind == Kind::Flush)) {
@@ -133,9 +141,14 @@ struct AirPlayAudioWorker::Impl {
           const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(3);
           bool accepted = false;
           while (!cancelled(event.generation)) {
+            // A blocked sink must still respond to the local volume control.
+            applyVolume(true, false);
             if (sink->append(event.bytes, pts, duration)) {accepted = true; break;}
             if (std::chrono::steady_clock::now() >= deadline) throw std::runtime_error("Native audio queue timeout");
-            std::unique_lock lock(mutex); changed.wait_for(lock, std::chrono::milliseconds(10));
+            std::unique_lock lock(mutex);
+            changed.wait_for(lock, std::chrono::milliseconds(10), [&] {
+              return gainPending || closing || generation != event.generation || !observation.error.empty();
+            });
           }
           if (accepted) {
             ticks = nextTicks; lastRtp = event.rtp; lastPts = pts; ++frame;
@@ -155,6 +168,7 @@ struct AirPlayAudioWorker::Impl {
     try {if (sink) sink->stop();} catch (...) {released = false;}
     std::lock_guard lock(mutex);
     observation.released = released;
+    observation.playbackGain = 1; gainPending = false;
     if (!released) error("nativeReleaseFailure");
     if (observation.error.empty()) observation.phase = "stopped";
     queue.clear(); observation.queuedBytes = 0;
@@ -194,6 +208,15 @@ void AirPlayAudioWorker::volume(double db) noexcept {
   }
   Impl::Event event{Impl::Kind::Volume}; event.volume = db;
   impl->post(std::move(event));
+}
+void AirPlayAudioWorker::setPlaybackGain(double linear) noexcept {
+  if (!std::isfinite(linear) || linear < 0 || linear > 1) return;
+  std::lock_guard lock(impl->mutex);
+  if (impl->closing || !impl->observation.error.empty() || impl->observation.playbackGain == linear) return;
+  // Coalesce slider changes without using any space in the sample queue.
+  impl->observation.playbackGain = linear;
+  impl->gainPending = true;
+  impl->changed.notify_one();
 }
 AirPlayAudioState AirPlayAudioWorker::state() const {std::lock_guard lock(impl->mutex); return impl->observation;}
 bool AirPlayAudioWorker::healthy() const {return state().error.empty();}

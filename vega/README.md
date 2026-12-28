@@ -10,7 +10,13 @@ Em **Receber → Iniciar · Buzin Cast**, a TV recebe música e espelhamento
 AirPlay com o mesmo nome, porta e PIN. No dispositivo de origem, selecione
 a TV na saída de áudio ou em **Espelhar a Tela**. Durante a música, a TV
 mostra a faixa, a capa e o progresso quando o emissor envia esses dados.
-Os botões de reprodução e volume aparecem quando o emissor oferece controle por DACP.
+O progresso acompanha o relógio da reprodução entre as atualizações do emissor.
+**Volume do app** ajusta só a música no Buzin Cast. Se o aparelho de origem
+aceitar comandos por DACP, aparecem **Volume de origem** e os botões de
+reprodução. Toque ou arraste na barra e solte para confirmar. No controle
+da TV, use as setas horizontais para ajustar em passos de 5 pontos percentuais
+e as verticais para mudar de controle. O nível de origem pode variar em
+passos diferentes, conforme o aparelho.
 Ao encerrar a música, a TV volta a aguardar a próxima transmissão.
 
 **Parar** ou **Voltar** fecha todos os
@@ -62,11 +68,15 @@ a troca de títulos DMAP, o retorno à espera e a conexão de áudio para
 espelhamento na mesma porta. Use `--auto-start` para testar a abertura
 automática e `--dacp-probe vega/build/aarch64-release/bin/buzin-dacp-sender-probe`
 para conferir o toque em Próxima e a tecla de reproduzir ou pausar no controle.
+Com o mesmo emissor de teste, acrescente `--volume` para verificar arrasto,
+foco nas setas, ajustes sucessivos com confirmação, recusa e recuperação.
 
 Para conferir o envio de pacotes e o relógio
 do reprodutor nativo, execute `tools/test_vega_msse.py` com `--rtp` e o
-executável `buzin-msse-probe` da mesma compilação. A validação com um
-emissor Apple e uma TV física continua separada.
+executável `buzin-msse-probe` da mesma compilação. Em cada ciclo, o teste
+confere se o reprodutor nativo recebe o ganho integral, metade, silêncio
+e o ganho integral novamente. A medição do som nos alto-falantes e a
+validação com um emissor Apple e uma TV física continuam separadas.
 
 No Vega OS 2.0, o teste de FCast e Cast V2 usa o MP4 de demonstração do app. As imagens 1.1 e
 1.2 recusam MP4 por HTTP local, então o teste usa FFmpeg para empacotar

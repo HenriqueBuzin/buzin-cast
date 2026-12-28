@@ -241,6 +241,15 @@ bool BuzinNetwork::sendAirPlayMediaCommand(std::string action, double session) {
   if (!(session >= 1 && session <= maxSafeInteger && session == std::floor(session))) return false;
   return airplay.sendAudioCommand(action, static_cast<uint64_t>(session));
 }
+void BuzinNetwork::setAirPlayPlaybackGain(double gain) {
+  if (!(gain >= 0 && gain <= 1)) throw std::invalid_argument("Invalid playback gain");
+  audio.setPlaybackGain(gain);
+}
+bool BuzinNetwork::setAirPlaySenderVolume(double percent, double session) {
+  if (!(percent >= 0 && percent <= 100 && percent == std::floor(percent) &&
+        session >= 1 && session <= 9007199254740991 && session == std::floor(session))) return false;
+  return airplay.setSenderVolume(static_cast<int>(percent), static_cast<uint64_t>(session));
+}
 std::string BuzinNetwork::getAirPlayAudioState() {
   const bool music = combinedMode && airplay.musicActive();
   const auto state = audio.state();
@@ -249,6 +258,7 @@ std::string BuzinNetwork::getAirPlayAudioState() {
   output << "{\"phase\":\"" << (airplay.healthy() ? state.phase : "error")
     << "\",\"seconds\":" << state.seconds << ",\"accepted\":" << state.accepted
     << ",\"volumeDb\":" << state.volumeDb << ",\"dropped\":" << state.dropped << ",\"flushes\":" << state.flushes
+    << ",\"playbackGain\":" << state.playbackGain << ",\"remoteTarget\":" << remote.target
     << ",\"released\":" << (state.released ? "true" : "false")
     << ",\"musicActive\":" << (music ? "true" : "false")
     << ",\"remoteReady\":" << (remote.ready ? "true" : "false")
@@ -261,9 +271,10 @@ std::string BuzinNetwork::getAirPlayAudioState() {
     for (int count = 0; count < 16 && airplay.poll(ignored); ++count) {}
   }
   const auto json = output.str();
-  std::ofstream report("/data/airplay-audio-state.json", std::ios::trunc);
+  std::ofstream report("/data/airplay-audio-state.json.tmp", std::ios::trunc);
   report << json; report.close();
-  if (!report) throw std::runtime_error("Could not record native audio observation");
+  if (!report || std::rename("/data/airplay-audio-state.json.tmp", "/data/airplay-audio-state.json"))
+    throw std::runtime_error("Could not record native audio observation");
   return json;
 }
 double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPlayMirrorOptions options) {

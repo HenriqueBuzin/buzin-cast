@@ -6,6 +6,8 @@
   "audioCover": "cd_cover_art",
   "audioNext": "media_next",
   "audioPrevious": "media_previous",
+  "audioReceiverVolume": "volume_server",
+  "audioSenderVolume": "volume_client",
   "audioUnknown": "unknown_track",
   "autoFullscreen": "setting_auto_fullscreen",
   "autoFullscreenHelp": "setting_auto_fullscreen_desc",

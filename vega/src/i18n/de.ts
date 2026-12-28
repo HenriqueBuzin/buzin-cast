@@ -89,6 +89,7 @@ export const germanCopy = {
   permitDlna: 'Darf {0} DLNA fünf Minuten lang steuern?',
   permitConnection: '{0}-Verbindung von {1} zulassen?',
   audioInstructions: 'Wählen Sie diesen AirPlay-Audioempfänger auf dem sendenden Gerät im selben Netzwerk aus.',
+  audioPosition: 'Titelposition',
   audioManual: 'Manuelle Verbindung im lokalen Netzwerk • TCP {0}.',
   audioCodecs: 'ALAC, AAC-LC und AAC-ELD in Stereo mit 44,1 kHz.',
   audioError: 'Der Ton konnte nicht empfangen werden. Prüfen Sie das Format oder starten Sie die App neu.',
