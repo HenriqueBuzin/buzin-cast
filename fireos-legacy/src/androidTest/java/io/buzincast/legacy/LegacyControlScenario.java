@@ -17,6 +17,8 @@ import java.net.Socket;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 import javax.jmdns.JmDNS;
 import javax.jmdns.ServiceInfo;
@@ -160,7 +162,9 @@ final class LegacyControlScenario {
                 if(audio.getStreamVolume(stream)!=next)throw new AssertionError("Unsynced sender changed system volume");
                 expectVolume(connection,7,-12);
                 ui(runner,()->LegacyRecordingScenario.click(activity,"nav-overview"));
-                independentSliders(runner,activity,peer,connection,audio,next);
+                Object controls=LegacyApprovalScenario.read(runner,live,"controls");
+                ExecutorService commands=(ExecutorService)LegacyApprovalScenario.read(runner,controls,"worker");
+                independentSliders(runner,activity,peer,connection,audio,next,commands);
                 ui(runner,()->LegacyRecordingScenario.click(activity,"nav-settings"));
                 exchange(connection,"SET_PARAMETER * RTSP/1.0",18,"","volume: -30.0\r\n");
                 LegacyApprovalScenario.await(()->(Float)LegacyApprovalScenario.read(runner,player,"clientGain")==0f);
@@ -195,7 +199,7 @@ final class LegacyControlScenario {
         return ((android.widget.SeekBar)find(activity,tag)).getProgress();
     }
     private static void independentSliders(Instrumentation runner,Activity activity,Peer peer,Socket connection,
-            android.media.AudioManager audio,int index) throws Exception {
+            android.media.AudioManager audio,int index,ExecutorService commands) throws Exception {
         int stream=android.media.AudioManager.STREAM_MUSIC;
         focusBar(runner,activity,"volume-sender");
         int base=peer.size();
@@ -212,33 +216,48 @@ final class LegacyControlScenario {
         exchange(connection,"SET_PARAMETER * RTSP/1.0",10,"","volume: -12.0\r\n");
         await(runner,()->level(activity,"volume-sender")==60);
         expectVolume(connection,11,-12);
+        peer.expectCount(commands,base+2,"sender keys and RTSP feedback");
         int[] location=point(runner,activity,"volume-sender");
         long down=SystemClock.uptimeMillis();
         pointer(runner,down,location,MotionEvent.ACTION_DOWN);
         pointer(runner,down,location,MotionEvent.ACTION_CANCEL);
-        if(peer.size()!=base+2)throw new AssertionError("Cancelled contact changed sender volume");
+        peer.expectCount(commands,base+2,"cancelled touch");
         ui(runner,()-> {
             View bar=find(activity,"volume-sender");
             int width=bar.getWidth()-bar.getPaddingLeft()-bar.getPaddingRight();
             location[0]+=Math.round(width*(bar.getLayoutDirection()==View.LAYOUT_DIRECTION_RTL?-.2f:.2f));
         });
+        int[] center=point(runner,activity,"volume-sender");
         down=SystemClock.uptimeMillis();
         pointer(runner,down,location,MotionEvent.ACTION_DOWN);
-        int[] center=point(runner,activity,"volume-sender");
-        pointer(runner,down,center,MotionEvent.ACTION_MOVE);
-        pointer(runner,down,center,MotionEvent.ACTION_UP);
+        try {
+            // Separate the two samples by several frames. An immediate 20% jump
+            // can be extrapolated past the midpoint by the input dispatcher.
+            SystemClock.sleep(80);
+            pointer(runner,down,center,MotionEvent.ACTION_MOVE);
+            runner.waitForIdleSync();
+            ui(runner,()-> {
+                View bar=find(activity,"volume-sender");
+                int preview=level(activity,"volume-sender");
+                if(!bar.isPressed() || preview!=50)
+                    throw new AssertionError("Expected a held 50% drag, got "+preview+"%, pressed="+bar.isPressed());
+            });
+        } finally {pointer(runner,down,center,MotionEvent.ACTION_UP);}
         peer.expect(base+2,"volumedown");
+        peer.expectCount(commands,base+3,"released sender drag");
         exchange(connection,"SET_PARAMETER * RTSP/1.0",12,"","volume: -15.0\r\n");
         await(runner,()->level(activity,"volume-sender")==50);
         expectVolume(connection,13,-15);
+        peer.expectCount(commands,base+3,"confirmed 50% sender volume");
         if(audio.getStreamVolume(stream)!=index)throw new AssertionError("Sender gesture altered the unsynced receiver");
         focusBar(runner,activity,"volume-receiver");
         runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_LEFT);
         await(runner,()->audio.getStreamVolume(stream)==index-1);
+        peer.expectCount(commands,base+3,"independent TV volume down");
         runner.sendKeyDownUpSync(KeyEvent.KEYCODE_DPAD_RIGHT);
         await(runner,()->audio.getStreamVolume(stream)==index);
         expectVolume(connection,14,-15);
-        if(peer.size()!=base+3)throw new AssertionError("Independent receiver sent DACP or repeated a step");
+        peer.expectCount(commands,base+3,"independent TV volume up");
     }
     private static String exchange(Socket socket,String first,int seq,String extra,String body) throws Exception {
         socket.getOutputStream().write((first+"\r\nCSeq: "+seq+"\r\n"+extra+
@@ -395,6 +414,12 @@ final class LegacyControlScenario {
             }
         }
         int size() {return requests.size();}
+        void expectCount(ExecutorService commands,int expected,String stage) throws Exception {
+            // Wait behind the serialized HTTP sends before asserting absence.
+            commands.submit(()->{}).get(5,TimeUnit.SECONDS);
+            if(failure.get()!=null)throw new AssertionError(failure.get());
+            if(size()!=expected)throw new AssertionError(stage+": expected "+expected+" requests, got "+requests);
+        }
         void expect(int index,String command) throws Exception {
             long until=SystemClock.elapsedRealtime()+10000;
             while(requests.size()<=index && failure.get()==null && SystemClock.elapsedRealtime()<until)SystemClock.sleep(10);

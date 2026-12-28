@@ -91,6 +91,25 @@ public class LegacyVolumePolicyTest {
         assertEquals(.2f,policy.client(),.0001);
         assertEquals(8,audio.index);assertEquals(0,audio.writes);
     }
+    @Test public void finalTouchPositionOwnsFeedbackAndIndependentTvChangesCannotRepeatTheStep() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.configure(false);policy.connected(true);policy.sender(-12,0);
+        policy.stepClient(-1,1);policy.sender(-13.875f,2);
+        policy.stepClient(1,3);policy.sender(-12,4);
+        policy.setClient(.4f,85);policy.setClient(.5f,90);
+        policy.sender(-15,100);
+        audio.index--;policy.poll(150);audio.index++;policy.poll(200);
+        assertEquals(Arrays.asList(-1,1,-1),audio.steps);
+        assertEquals(-15,policy.query(),.0001);assertEquals(0,audio.writes);
+    }
+    @Test public void offCenterDragNeedsAnotherStepAfterMidpointConfirmation() {
+        Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+        policy.configure(false);policy.connected(true);policy.sender(-12,0);
+        policy.setClient(.4f,1);policy.sender(-15,2);
+        assertEquals(Arrays.asList(-1,-1),audio.steps);
+        policy.sender(-18,3);
+        assertEquals(2,audio.steps.size());assertEquals(-18,policy.query(),.0001);
+    }
     @Test public void clientRemoteUsesSixteenthsWithoutOvershootingOrWritingSystemVolume() {
         Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
         policy.configure(false);policy.connected(true);policy.sender(-15,0);
