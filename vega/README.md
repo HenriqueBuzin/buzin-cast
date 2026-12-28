@@ -17,7 +17,14 @@ reprodução. Toque ou arraste na barra e solte para confirmar. No controle
 da TV, use as setas horizontais para ajustar em passos de 5 pontos percentuais
 e as verticais para mudar de controle. O nível de origem pode variar em
 passos diferentes, conforme o aparelho.
-Ao encerrar a música, a TV volta a aguardar a próxima transmissão.
+Com o app aberto, encerrar a música faz a TV voltar a aguardar a próxima transmissão.
+
+Para continuar ouvindo ao apertar **Home**, ative **Configurações → Áudio
+AirPlay em segundo plano**. No receptor principal, o app mantém a sessão
+de música e suspende DLNA, FCast e Cast V2. Ao voltar, os protocolos
+selecionados são reativados. Se o emissor encerrar a sessão enquanto o
+app estiver oculto, o receptor fecha. Sem música, **Home** fecha o
+receptor principal mesmo com a opção ligada.
 
 **Parar** ou **Voltar** fecha todos os
 serviços da sessão e devolve o foco à opção escolhida. Se o vídeo estiver em
@@ -40,8 +47,8 @@ por DLNA, FCast ou Cast V2, o controle anterior perde acesso à reprodução.
 Música e espelhamento AirPlay em andamento têm prioridade. A consulta de um
 dispositivo à TV e a exibição do PIN não interrompem um vídeo.
 
-Os atalhos individuais continuam disponíveis. Para áudio AirPlay em segundo plano,
-AirPlay por URL ou recepção de uma Retransmissão Buzin, use o atalho
+Os atalhos individuais continuam disponíveis. Para aguardar uma conexão
+de áudio em segundo plano, usar AirPlay por URL ou receber uma Retransmissão Buzin, use o atalho
 correspondente em **Receber**. A edição DE/AT não oferece gravação.
 
 Para conferir a sessão conjunta em um VVD isolado, execute os comandos
@@ -70,6 +77,8 @@ automática e `--dacp-probe vega/build/aarch64-release/bin/buzin-dacp-sender-pro
 para conferir o toque em Próxima e a tecla de reproduzir ou pausar no controle.
 Com o mesmo emissor de teste, acrescente `--volume` para verificar arrasto,
 foco nas setas, ajustes sucessivos com confirmação, recusa e recuperação.
+Use `--background` para conferir a pausa dos protocolos opcionais, a
+tecla Reproduzir/Pausar fora do app e a retomada da mesma sessão na volta.
 
 Para conferir o envio de pacotes e o relógio
 do reprodutor nativo, execute `tools/test_vega_msse.py` com `--rtp` e o
@@ -167,8 +176,9 @@ Com um vídeo aberto, a tecla **Reproduzir/Pausar** também funciona na amostra
 local, na biblioteca e em AirPlay por URL, DLNA, FCast e Cast V2. A pausa e a
 retomada são refletidas no estado consultado pelo emissor.
 
-**Configurações → Áudio AirPlay em segundo plano** mantém o receptor ativo
-ao apertar Home. Se o Vega encerrar o processo, abrir o app novamente restaura
+No atalho individual de áudio, **Configurações → Áudio AirPlay em segundo plano**
+mantém o receptor ativo ao apertar Home, mesmo aguardando um emissor.
+Se o Vega encerrar o processo, abrir o app novamente restaura
 o receptor e permite ao emissor reconectar. Use **Desativar e voltar** para
 encerrar o receptor e limpar a retomada.
 

@@ -7,6 +7,7 @@ import {createDlnaReceiver, DlnaPhotoView} from './dlnaReceiver';
 import {createFCastReceiver} from './fcastReceiver';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {protocolFlags, readReceiverProtocols} from './receiverProtocols';
+import Network from './turbo-modules/BuzinNetwork';
 
 export const protocolNames = {mirror: 'AirPlay', dlna: 'DLNA', fcast: 'FCast', castv2: 'Cast V2'} as const;
 export type HubProtocol = keyof typeof protocolNames;
@@ -38,6 +39,10 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
   const status: HubStatus = {};
   let closed = false;
   let initialized = false;
+  let foreground = true;
+  let music = false;
+  let optionalGeneration = 0;
+  let startOptional: (() => void) | undefined;
   let generation = 0;
   let surface: string | undefined;
   let owner: HubProtocol | undefined;
@@ -47,7 +52,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
   const channels = new Map<HubProtocol, Channel>();
 
   function approval(protocol: HubProtocol, request: ConnectionApprovalRequest | null) {
-    if (closed) {return;}
+    if (closed || !foreground) {return;}
     if (request) {pending.set(protocol, {...request, protocol});}
     else {pending.delete(protocol);}
     events.approval(pending.values().next().value ?? null);
@@ -56,6 +61,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
   function release(protocol: HubProtocol) {
     if (owner !== protocol) {return;}
     owner = undefined;
+    music = false;
     source = undefined;
     ++generation;
     session.clearSource();
@@ -76,6 +82,8 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
     if (closed) {return;}
     release(protocol);
     listeners.delete(protocol);
+    channels.delete(protocol);
+    if (protocol === 'dlna') {photoReceiver = undefined;}
     approval(protocol, null);
     status[protocol] = 'failed';
     events.status({...status});
@@ -91,7 +99,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
   }
 
   function claim(protocol: HubProtocol) {
-    if (closed || (owner === 'mirror' && protocol !== 'mirror')) {return false;}
+    if (closed || !foreground || (owner === 'mirror' && protocol !== 'mirror')) {return false;}
     if (owner && owner !== protocol) {relinquish(owner);}
     owner = protocol;
     events.change(null);
@@ -112,6 +120,47 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
     session.stop();
   }
 
+  function setMusicForeground(next: boolean): boolean {
+    if (closed) {return false;}
+    if (foreground && next) {return true;}
+    if (!music || owner !== 'mirror' || !startOptional) {return false;}
+    if (foreground === next) {return true;}
+    try {
+      // The route can end between two command polls. A paused sender can
+      // still own the music route while the audio worker waits for packets.
+      const state = JSON.parse(Network.getAirPlayAudioState());
+      if (state?.musicActive !== true || !['waiting', 'preparing', 'playing'].includes(state.phase)) {
+        stop();
+        return false;
+      }
+      Network.setAirPlayAudioForeground(next);
+      foreground = next;
+      if (foreground) {
+        startOptional();
+      } else {
+        // Invalidate callbacks before closing sockets, even on a rapid return.
+        ++optionalGeneration;
+        pending.clear();
+        photoReceiver = undefined;
+        let failedToStop = false;
+        for (const protocol of ['fcast', 'castv2', 'dlna'] as const) {
+          const listener = listeners.get(protocol);
+          listeners.delete(protocol);
+          channels.delete(protocol);
+          delete status[protocol];
+          try {listener?.stop();} catch {failedToStop = true;}
+        }
+        events.approval(null);
+        events.status({...status});
+        if (failedToStop) {stop(); return false;}
+      }
+      return !closed;
+    } catch {
+      stop();
+      return false;
+    }
+  }
+
   function failStart() {
     if (!closed) {stop(); events.failure();}
   }
@@ -122,43 +171,52 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
   const session = createPlaybackSession(player => {
     if (closed) {return;}
     clearTimeout(deadline);
+    startOptional = () => {
+      const cycle = optionalGeneration;
+      // Reserve fixed ports before ephemeral ones. Cast may create its
+      // identity on first run, before DLNA starts timing SOAP requests.
+      /* eslint-disable no-bitwise -- Native preference stores one bit per listener. */
+      if (mask & protocolFlags.fcast) {start('fcast');}
+      Promise.resolve().then(() => {
+        if (closed || !foreground || cycle !== optionalGeneration) {return;}
+        if (mask & protocolFlags.castv2) {start('castv2');}
+        if (mask & protocolFlags.dlna) {start('dlna');}
+      });
+      /* eslint-enable no-bitwise */
+    };
     function start(protocol: HubProtocol) {
-      const failure = () => failed(protocol);
+      if (closed || !foreground || listeners.has(protocol)) {return;}
+      const cycle = optionalGeneration;
+      const live = () => !closed && (protocol === 'mirror' || (foreground && cycle === optionalGeneration));
+      const failure = () => {if (live()) {failed(protocol);}};
       const listening = () => {
-        if (closed) {return;}
+        if (!live()) {return;}
         status[protocol] = 'ready';
         events.status({...status});
         if (protocol === 'mirror') {
           initialized = true;
-          // Reserve fixed ports before ephemeral ones. Cast may create its
-          // identity on first run, before DLNA starts timing SOAP requests.
-          /* eslint-disable no-bitwise -- Native preference stores one bit per listener. */
-          if (mask & protocolFlags.fcast) {start('fcast');}
-          Promise.resolve().then(() => {
-            if (closed) {return;}
-            if (mask & protocolFlags.castv2) {start('castv2');}
-            if (mask & protocolFlags.dlna) {start('dlna');}
-          });
-          /* eslint-enable no-bitwise */
+          startOptional?.();
         }
       };
-      const authorize = (value: ConnectionApprovalRequest | null) => approval(protocol, value);
+      const authorize = (value: ConnectionApprovalRequest | null) => {
+        if (live()) {approval(protocol, value);}
+      };
       const ready = (token: number | null) => {
-        if (closed || owner !== protocol) {return;}
+        if (!live() || owner !== protocol) {return;}
         if (token === null) {release(protocol);}
-        else {events.ready(++generation);}
+        else if (foreground) {events.ready(++generation);}
       };
       const change = (value: PlaybackSnapshot | null) => {
-        if (!closed && owner === protocol) {events.change(value);}
+        if (live() && foreground && owner === protocol) {events.change(value);}
       };
       let volume = 1;
       const slot: ReceiverSlot = {
-        claim: () => claim(protocol),
+        claim: () => live() && claim(protocol),
         createSession(onReady, state, _request, controls) {
           const channel = {state, playing: controls?.onPlayingChange};
-          channels.set(protocol, channel);
-          const current = () => !closed && channels.get(protocol) === channel;
-          const active = () => current() && owner === protocol;
+          if (live()) {channels.set(protocol, channel);}
+          const current = () => live() && channels.get(protocol) === channel;
+          const active = () => current() && foreground && owner === protocol;
           // Cast can replace a pending LOAD before its ready callback runs.
           Promise.resolve().then(() => {
             if (!current()) {return;}
@@ -200,7 +258,10 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
         if (protocol === 'mirror') {
           receiver = createAirPlayReceiver(ready, change, failure, listening, 'mirror', events.pin, authorize,
             undefined, component, slot, () => {
-              if (!closed && owner === 'mirror') {events.music(++generation);}
+              if (!closed && foreground && owner === 'mirror') {
+                music = true;
+                events.music(++generation);
+              }
             });
         } else if (protocol === 'fcast') {
           receiver = createFCastReceiver(ready, change, failure, listening, authorize, component, slot);
@@ -208,11 +269,12 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
           receiver = createCastV2Receiver(ready, change, failure, listening, authorize, component, slot);
         } else {
           photoReceiver = createDlnaReceiver(ready, change, failure, listening, photo => {
-            if (owner === 'dlna' && !closed) {events.photo(photo);}
+            if (live() && owner === 'dlna') {events.photo(photo);}
           }, authorize, component, slot);
           receiver = photoReceiver;
         }
-        listeners.set(protocol, receiver);
+        if (live()) {listeners.set(protocol, receiver);}
+        else {receiver.stop();}
       } catch {failure();}
     }
     start('mirror');
@@ -253,6 +315,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
       listeners.get(request.protocol)?.answerApproval(request.id, allow);
       approval(request.protocol, null);
     },
+    setMusicForeground,
     stop,
   };
 }

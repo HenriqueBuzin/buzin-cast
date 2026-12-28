@@ -1,5 +1,6 @@
 import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
+import {AppState, AppStateStatus} from 'react-native';
 import FCastScreen from '../src/FCastScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import type {PlaybackSnapshot} from '../src/playbackSession';
@@ -23,12 +24,16 @@ jest.mock('@amazon-devices/react-native-kepler', () => ({
   useAddUserInputListenerCallback: () => () => ({remove: jest.fn()}),
   useComponentInstance: () => undefined}));
 jest.mock('../src/playbackSession', () => ({MEDIA_SEEK_STEP_SECONDS: 10, MAX_NETWORK_RETRIES: 3}));
+jest.mock('../src/fcastReceiver', () => ({createFCastReceiver: () => ({stop: jest.fn()})}));
+jest.mock('../src/castV2Receiver', () => ({createCastV2Receiver: () => ({stop: jest.fn()})}));
+jest.mock('../src/dlnaReceiver', () => ({createDlnaReceiver: () => ({stop: jest.fn()})}));
 jest.mock('../src/airPlayMediaControls', () => ({
   createAirPlayMediaControls: () => ({update: jest.fn(), clear: jest.fn()}),
 }));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   getAirPlayAudioState: jest.fn(), pollAirPlayNowPlaying: jest.fn(), sendAirPlayMediaCommand: jest.fn(() => true),
   supportsMediaSaving: jest.fn(),
+  getAirPlayAudioBackground: jest.fn(() => false),
   getAirPlayAutoFullscreen: jest.fn(() => true),
   getAllowNewAirPlaySender: jest.fn(() => true),
 }}));
@@ -157,20 +162,26 @@ jest.mock('../src/receiverHub', () => ({
   createReceiverHub: jest.fn(),
 }));
 
-test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autorização durante um vídeo', () => {
+function renderHub() {
   const {createReceiverHub} = jest.requireMock('../src/receiverHub') as {
     createReceiverHub: jest.MockedFunction<typeof import('../src/receiverHub').createReceiverHub>;
   };
   const stop = jest.fn();
   const answerHubApproval = jest.fn();
-  createReceiverHub.mockReturnValue({
-    stop, answerHubApproval, playbackControls: undefined, attachSurface: jest.fn(), detachSurface: jest.fn(),
+  const setMusicForeground = jest.fn((_foreground: boolean) => true);
+  createReceiverHub.mockClear().mockReturnValue({
+    stop, answerHubApproval, setMusicForeground, playbackControls: undefined, attachSurface: jest.fn(), detachSurface: jest.fn(),
     togglePause: jest.fn(), photoDisplayed: jest.fn(), navigatePhoto: jest.fn(), closePhoto: jest.fn(),
   });
   const onBack = jest.fn();
-  jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);
   const screen = render(<FCastScreen onBack={onBack} protocol="hub" />);
   const [events] = createReceiverHub.mock.calls[0];
+  return {screen, events, createReceiverHub, stop, onBack, answerHubApproval, setMusicForeground};
+}
+
+test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autorização durante um vídeo', () => {
+  jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);
+  const {screen, events, createReceiverHub, stop, onBack, answerHubApproval} = renderHub();
   act(() => {
     events.status({mirror: 'ready', fcast: 'ready', dlna: 'failed'});
     events.pin('0025');
@@ -226,4 +237,132 @@ test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autori
   expect(onBack).toHaveBeenCalledTimes(1);
   screen.unmount();
   expect(stop).toHaveBeenCalledTimes(1);
+});
+
+describe('Home no receptor', () => {
+  let change: (state: AppStateStatus) => void;
+  const remove = jest.fn();
+  beforeEach(() => {
+    jest.clearAllMocks();
+    jest.spyOn(AppState, 'addEventListener').mockImplementation((_event, callback) => {
+      change = callback;
+      return {remove};
+    });
+    jest.mocked(Network.getAirPlayAudioState).mockReturnValue('{"musicActive":true,"phase":"playing","seconds":1}');
+    jest.mocked(Network.pollAirPlayNowPlaying).mockReturnValue('');
+  });
+  afterEach(() => {jest.restoreAllMocks();});
+
+  test('mantém a mesma música e o receptor ao sair e voltar várias vezes', () => {
+    jest.mocked(Network.getAirPlayAudioBackground).mockReturnValueOnce(true);
+    const {screen, events, createReceiverHub, setMusicForeground, stop, onBack} = renderHub();
+    act(() => {
+      events.status({mirror: 'ready'});
+      events.active('mirror');
+      events.music(1);
+    });
+    act(() => {
+      change('active');
+      change('inactive');
+      change('background');
+      change('background');
+      change('active');
+      change('active');
+      change('background');
+      change('active');
+    });
+    expect(setMusicForeground.mock.calls).toEqual([[false], [true], [false], [true]]);
+    expect(Network.getAirPlayAudioBackground).toHaveBeenCalledTimes(1);
+    expect(createReceiverHub).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText('Pronto para conectar')).toBeNull();
+    act(() => events.music(null));
+    expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+    expect(onBack).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+    screen.unmount();
+    expect(remove).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  test('encerra imediatamente uma única vez quando a música acaba em segundo plano', () => {
+    jest.mocked(Network.getAirPlayAudioBackground).mockReturnValueOnce(true);
+    const {screen, events, setMusicForeground, stop, onBack} = renderHub();
+    act(() => events.music(1));
+    act(() => change('background'));
+    expect(stop).not.toHaveBeenCalled();
+    act(() => {
+      events.music(null);
+      events.music(null);
+      change('active');
+    });
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(setMusicForeground.mock.calls).toEqual([[false]]);
+    screen.unmount();
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['desativada', 'indisponível'])('fecha a música se a opção estiver %s', option => {
+    if (option === 'indisponível') {
+      jest.mocked(Network.getAirPlayAudioBackground).mockImplementationOnce(() => {throw new Error('unavailable');});
+    }
+    const {events, setMusicForeground, stop, onBack} = renderHub();
+    act(() => {
+      events.music(1);
+      change('inactive');
+      change('background');
+      change('active');
+    });
+    expect(setMusicForeground).not.toHaveBeenCalled();
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['aguardando', 'com vídeo'])('sai quando o receptor está %s e não há música', mode => {
+    jest.mocked(Network.getAirPlayAudioBackground).mockReturnValueOnce(true);
+    const {events, setMusicForeground, onBack, stop} = renderHub();
+    setMusicForeground.mockReturnValue(false);
+    act(() => {
+      if (mode === 'com vídeo') {
+        events.active('mirror');
+        events.ready(1);
+        events.change({state: 'playing', seconds: 1});
+      }
+      change('background');
+      change('active');
+    });
+    expect(setMusicForeground.mock.calls).toEqual([[false]]);
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['erro ao sair', 'erro ao voltar', 'recusa ao voltar'])('fecha uma única vez em caso de %s', failure => {
+    jest.mocked(Network.getAirPlayAudioBackground).mockReturnValueOnce(true);
+    const {events, setMusicForeground, onBack, stop} = renderHub();
+    setMusicForeground.mockImplementation(foreground => {
+      if (!foreground && failure !== 'erro ao sair') {return true;}
+      if (failure === 'recusa ao voltar') {return false;}
+      throw new Error('unavailable');
+    });
+    act(() => {
+      events.music(1);
+      change('background');
+      change('active');
+      change('background');
+    });
+    expect(setMusicForeground.mock.calls).toEqual(failure === 'erro ao sair' ? [[false]] : [[false], [true]]);
+    expect(onBack).toHaveBeenCalledTimes(1);
+    expect(stop).toHaveBeenCalledTimes(1);
+  });
+
+  test.each(['mirror', 'airplay', 'relay', 'dlna', 'castv2', 'fcast'] as const)('o atalho %s sai sem consultar a opção de música', protocol => {
+    const onBack = jest.fn();
+    render(<FCastScreen onBack={onBack} protocol={protocol} />);
+    act(() => {
+      change('inactive');
+      change('background');
+    });
+    expect(Network.getAirPlayAudioBackground).not.toHaveBeenCalled();
+    expect(onBack).toHaveBeenCalledTimes(1);
+  });
 });

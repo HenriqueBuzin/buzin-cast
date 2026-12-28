@@ -14,6 +14,8 @@ jest.mock('../src/dlnaPhoto', () => ({...jest.requireActual('../src/dlnaPhoto'),
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   getReceiverProtocols: jest.fn(() => 7), getVegaOsVersion: jest.fn(() => '2.0'),
   getExperienceProfile: jest.fn(() => 'default'),
+  getAirPlayAudioState: jest.fn(() => '{"phase":"playing","musicActive":true}'),
+  setAirPlayAudioForeground: jest.fn(),
   startAirPlayCombined: jest.fn(() => 7000), stopAirPlayUrl: jest.fn(), pollAirPlayCommand: jest.fn(),
   updateAirPlayState: jest.fn(), pollAirPlayApproval: jest.fn(), answerAirPlayApproval: jest.fn(),
   startFCast: jest.fn(() => 46899), stopFCast: jest.fn(), pollFCastCommand: jest.fn(),
@@ -229,4 +231,160 @@ test('o término devolve a tela ao receptor e uma foto cancela a sessão de víd
   expect(events.change).toHaveBeenLastCalledWith({state: 'error', seconds: 0});
   expect(session.stop).not.toHaveBeenCalled();
   hub.stop();
+});
+
+test('aguardando, FCast e espelhamento sem música não podem continuar em segundo plano', async () => {
+  const {hub, connect} = setup();
+  expect(hub.setMusicForeground(false)).toBe(false);
+  await connect();
+  expect(hub.setMusicForeground(true)).toBe(true);
+  expect(hub.setMusicForeground(false)).toBe(false);
+  fcast();
+  expect(hub.setMusicForeground(false)).toBe(false);
+  airplay('mirror');
+  expect(hub.setMusicForeground(false)).toBe(false);
+  expect(Network.setAirPlayAudioForeground).not.toHaveBeenCalled();
+  expect(Network.getAirPlayAudioState).not.toHaveBeenCalled();
+  hub.stop();
+});
+
+test.each([0, 1, 2, 4, 7])('Home mantém a música e restaura só a máscara %s ao voltar', async mask => {
+  jest.mocked(Network.getReceiverProtocols).mockReturnValueOnce(mask);
+  const {hub, connect, events, session} = setup();
+  await connect();
+  airplay('music', 1);
+  jest.mocked(Network.getAirPlayAudioState).mockReturnValueOnce('{"phase":"waiting","musicActive":true}');
+  expect(hub.setMusicForeground(false)).toBe(true);
+  expect(hub.setMusicForeground(false)).toBe(true);
+  expect(events.status).toHaveBeenLastCalledWith({mirror: 'ready'});
+  expect(Network.stopDlna).toHaveBeenCalledTimes([1, 7].includes(mask) ? 1 : 0);
+  expect(Network.stopFCast).toHaveBeenCalledTimes([2, 7].includes(mask) ? 1 : 0);
+  expect(Network.stopCastV2).toHaveBeenCalledTimes([4, 7].includes(mask) ? 1 : 0);
+  jest.advanceTimersByTime(500);
+  expect(hub.setMusicForeground(true)).toBe(true);
+  expect(hub.setMusicForeground(true)).toBe(true);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(jest.mocked(Network.setAirPlayAudioForeground).mock.calls).toEqual([[false], [true]]);
+  expect(Network.startDlna).toHaveBeenCalledTimes([1, 7].includes(mask) ? 2 : 0);
+  expect(Network.startFCast).toHaveBeenCalledTimes([2, 7].includes(mask) ? 2 : 0);
+  expect(Network.startCastV2).toHaveBeenCalledTimes([4, 7].includes(mask) ? 2 : 0);
+  expect(Network.startAirPlayCombined).toHaveBeenCalledTimes(1);
+  expect(Network.stopAirPlayUrl).not.toHaveBeenCalled();
+  expect(events.music).toHaveBeenCalledTimes(1);
+  expect(events.active).toHaveBeenLastCalledWith('mirror');
+  expect(session.stop).not.toHaveBeenCalled();
+  expect(createPlaybackSession).toHaveBeenCalledTimes(1);
+  hub.stop();
+  expect(hub.setMusicForeground(true)).toBe(false);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test('Home descarta pedidos de aprovação e respostas antigas, inclusive com ID reutilizado', async () => {
+  const {hub, connect, events} = setup();
+  await connect();
+  airplay('music', 1);
+  const packet = '{"approval":{"id":1,"peer":"sender.invalid"}}';
+  jest.mocked(Network.pollAirPlayApproval).mockReturnValueOnce(packet);
+  jest.mocked(Network.pollFCastCommand).mockReturnValueOnce(packet);
+  jest.advanceTimersByTime(50);
+  const stale: HubApproval = events.approval.mock.calls.at(-1)![0];
+  expect(stale.protocol).toBe('mirror');
+  expect(hub.setMusicForeground(false)).toBe(true);
+  expect(events.approval).toHaveBeenLastCalledWith(null);
+  jest.mocked(Network.pollAirPlayApproval).mockReturnValueOnce(packet);
+  jest.advanceTimersByTime(50);
+  expect(events.approval).toHaveBeenLastCalledWith(null);
+  expect(hub.setMusicForeground(true)).toBe(true);
+  await jest.advanceTimersByTimeAsync(0);
+  jest.mocked(Network.pollAirPlayApproval).mockReturnValueOnce(packet);
+  jest.advanceTimersByTime(50);
+  const fresh: HubApproval = events.approval.mock.calls.at(-1)![0];
+  expect(fresh).toEqual(stale);
+  hub.answerHubApproval(stale, true);
+  expect(Network.answerAirPlayApproval).not.toHaveBeenCalled();
+  hub.answerHubApproval(fresh, false);
+  expect(Network.answerAirPlayApproval).toHaveBeenCalledWith(1, false);
+  expect(events.approval).toHaveBeenLastCalledWith(null);
+  hub.stop();
+});
+
+test('voltar e sair antes da abertura das portas invalida inicializações e controles antigos', async () => {
+  const {hub, connect, session, events} = setup();
+  await connect();
+  fcast();
+  const stale = hub.playbackControls;
+  airplay('music', 1);
+  expect(hub.setMusicForeground(false)).toBe(true);
+  expect(hub.setMusicForeground(true)).toBe(true);
+  expect(hub.setMusicForeground(false)).toBe(true);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(Network.startFCast).toHaveBeenCalledTimes(1);
+  expect(Network.startDlna).toHaveBeenCalledTimes(1);
+  expect(Network.startCastV2).toHaveBeenCalledTimes(1);
+  expect(hub.setMusicForeground(true)).toBe(true);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(events.status).toHaveBeenLastCalledWith({mirror: 'ready', fcast: 'ready', castv2: 'ready', dlna: 'ready'});
+  airplay('music', 0);
+  fcast();
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  stale?.seekFromControls(9);
+  expect(session.seekFromControls).not.toHaveBeenCalled();
+  hub.playbackControls?.seekFromControls(3);
+  expect(session.seekFromControls).toHaveBeenCalledTimes(1);
+  hub.stop();
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test.each(['mirror', 'music'])('encerrar a música com %s no Home interrompe a leitura da fila imediatamente', async kind => {
+  const {hub, connect, events, session} = setup();
+  await connect();
+  airplay('music', 1);
+  expect(hub.setMusicForeground(false)).toBe(true);
+  events.music.mockImplementationOnce(() => hub.stop());
+  jest.mocked(Network.pollAirPlayCommand).mockClear();
+  airplay(kind, 0);
+  expect(Network.pollAirPlayCommand).toHaveBeenCalledTimes(1);
+  expect(Network.stopAirPlayUrl).toHaveBeenCalledTimes(1);
+  expect(session.load).not.toHaveBeenCalled();
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test.each(['mirror', 'music'])('comando %s que encerra a música em segundo plano não reocupa a tela', async kind => {
+  const {hub, connect, events, session} = setup();
+  await connect();
+  airplay('music', 1);
+  expect(hub.setMusicForeground(false)).toBe(true);
+  airplay(kind, 0);
+  airplay('music', 1);
+  expect(events.music).toHaveBeenLastCalledWith(null);
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  expect(session.load).not.toHaveBeenCalled();
+  expect(hub.setMusicForeground(true)).toBe(false);
+  expect(Network.startFCast).toHaveBeenCalledTimes(1);
+  hub.stop();
+});
+
+test.each(['{"phase":"playing","musicActive":false}', '{"phase":"stopped","musicActive":true}',
+  '{"phase":"error","musicActive":true}', 'invalid'])('Home recusa estado de áudio indisponível %s', async state => {
+  const {hub, connect, session} = setup();
+  await connect();
+  airplay('music', 1);
+  jest.mocked(Network.getAirPlayAudioState).mockReturnValueOnce(state);
+  expect(hub.setMusicForeground(false)).toBe(false);
+  expect(Network.setAirPlayAudioForeground).not.toHaveBeenCalled();
+  expect(session.stop).toHaveBeenCalledTimes(1);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+test.each(['stopFCast', 'setAirPlayAudioForeground'] as const)('falha em %s encerra os demais serviços', async api => {
+  const {hub, connect} = setup();
+  await connect();
+  airplay('music', 1);
+  jest.mocked(Network[api]).mockImplementationOnce(() => {throw new Error('unavailable');});
+  expect(hub.setMusicForeground(false)).toBe(false);
+  expect(Network.stopAirPlayUrl).toHaveBeenCalledTimes(1);
+  expect(Network.stopDlna).toHaveBeenCalledTimes(1);
+  expect(Network.stopCastV2).toHaveBeenCalledTimes(1);
+  expect(hub.setMusicForeground(true)).toBe(false);
+  expect(jest.getTimerCount()).toBe(0);
 });

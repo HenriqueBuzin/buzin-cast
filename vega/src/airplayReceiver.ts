@@ -134,7 +134,8 @@ export function createAirPlayReceiver(
         const approval = Network.pollAirPlayApproval();
         if (approval) {onApproval(JSON.parse(approval).approval as ConnectionApprovalRequest | null);}
       }
-      for (let n = 0; n < 8; ++n) {
+      // Ending music in the background may synchronously close the hub.
+      for (let n = 0; !closed && n < 8; ++n) {
         const packet = mode === 'relay' ? Network.pollRelayCommand() : Network.pollAirPlayCommand();
         if (!packet) {break;}
         const event = object(JSON.parse(packet));
@@ -151,7 +152,7 @@ export function createAirPlayReceiver(
           if (!session || !player) {throw new Error('Player is not ready');}
           lastPlay = Date.now();
           endMedia();
-          slot?.claim();
+          if (closed || (slot && !slot.claim())) {return;}
           ownsMedia = true;
           if (mode === 'url') {session.load(request);}
           else {
@@ -165,7 +166,7 @@ export function createAirPlayReceiver(
           const started = number(event, 'value', 0, 1) === 1;
           if (started && !music) {
             endMedia();
-            slot?.claim();
+            if (closed || (slot && !slot.claim())) {return;}
             music = true;
             onMusic();
           } else if (!started && music) {

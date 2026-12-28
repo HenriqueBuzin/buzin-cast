@@ -42,7 +42,7 @@ export const germanCopy = {
   unavailable: 'nicht verfügbar',
   preferenceSaved: 'Einstellung gespeichert.',
   audioBackground: 'AirPlay-Audio im Hintergrund',
-  audioBackgroundHelp: 'Der AirPlay-Audioempfänger bleibt auf dem Startbildschirm aktiv. Beim erneuten Öffnen wird er wiederhergestellt, wenn er aktiv war. Öffnen Sie die App, um neue Verbindungen zu bestätigen.',
+  audioBackgroundHelp: 'AirPlay-Musik läuft auf dem Startbildschirm weiter. Über den Audiozugang lässt sich der Empfänger beim erneuten Öffnen wiederherstellen. Öffnen Sie die App, um Verbindungen zu bestätigen.',
   preferenceFailed: 'Die Einstellung konnte nicht gespeichert werden.',
   profileHint: 'Das Profil für die nächste AirPlay-Bildschirmspiegelung verwenden',
   profileSaved: 'Profil für die nächste Bildschirmspiegelung gespeichert.',

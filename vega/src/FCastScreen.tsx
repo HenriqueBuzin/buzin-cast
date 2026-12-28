@@ -49,7 +49,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   };
   const receiver = useRef<(Pick<ReturnType<typeof createFCastReceiver>, 'playbackControls' | 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
-    Partial<Pick<ReturnType<typeof createReceiverHub>, 'answerHubApproval'>> &
+    Partial<Pick<ReturnType<typeof createReceiverHub>, 'answerHubApproval' | 'setMusicForeground'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
   const [port, setPort] = useState(46899);
   const [mirrorMode, setMirrorMode] = useState<MirrorVideoMode>();
@@ -97,6 +97,22 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   const subtitleMedia = protocol !== 'mirror' && protocol !== 'relay' && !photo && snapshot && ['playing', 'paused'].includes(snapshot.state) ? token : null;
   const subtitles = usePlaybackSubtitles(subtitleMedia);
   useEffect(() => {
+    let foreground = true;
+    let closed = false;
+    let backgroundMusic = false;
+    if (requested === 'hub') {
+      try {backgroundMusic = Network.getAirPlayAudioBackground();} catch { /* Default to closing on Home. */ }
+    }
+    const stop = () => {
+      closed = true;
+      const current = receiver.current;
+      receiver.current = null;
+      current?.stop();
+    };
+    const leave = () => {
+      if (closed) {return;}
+      try {stop();} finally {onBack();}
+    };
     try {
       const onFailure = () => setFailed(true);
       const onListening = (activePort?: number, mode?: MirrorVideoMode) => {
@@ -107,7 +123,12 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
       receiver.current = requested === 'hub'
         ? createReceiverHub({
           status: setStatus, active: setActive, ready: setToken, change: setSnapshot,
-          photo: setPhoto, pin: setPin, approval: setPending, failure: onFailure, music: setMusic,
+          photo: setPhoto, pin: setPin, approval: setPending, failure: onFailure,
+          music(value) {
+            if (closed) {return;}
+            setMusic(value);
+            if (value === null && !foreground) {leave();}
+          },
         }, component)
         : requested === 'fcast'
         ? createFCastReceiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
@@ -120,14 +141,19 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
       setFailed(true);
     }
     const subscription = AppState.addEventListener('change', (state) => {
-      if (state !== 'active') {
-        onBack();
+      const next = state === 'active';
+      if (closed || next === foreground) {return;}
+      foreground = next;
+      if (backgroundMusic) {
+        try {
+          if (receiver.current?.setMusicForeground?.(foreground)) {return;}
+        } catch { /* A failed transition must not leave a hidden receiver running. */ }
       }
+      leave();
     });
     return () => {
       subscription.remove();
-      receiver.current?.stop();
-      receiver.current = null;
+      if (!closed) {stop();}
     };
   }, [component, onBack, requested]);
   const welcome = combined && !photo && token === null && music === null;

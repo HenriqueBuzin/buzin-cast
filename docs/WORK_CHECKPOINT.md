@@ -1,5 +1,14 @@
 # Retomada — 28 de dezembro de 2026
 
+## Música ao sair para Home no Vega
+
+O receptor principal respeita a opção **Áudio AirPlay em segundo plano**.
+Com a opção ligada e uma sessão de música, Home suspende os protocolos
+opcionais. Ao voltar, o app reabre os selecionados. Passaram 191 testes
+Jest, TypeScript e lint sem avisos. As duas edições geraram pacotes ARM64
+do build 60 para Vega OS 1.1, 1.2 e 2.0.
+Veja [Música em segundo plano](VEGA_HANDOFF.md#música-em-segundo-plano-no-receptor-principal).
+
 ## Controles da música no Vega
 
 O volume do app e o volume de origem agora têm controles separados por

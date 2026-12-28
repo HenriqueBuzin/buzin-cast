@@ -1,5 +1,38 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Música em segundo plano no receptor principal
+
+A opção **Áudio AirPlay em segundo plano** vem desligada. Quando ligada,
+**Home** preserva uma sessão de música ativa ou pausada em **Iniciar ·
+Buzin Cast**. O receptor cancela pedidos de aprovação pendentes e suspende
+DLNA, FCast e Cast V2. A tecla Reproduzir/Pausar continua disponível
+quando o emissor oferece controle remoto. Ao voltar, a mesma sessão
+AirPlay continua aberta e o app reativa só os protocolos selecionados.
+O fim da música com o app oculto encerra o receptor. Se não houver uma
+sessão de música ou a opção estiver desligada, **Home** fecha o receptor.
+
+O atalho individual de áudio também pode aguardar novas conexões com a
+tela oculta. Só esse atalho grava a preferência de retomada do receptor
+após o sistema encerrar o processo.
+
+O teste `tools/test_vega_hub_audio.py` com `--dacp-probe`, `--volume`
+e `--background` habilita os três serviços opcionais no simulador. Ele
+confere a suspensão das portas ao sair, a tecla de mídia com a tela
+oculta e a reabertura das portas na volta. Verifica ainda se o processo,
+a conexão AirPlay, os dois volumes e a faixa persistem e se o título
+continua recebendo atualizações. As preferências anteriores são restauradas
+ao final do teste.
+
+No build 60, a sequência passou nas edições geral e DE/AT nos simuladores
+ARM64 1.1, 1.2 e 2.0. Na geral, a abertura foi manual. Na DE/AT, foi
+automática. A primeira tentativa da DE/AT em 2.0 excedeu o prazo de
+espera pelos três serviços antes de Home. A repetição com o mesmo pacote
+após reiniciar o simulador passou. O relatório agora discrimina cada
+serviço sem gravar endereços. Em um teste separado no 2.0, encerrar a
+música pelo emissor com o app oculto fechou a sessão e liberou a porta.
+O emissor de teste negocia a sessão sem enviar mídia. A reprodução
+contínua com uma fonte Apple real ainda requer uma TV com Vega.
+
 ## Volume e progresso da música AirPlay
 
 O receptor principal e o atalho de áudio compartilham o painel de música.
@@ -13,7 +46,7 @@ sessão. O progresso acompanha o relógio do áudio e respeita os novos
 valores de posição enviados pelo aparelho.
 
 No build 59, o teste `tools/test_vega_hub_audio.py` com `--dacp-probe`
-e `--volume` passou nas duas edições no VVD 2.0. A sequência cobre arrasto,
+e `--volume` passou nas duas edições nos VVD 1.1, 1.2 e 2.0. A sequência cobre arrasto,
 duas setas sem perder o foco, dois passos confirmados pelo emissor de
 teste, recusa, recuperação e troca para o áudio do espelhamento. O atalho
 de áudio individual também passou com `--dacp --background --media-keys`
@@ -223,7 +256,7 @@ preferência após reabrir o app e a rolagem até os perfis pelo controle.
 
 ## Áudio AirPlay em segundo plano
 
-**Configurações → Áudio AirPlay em segundo plano** guarda a escolha entre
+No atalho individual, **Configurações → Áudio AirPlay em segundo plano** guarda a escolha entre
 aberturas e vem desligada. Com a opção ligada, Home mantém a sessão de áudio
 e seu anúncio na rede enquanto o Vega mantém o processo em execução. Ao
 reabrir o app, Voltar ou Desativar e voltar encerra o receptor. Com aprovação

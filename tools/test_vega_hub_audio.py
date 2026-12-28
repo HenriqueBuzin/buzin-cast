@@ -224,6 +224,8 @@ def main():
     parser.add_argument('--dacp-probe', type=Path, help='Check touch and media keys using the VVD sender probe')
     parser.add_argument('--volume', action='store_true',
                         help='Check local gain and sender volume feedback using --dacp-probe')
+    parser.add_argument('--background', action='store_true',
+                        help='Check the same music session and Play/Pause across Home using --dacp-probe')
     parser.add_argument('--output', type=Path, default=Path('build/vega-hub-audio'))
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-[0-9]+', args.serial) or not args.vpkg.is_file():
@@ -232,6 +234,8 @@ def main():
         parser.error('Invalid local Appium port')
     if args.volume and not args.dacp_probe:
         parser.error('--volume requires --dacp-probe')
+    if args.background and not args.dacp_probe:
+        parser.error('--background requires --dacp-probe')
     if args.dacp_probe and not args.dacp_probe.is_file():
         parser.error('Missing DACP sender probe')
     try:
@@ -333,6 +337,72 @@ def main():
         checks['touchAndMediaKey'] = True
         return lines
 
+    def check_background(peer, observe, expected, port):
+        def listeners():
+            return {int(p) for p in re.findall(
+                r'^tcp\s+\d+\s+\d+\s+(?:0\.0\.0\.0|\*|127\.0\.0\.1):(\d+)\s+\S+\s+LISTEN',
+                shell('netstat', '-ltn'), re.M)}
+
+        def optional_ports():
+            # DLNA and Cast V2 can choose different ports on resume.
+            ports = {'fcast': 46899, 'dlna': read('/data/dlna-port.json').get('port'),
+                     'castV2': read('/data/cast-v2-port.json').get('port')}
+            active = listeners()
+            checks['optionalReceivers'] = {name: number in active for name, number in ports.items()}
+            current = set(ports.values())
+            return current if len(current) == 3 and port not in current and current <= active else None
+
+        def activity(visibility):
+            def find_instance():
+                for line in shell('vlcm', 'list', '--app-id', component).splitlines():
+                    fields = line.split()
+                    if len(fields) >= 5 and fields[0] == component and fields[4] == visibility:
+                        return fields[2:4]
+            return wait_for(find_instance, bool, f'receiver visibility {visibility}', timeout=6)
+
+        def music_state():
+            return wait_for(lambda: read(AUDIO), lambda s:
+                            s.get('musicActive') is True and s.get('remoteReady') is True and
+                            s.get('remoteSession', 0) > 0 and s.get('phase') != 'error',
+                            'the active music session', timeout=6)
+
+        def same_session(visibility):
+            if activity(visibility) != instance or read(PORT).get('port') != port:
+                raise CheckFailed('Home replaced the receiver process or listener')
+            # The JSON observation can lag while hidden. Check the paired socket too.
+            rtsp(peer, 'OPTIONS')
+            current = music_state()
+            if any(current.get(key) != initial.get(key) for key in ('remoteSession', 'volumeDb', 'playbackGain')):
+                raise CheckFailed('Home changed the music session or volume')
+            if observe() != expected:
+                raise CheckFailed('Unexpected sender command across Home')
+
+        instance = activity('VISIBLE')
+        others = wait_for(optional_ports, bool, 'three optional receivers before Home')
+        initial = music_state()
+        shell('inputd-cli', 'button_press', 'KEY_HOMEPAGE')
+        same_session('NOT_VISIBLE')
+        wait_for(listeners, lambda active: port in active and active.isdisjoint(others),
+                 'only AirPlay remaining active on Home')
+        shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
+        expected.append(b'playpause 742300')
+        wait_for(observe, lambda lines: lines == expected, 'background Play/Pause', timeout=6)
+        same_session('NOT_VISIBLE')
+        checks['backgroundMediaKey'] = True
+        shell('vmsgr', 'send', f'pkg://{component}')
+        same_session('VISIBLE')
+        wait_for(optional_ports, bool, 'three optional receivers after Home')
+        checks['backgroundSuspendedOtherReceivers'] = True
+        labels = wait_for(texts, lambda labels: any('VVD Track Two' in s for s in labels),
+                          'the original music title after Home')
+        if any(re.search(r'\bPIN\s*[0-9]{4}\b', s) for s in labels):
+            raise CheckFailed('The receiver exposed the pairing code after Home')
+        send_track(peer, 'VVD Track Three')
+        wait_for(texts, lambda labels: any('VVD Track Three' in s for s in labels) and
+                 not any('VVD Track Two' in s for s in labels), 'live music metadata after Home')
+        same_session('VISIBLE')
+        checks['backgroundPreservedMusic'] = True
+
     def terminate():
         if component in shell('vlcm', 'list', '--app-id', component):
             shell('vlcm', 'terminate-app', '--pkg-id', package)
@@ -354,11 +424,14 @@ def main():
             cleanup.callback(terminate)
             stage = 'receiver preferences'
             auto = preference('airplay-auto-start', int(args.auto_start))
-            background = preference('airplay-audio-background', 0)
-            preference('receiver-protocols', 0)
+            if args.background:
+                # A remembered standalone audio screen takes precedence over the hub.
+                preference('airplay-audio-restore', 0)
+            background = preference('airplay-audio-background', int(args.background))
+            preference('receiver-protocols', 7 if args.background else 0)
             preference('dlna-approval', 0)
             preference('airplay-port', 0)
-            if args.auto_start or auto or background:
+            if args.auto_start or args.background or auto or background:
                 stage = 'app restart'
                 app('rm', '-f', PORT, AUDIO, VIDEO)
                 terminate()
@@ -409,6 +482,9 @@ def main():
                     if args.volume:
                         stage = 'local and sender volume'
                         check_volume(peer, observe, expected, read, shell, screen, checks)
+                    if args.background:
+                        stage = 'music across Home'
+                        check_background(peer, observe, expected, port)
                 stage = 'music teardown'
                 rtsp(peer, 'TEARDOWN', {'streams': [{'type': 96}]})
                 wait_for(lambda: read(AUDIO), lambda s: s.get('musicActive') is False and
