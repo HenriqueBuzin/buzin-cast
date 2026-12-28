@@ -11,8 +11,17 @@ import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({
   KeplerVideoSurfaceView: () => null,
 }));
-jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: jest.fn()}));
-jest.mock('../src/playbackSession', () => ({createPlaybackSession: jest.fn()}));
+type Input = (event: {phase: string}) => boolean;
+const mockKeys = new Map<string, Input>();
+const mockListen = (key: string, input: Input) => {
+  mockKeys.set(key, input);
+  return {remove: () => mockKeys.delete(key)};
+};
+jest.mock('@amazon-devices/react-native-kepler', () => ({
+  UserInputEventName: {Left: 'Left', Right: 'Right', Select: 'Select', Up: 'Up', Down: 'Down'},
+  useAddUserInputListenerCallback: () => mockListen,
+  useComponentInstance: jest.fn()}));
+jest.mock('../src/playbackSession', () => ({MEDIA_SEEK_STEP_SECONDS: 10, createPlaybackSession: jest.fn()}));
 
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   startSubtitleUpload: jest.fn(),
@@ -33,6 +42,7 @@ test.each([
     detachSurface: jest.fn(),
     setPlaying: jest.fn(),
     seek: jest.fn(),
+    seekFromControls: jest.fn(),
     setSpeed: jest.fn(),
     togglePause: jest.fn(),
     stop: jest.fn(() => Promise.resolve()),
@@ -54,7 +64,8 @@ test.each([
   const component = {id: 'test', name: 'com.buzincast.tv.main', type: 0};
   jest.mocked(useComponentInstance).mockImplementation(() => ({...component}));
   const callsBefore = jest.mocked(createPlaybackSession).mock.calls.length;
-  const screen = render(<PlaybackScreen onBack={back} recording={recording} />);
+  const exitFullscreenRef = {current: null as (() => void) | null};
+  const screen = render(<PlaybackScreen onBack={back} recording={recording} exitFullscreenRef={exitFullscreenRef} />);
   expect(jest.mocked(createPlaybackSession).mock.calls.length).toBe(callsBefore + 1);
   expect(createPlaybackSession).toHaveBeenLastCalledWith(
     expect.any(Function), expect.any(Function),
@@ -63,12 +74,85 @@ test.each([
   );
   fireEvent.press(screen.getByRole('button', {name: 'Pausar'}));
   expect(session.togglePause).toHaveBeenCalledTimes(1);
+  fireEvent.press(screen.getByText('Tela cheia'));
+  fireEvent.press(screen.getByText('Pausar'));
+  expect(session.togglePause).toHaveBeenCalledTimes(2);
+  expect(screen.queryByTestId('fullscreen-seek')?.props.role).toBe('progressbar');
+  expect(screen.queryByText('+10s')).toBeNull();
+  act(() => exitFullscreenRef.current?.());
+  expect(jest.mocked(createPlaybackSession).mock.calls.length).toBe(callsBefore + 1);
+  expect(mockKeys.size).toBe(0);
+  expect(back).not.toHaveBeenCalled();
+  expect(session.stop).not.toHaveBeenCalled();
   act(() => onState?.('background'));
   expect(back).toHaveBeenCalledTimes(1);
   screen.unmount();
   expect(session.stop).toHaveBeenCalledTimes(1);
   expect(remove).toHaveBeenCalledTimes(1);
   subscription.mockRestore();
+});
+
+test('a tela cheia usa a janela de busca, mantém os atalhos e sai ao terminar', () => {
+  jest.useFakeTimers();
+  const subscription = jest.spyOn(AppState, 'addEventListener').mockReturnValue({remove: jest.fn()});
+  const exitFullscreenRef = {current: null as (() => void) | null};
+  const seek = jest.fn();
+  const setSpeed = jest.fn();
+  const togglePause = jest.fn();
+  let update: (state: PlaybackSnapshot) => void = () => {};
+  jest.mocked(createPlaybackSession).mockImplementation((_ready, changed) => {
+    update = changed;
+    changed({state: 'playing', seconds: 32, duration: 90, seekRange: {start: 10, end: 90}});
+    return {
+      load: jest.fn(), clearSource: jest.fn(), setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
+      setPlaying: jest.fn(), seek: jest.fn(), seekFromControls: seek, setSpeed, togglePause,
+      stop: jest.fn(() => Promise.resolve()),
+    };
+  });
+  const screen = render(<PlaybackScreen onBack={jest.fn()} exitFullscreenRef={exitFullscreenRef} />);
+  try {
+    fireEvent.press(screen.getByText('Tela cheia'));
+    fireEvent.press(screen.getByText('01:30'));
+    expect(screen.getByText('−00:58')).toBeTruthy();
+    const bar = screen.getByTestId('fullscreen-seek');
+    // Layout is delivered before the slider is ready to accept gestures.
+    act(() => bar.props.onLayout({nativeEvent: {layout: {width: 200}}}));
+    fireEvent(bar, 'responderGrant', {nativeEvent: {locationX: 12}});
+    fireEvent(bar, 'responderMove', {nativeEvent: {locationX: 100}});
+    act(() => jest.advanceTimersByTime(4500));
+    expect(screen.getByText('00:50')).toBeTruthy();
+    expect(seek).not.toHaveBeenCalled();
+    fireEvent(bar, 'responderRelease', {nativeEvent: {locationX: 100}});
+    expect(seek).toHaveBeenLastCalledWith(50, false);
+    fireEvent(bar, 'responderRelease', {nativeEvent: {locationX: -2}});
+    expect(seek).toHaveBeenLastCalledWith(10, false);
+    fireEvent(bar, 'responderRelease', {nativeEvent: {locationX: 250}});
+    expect(seek).toHaveBeenLastCalledWith(90, false);
+    fireEvent.press(screen.getByText('1×'));
+    fireEvent.press(screen.getByText('+0.1'));
+    expect(setSpeed).toHaveBeenCalledWith(1.1);
+    act(() => exitFullscreenRef.current?.());
+    fireEvent.press(screen.getByText('Ajustar'));
+    expect(screen.getByText('Preencher')).toBeTruthy();
+    act(() => jest.advanceTimersByTime(4100));
+    expect(screen.queryByText('Pausar')).toBeNull();
+    for (const key of ['Right', 'Left', 'Select']) {
+      act(() => {
+        expect(mockKeys.get(key)?.({phase: 'PRESSED'})).toBe(true);
+        expect(mockKeys.get(key)?.({phase: 'RELEASED'})).toBe(true);
+      });
+    }
+    expect(seek.mock.calls.slice(-2)).toEqual([[10, true], [-10, true]]);
+    expect(togglePause).not.toHaveBeenCalled();
+    expect(screen.getByText('Pausar')).toBeTruthy();
+    act(() => update({state: 'ended', seconds: 90}));
+    expect(exitFullscreenRef.current).toBeNull();
+    expect(mockKeys.size).toBe(0);
+  } finally {
+    screen.unmount();
+    subscription.mockRestore();
+    jest.useRealTimers();
+  }
 });
 
 test('importa legenda, acompanha a posição do player e fecha o envio ao sair', () => {
@@ -80,7 +164,8 @@ test('importa legenda, acompanha a posição do player e fecha o envio ao sair',
     changed({state: 'playing', seconds: 1.5});
     return {
       load: jest.fn(), clearSource: jest.fn(), setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
-      setPlaying: jest.fn(), seek: jest.fn(), setSpeed: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve()),
+      setPlaying: jest.fn(), seek: jest.fn(), seekFromControls: jest.fn(), setSpeed: jest.fn(),
+      togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve()),
     };
   });
   const fixtureUrl = 'http://fixture.invalid/oneshot';
@@ -95,10 +180,15 @@ test('importa legenda, acompanha a posição do player e fecha o envio ao sair',
     act(() => jest.advanceTimersByTime(200));
     expect(screen.getByText('Sample caption')).toBeTruthy();
     expect(screen.queryByText(fixtureUrl)).toBeNull();
+    fireEvent.press(screen.getByText('Tela cheia'));
+    act(() => jest.advanceTimersByTime(4100));
+    expect(screen.queryByText('Sair da tela cheia')).toBeNull();
+    expect(screen.getByText('Sample caption')).toBeTruthy();
     act(() => update({state: 'playing', seconds: 3}));
     expect(screen.queryByText('Sample caption')).toBeNull();
     act(() => update({state: 'paused', seconds: 1.5}));
     expect(screen.getByText('Sample caption')).toBeTruthy();
+    fireEvent.press(screen.getByText('Sair da tela cheia'));
     fireEvent.press(screen.getByRole('button', {name: 'Desligar legenda'}));
     expect(screen.queryByText('Sample caption')).toBeNull();
     fireEvent.press(screen.getByRole('button', {name: 'Importar legenda'}));

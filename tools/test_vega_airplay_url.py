@@ -3,6 +3,7 @@
 import argparse
 import base64
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import ExitStack
 import http.client
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
@@ -16,11 +17,14 @@ import subprocess
 import threading
 import time
 from urllib.parse import urlsplit
+from urllib.request import ProxyHandler, Request, build_opener
+import xml.etree.ElementTree as ET
 from vega_receiver_navigation import open_receiver
 from legacy_download_timing import check_audio_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_MEDIA_FILE = ROOT / 'vega/assets/raw/media/playback-sample.mp4'
+TOOLKIT_FLAG = '/tmp/automation-toolkit.enable'
 VORBIS_FIXTURES = {
     'vorbis': 'avc-vorbis.mkv',
     'vorbis-gap': 'avc-vorbis-gap.mkv',
@@ -142,6 +146,11 @@ def main():
     parser.add_argument('--receiver-port', type=int, help='Verify playback on a fixed AirPlay listener port')
     parser.add_argument('--media-key', action='store_true', help='Pause and resume on-demand video with the system media key')
     parser.add_argument('--seek-keys', action='store_true', help='Verify system fast-forward and rewind with a long MP4')
+    parser.add_argument('--fullscreen', action='store_true',
+                        help='Verify fullscreen controls and Back with an indexed MP4 at least 16 seconds long')
+    parser.add_argument('--fullscreen-touch', action='store_true',
+                        help='Include --fullscreen and drag the seek bar using the Appium layout on the VVD')
+    parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, *VP8_FIXTURES, 'opus'],
                         help='Save the active on-demand video and verify its MP4')
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-airplay-url')
@@ -150,12 +159,18 @@ def main():
     component = f'{package_id}.main'
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
+    if not 1 <= args.appium_port <= 65535:
+        parser.error('--appium-port must be between 1 and 65535')
+    if args.fullscreen_touch:
+        args.fullscreen = True
     if args.receiver_port is not None and not 1 <= args.receiver_port <= 65535:
         parser.error('--receiver-port must be between 1 and 65535')
     if args.media_key and args.live:
         parser.error('--media-key requires on-demand video')
     if args.seek_keys and (args.live or args.download):
         parser.error('--seek-keys requires on-demand playback of an indexed MP4 at least 16 seconds long')
+    if args.fullscreen and (args.live or args.download or args.reverse_hls):
+        parser.error('--fullscreen requires on-demand playback of an indexed MP4 at least 16 seconds long')
     if args.reverse_hls and (args.https_fixture or args.media_file or args.download or
                              args.live or args.seek_keys):
         parser.error('--reverse-hls uses its own on-demand fixture and play sequence')
@@ -192,6 +207,7 @@ def main():
     hold_download = threading.Event()
     download_requested = threading.Event()
     release_download = threading.Event()
+    touch_cleanup = ExitStack()
 
     fixture_dir = ROOT / 'fireos3-probe/src/main/assets/download_formats'
     conversion_fixture = (VORBIS_FIXTURES | VP8_FIXTURES).get(args.download)
@@ -284,6 +300,31 @@ def main():
     def shell(*command):
         return run('exec', 'vda', '-s', args.serial, 'shell', *command)
 
+    def appium(path, body=None, method=None):
+        call = Request(f'http://127.0.0.1:{args.appium_port}{path}',
+                       data=json.dumps(body).encode() if body is not None else None,
+                       headers={'Content-Type': 'application/json'}, method=method)
+        with build_opener(ProxyHandler({})).open(call, timeout=20) as response:
+            return json.load(response)['value']
+
+    def seek_bar_bounds():
+        deadline = time.monotonic() + 6
+        while time.monotonic() < deadline:
+            tree = ET.fromstring(appium(f'/session/{touch_session}/source'))
+            app = tree.find(f".//app[@appName='{package_id}']")
+            if app is not None:
+                bar = app.find(".//*[@test_id='fullscreen-seek']")
+                if bar is None:
+                    bar = app.find(".//*[@role='slider']")
+                if bar is None:
+                    bar = app.find(".//*[@role='adjustable']")
+                if bar is not None:
+                    bounds = {key: int(bar.attrib[key]) for key in ('x', 'y', 'width', 'height')}
+                    if min(bounds['width'], bounds['height']) > 0:
+                        return bounds
+            time.sleep(0.2)
+        raise RuntimeError('Appium could not find the visible fullscreen seek bar')
+
     def download_files():
         files = shell('-c', component, 'if test -d /data/downloads; then ls /data/downloads; fi')
         return set(re.findall(r'^Download-\d{13,}-[A-Za-z0-9]{6}\.mp4$', files, re.M))
@@ -324,6 +365,27 @@ def main():
             time.sleep(0.25)
         raise RuntimeError(f'Playback did not reach expected state: {last}')
 
+    def paused_position(target, label):
+        sender = wait(lambda value: value.get('rate') == 0 and abs(value.get('position', 0) - target) < 0.4)
+        native = wait_native_playback(
+            lambda value: value['state'] == 'paused' and abs(value['seconds'] - target) < 0.4, label)
+        return {'sender': sender, 'native': native}
+
+    def drag_seek_bar(duration):
+        bounds = seek_bar_bounds()
+        result['checks']['fullscreenSeekBounds'] = bounds
+        y = bounds['y'] + bounds['height'] // 2
+        start = bounds['x'] + round(bounds['width'] * 3 / duration)
+        middle = bounds['x'] + bounds['width'] // 2
+        # The Kepler driver translates pointer-up into a tap. Use the VVD's
+        # swipe command for the full sequence of touch down, move and release.
+        for label, source, destination, target in (
+            ('fullscreenDragForward', start, middle, duration / 2),
+            ('fullscreenDragBack', middle, start, 3),
+        ):
+            shell('inputd-cli', 'swipe', str(source), str(y), str(destination), str(y))
+            result['checks'][label] = paused_position(target, label)
+
     def set_volume(sequence, db, gain):
         log_path = args.output / 'receiver-stream.log'
         offset = log_path.stat().st_size
@@ -355,9 +417,20 @@ def main():
         devices = run('exec', 'vda', 'devices')
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
+        if args.fullscreen_touch:
+            created = shell(f'if test -e {TOOLKIT_FLAG}; then echo existing; '
+                            f'else touch {TOOLKIT_FLAG} && echo enabled; fi').strip()
+            if created == 'enabled':
+                touch_cleanup.callback(shell, 'rm', '-f', TOOLKIT_FLAG)
         if component in shell('vlcm', 'list', '--app-id', component):
             shell('vlcm', 'terminate-app', '--pkg-id', package_id)
         run('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
+        if args.fullscreen_touch:
+            touch_session = appium('/session', {'capabilities': {'alwaysMatch': {
+                'platformName': 'Kepler', 'appium:automationName': 'automation-toolkit/JSON-RPC',
+                'kepler:device': f'vda://{args.serial}', 'kepler:appURL': component,
+            }, 'firstMatch': [{}]}})['sessionId']
+            touch_cleanup.callback(appium, f'/session/{touch_session}', method='DELETE')
         if args.approval:
             saved = shell('-c', component, 'if test -f /data/dlna-approval; then cat /data/dlna-approval; fi')
             if saved not in ('', '0', '1'):
@@ -472,8 +545,8 @@ def main():
                     assert download_files() == before_downloads
                     hold_download.clear()
                     release_download.set()
-                    # A temporarily disabled button can lose native TV focus.
-                    for key in ('KEY_RIGHT',) * 4 + ('KEY_LEFT',) * 3 + ('KEY_ENTER',):
+                    # Re-anchor on Fullscreen, one button to the right of Disable.
+                    for key in ('KEY_RIGHT',) * 4 + ('KEY_LEFT',) * 4 + ('KEY_ENTER',):
                         shell('inputd-cli', 'button_press', key)
                     result['checks']['cancelledDownloadRemovedPartial'] = True
                 for _ in range(15):
@@ -520,22 +593,39 @@ def main():
                 request('POST', '/scrub?position=3')
                 result['checks']['seek'] = wait(lambda value: abs(value.get('position', 0) - 3) < 0.4)
                 resume_at = 3.3
+            if (args.fullscreen or args.seek_keys) and held['duration'] < 16:
+                raise RuntimeError('Seek test fixture must be at least 16 seconds long')
+            if args.fullscreen:
+                # The preview focuses Disable. Opening fullscreen focuses Resume
+                # between the two seek buttons on both editions.
+                for label, keys, target in (
+                    ('fullscreenOpened', ('RIGHT', 'ENTER'), 3),
+                    ('fullscreenForward', ('RIGHT', 'ENTER'), 13),
+                    ('fullscreenRewind', ('LEFT', 'LEFT', 'ENTER'), 3),
+                ):
+                    for key in keys:
+                        shell('inputd-cli', 'button_press', 'KEY_' + key)
+                    result['checks'][label] = paused_position(target, label)
+                if args.fullscreen_touch:
+                    drag_seek_bar(held['duration'])
+                shell('inputd-cli', 'button_press', 'KEY_BACK')
+                result['checks']['fullscreenBack'] = paused_position(3, 'fullscreenBack')
             if args.seek_keys:
-                if held['duration'] < 16:
-                    raise RuntimeError('System seek test fixture must be at least 16 seconds long')
                 for label, key, target in (('fastForward', 'KEY_FASTFORWARD', 13),
                                            ('rewind', 'KEY_REWIND', 3),
                                            ('fastForwardAgain', 'KEY_FASTFORWARD', 13)):
                     shell('inputd-cli', 'button_press', key)
-                    state = wait(lambda value: value.get('rate') == 0 and abs(value.get('position', 0) - target) < 0.4)
-                    wait_native_playback(lambda value: value['state'] == 'paused' and abs(value['seconds'] - target) < 0.4, key)
-                    result['checks'][label] = state
+                    result['checks'][label] = paused_position(target, key)['sender']
                 resume_at = 13.3
             if args.media_key:
                 shell('inputd-cli', 'button_press', 'KEY_PLAYPAUSE')
             else:
                 request('POST', '/rate?value=1')
             result['checks']['resumed'] = wait(lambda value: value.get('rate', 0) > 0 and value.get('position', 0) > resume_at)
+            if args.fullscreen:
+                result['checks']['resumedAfterFullscreen'] = wait_native_playback(
+                    lambda state: state['state'] == 'playing' and state['seconds'] > resume_at,
+                    'continued playback after exiting fullscreen')
             if args.media_key:
                 result['checks']['mediaKey'] = True
             request('POST', '/stop')
@@ -572,6 +662,10 @@ def main():
         raise
     finally:
         release_download.set()
+        try:
+            touch_cleanup.close()
+        except Exception as cleanup_error:
+            result['touchCleanupError'] = str(cleanup_error)
         if before_downloads is not None:
             try:
                 for name in download_files() - before_downloads:

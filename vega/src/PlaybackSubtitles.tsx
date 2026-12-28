@@ -106,7 +106,7 @@ const styles = StyleSheet.create({
   caption: {backgroundColor: '#000D', color: 'white', fontSize: 26, textAlign: 'center', paddingHorizontal: 12, paddingVertical: 4},
   notice: {alignItems: 'center', paddingVertical: 4},
   note: {color: '#B7C9DD', fontSize: 18, textAlign: 'center'},
-  button: {backgroundColor: '#18334F', borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 28, paddingVertical: 10},
+  button: {flexShrink: 1,backgroundColor: '#18334F', borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10},
   focused: {backgroundColor: '#245578', borderColor: '#69D8FF'},
-  label: {color: 'white', fontSize: 24},
+  label: {color: 'white', fontSize: 20, textAlign: 'center'},
 });

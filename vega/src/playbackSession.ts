@@ -18,7 +18,11 @@ export type PlaybackSnapshot = {
   state: PlaybackState;
   seconds: number;
   retryAttempt?: number;
+  duration?: number;
+  seekRange?: {start: number; end: number};
+  speed?: number;
 };
+export type VideoControls = Pick<ReturnType<typeof createPlaybackSession>, 'seekFromControls' | 'setSpeed'>;
 export type PlaybackRequest = {
   url: string;
   headers: Record<string, string>;
@@ -42,7 +46,7 @@ const SAMPLE = '/pkg/assets/raw/media/playback-sample.mp4';
 export const MAX_NETWORK_RETRIES = 3;
 const RETRY_INTERVAL_MS = 1500;
 const HTTP_CHECK_TIMEOUT_MS = 2000;
-const MEDIA_SEEK_STEP_SECONDS = 10;
+export const MEDIA_SEEK_STEP_SECONDS = 10;
 
 function isNativeNetworkError(error: MediaError | null | undefined): boolean {
   if (!error) {return false;}
@@ -96,9 +100,9 @@ export function createPlaybackSession(
   const component = controls?.component;
   const mediaControls = component && createMediaControlProvider(component, {
     play: () => setPlaying(true), pause: () => setPlaying(false), toggle: togglePause,
-    fastForward: () => seekFromMediaControl(MEDIA_SEEK_STEP_SECONDS, true),
-    rewind: () => seekFromMediaControl(-MEDIA_SEEK_STEP_SECONDS, true),
-    seek: seconds => seekFromMediaControl(seconds),
+    fastForward: () => seekFromControls(MEDIA_SEEK_STEP_SECONDS, true),
+    rewind: () => seekFromControls(-MEDIA_SEEK_STEP_SECONDS, true),
+    seek: seconds => seekFromControls(seconds),
   });
   function observe() {
     if (!timer) {
@@ -220,7 +224,10 @@ export function createPlaybackSession(
     } catch { /* A player without an available range can still play and pause. */ }
   }
 
-  function seekFromMediaControl(seconds: number, relative = false) {
+  function seekFromControls(seconds: number, relative = false) {
+    if (closed || !hasSource || failed || !Number.isFinite(seconds)) {
+      throw new Error('Playback is not seekable');
+    }
     const current = player?.currentTime ?? snapshot.seconds;
     const range = seekableRange(current);
     if (!range || !Number.isFinite(current)) {throw new Error('Playback is not seekable');}
@@ -237,10 +244,10 @@ export function createPlaybackSession(
     const status = snapshot.state === 'playing' ? PlaybackStatus.PLAYING :
       snapshot.state === 'paused' || !autoplay ? PlaybackStatus.PAUSED : PlaybackStatus.BUFFERING;
     try {
-      const duration = player?.duration;
+      const duration = snapshot.duration;
       const hasVideo = (player?.videoWidth ?? 0) > 0;
       const playbackSpeed = status === PlaybackStatus.PLAYING ? speed : 0;
-      const range = seekableRange(snapshot.seconds);
+      const range = snapshot.seekRange;
       const observation = `${mediaSessionId}:${status}:${Math.floor(snapshot.seconds)}:${duration}:${hasVideo}:${playbackSpeed}:${range?.start}:${range?.end}`;
       if (observation === mediaObservation) {return;}
       mediaObservation = observation;
@@ -279,6 +286,14 @@ export function createPlaybackSession(
         state,
         seconds: Number.isFinite(seconds) && seconds >= 0 ? seconds : 0,
       };
+      if (controls && hasSource && sourceReady) {
+        snapshot.seekRange = seekableRange(snapshot.seconds);
+        try {
+          const duration = player.duration;
+          if (Number.isFinite(duration) && duration > 0) {snapshot.duration = duration;}
+        } catch { /* A live source may not expose a duration. */ }
+        if (speed !== 1) {snapshot.speed = speed;}
+      }
     } else {
       snapshot = {state, seconds: snapshot.seconds};
     }
@@ -520,9 +535,10 @@ export function createPlaybackSession(
     },
     setPlaying,
     seek,
+    seekFromControls,
     setSpeed(value: number) {
-      speed = value;
       if (!closed && sourceReady && player) {player.playbackRate = value;}
+      speed = value;
     },
     togglePause,
     stop(): Promise<void> {

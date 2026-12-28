@@ -316,6 +316,7 @@ export function createDlnaReceiver(
   }, null, {component});
 
   return {
+    get playbackControls() {return active && uri?.kind === 'player' ? session : undefined;},
     attachSurface(current: number, handle: string) {
       if (current !== token || !active) {return;}
       surface = handle;

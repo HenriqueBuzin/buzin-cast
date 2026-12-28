@@ -97,7 +97,8 @@ int main(int argc, char** argv) {
     const bool staticScene = mode == "--av-static-serve";
     const bool avServe = recording || staticScene || mode == "--av-transcode-serve";
     const bool convertAlac = avServe || mode == "--av-transcode";
-    const bool avMux = convertAlac || mode == "--av-mux" || relaySend;
+    const bool silentStart = mode == "--silent-start";
+    const bool avMux = convertAlac || mode == "--av-mux" || relaySend || silentStart;
     std::vector<std::vector<uint8_t>> audio;
     uint32_t audioOffsetUs = 0;
     int audioSamplesPerFrame = 0, audioCodec = 0;
@@ -107,6 +108,7 @@ int main(int argc, char** argv) {
       audioCodec = airPlayAudioCodec(audioSamplesPerFrame);
       const auto audioCount = number();
       if (!audioCodec || (convertAlac && audioCodec != 2) || audioOffsetUs > 1000000 ||
+          (silentStart && audioOffsetUs != 1000000) ||
           !audioCount || audioCount > 1200) {
         throw std::runtime_error("Invalid audio fixture format or timing");
       }
@@ -411,7 +413,10 @@ int main(int argc, char** argv) {
         const float reportedWidth = width, reportedHeight = height;
         forwardAirPlayVideoSize(worker,&reportedWidth,&reportedHeight);
         size_t nextVideo = 0, nextAudio = 0;
-        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(10);
+        AirPlayVideoCommand opening;
+        int64_t playAtMs = -1;
+        const auto start = std::chrono::steady_clock::now();
+        const auto deadline = start+std::chrono::seconds(10);
         auto check = [&] {
           const auto state = worker.state();
           if (!state.error.empty()) throw std::runtime_error(state.error);
@@ -425,8 +430,24 @@ int main(int argc, char** argv) {
             std::this_thread::sleep_for(std::chrono::milliseconds(1));
             continue;
           }
-          if (nextVideo < frames.size() && (nextAudio == audio.size() ||
-              uint64_t(frames[nextVideo].pts)*1000 <= audioPts(nextAudio))) {
+          const bool videoNext = nextVideo < frames.size() && (nextAudio == audio.size() ||
+              uint64_t(frames[nextVideo].pts)*1000 <= audioPts(nextAudio));
+          if (silentStart && !nextAudio) {
+            // Pace the first second so the worker must open on silence, even
+            // with fewer queued pictures than its emergency startup limit.
+            const auto pts = videoNext ? uint64_t(frames[nextVideo].pts)*1000 : audioPts(0);
+            std::this_thread::sleep_until(start+std::chrono::microseconds(pts));
+            if (playAtMs < 0 && worker.poll(opening)) {
+              const auto current = check();
+              playAtMs = std::chrono::duration_cast<std::chrono::milliseconds>(
+                  std::chrono::steady_clock::now()-start).count();
+              if (opening.kind != AirPlayVideoCommand::Kind::Play || opening.url.empty() ||
+                  !current.accepted || current.audioAccepted || playAtMs >= 1000)
+                throw std::runtime_error("Video did not start before source audio");
+            }
+            if (!videoNext && playAtMs < 0) throw std::runtime_error("Missing silent video startup");
+          }
+          if (videoNext) {
             auto& frame = frames[nextVideo++];
             video_decode_struct sample{};
             sample.data = frame.data.data();
@@ -440,12 +461,16 @@ int main(int argc, char** argv) {
         worker.end();
         while (check().phase != "ended") std::this_thread::sleep_for(std::chrono::milliseconds(1));
         const auto state = check();
-        if (!state.released || !state.audioStartupTargetMs || state.accepted != count || state.audioAccepted != audio.size() ||
+        AirPlayVideoCommand replacement;
+        if (silentStart && (state.generation != opening.generation || worker.poll(replacement) || state.audioStartupTargetMs))
+          throw std::runtime_error("Late audio restarted the output or changed the startup estimator");
+        if (!state.released || (!silentStart && !state.audioStartupTargetMs) || state.accepted != count || state.audioAccepted != audio.size() ||
             state.dropped || state.audioDropped || state.queuedBytes) {
           throw std::runtime_error("A/V worker lost a fixture packet or failed to release");
         }
-        std::cout << "{\"cycle\":" << cycle+1 << ",\"frames\":" << state.accepted
-          << ",\"audioPackets\":" << state.audioAccepted << ",\"audioStartupTargetMs\":" << state.audioStartupTargetMs
+        std::cout << "{\"cycle\":" << cycle+1 << ",\"frames\":" << state.accepted;
+        if (silentStart) std::cout << ",\"playAtMs\":" << playAtMs << ",\"generation\":" << opening.generation;
+        std::cout << ",\"audioPackets\":" << state.audioAccepted << ",\"audioStartupTargetMs\":" << state.audioStartupTargetMs
           << ",\"workerOwned\":true,\"released\":true}" << std::endl;
       }
       return 0;

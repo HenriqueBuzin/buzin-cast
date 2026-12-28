@@ -7,6 +7,7 @@
 #include <limits>
 #include <mutex>
 #include <thread>
+#include <utility>
 
 namespace {
 const std::vector<uint8_t> config{0,0,0,1,0x67,0x42,0xc0,0x0c,0xda,0x05,0x06,0x7e,0x7c,0x04,0x40,0,0,3,0,0x40,0,0,7,0x83,0xc5,0x0a,0xa8,0,0,0,1,0x68,0xce,0x0f,0xc8};
@@ -251,10 +252,10 @@ int main() {
     });
     assert(test.worker.state().queuedBytes == 0);
   }
-  {
+  for (const auto [codec, samples] : {std::pair{8,1024}, {4,352}, {4,0}, {2,128}, {0,512}}) {
     Test test;
-    test.worker.audioFormat(8,1024);
-    test.submitAudio({0x21},1000000000,8);
+    test.worker.audioFormat(codec,samples);
+    test.submitAudio({0x21},1000000000,codec);
     test.submit(initial());
     test.play();
     test.inspect([](Trace& trace) {assert(trace.audioSamples == 0 && trace.audio.empty());});
@@ -273,11 +274,88 @@ int main() {
       assert(trace.audio[0].pts == 80000 && trace.audio[0].bytes == std::vector<uint8_t>{0x22});
     });
   }
+  for (int samples : {352,480,512,960,1024}) {
+    Test test;
+    const auto codec = airPlayAudioCodec(samples);
+    test.worker.audioFormat(codec,samples);
+    test.submit(initial());
+    test.submit(delta,1066667000);
+    const auto first = test.play();
+    await([&] {return test.worker.state().accepted == 2;});
+    assert(test.worker.state().audioAccepted == 0 && test.worker.state().audioDropped == 0);
+    test.inspect([&](const Trace& trace) {
+      assert(trace.audioSamples == samples && !trace.audio.empty());
+      for (size_t n = 0; n < trace.audio.size(); ++n) {
+        assert(trace.audio[n].pts == (int64_t(n)*samples*1000000+22050)/44100);
+        assert(!trace.audio[n].bytes.empty() && trace.audio[n].bytes.size() <= 36);
+      }
+    });
+    // Real audio joins a running stream without another IDR or a clock reset.
+    test.submitAudio({0x22},1400000000,codec);
+    test.submit(delta,1400000000);
+    test.worker.end();
+    await([&] {return test.worker.state().phase == "ended";});
+    const auto state = test.worker.state();
+    assert(state.generation == first.generation && state.audioAccepted == 1 && state.audioDropped == 0);
+    assert(state.queuedBytes == 0 && state.released);
+    test.inspect([&](const Trace& trace) {
+      assert(trace.starts == 1 && trace.samples.size() == 3 && trace.samples.back().pts == 400000);
+      assert(trace.audio.back().bytes == std::vector<uint8_t>{0x22} && trace.audio.back().pts == 400000);
+      assert(trace.audio.size() == 1 + 17640u / samples);
+    });
+  }
+  {
+    Test test(true,80,95);
+    test.worker.audioFormat(4,1024);
+    test.submit(initial());
+    test.play();
+    assert(test.worker.state().audioStartupTargetMs == 0);
+    test.submitAudio({0x21},1000000000);
+    await([&] {return test.worker.state().audioDropped == 1;});
+    test.submitAudio({0x22},1500000000);
+    await([&] {return test.worker.state().audioAccepted == 1;});
+    test.worker.disconnect();
+    test.worker.format(320,180);
+    test.submit(initial(),2000000000);
+    test.play();
+    test.inspect([](const Trace& trace) {
+      assert(trace.starts == 2 && trace.audioSamples == 0);
+      assert(trace.audio.back().bytes == std::vector<uint8_t>{0x22});
+    });
+    test.worker.stop();
+    assert(test.worker.state().queuedBytes == 0 && test.worker.state().released);
+  }
   {
     Test test;
     test.worker.audioFormat(4,960);
     test.submit(initial());
-    test.submit(delta,1066667000);
+    test.worker.end();
+    test.play();
+    await([&] {return test.worker.state().phase == "ended";});
+    assert(test.worker.state().accepted == 1 && test.worker.state().audioAccepted == 0);
+  }
+  {
+    Test test;
+    test.worker.audioFormat(4,1024);
+    test.submit(initial());
+    for (uint64_t frame = 1; frame <= 30; ++frame)
+      test.submit(delta,1000000000 + frame*33333333);
+    test.play();
+    await([&] {return test.worker.state().accepted >= 30;});
+    // A jump in sender time must not allocate a minute of filler packets.
+    test.submitAudio({0x21},61000000000);
+    test.worker.end();
+    await([&] {return test.worker.state().phase == "ended";});
+    test.inspect([](const Trace& trace) {
+      assert(trace.samples.size() == 31 && trace.audio.size() < 80);
+      assert(trace.audio.back().pts == 60000000 && trace.audio.back().bytes == std::vector<uint8_t>{0x21});
+    });
+    assert(test.worker.state().queuedBytes == 0);
+  }
+  {
+    Test test;
+    test.worker.audioFormat(4,960);
+    test.submitAudio({0x21},1000000000);
     await([&] {return test.worker.state().error == "mirrorTrackTimeout";});
     test.worker.stop();
     assert(test.worker.state().queuedBytes == 0 && test.worker.state().released);

@@ -94,7 +94,7 @@ def make_aac_lc_packets(output):
     return packets
 
 
-def append_audio_fixture(output, fixture, profile):
+def append_audio_fixture(output, fixture, profile, *, delay=80000):
     codec, samples, _, _ = AUDIO_PROFILES[profile]
     if profile == 'lc':
         packets = make_aac_lc_packets(output)
@@ -105,13 +105,12 @@ def append_audio_fixture(output, fixture, profile):
         packet_loop = [base64.b64decode(item, validate=True) for item in selected['packets']]
         count = -(-8 * 44100 // samples)
         packets = [packet_loop[i % len(packet_loop)] for i in range(count)]
-    delay = 80000
     suffix = struct.pack('<III', delay, samples, len(packets))
     suffix += b''.join(struct.pack('<I', len(packet)) + packet for packet in packets)
     return fixture + suffix, delay, packets
 
 
-def verify_audio_timeline(media, delay, raw_packets, profile):
+def verify_audio_timeline(media, delay, raw_packets, profile, *, silent_start=False):
     info = json.loads(subprocess.check_output(['ffprobe', '-v', 'error',
                      '-show_packets', '-show_streams', '-select_streams', 'a:0',
                      '-show_data_hash', 'sha256', '-of', 'json', str(media)], timeout=30))
@@ -125,10 +124,15 @@ def verify_audio_timeline(media, delay, raw_packets, profile):
     if expected_profile and stream.get('profile') != expected_profile:
         raise RuntimeError(f'Expected {expected_profile} but got {stream.get("profile")}')
     expected_packets = -(-len(raw_packets) * input_samples // samples)
-    if len(packets) != expected_packets:
-        raise RuntimeError('Native MP4 has the wrong audio packet count')
     initial_pts = round(delay * 44100 / 1000000)
-    for index, packet in enumerate(packets):
+    # Only complete silence packets fit before the first sender timestamp.
+    prefix = initial_pts // samples if silent_start else 0
+    if len(packets) != prefix + expected_packets:
+        raise RuntimeError('Native MP4 has the wrong audio packet count')
+    for index, packet in enumerate(packets[:prefix]):
+        if int(packet['pts']) != index * samples or int(packet['duration']) != samples:
+            raise RuntimeError(f'Incorrect silence timeline at packet {index}')
+    for index, packet in enumerate(packets[prefix:]):
         if ((not converted and packet['data_hash'] != 'SHA256:' + hashlib.sha256(raw_packets[index]).hexdigest())
                 or int(packet['pts']) != initial_pts + index * samples
                 or int(packet['duration']) != samples):
@@ -138,9 +142,11 @@ def verify_audio_timeline(media, delay, raw_packets, profile):
     decoded_frames = len(packets) * samples
     if len(pcm) != decoded_frames * 4:
         raise RuntimeError('Native MP4 audio decoded to the wrong number of stereo PCM frames')
+    if silent_start and (any(pcm[:prefix * samples * 4]) or not any(pcm[prefix * samples * 4:])):
+        raise RuntimeError('Expected decoded silence followed by audible source samples')
     if converted and not any(pcm):
         raise RuntimeError('AAC encoder produced silence from the ALAC fixture')
-    return {'audioPacketsIdentical': 0 if converted else len(packets),
+    return {'audioPacketsIdentical': 0 if converted else len(raw_packets),
             'audioPacketsWritten': len(packets), 'audioTranscoded': converted,
             'audioStartUs': delay, 'audioDecodedOnHost': True,
             'audioProfile': profile, 'audioSamplesPerPacket': samples, 'decodedPcmFrames': decoded_frames}
@@ -164,6 +170,8 @@ def main():
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--mux', action='store_true', help='Verify native lossless video fMP4 remuxing')
     modes.add_argument('--av-mux', action='store_true', help='Verify native A/V fMP4 and the shared timeline')
+    modes.add_argument('--silent-start', action='store_true',
+                       help='Negotiate audio, start video on silence, then verify unchanged source packets from +1 s')
     modes.add_argument('--mirror-reconnect', action='store_true', help='Verify encrypted mirror media EOF and a second connection')
     modes.add_argument('--profile-cushion', action='store_true', help='Verify mirror startup pacing and the static-frame fallback')
     parser.add_argument('--audio-profile', choices=AUDIO_PROFILES, default='lc')
@@ -177,6 +185,10 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only VVD is allowed')
+    if args.silent_start:
+        if args.audio_profile == 'alac-aac':
+            parser.error('--silent-start requires a passthrough audio profile to compare source packets')
+        args.av_mux = True
     remuxing = args.mux or args.av_mux
     args.annex_b = args.annex_b or remuxing or args.mirror_reconnect or args.profile_cushion
     args.output.mkdir(parents=True, exist_ok=True)
@@ -201,7 +213,8 @@ def main():
             raise RuntimeError('VVD is not connected')
         media, fixture, packet_count = make_fixture(args.output, args.profile, args.annex_b)
         if args.av_mux:
-            fixture, audio_delay, audio_packets = append_audio_fixture(args.output, fixture, args.audio_profile)
+            fixture, audio_delay, audio_packets = append_audio_fixture(
+                args.output, fixture, args.audio_profile, delay=1000000 if args.silent_start else 80000)
         run('run-app', str(args.vpkg.resolve()), COMPONENT, '-d', args.serial, timeout=120)
         shell('cat > /data/buzin-msse-video-probe', payload=args.runner.read_bytes())
         shell('cat > /data/buzin-msse-video.bin', payload=fixture)
@@ -210,6 +223,8 @@ def main():
             mode = '--profile-cushion'
         elif args.mirror_reconnect:
             mode = '--mirror-reconnect'
+        elif args.silent_start:
+            mode = '--silent-start'
         elif args.av_mux:
             mode = '--av-transcode' if args.audio_profile == 'alac-aac' else '--av-mux'
         else:
@@ -229,6 +244,9 @@ def main():
             raise RuntimeError('Two native video playback cycles were not observed')
         if args.av_mux and any(c.get('workerOwned') is not True or c.get('audioPackets') != len(audio_packets) for c in cycles):
             raise RuntimeError('Expected both tracks to pass through the native callback worker')
+        if args.silent_start and any(not 0 <= c.get('playAtMs', -1) < 1000 or c.get('audioStartupTargetMs') != 0
+                                     or c.get('frames') != packet_count for c in cycles):
+            raise RuntimeError('Video did not start before source audio on both cycles')
         if args.mirror_reconnect and (any(c.get('nativeEof') is not True or c.get('frames') != 1 for c in cycles) or
                                       cycles[0]['generation'] >= cycles[1]['generation']):
             raise RuntimeError('Native mirror did not renew and release its transport twice')
@@ -250,7 +268,10 @@ def main():
             result['decodedFramesIdentical'] = len(hashes[0])
             if args.av_mux:
                 verify_video_timeline(media, remux)
-                result.update(verify_audio_timeline(remux, audio_delay, audio_packets, args.audio_profile))
+                result.update(verify_audio_timeline(remux, audio_delay, audio_packets, args.audio_profile,
+                                                    silent_start=args.silent_start))
+                if args.silent_start:
+                    result.update(silentStart=True, silentPackets=result['audioPacketsWritten'] - len(audio_packets))
         result.update(passed=True, mux=remuxing, avMux=args.av_mux, mirrorReconnect=args.mirror_reconnect,
                       rendered=False, annexB=args.annex_b, profile=args.profile, cycles=cycles)
         print(json.dumps(result, indent=2))

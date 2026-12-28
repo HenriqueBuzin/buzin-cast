@@ -157,10 +157,17 @@ test('as teclas de busca respeitam o intervalo da fonte e preservam a pausa', as
   expect(player.currentTime).toBe(30);
   await expect(handler.handleSeek({seconds: 0, nanoseconds: 1e9}, seekable.id)).rejects.toThrow('Invalid media position');
   jest.advanceTimersByTime(250);
-  expect(changed).toHaveBeenLastCalledWith({state: 'paused', seconds: 30});
+  expect(changed).toHaveBeenLastCalledWith({state: 'paused', seconds: 30, seekRange: {start: 0, end: 30}});
+  session.seekFromControls(-4, true);
+  expect(player.currentTime).toBe(26);
+  expect(() => session.seekFromControls(NaN)).toThrow('not seekable');
+  session.setSpeed(1.5);
+  jest.advanceTimersByTime(250);
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({state: 'paused', seconds: 26, speed: 1.5}));
   expect(player.play).not.toHaveBeenCalled();
 
   player.seekable.length = 0;
+  expect(() => session.seekFromControls(3)).toThrow('not seekable');
   await session.load({...source, url: 'https://example.com/next.mp4'});
   await expect(handler.handleSeek({seconds: 4, nanoseconds: 0}, seekable.id)).rejects.toThrow('control unavailable');
   await session.stop();

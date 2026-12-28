@@ -304,6 +304,7 @@ export function createCastV2Receiver(
   onListening(port);
 
   return {
+    get playbackControls() {return playback;},
     attachSurface(current: number, handle: string) {
       if (current === token) {playback?.attachSurface(handle);}
     },

@@ -1645,6 +1645,23 @@ O contador de quadros do SDK falhou com código 50001 neste VVD; foi retirado do
 diagnóstico em vez de apresentar zero como evidência de vídeo inexistente.
 
 
+### Tela cheia, controle e toque no VVD
+
+Use um MP4 indexado de pelo menos 16 segundos. Com Appium em execução, rode
+
+```sh
+python3 tools/test_vega_airplay_url.py --serial emulator-5554 \
+  --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
+  --media-file build/vega-system-seek/seek-test.mp4 \
+  --fullscreen-touch --media-key --seek-keys --output build/vega-video-controls/final-general
+```
+
+Para testar sem Appium, use `--fullscreen` no lugar de `--fullscreen-touch`.
+Para DE/AT, acrescente `--edition deat` e aponte para o pacote da edição.
+O teste compara os relógios do player e do emissor com o vídeo pausado em
+3 s, após os saltos para 13 s e 3 s, após arrastar até o meio e de volta,
+e ao sair da tela cheia. A retomada precisa manter a sessão ativa.
+
 ### AirPlay por URL no Vega — 16 de novembro de 2026
 
 ```sh
@@ -2018,8 +2035,13 @@ para calcular a duração inicial antes de anunciar o fMP4 ao player. Calcula
 as durações seguintes pelo próximo timestamp, preserva lacunas e descarta
 sobreposição de áudio acima da margem de arredondamento de um tick. Filas
 de entrada, amostras retidas e amostra em processamento compartilham o limite
-existente de 8 MiB e 256 eventos. A espera inicial com amostras retidas tem
-prazo de três segundos. Flush invalida as duas trilhas e abre nova época.
+existente de 8 MiB e 256 eventos. O áudio sem imagem inicial ainda expira em
+três segundos. Com imagem e áudio negociado, o worker espera até 250 ms pelo
+primeiro pacote de áudio. Se ele atrasar, o vídeo começa com silêncio no formato
+negociado. O preenchimento também pode começar ao acumular 24 quadros ou 4 MiB.
+O primeiro pacote real encerra o preenchimento na mesma linha de tempo.
+Os pacotes sintéticos ficam fora dos contadores do emissor e da estimativa
+de atraso da rede. Flush invalida as duas trilhas e abre nova época.
 
 Os testes com sanitizadores cobrem início em ambas as ordens, atraso de 80 ms,
 cadência variável de vídeo, perda de pacote atrasado, flush e espera sem áudio.
@@ -2044,6 +2066,13 @@ no probe e usa a mesma configuração do receptor de áudio isolado. O player
 do VVD ficou em carregamento com a trilha ALAC, inclusive começando de zero.
 Por isso a sessão manual mantém o vídeo ativo sem essa trilha. Troca de perfil
 inicia outra saída. O receptor de áudio isolado mantém seu caminho ALAC próprio.
+
+Com `test_vega_msse_video.py --silent-start --audio-profile PERFIL`, o
+primeiro pacote do emissor chega em 1 s. O teste exige o início do vídeo
+antes desse pacote e compara os quadros de vídeo decodificados, o silêncio
+inicial e todos os pacotes reais na mesma sessão. Os perfis aceitos são
+`lc`, `alac`, `eld480` e `eld512`. Use o mesmo pacote e executável de
+`--av-mux`. Esse teste verifica o fluxo gerado pelo código nativo no VVD.
 
 O ensaio `test_vega_msse_video.py --av-mux --audio-profile PERFIL` usa
 os callbacks e o muxer compilados para ARM64 no VVD. Cada perfil passou

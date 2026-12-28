@@ -175,6 +175,7 @@ export function createAirPlayReceiver(
   tick = setInterval(() => {if (port) {try {publish();} catch {fail();}}}, 250);
   return {
     get port() {return port;},
+    get playbackControls() {return ownsMedia && mode === 'url' ? session : undefined;},
     getDownloadUrl() {
       const duration = player?.duration ?? 0;
       return Number.isFinite(duration) && duration > 0 ? downloadUrl : '';

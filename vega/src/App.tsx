@@ -82,7 +82,7 @@ function AppNavigation() {
   const osVersion = page === 'about' ? Network.getVegaOsVersion() : '';
   const addInputListener = useAddUserInputListenerCallback();
   const currentPage = useRef(page);
-  const exitMirrorFullscreen = useRef<(() => void) | null>(null);
+  const exitVideoFullscreen = useRef<(() => void) | null>(null);
   const closeMirrorValueEditor = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     currentPage.current = page;
@@ -94,8 +94,8 @@ function AppNavigation() {
       const activePage = currentPage.current;
       if (activePage === 'home') {return false;}
       if (phase !== 'RELEASED') {return true;}
-      if (activePage === 'airplayVideo' && exitMirrorFullscreen.current) {
-        exitMirrorFullscreen.current();
+      if (exitVideoFullscreen.current) {
+        exitVideoFullscreen.current();
         return true;
       }
       if (activePage === 'calibration') {
@@ -132,23 +132,23 @@ function AppNavigation() {
   }
 
   if (page === 'airplay') {
-    return <FCastScreen onBack={goReceivers} protocol="airplay" />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="airplay" />;
   }
   if (page === 'airplayVideo') {
-    return <FCastScreen onBack={goReceivers} protocol="mirror" exitFullscreenRef={exitMirrorFullscreen} />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="mirror" />;
   }
 
   if (page === 'fcast') {
-    return <FCastScreen onBack={goReceivers} />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} />;
   }
   if (page === 'relay') {
-    return <FCastScreen onBack={goReceivers} protocol="relay" />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="relay" />;
   }
   if (page === 'castv2') {
-    return <FCastScreen onBack={goReceivers} protocol="castv2" />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="castv2" />;
   }
   if (page === 'dlna') {
-    return <FCastScreen onBack={goReceivers} protocol="dlna" />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="dlna" />;
   }
 
   if (page === 'recordings' || page === 'downloads') {
@@ -158,10 +158,10 @@ function AppNavigation() {
     }} />;
   }
   if (page === 'recording' || page === 'download') {
-    return <PlaybackScreen onBack={page === 'download' ? goDownloads : goLibrary} recording={savedVideo} />;
+    return <PlaybackScreen exitFullscreenRef={exitVideoFullscreen} onBack={page === 'download' ? goDownloads : goLibrary} recording={savedVideo} />;
   }
   if (page === 'playback') {
-    return <PlaybackScreen onBack={goHome} />;
+    return <PlaybackScreen exitFullscreenRef={exitVideoFullscreen} onBack={goHome} />;
   }
 
   const action = (

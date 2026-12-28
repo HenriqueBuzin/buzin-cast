@@ -64,9 +64,9 @@ export default function DownloadButton({url, blocked = false, onSaved}: {
 }
 
 const styles = StyleSheet.create({
-  panel: {alignItems: 'center'},
-  button: {backgroundColor: '#18334F', borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 22, paddingVertical: 10},
+  panel: {alignItems: 'center', flexShrink: 1},
+  button: {backgroundColor: '#18334F', borderWidth: 3, borderColor: 'transparent', borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10},
   focused: {backgroundColor: '#245578', borderColor: '#69D8FF'},
-  label: {color: 'white', fontSize: 24},
+  label: {color: 'white', fontSize: 20, textAlign: 'center'},
   message: {color: '#B7C9DD', fontSize: 18, paddingTop: 4},
 });

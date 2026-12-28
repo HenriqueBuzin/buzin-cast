@@ -31,6 +31,7 @@
   "downloadsEmpty": "tools_downloads_empty",
   "exportFile": "btn_export",
   "exitFullscreen": "cd_exit_fullscreen",
+  "fastForward": "cd_fast_forward",
   "fullscreen": "cd_fullscreen",
   "mirrorCustomSize": "chip_custom",
   "mirrorHeight": "setting_resolution_height",
@@ -52,6 +53,7 @@
   "photoSlideshow": "photo_slideshow",
   "play": "tools_play",
   "playPause": "cd_play_pause",
+  "playbackSpeed": "select_playback_speed",
   "profileCinema": "setting_profile_cinema",
   "profileDefault": "setting_profile_default",
   "profileGames": "setting_profile_games",
@@ -77,6 +79,10 @@
   "relayReceive": "tools_relay_receive",
   "relayStop": "tools_relay_stop",
   "relayWaitingConnect": "relay_connecting",
+  "resetSpeed": "cd_reset_speed",
+  "rewind": "cd_rewind",
   "save": "tv_edit_save",
+  "scaleOriginal": "scale_hundred_percent",
+  "secondsShort": "seconds_short",
   "settings": "tab_settings"
 }

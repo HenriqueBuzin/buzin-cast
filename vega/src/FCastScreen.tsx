@@ -3,18 +3,17 @@ import TvButton from './TvButton';
 import RecordingButton from './RecordingButton';
 import RelaySenderControls from './RelaySenderControls';
 import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
-import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useRef, useState} from 'react';
 import {AppState, StyleSheet, Text, View} from 'react-native';
-import {KeplerVideoSurfaceView} from '@amazon-devices/react-native-w3cmedia';
 import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import {createCastV2Receiver} from './castV2Receiver';
 import {createFCastReceiver} from './fcastReceiver';
 import {createAirPlayReceiver, RelayView} from './airplayReceiver';
 import {createDlnaReceiver, DlnaPhotoView} from './dlnaReceiver';
 import type {ConnectionApprovalRequest} from './connectionApproval';
-import {SubtitleButton, SubtitleCaption, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSubtitles';
+import {SubtitleButton, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSubtitles';
 import type {PlaybackSnapshot} from './playbackSession';
-import VideoViewport from './VideoViewport';
+import VideoPlayerView from './VideoPlayerView';
 import {MAX_NETWORK_RETRIES} from './playbackSession';
 import DlnaPhotoViewer from './DlnaPhotoViewer';
 import DownloadButton from './DownloadButton';
@@ -39,7 +38,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
     relay: t('relayReceive'),
     dlna: t('experimental', 'DLNA'),
   };
-  const receiver = useRef<(Pick<ReturnType<typeof createFCastReceiver>, 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
+  const receiver = useRef<(Pick<ReturnType<typeof createFCastReceiver>, 'playbackControls' | 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
   const [port, setPort] = useState(46899);
@@ -65,25 +64,21 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
   const [visiblePinToken, setVisiblePinToken] = useState<number | null>(null);
   const [fullscreenToken, setFullscreenToken] = useState<number | null>(null);
   const lastMirroringToken = useRef<number | null>(null);
-  const mirrorPlaying = protocol === 'mirror' && token !== null && !failed &&
+  const playingVideo = token !== null && !photo && !failed &&
     (snapshot?.state === 'playing' || snapshot?.state === 'paused');
-  const fullscreen = mirrorPlaying && !approval && token === fullscreenToken;
+  const mirrorPlaying = protocol === 'mirror' && playingVideo;
+  const fullscreen = playingVideo && !approval && token === fullscreenToken;
   const showPinControl = mirrorPlaying && allowNewSender && pin !== '' && !approval;
   const showActivePin = showPinControl && token === visiblePinToken;
   const exitFullscreen = useCallback(() => setFullscreenToken(null), []);
   useEffect(() => {
-    if (!mirrorPlaying || approval) {
+    if (!playingVideo || approval) {
       exitFullscreen();
-    } else if (snapshot?.state === 'playing' && lastMirroringToken.current !== token) {
+    } else if (mirrorPlaying && snapshot?.state === 'playing' && lastMirroringToken.current !== token) {
       lastMirroringToken.current = token;
       if (autoFullscreen) {setFullscreenToken(token);}
     }
-  }, [approval, autoFullscreen, exitFullscreen, mirrorPlaying, snapshot?.state, token]);
-  useLayoutEffect(() => {
-    if (!fullscreen || !exitFullscreenRef) {return;}
-    exitFullscreenRef.current = exitFullscreen;
-    return () => {exitFullscreenRef.current = null;};
-  }, [exitFullscreen, exitFullscreenRef, fullscreen]);
+  }, [approval, autoFullscreen, exitFullscreen, mirrorPlaying, playingVideo, snapshot?.state, token]);
   const movePhoto = useCallback((delta: -1 | 1) => receiver.current?.navigatePhoto?.(delta), []);
   const subtitleMedia = protocol !== 'mirror' && protocol !== 'relay' && !photo && snapshot && ['playing', 'paused'].includes(snapshot.state) ? token : null;
   const subtitles = usePlaybackSubtitles(subtitleMedia);
@@ -116,6 +111,13 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
       receiver.current = null;
     };
   }, [component, onBack, protocol]);
+  const fullscreenButton = playingVideo && !approval && !fullscreen && (
+    <TvButton role="button" onPress={() => setFullscreenToken(token)}
+      onFocus={() => setFocus('fullscreen')} onBlur={() => setFocus('')}
+      style={[styles.button, focus === 'fullscreen' && styles.focused]}>
+      <Text style={styles.label}>{t('fullscreen')}</Text>
+    </TvButton>
+  );
   return (
     <View style={[styles.screen, fullscreen && styles.fullscreenScreen]}>
       {!fullscreen && <Text style={styles.title}>{titles[protocol]}</Text>}
@@ -173,20 +175,17 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
           <Text style={styles.details}>{t('receiverBackHelp')}</Text>
         </View>
       ) : (
-        <VideoViewport style={fullscreen ? styles.fullscreenVideo : styles.video}>
-          <KeplerVideoSurfaceView
-            key={token}
-            style={StyleSheet.absoluteFill}
-            scalingmode="fit"
-            onSurfaceViewCreated={(handle: string) =>
-              receiver.current?.attachSurface(token, handle)
-            }
-            onSurfaceViewDestroyed={(handle: string) =>
-              receiver.current?.detachSurface(token, handle)
-            }
-          />
-          {subtitleMedia !== null && <SubtitleCaption text={subtitles.caption(snapshot?.seconds ?? 0)} />}
-        </VideoViewport>
+        <VideoPlayerView
+          key={token}
+          ready
+          onCreated={handle => receiver.current?.attachSurface(token, handle)}
+          onDestroyed={handle => receiver.current?.detachSurface(token, handle)}
+          caption={subtitleMedia !== null ? subtitles.caption(snapshot?.seconds ?? 0) : undefined}
+          fullscreen={fullscreen ? {
+            snapshot, exitFullscreenRef, controls: receiver.current?.playbackControls,
+            onTogglePause: () => receiver.current?.togglePause(), onExit: exitFullscreen,
+          } : undefined}
+        />
       )}
       {!photo && !fullscreen && <Text style={styles.details}>
         {snapshot
@@ -228,7 +227,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
           </View>
         </View>
       )}
-      {subtitleMedia !== null && <SubtitleNotice link={subtitles.link} message={subtitles.message} />}
+      {!fullscreen && subtitleMedia !== null && <SubtitleNotice link={subtitles.link} message={subtitles.message} />}
       <View style={[styles.actions, fullscreen && styles.hidden]}>
         {mediaSaving && protocol === 'mirror' && listening && !failed && <RecordingButton disabled={!!approval} />}
         {mediaSaving && protocol === 'airplay' && listening && !failed && (
@@ -238,13 +237,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
           />
         )}
         {subtitleMedia !== null && <SubtitleButton label={subtitles.label} onPress={subtitles.select} />}
-        {mirrorPlaying && !approval && !fullscreen && (
-          <TvButton role="button" onPress={() => setFullscreenToken(token)}
-            onFocus={() => setFocus('fullscreen')} onBlur={() => setFocus('')}
-            style={[styles.button, focus === 'fullscreen' && styles.focused]}>
-            <Text style={styles.label}>{t('fullscreen')}</Text>
-          </TvButton>
-        )}
+        {mirrorPlaying && fullscreenButton}
         {(token === null || protocol === 'mirror' || protocol === 'relay' ? ['back'] : ['pause', 'back']).map((id) => (
           <TvButton
             key={id}
@@ -254,7 +247,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
                 ? t('disableReceiver')
                 : t('playPause')
             }
-            hasTVPreferredFocus={id === 'back' && !approval}
+            hasTVPreferredFocus={id === 'back' && !approval && !fullscreen}
             onFocus={() => setFocus(id)}
             onBlur={() => setFocus('')}
             onPress={
@@ -270,14 +263,8 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
             </Text>
           </TvButton>
         ))}
+        {!mirrorPlaying && fullscreenButton}
       </View>
-      {fullscreen && (
-        <TvButton role="button" onPress={exitFullscreen} hasTVPreferredFocus
-          onFocus={() => setFocus('exitFullscreen')} onBlur={() => setFocus('')}
-          style={[styles.button, styles.exitFullscreen, focus === 'exitFullscreen' && styles.focused]}>
-          <Text style={styles.label}>{t('exitFullscreen')}</Text>
-        </TvButton>
-      )}
     </View>
   );
 }
@@ -294,7 +281,6 @@ const styles = StyleSheet.create({
   waiting: {flex: 1, maxWidth: 820, justifyContent: 'center', gap: 20},
   video: {width: '80%', flex: 1, backgroundColor: 'black'},
   fullscreenScreen: {backgroundColor: 'black', padding: 0},
-  fullscreenVideo: {...StyleSheet.absoluteFillObject, backgroundColor: 'black'},
   hidden: {display: 'none'},
   details: {
     color: '#B7C9DD',
@@ -302,17 +288,17 @@ const styles = StyleSheet.create({
     textAlign: 'center',
     marginVertical: 10,
   },
-  actions: {flexDirection: 'row', gap: 24},
+  actions: {flexDirection: 'row', gap: 10, maxWidth: '100%', alignItems: 'center', justifyContent: 'center'},
   mirrorActions: {alignItems: 'center', flexWrap: 'wrap', justifyContent: 'center'},
   button: {
+    flexShrink: 1,
     paddingVertical: 10,
-    paddingHorizontal: 28,
+    paddingHorizontal: 12,
     borderWidth: 3,
     borderColor: 'transparent',
     borderRadius: 12,
     backgroundColor: '#18334F',
   },
   focused: {borderColor: '#69D8FF', backgroundColor: '#245578'},
-  exitFullscreen: {position: 'absolute', right: 24, bottom: 24, zIndex: 2},
-  label: {color: 'white', fontSize: 24},
+  label: {color: 'white', fontSize: 20, textAlign: 'center'},
 });

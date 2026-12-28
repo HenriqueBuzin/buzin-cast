@@ -25,7 +25,7 @@ function setup(mode: 'url' | 'mirror' | 'relay' = 'url') {
   const player = {duration: 8, playbackRate: 1, currentTime: 0, pause: jest.fn(), play: jest.fn(() => Promise.resolve())};
   const media = {load: jest.fn((_request: PlaybackRequest) => Promise.resolve()), clearSource: jest.fn(),
     setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
-    setPlaying: jest.fn(), seek: jest.fn(), setSpeed: jest.fn(),
+    setPlaying: jest.fn(), seek: jest.fn(), seekFromControls: jest.fn(), setSpeed: jest.fn(),
     togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
   let ready!: Parameters<typeof createPlaybackSession>[0];
   let change!: Parameters<typeof createPlaybackSession>[1];

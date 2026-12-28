@@ -3,20 +3,26 @@ import {act, fireEvent, render} from '@testing-library/react-native';
 import FCastScreen from '../src/FCastScreen';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import type {PlaybackSnapshot} from '../src/playbackSession';
+import type {ConnectionApprovalRequest} from '../src/connectionApproval';
 
 const mockSurfaceMount = jest.fn();
 const mockSurfaceUnmount = jest.fn();
 let mockSendToken: (token: number | null) => void;
 let mockSendPlayback: (snapshot: PlaybackSnapshot | null) => void;
 let mockSendPin: (pin: string) => void;
+let mockApproval: (request: ConnectionApprovalRequest | null) => void;
+const mockSeek = jest.fn();
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => {
   const {useEffect} = jest.requireActual('react');
   useEffect(() => {mockSurfaceMount(); return () => mockSurfaceUnmount();}, []);
   return null;
 }}));
-jest.mock('@amazon-devices/react-native-kepler', () => ({useComponentInstance: () => undefined}));
-jest.mock('../src/playbackSession', () => ({MAX_NETWORK_RETRIES: 3}));
+jest.mock('@amazon-devices/react-native-kepler', () => ({
+  UserInputEventName: {Left: 'Left', Right: 'Right', Select: 'Select', Up: 'Up', Down: 'Down'},
+  useAddUserInputListenerCallback: () => () => ({remove: jest.fn()}),
+  useComponentInstance: () => undefined}));
+jest.mock('../src/playbackSession', () => ({MEDIA_SEEK_STEP_SECONDS: 10, MAX_NETWORK_RETRIES: 3}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   supportsMediaSaving: jest.fn(),
   getAirPlayAutoFullscreen: jest.fn(() => true),
@@ -24,17 +30,43 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default
 }}));
 jest.mock('../src/airplayReceiver', () => ({
   createAirPlayReceiver: (token: typeof mockSendToken, state: typeof mockSendPlayback, _error: unknown,
-    listening: (port: number) => void, _mode: string, pin: typeof mockSendPin) => {
+    listening: (port: number) => void, mode: string, pin: typeof mockSendPin, approval: typeof mockApproval) => {
     mockSendToken = token;
     mockSendPlayback = state;
     mockSendPin = pin;
+    mockApproval = approval;
     listening(7000);
-    return {stop: jest.fn()};
+    return {stop: jest.fn(), playbackControls: mode === 'url' ? {seekFromControls: mockSeek} : undefined};
   },
 }));
 jest.mock('../src/RecordingButton', () => () => {
   const {Text} = jest.requireActual('react-native');
   return <Text>Iniciar gravação</Text>;
+});
+
+test('a URL mantém a superfície, cede a tela à aprovação e não expande o vídeo seguinte', () => {
+  mockSurfaceMount.mockClear();
+  mockSurfaceUnmount.mockClear();
+  const exitFullscreenRef = {current: null as (() => void) | null};
+  const screen = render(<FCastScreen onBack={jest.fn()} protocol="airplay" exitFullscreenRef={exitFullscreenRef} />);
+  act(() => {
+    mockSendToken(1);
+    mockSendPlayback({state: 'paused', seconds: 3, duration: 32, seekRange: {start: 0, end: 32}});
+  });
+  fireEvent.press(screen.getByText('Tela cheia'));
+  fireEvent.press(screen.getByText('+10s'));
+  expect(mockSeek).toHaveBeenCalledWith(10, true);
+  act(() => mockApproval({id: 1, peer: 'sender.invalid'}));
+  expect(exitFullscreenRef.current).toBeNull();
+  expect(screen.getByText(/sender\.invalid/)).toBeTruthy();
+  expect(screen.queryByText('Tela cheia')).toBeNull();
+  act(() => mockApproval(null));
+  fireEvent.press(screen.getByText('Tela cheia'));
+  expect(mockSurfaceMount).toHaveBeenCalledTimes(1);
+  expect(mockSurfaceUnmount).not.toHaveBeenCalled();
+  act(() => mockSendToken(2));
+  expect(exitFullscreenRef.current).toBeNull();
+  expect(screen.getByText('Tela cheia')).toBeTruthy();
 });
 
 test('Voltar restaura a prévia sem recriar a superfície nem repetir a entrada automática', () => {
@@ -50,6 +82,7 @@ test('Voltar restaura a prévia sem recriar a superfície nem repetir a entrada 
   expect(screen.queryByRole('button', {name: 'Sair da tela cheia'})).toBeNull();
   act(() => mockSendPlayback({state: 'playing', seconds: 0.5}));
   expect(screen.getByRole('button', {name: 'Sair da tela cheia'})).toBeTruthy();
+  expect(screen.queryByTestId('fullscreen-seek')).toBeNull();
   expect(exitFullscreenRef.current).not.toBeNull();
   act(() => exitFullscreenRef.current?.());
   expect(onBack).not.toHaveBeenCalled();

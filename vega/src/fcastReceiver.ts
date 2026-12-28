@@ -245,6 +245,7 @@ export function createFCastReceiver(
   }, 500);
   return {
     port: 46899,
+    get playbackControls() {return ownsMedia ? session : undefined;},
     attachSurface(current: number, handle: string) {
       if (current === token && ownsMedia) {
         session?.attachSurface(handle);

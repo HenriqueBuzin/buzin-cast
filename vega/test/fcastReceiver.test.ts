@@ -48,6 +48,7 @@ test('comandos válidos controlam o player; Play inválido e eventos antigos nã
     detachSurface: jest.fn(),
     setPlaying: jest.fn(),
     seek: jest.fn(),
+    seekFromControls: jest.fn(),
     setSpeed: jest.fn(),
     togglePause: jest.fn(),
     stop: jest.fn(() => Promise.resolve()),
@@ -125,7 +126,7 @@ test('a porta só abre depois que o player nativo conclui initialize', () => {
   let ready: Parameters<typeof createPlaybackSession>[0] | undefined;
   const media = {load: jest.fn(), clearSource: jest.fn(), setVolume: jest.fn(),
     attachSurface: jest.fn(), detachSurface: jest.fn(), setPlaying: jest.fn(),
-    seek: jest.fn(), setSpeed: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
+    seek: jest.fn(), seekFromControls: jest.fn(), setSpeed: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
   jest.mocked(createPlaybackSession).mockImplementation((callback) => {ready = callback; return media;});
   const receiver = createFCastReceiver(jest.fn(), jest.fn(), jest.fn());
   expect(Network.startFCast).not.toHaveBeenCalled();

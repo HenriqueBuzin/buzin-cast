@@ -127,7 +127,26 @@ emissor anterior e a limpeza do volume na troca. No espelhamento, a sessão
 original continuou respondendo durante o pareamento. O primeiro comando
 autenticado do novo emissor encerrou a sessão anterior.
 
-## Tela cheia no espelhamento AirPlay
+## Tela cheia e controle de vídeo
+
+A amostra local, os downloads, as gravações, AirPlay por URL, DLNA, FCast,
+Cast V2 e Buzin Relay permitem entrar em tela cheia pela prévia. A mesma
+superfície de vídeo continua ativa, inclusive com legendas. A chegada de um
+pedido de aprovação devolve a prévia e mostra quem está tentando conectar.
+
+Com a barra visível, use as setas para escolher um botão ou toque nele.
+Quando há um intervalo de busca disponível, arraste a barra ou use os saltos
+de dez segundos. Toque na duração para ver o tempo restante. Em vídeos com
+duração conhecida, o seletor de velocidade oferece valores predefinidos e
+ajustes de 0,1×. O botão de escala alterna entre ajustar, preencher e tamanho
+original. Espelhamento e Relay ficam com escala e saída da tela cheia.
+
+Durante a reprodução, a barra some após quatro segundos sem interação.
+OK, cima, baixo ou toque na imagem mostram os controles. Com a barra oculta,
+esquerda e direita fazem os saltos quando disponíveis. Voltar fecha primeiro
+o seletor de velocidade, depois a tela cheia e por último a sessão.
+
+### Entrada automática no espelhamento AirPlay
 
 **Configurações → Tela cheia automática** vem ligada e guarda a escolha
 entre aberturas. O espelhamento abre em tela cheia quando o vídeo começa a
@@ -789,8 +808,13 @@ para calcular a duração inicial antes de anunciar o fMP4 ao player. Calcula
 as durações seguintes pelo próximo timestamp, preserva lacunas e descarta
 sobreposição de áudio acima da margem de arredondamento de um tick. Filas
 de entrada, amostras retidas e amostra em processamento compartilham o limite
-existente de 8 MiB e 256 eventos. A espera inicial com amostras retidas tem
-prazo de três segundos. Flush invalida as duas trilhas e abre nova época.
+existente de 8 MiB e 256 eventos. O áudio sem imagem inicial ainda expira em
+três segundos. Com imagem e áudio negociado, o worker espera até 250 ms pelo
+primeiro pacote de áudio. Se ele atrasar, o vídeo começa com silêncio no formato
+negociado. O preenchimento também pode começar ao acumular 24 quadros ou 4 MiB.
+O primeiro pacote real encerra o preenchimento na mesma linha de tempo.
+Os pacotes sintéticos ficam fora dos contadores do emissor e da estimativa
+de atraso da rede. Flush invalida as duas trilhas e abre nova época.
 
 Os testes com sanitizadores cobrem início em ambas as ordens, atraso de 80 ms,
 cadência variável de vídeo, perda de pacote atrasado, flush e espera sem áudio.

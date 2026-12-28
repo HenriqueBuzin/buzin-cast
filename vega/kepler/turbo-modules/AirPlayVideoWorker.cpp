@@ -17,6 +17,26 @@ struct AirPlayVideoWorker::Impl {
   // Leave room before the static-frame deadline and the bounded mux queue.
   static constexpr size_t MaxAdaptivePrerollFrames = AudioRate * 200 / 1000;
   static constexpr int64_t VideoLookaheadNs = 125000000;
+  static constexpr int64_t AudioStartupGraceNs = 250000000;
+  static constexpr int64_t MaxSilenceBatchTicks = AudioRate / 2;
+  static int64_t audioTicks(int64_t us) {
+    return us/1000000*AudioRate + (us%1000000*AudioRate+500000)/1000000;
+  }
+  static int64_t audioTimeUs(int64_t ticks) {
+    return ticks/AudioRate*1000000 + (ticks%AudioRate*1000000+AudioRate/2)/AudioRate;
+  }
+  static std::vector<uint8_t> silentPacket(int samples) {
+    // One 44.1 kHz stereo access unit. LC and ALAC were encoded from
+    // anullsrc (s16p, 352 samples for ALAC). ELD has zero spectral bands
+    // and no stereo or TNS tools. The AAC config selects the frame length.
+    switch (airPlayAudioCodec(samples)) {
+      case 2: return {0x20,0,0x10,0,0,2,0xc0,0,0,0x0f,8,1,0,0,0,0,0,0,
+                      0,0x0f,8,1,0,0,0,0,0,0,0,0xff,0x80,0xaf,0xbf,0xe0,0x2b,0xfc};
+      case 4: return {0x21,0x10,0,0,0,0x1c};
+      case 8: return {0,0,0,0};
+      default: throw std::invalid_argument("Unsupported mirror silence format");
+    }
+  }
   enum class Kind {Sample, Audio, Reset, End};
   struct Event {
     Kind kind = Kind::Reset;
@@ -85,6 +105,8 @@ struct AirPlayVideoWorker::Impl {
     const auto defaultDuration = int64_t(1000000 / maxFps);
     int outputAudioSamples = 0;
     int64_t lastAudioTicks = -1;
+    int64_t firstPictureArrivalNs = 0;
+    std::vector<uint8_t> startupSilence;
     size_t bufferedAudioFrames = 0;
     const size_t fixedAudioFrames = (startupCushionMs * AudioRate + 999) / 1000;
     size_t minAudioFrames = fixedAudioFrames;
@@ -115,6 +137,7 @@ struct AirPlayVideoWorker::Impl {
       lastPts = firstVideoPts = lastVideoEnd = -1;
       outputAudioSamples = 0;
       lastAudioTicks = -1;
+      startupSilence.clear();
       bufferedAudioFrames = 0;
       audioDelay.reset();
     };
@@ -191,6 +214,19 @@ struct AirPlayVideoWorker::Impl {
     auto ptsUs = [&](const Event& sample) {
       return static_cast<int64_t>((sample.ntp-epoch)/1000);
     };
+    auto fillStartupSilence = [&](int64_t untilTicks) {
+      // Keep both MP4 tracks on the same epoch so real audio can join
+      // without an output restart or another keyframe. Limit catch-up even
+      // if a sender jumps forward. Only source packets train the estimator.
+      auto next = lastAudioTicks < 0 ? 0 : lastAudioTicks + outputAudioSamples;
+      const auto limit = std::min(untilTicks, next + MaxSilenceBatchTicks);
+      while (next + outputAudioSamples <= limit && !cancelled(outputGeneration)) {
+        sink->appendAudio(startupSilence, audioTimeUs(next));
+        if (!pendingUrl.empty()) bufferedAudioFrames += outputAudioSamples;
+        lastAudioTicks = next;
+        next += outputAudioSamples;
+      }
+    };
     auto writeVideo = [&](const Event& frame, int64_t pts, int64_t duration, bool openingStill = false) {
       if (openingStill) sink->appendInitialStill(frame.bytes,pts);
       else sink->append(frame.bytes,pts,pts,duration);
@@ -204,12 +240,17 @@ struct AirPlayVideoWorker::Impl {
       if (sample.ntp >= epoch) {
         // Quantize to the audio track's 44.1 kHz timescale. Allow a one-tick
         // rounding discrepancy, but preserve real gaps and discard overlap.
-        const auto pts = ptsUs(sample);
-        auto ticks = pts/1000000*AudioRate + (pts%1000000*AudioRate+500000)/1000000;
+        auto ticks = audioTicks(ptsUs(sample));
+        if (!startupSilence.empty()) {
+          fillStartupSilence(ticks);
+          // Stop advancing the synthetic clock even if this first packet
+          // overlaps silence. A delayed sender must be able to catch up.
+          startupSilence.clear();
+        }
         const auto expected = lastAudioTicks+outputAudioSamples;
         if (lastAudioTicks < 0 || (ticks > lastAudioTicks && ticks >= expected-1)) {
           if (lastAudioTicks >= 0) ticks = std::max(ticks,expected);
-          const auto timeUs = ticks/AudioRate*1000000 + (ticks%AudioRate*1000000+AudioRate/2)/AudioRate;
+          const auto timeUs = audioTimeUs(ticks);
           sink->appendAudio(sample.bytes,timeUs);
           const bool buffering = !pendingUrl.empty();
           if (buffering) {
@@ -238,8 +279,17 @@ struct AirPlayVideoWorker::Impl {
     };
     auto drainAv = [&](uint64_t generation, int samples, bool final) {
       if (!prepared) {
-        if (pendingAudio.empty() || !videoReady(final)) return;
-        pendingUrl = prepare(generation,std::min(pendingAudio.front().ntp,pendingVideo.front().ntp),samples);
+        if (!videoReady(final)) return;
+        auto firstNtp = pendingVideo.front().ntp;
+        if (pendingAudio.empty()) {
+          firstPictureArrivalNs = pendingVideo.front().arrivalNs;
+          if (!final && monoNs() - firstPictureArrivalNs < AudioStartupGraceNs &&
+              pendingVideo.size() < 24 && heldBytes < 4 * 1024 * 1024) return;
+          startupSilence = silentPacket(samples);
+        } else {
+          firstNtp = std::min(firstNtp, pendingAudio.front().ntp);
+        }
+        pendingUrl = prepare(generation,firstNtp,samples);
         if (pendingUrl.empty()) return;
       }
       while (!cancelled(generation)) {
@@ -254,6 +304,12 @@ struct AirPlayVideoWorker::Impl {
             ? std::min<int64_t>(ptsUs(pendingVideo[1])-pts,1000000) : (final ? defaultDuration : 1);
           const bool openingStill = lastPts < 0 && !final && pendingVideo.size() == 1;
           writeVideo(pendingVideo.front(),pts,duration,openingStill);
+          if (!startupSilence.empty()) {
+            // Prime the mux immediately after the first IDR. ALAC needs
+            // multiple input packets before its AAC encoder produces data.
+            const auto prime = samples == 352 ? 9 * samples : samples;
+            fillStartupSilence(std::max<int64_t>(audioTicks(lastVideoEnd), prime));
+          }
           discardFront(pendingVideo);
         } else {
           writeAudio(pendingAudio.front());
@@ -394,7 +450,7 @@ struct AirPlayVideoWorker::Impl {
           std::vector<uint8_t>().swap(event.bytes);
           {std::lock_guard lock(mutex); observation.queuedBytes -= inFlightBytes; inFlightBytes = 0; processing = false;}
         }
-        if (samples && videoReady(false) && (prepared || !pendingAudio.empty())) {
+        if (samples && videoReady(false)) {
           const auto generation = pendingVideo.front().generation;
           try {drainAv(generation,samples,false);}
           catch (...) {failOutput(generation);}
@@ -407,6 +463,11 @@ struct AirPlayVideoWorker::Impl {
         }
         if (prepared && !cancelled(outputGeneration)) {
           // Some senders stop emitting frames when the mirrored screen is static.
+          if (!draining && !startupSilence.empty()) {
+            const auto elapsed = monoNs() - firstPictureArrivalNs - AudioStartupGraceNs;
+            try {fillStartupSilence(audioTicks(elapsed / 1000));}
+            catch (...) {failOutput(outputGeneration);}
+          }
           publishBuffered(outputGeneration, std::chrono::steady_clock::now() >= bufferDeadline);
           const auto state = sink->state();
           if (state.connected && !consumerConnected) {
