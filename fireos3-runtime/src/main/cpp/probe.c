@@ -92,6 +92,7 @@ typedef struct {
     bool url_enabled;
     atomic_bool wait_for_url;
     bool audio_enabled;
+    bool hevc_enabled;
     uint32_t network;
     uint32_t netmask;
 } receiver_probe_t;
@@ -269,7 +270,10 @@ static double client_volume(void *context) {
     finish_callback(probe, env, attached);
     return result;
 }
-static int set_codec(void *context, video_codec_t codec) { return codec == VIDEO_CODEC_H264 ? 0 : -1; }
+static int set_codec(void *context, video_codec_t codec) {
+    receiver_probe_t *probe=context;
+    return codec==VIDEO_CODEC_H264 || (codec==VIDEO_CODEC_H265 && probe && probe->hevc_enabled)?0:-1;
+}
 
 static void url_play(void *context,const char *location,float position) {
     receiver_probe_t *probe=context;
@@ -349,7 +353,7 @@ static void reset_video(void *context, reset_type_t reason) {
 static void forward_video(void *context, raop_ntp_t *ntp, video_decode_struct *video) {
     receiver_probe_t *probe = context;
     if (!probe->video_callback || !video || !video->data || video->data_len <= 0 ||
-        video->data_len > 4 * 1024 * 1024) return;
+        video->data_len > 4 * 1024 * 1024 || (video->is_h265 && !probe->hevc_enabled)) return;
     JNIEnv *env = NULL;
     bool attached = false;
     if ((*probe->vm)->GetEnv(probe->vm, (void **)&env, JNI_VERSION_1_6) == JNI_EDETACHED) {
@@ -398,12 +402,13 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
                              const char *device_id, const char *network_address, int prefix,
                              const char *service_name, int requested_port, int width,int height,int fps,bool require_pin,bool allow_new_connections,
                              bool advertise_video,bool advertise_mirroring,bool advertise_audio,bool overscanned,int audio_latency_ms,
-                             bool alac_enabled,bool aac_enabled) {
+                             bool alac_enabled,bool aac_enabled,bool hevc_enabled) {
     if (requested_port < 0 || requested_port > 65535 || width<16 || width>4096 || height<16 || height>4096 || fps<1 || fps>240 || audio_latency_ms< -1 || audio_latency_ms>1000) return 0;
     receiver_probe_t *probe = calloc(1, sizeof(*probe));
     if (!probe) return 0;
     atomic_init(&probe->wait_for_url,false);
     probe->require_pin=require_pin;
+    probe->hevc_enabled=hevc_enabled && advertise_mirroring && video_callback!=NULL;
     unsigned int octets[6];
     if (strlen(device_id) != 17 || sscanf(device_id, "%2x:%2x:%2x:%2x:%2x:%2x", &octets[0], &octets[1],
         &octets[2], &octets[3], &octets[4], &octets[5]) != 6) { free(probe); return 0; }
@@ -523,6 +528,7 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
         dnssd_set_airplay_features(probe->discovery, unsupported[i], 0);
     probe->url_enabled = probe->url_enabled && advertise_video;
     dnssd_set_airplay_features(probe->discovery,7,advertise_mirroring?1:0);
+    dnssd_set_airplay_features(probe->discovery,42,probe->hevc_enabled?1:0);
     if(probe->url_enabled) {dnssd_set_airplay_features(probe->discovery,0,1);dnssd_set_airplay_features(probe->discovery,4,1);}
     if (probe->audio_enabled) {
         // PCM16 stereo is always available; ALAC and AAC are independent offers.
@@ -553,7 +559,7 @@ static jlong create_receiver(JNIEnv *env, jstring key_path, jobject video_callba
 
 JNIEXPORT jlong JNICALL
 Java_io_buzincast_fireos3probe_NativeReceiver_startReceiver(JNIEnv *env, jclass type, jstring key_path, jobject callback) {
-    return create_receiver(env, key_path, callback, "02:00:00:00:00:17", NULL, 0, NULL, 0, 1280,720,30,false,true,true,true,true,false,-1,true,true);
+    return create_receiver(env, key_path, callback, "02:00:00:00:00:17", NULL, 0, NULL, 0, 1280,720,30,false,true,true,true,true,false,-1,true,true,false);
 }
 
 JNIEXPORT jlong JNICALL
@@ -561,7 +567,7 @@ Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env,
         jstring key_path, jobject callback, jstring identity, jstring network_address, jint prefix,
         jbyteArray utf8_name, jint requested_port,jint width,jint height,jint fps,jboolean require_pin,jboolean allow_new_connections,
         jboolean advertise_video,jboolean advertise_mirroring,jboolean advertise_audio,jboolean overscanned,jint audio_latency_ms,
-        jboolean alac_enabled,jboolean aac_enabled) {
+        jboolean alac_enabled,jboolean aac_enabled,jboolean hevc_enabled) {
     char name[64]={0};
     if (utf8_name) {
         jsize length=(*env)->GetArrayLength(env,utf8_name);
@@ -576,7 +582,7 @@ Java_io_buzincast_fireos3probe_NativeReceiver_createNetworkReceiver(JNIEnv *env,
     jlong result = create_receiver(env, key_path, callback, id, address, prefix,
                                    utf8_name ? name : NULL, requested_port,width,height,fps,require_pin==JNI_TRUE,allow_new_connections==JNI_TRUE,
                                    advertise_video==JNI_TRUE,advertise_mirroring==JNI_TRUE,advertise_audio==JNI_TRUE,
-                                   overscanned==JNI_TRUE,audio_latency_ms,alac_enabled==JNI_TRUE,aac_enabled==JNI_TRUE);
+                                   overscanned==JNI_TRUE,audio_latency_ms,alac_enabled==JNI_TRUE,aac_enabled==JNI_TRUE,hevc_enabled==JNI_TRUE);
     (*env)->ReleaseStringUTFChars(env, network_address, address);
     (*env)->ReleaseStringUTFChars(env, identity, id);
     return result;
@@ -630,19 +636,30 @@ static void *replay_on_worker(void *context) {
     return NULL;
 }
 
-JNIEXPORT jboolean JNICALL
-Java_io_buzincast_fireos3probe_NativeReceiver_replayReceiverVideo(
-        JNIEnv *env, jclass type, jlong handle, jobject input, jint length, jlong time_ns) {
+static jboolean replay_receiver_video(JNIEnv *env,jlong handle,jobject input,jint length,jlong time_ns,bool hevc) {
     receiver_probe_t *probe = (receiver_probe_t *)(intptr_t)handle;
     unsigned char *bytes = (*env)->GetDirectBufferAddress(env, input);
     jlong capacity = (*env)->GetDirectBufferCapacity(env, input);
-    if (!probe || !probe->video_callback || !bytes || length <= 0 || length > capacity || time_ns < 0) return JNI_FALSE;
+    if (!probe || !probe->video_callback || !bytes || length <= 0 || length > capacity || length > 4 * 1024 * 1024 || time_ns < 0 ||
+        set_codec(probe,hevc?VIDEO_CODEC_H265:VIDEO_CODEC_H264)!=0) return JNI_FALSE;
     replay_t replay = { .probe = probe, .frame = { .data = bytes, .data_len = length,
-        .ntp_time_local = (uint64_t)time_ns, .is_h265 = false } };
+        .ntp_time_local = (uint64_t)time_ns, .is_h265 = hevc } };
     pthread_t worker;
     if (pthread_create(&worker, NULL, replay_on_worker, &replay) != 0) return JNI_FALSE;
     pthread_join(worker, NULL);
     return JNI_TRUE;
+}
+
+JNIEXPORT jboolean JNICALL
+Java_io_buzincast_fireos3probe_NativeReceiver_replayReceiverVideo(
+        JNIEnv *env,jclass type,jlong handle,jobject input,jint length,jlong time_ns) {
+    return replay_receiver_video(env,handle,input,length,time_ns,false);
+}
+
+JNIEXPORT jboolean JNICALL
+Java_io_buzincast_fireos3probe_NativeReceiver_replayReceiverVideoCodec(
+        JNIEnv *env,jclass type,jlong handle,jobject input,jint length,jlong time_ns,jboolean hevc) {
+    return replay_receiver_video(env,handle,input,length,time_ns,hevc==JNI_TRUE);
 }
 
 typedef struct {

@@ -148,10 +148,25 @@ reais nas duas versões e nos dispositivos-alvo.
   gravação. O gate compara a capacidade com a prévia local e não aceita
   a ausência de evidências ou gravação em SDK/edição incompatível.
   Esses novos cenários ainda exigem CI verde; não são captura AirPlay
-  nativa nem interoperabilidade física. RAOP continua AVC-only;
-  negociação nativa, validação em aparelhos físicos e paridade final
-  continuam pendentes. Inventário de decoder não certifica desempenho.
-  Não anunciar H.265 por RAOP.
+  nativa nem interoperabilidade física.
+  A negociação nativa HEVC passa a ter uma opção interna explícita,
+  desligada por padrão (nenhuma preferência do app ou anúncio de produção
+  é alterado). Apenas API21+, espelhamento anunciado e decoder Main que
+  divulgue suporte às dimensões alinhadas e FPS do modo, com limite
+  conservador de 1080p/60, podem autorizar o bit 42 e o callback H.265.
+  O mesmo componente de decoder é selecionado por nome no player; se uma
+  mudança de modo não for suportada, preserva-se o último modo válido.
+  A prova isolada no cenário media_settings usa o receptor nativo, o
+  callback de seleção e a thread JNI com fixture sintética. Verifica a
+  rejeição de HEVC com a opção desligada, espelhamento oculto e plataforma
+  incompatível, e confirma AVC nesses casos. Quando elegível, exige
+  saída real e o callback de captura HEVC. O gate independente verifica
+  os bits 7/42 no TXT gerado e no plist RTSP /info, modo 336×256/30 e
+  hashes dos artefatos. Esses testes não estabelecem negociação criptográfica
+  com remetente Apple real, não substituem testes físicos e ainda exigem
+  CI verde. A configuração normal do app permanece AVC-only; não habilitar
+  a preferência nem publicar antes da validação de paridade. Inventário
+  de decoder não certifica desempenho.
 - Calibração: o controle remoto é interceptado pela Activity enquanto a
   prévia está aberta, inclusive sem foco no botão e em touch mode. A
   margem só persiste na liberação de OK; Voltar cancela. O cenário exige

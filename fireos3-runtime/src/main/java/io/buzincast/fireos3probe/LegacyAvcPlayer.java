@@ -50,6 +50,7 @@ final class LegacyAvcPlayer {
     private long nextTokenUs = 1000;
     private final MediaCodec.BufferInfo output = new MediaCodec.BufferInfo();
     private MediaCodec codec;
+    private final String nativeHevcDecoder;
     private ByteBuffer[] inputs;
     private AvcConfig config;
     private HevcConfig hevcConfig;
@@ -70,6 +71,11 @@ final class LegacyAvcPlayer {
     }
     LegacyAvcPlayer(Surface surface,VideoFrameQueue queue,Listener listener,AudioPlaybackClock clock,boolean lowLatency,
                     boolean alignedRelease,LegacyVideoDecoderPolicy decoderPolicy) {
+        this(surface,queue,listener,clock,lowLatency,alignedRelease,decoderPolicy,null);
+    }
+    LegacyAvcPlayer(Surface surface,VideoFrameQueue queue,Listener listener,AudioPlaybackClock clock,boolean lowLatency,
+                    boolean alignedRelease,LegacyVideoDecoderPolicy decoderPolicy,String nativeHevcDecoder) {
+        this.nativeHevcDecoder=nativeHevcDecoder;
         setSurface(surface,null);this.queue = queue; this.listener = listener; this.clock = clock;
         this.lowLatency=lowLatency;this.alignedRelease=alignedRelease;this.decoderPolicy=decoderPolicy;
     }
@@ -197,7 +203,8 @@ final class LegacyAvcPlayer {
         if(csd1!=null)format.setByteBuffer("csd-1",ByteBuffer.wrap(csd1));
         format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, VideoFrameQueue.MAX_BYTES);
         for(Map.Entry<String,Integer> hint:hints.entrySet())format.setInteger(hint.getKey(),hint.getValue());
-        MediaCodec candidate=MediaCodec.createDecoderByType(mime);
+        MediaCodec candidate=nativeHevcDecoder!=null && "video/hevc".equals(mime)?
+            MediaCodec.createByCodecName(nativeHevcDecoder):MediaCodec.createDecoderByType(mime);
         boolean started=false;
         try {
             candidate.configure(format,target.value,null,0);

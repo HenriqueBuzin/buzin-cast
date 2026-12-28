@@ -16,6 +16,8 @@ public final class ReceiverOptions {
     public final boolean advertiseVideo,advertiseMirroring,advertiseAudio,overscanned;
     /** Compressed codec offers, independent of actual decoder and direct RTSP admission. */
     public final boolean alacEnabled,aacEnabled;
+    /** Explicit request only. Decoder capability and mirroring advertisement are still required. */
+    public final boolean hevcRequested;
     /** -1 preserves the native default; nonnegative values are sender-reported milliseconds. */
     public final int audioLatencyMs;
     public ReceiverOptions(String name, int port) {
@@ -76,6 +78,16 @@ public final class ReceiverOptions {
                            boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
                            boolean alacEnabled,boolean aacEnabled,int outputBufferFrames,boolean scheduledOutputBufferRelease,
                            LegacyAudioDecoderPolicy audioDecoderPolicy,LegacyVideoDecoderPolicy videoDecoderPolicy) {
+        this(name,port,width,height,fps,lowLatency,cushionMs,percentile,requirePin,allowNewConnections,usbOnly,
+            advertiseVideo,advertiseMirroring,advertiseAudio,overscanned,audioLatencyMs,alacEnabled,aacEnabled,
+            outputBufferFrames,scheduledOutputBufferRelease,audioDecoderPolicy,videoDecoderPolicy,false);
+    }
+    private ReceiverOptions(String name,int port,int width,int height,int fps,boolean lowLatency,int cushionMs,int percentile,
+                           boolean requirePin,boolean allowNewConnections,boolean usbOnly,boolean advertiseVideo,
+                           boolean advertiseMirroring,boolean advertiseAudio,boolean overscanned,int audioLatencyMs,
+                           boolean alacEnabled,boolean aacEnabled,int outputBufferFrames,boolean scheduledOutputBufferRelease,
+                           LegacyAudioDecoderPolicy audioDecoderPolicy,LegacyVideoDecoderPolicy videoDecoderPolicy,boolean hevcRequested) {
+        this.hevcRequested=hevcRequested;
         if (videoDecoderPolicy==null)throw new IllegalArgumentException("Missing video decoder policy");
         this.videoDecoderPolicy=videoDecoderPolicy;
         if (audioDecoderPolicy==null)throw new IllegalArgumentException("Missing audio decoder policy");
@@ -92,6 +104,11 @@ public final class ReceiverOptions {
         this.advertiseVideo=advertiseVideo;this.advertiseMirroring=advertiseMirroring;this.advertiseAudio=advertiseAudio;
         this.overscanned=overscanned;this.audioLatencyMs=audioLatencyMs;
         this.alacEnabled=alacEnabled;this.aacEnabled=aacEnabled;
+    }
+    public ReceiverOptions withHevcRequested(boolean requested) {
+        return new ReceiverOptions(name,port,width,height,fps,lowLatency,cushionMs,percentile,requirePin,allowNewConnections,usbOnly,
+            advertiseVideo,advertiseMirroring,advertiseAudio,overscanned,audioLatencyMs,alacEnabled,aacEnabled,
+            outputBufferFrames,scheduledOutputBufferRelease,audioDecoderPolicy,videoDecoderPolicy,requested);
     }
     public static boolean validName(String name) {
         if (name == null || name.getBytes(Charset.forName("UTF-8")).length > 63) return false;

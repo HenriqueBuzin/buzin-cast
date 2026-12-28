@@ -3,12 +3,21 @@ import json
 import plistlib
 import struct
 from check_legacy_wire_settings import (evidence as wire_evidence, ORIENTATION_NAMES, LATENCY_NAMES,
-    CODEC_CASES, PCM_FRAMES, PCM_FEATURE, MEDIA_FEATURES, AUDIO_FEATURE, codec_dns, dns_name, pcm_capture)
+    CODEC_CASES, PCM_FRAMES, PCM_FEATURE, MEDIA_FEATURES, AUDIO_FEATURE, codec_dns, dns_name, pcm_capture, native_hevc_evidence)
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
 from check_legacy_preview import PACKAGES, INSTRUMENTATION, check, digest
+
+def native_hevc_fixture(folder, state):
+    for case in ("off","hidden","requested"):
+        bits=(0 if case=="hidden" else 1<<7) | (1<<42 if case=="requested" and state=="decoded_native_main" else 0)
+        mode=dict(width=336,height=256,widthPixels=336,heightPixels=256,maxFPS=30,refreshRate=1/30,overscanned=False)
+        (folder/f"hevc-native-{case}.plist").write_bytes(plistlib.dumps({"features":bits,"displays":[mode]},fmt=plistlib.FMT_BINARY))
+        (folder/f"hevc-native-{case}.txt").write_bytes(f"0x{bits&0xffffffff:X},0x{bits>>32:X}".encode())
+    return native_hevc_evidence(folder,state)
+
 
 def codec_packet(cn, features, force_raop=False):
     # A question plus compressed owner name in the TXT response; this is a
@@ -89,6 +98,8 @@ class PreviewGateTest(unittest.TestCase):
                     data["media_settings_runtime"] = "pass"
                     data["hevc_preview"] = "unsupported_api" if api<21 else "decoded_cropped_main"
                     data["hevc_relay"] = data["hevc_preview"]
+                    data["hevc_native"]="unsupported_api" if api<21 else "decoded_native_main"
+                    data["hevc_native_wire"]=native_hevc_fixture(folder,data["hevc_native"])
                 if scenario == "hevc_transport":
                     data["hevc_transport"]="unsupported_api" if api<21 else "decoded_cropped_main"
                     data["hevc_avc_recovery"]="pass"
@@ -276,7 +287,7 @@ class PreviewGateTest(unittest.TestCase):
 
     def test_distinguishes_api22_device_without_hevc_decoder(self):
         self.write_reports(PACKAGES[0])
-        self.modify(22, "media_settings", hevc_preview="no_decoder", hevc_relay="no_decoder")
+        self.modify(22, "media_settings", hevc_preview="no_decoder", hevc_relay="no_decoder", hevc_native="unsupported_mode", hevc_native_wire=native_hevc_fixture(self.path(22,"media_settings").parent,"unsupported_mode"))
         data=json.loads(self.path(22,"hevc_transport").read_text())
         data.update(hevc_transport="no_decoder",hevc_recording="no_decoder")
         del data["hevc_recording_check"]
@@ -285,6 +296,18 @@ class PreviewGateTest(unittest.TestCase):
         report = self.gate(PACKAGES[0])
         self.assertEqual([], report["errors"])
         self.assertEqual(24, len(report["verified"]))
+
+    def test_rejects_native_hevc_flags_and_digests(self):
+        self.write_reports(PACKAGES[0])
+        folder=self.path(22,"media_settings").parent
+        (folder/"hevc-native-off.txt").write_bytes(b"0x80,0x400")
+        self.assertTrue(any("Native HEVC TXT feature flags differ" in e for e in self.gate(PACKAGES[0])["errors"]))
+        self.write_reports(PACKAGES[0])
+        (folder/"hevc-native-requested.txt").write_bytes(b"0x81,0x400")
+        self.assertTrue(any("native HEVC wire evidence" in e for e in self.gate(PACKAGES[0])["errors"]))
+        self.write_reports(PACKAGES[0])
+        self.modify(17,"media_settings",hevc_native="decoded_native_main")
+        self.assertTrue(any("native HEVC capability evidence" in e for e in self.gate(PACKAGES[0])["errors"]))
 
     def test_requires_hevc_relay_output_matching_local_capability(self):
         self.write_reports(PACKAGES[0])

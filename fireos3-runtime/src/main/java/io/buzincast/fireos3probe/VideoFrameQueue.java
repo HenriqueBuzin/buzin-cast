@@ -108,12 +108,13 @@ final class VideoFrameQueue {
 
     VideoFrameQueue() { this(null); }
     VideoFrameQueue(boolean recoverRelayOverflow) { this(null,null,null,recoverRelayOverflow,false); }
-    /** Explicit opt-in for a capable relay or local decoder validation.
-     * Native RAOP still uses the default AVC-only constructors. */
+    /** Explicit opt-in for a capable relay or local decoder validation. */
     VideoFrameQueue(boolean recoverRelayOverflow,boolean allowHevc) {this(null,null,null,recoverRelayOverflow,allowHevc);}
     VideoFrameQueue(AudioPacketQueue audio) { this(audio,null); }
     VideoFrameQueue(AudioPacketQueue audio, Runnable reset) { this(audio,reset,null); }
     VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror) {this(audio,reset,mirror,false,false);}
+    VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror,boolean allowHevc) {this(audio,reset,mirror,false,allowHevc);}
+    boolean allowsHevc() {return allowHevc;}
     private VideoFrameQueue(AudioPacketQueue audio,Runnable reset,Mirror mirror,boolean recoverRelayOverflow,boolean allowHevc) {
         this.audio=audio;this.reset=reset;this.mirror=mirror;this.recoverRelayOverflow=recoverRelayOverflow;this.allowHevc=allowHevc;
     }
@@ -162,7 +163,7 @@ final class VideoFrameQueue {
     public synchronized void onVideoData(byte[] data, long timeNs, boolean h265) {
         if (closed || failure != null) return;
         if ((h265 && !allowHevc) || data == null || data.length == 0 || timeNs < 0) {
-            failure = "Unsupported or invalid H.264 frame";
+            failure = "Unsupported or invalid video frame";
         } else if (data.length > MAX_BYTES) {
             failure = "Receiver video queue exceeded its budget";
         } else {

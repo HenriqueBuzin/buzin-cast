@@ -7,7 +7,7 @@ import argparse
 import hashlib
 import json
 from pathlib import Path
-from check_legacy_wire_settings import evidence as wire_evidence
+from check_legacy_wire_settings import evidence as wire_evidence, native_hevc_evidence
 
 PACKAGES = ("com.buzincast.tv.legacy.preview", "com.buzincast.tv.deat.legacy.preview")
 INSTRUMENTATION = {
@@ -122,6 +122,12 @@ def check(apk, test_apk, package, evidence):
                         raise ValueError("Missing or inconsistent local HEVC decoder evidence")
                     if item.get("hevc_relay") != item.get("hevc_preview"):
                         raise ValueError("Missing or inconsistent HEVC relay output evidence")
+                    native=item.get("hevc_native")
+                    native_valid=("unsupported_api",) if api<21 else ("decoded_native_main","unsupported_mode")
+                    if native not in native_valid or (native=="decoded_native_main" and item["hevc_preview"]!="decoded_cropped_main"):
+                        raise ValueError("Missing or inconsistent native HEVC capability evidence")
+                    if item.get("hevc_native_wire")!=native_hevc_evidence(evidence/name,native):
+                        raise ValueError("Missing or inconsistent native HEVC wire evidence")
                 if scenario == "discovery" and item.get("usb_no_fallback_wire_listener_retirement_and_launch_policy") != "pass":
                     raise ValueError("Missing USB discovery and launch policy evidence")
                 if scenario == "dlna" and item.get("dlna_position_runtime") != "pass":

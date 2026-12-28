@@ -49,6 +49,7 @@ public final class LegacyReceiverSession {
     private final AudioPacketQueue audioQueue = new AudioPacketQueue();
     private final VideoFrameQueue queue;
     private final ReceiverOptions options;
+    private final String nativeHevcDecoder;
     private LegacyNetwork requestedNetwork;
     private volatile LegacyDacp controls;
     private final LegacyMedia media;
@@ -87,12 +88,14 @@ public final class LegacyReceiverSession {
         this.context = context.getApplicationContext();
         this.identity = identity; this.listener = listener; this.options=options;
         displayWidth=options==null?1280:options.width;displayHeight=options==null?720:options.height;displayFps=options==null?30:options.fps;
+        nativeHevcDecoder=LegacyHevcCapability.nativeDecoder(options!=null && options.hevcRequested,
+            options==null || options.advertiseMirroring,displayWidth,displayHeight,displayFps);
         media=new LegacyMedia(listener::mediaChanged);
         queue = new VideoFrameQueue(audioQueue, () -> { videoActive.set(false); listener.videoStopped(); },active-> {
             mirrorActive.set(active);if(active)streamEpoch.incrementAndGet();
             else {Capture sink=capture;if(sink!=null && sink.active())sink.ended();}
             media.mirroring(active);listener.streamChanged();
-        });
+        },nativeHevcDecoder!=null);
         if(listener.acceptsUrl())queue.url.listener(new LegacyNativePlayback.Listener() {
             @Override public void play(long token,LegacyUrlRequest request) {listener.urlPlay(token,request);}
             @Override public void seek(long token,float seconds) {listener.urlSeek(token,seconds);}
@@ -138,7 +141,7 @@ public final class LegacyReceiverSession {
                 sink.video(packet,pts,config.width,config.height,true);
             }
         }, playbackClock,options!=null && options.lowLatency,options!=null && options.scheduledOutputBufferRelease,
-            options==null?LegacyVideoDecoderPolicy.DEFAULT:options.videoDecoderPolicy);
+            options==null?LegacyVideoDecoderPolicy.DEFAULT:options.videoDecoderPolicy,nativeHevcDecoder);
         worker = new Thread(this::run, "fireos3-live-receiver");
     }
 
@@ -200,7 +203,7 @@ public final class LegacyReceiverSession {
                         options == null ? 1280 : options.width,options == null ? 720 : options.height,options == null ? 30 : options.fps,options!=null && options.requirePin,options==null || options.allowNewConnections,
                         options==null || options.advertiseVideo,options==null || options.advertiseMirroring,options==null || options.advertiseAudio,
                         options!=null && options.overscanned,options==null?-1:options.audioLatencyMs,
-                        options==null || options.alacEnabled,options==null || options.aacEnabled);
+                        options==null || options.alacEnabled,options==null || options.aacEnabled,nativeHevcDecoder!=null);
                 if (handle == 0) throw new IOException("Native video receiver could not start");
                 port = NativeReceiver.receiverPort(handle);
                 video = NativeReceiver.receiverTxt(handle, true);
@@ -307,6 +310,7 @@ public final class LegacyReceiverSession {
         if(stopping.get() || ready.getCount()!=0)return false;
         synchronized(nativeLock) {
             if(stopping.get() || handle==0 || width==displayWidth && height==displayHeight && fps==displayFps)return false;
+            if(nativeHevcDecoder!=null && !LegacyHevcCapability.supportsNativeDecoder(nativeHevcDecoder,width,height,fps))return false;
             if(!NativeReceiver.setDisplaySize(handle,width,height,fps))return false;
             displayWidth=width;displayHeight=height;displayFps=fps;return true;
         }

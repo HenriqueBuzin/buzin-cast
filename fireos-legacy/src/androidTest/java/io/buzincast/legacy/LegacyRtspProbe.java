@@ -10,7 +10,7 @@ import java.net.Socket;
 import java.util.Locale;
 
 /** Collect the actual native wire response for independent host-side plist parsing. */
-final class LegacyRtspProbe {
+public final class LegacyRtspProbe {
     private static final class Response {
         final byte[] header,body;
         Response(byte[] header,byte[] body) {this.header=header;this.body=body;}
@@ -35,7 +35,7 @@ final class LegacyRtspProbe {
             byte[] body=new byte[length];input.readFully(body);return new Response(bytes.toByteArray(),body);
         }
     }
-    static void info(Activity activity,int port,String name) throws Exception {
+    public static void info(Activity activity,int port,String name) throws Exception {
         byte[] body=request(port,"GET","/info").body;
         if(body.length<8 || !"bplist00".equals(new String(body,0,8,"US-ASCII")))throw new AssertionError("GET /info did not return a binary plist");
         write(activity,name,body);
@@ -43,7 +43,7 @@ final class LegacyRtspProbe {
     static void latency(Activity activity,int port,String name) throws Exception {
         write(activity,name,request(port,"RECORD","*").header);
     }
-    static void write(Activity activity,String name,byte[] bytes) throws Exception {
+    public static void write(Activity activity,String name,byte[] bytes) throws Exception {
         try(FileOutputStream output=new FileOutputStream(new File(activity.getFilesDir(),name+".b64"))) {
             output.write(Base64.encode(bytes,Base64.NO_WRAP));
         }

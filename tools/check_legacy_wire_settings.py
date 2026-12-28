@@ -226,3 +226,38 @@ def evidence(folder, scenario):
         result = {"default": default, "overscan": overscan, "latency_samples": samples, "codecs": codecs,
                   "pcm_capture": pcm_capture(data["advertisement-pcm.bin"])}
     return {"sha256": hashes, "measurements": result}
+
+
+NATIVE_HEVC_CASES = ("off", "hidden", "requested")
+NATIVE_HEVC_MASK = (1 << 7) | (1 << 42)
+
+
+def native_hevc_filenames():
+    return [f"hevc-native-{case}.{suffix}" for case in NATIVE_HEVC_CASES for suffix in ("plist", "txt")]
+
+
+def native_hevc_evidence(folder, state):
+    """Compare the actual native /info and generated TXT, including upper-word bit 42."""
+    if state not in ("unsupported_api", "unsupported_mode", "decoded_native_main"):
+        raise ValueError("Missing native HEVC capability result")
+    result = {}
+    for case in NATIVE_HEVC_CASES:
+        payload = (folder / f"hevc-native-{case}.plist").read_bytes()
+        txt = (folder / f"hevc-native-{case}.txt").read_bytes()
+        expected = (0 if case == "hidden" else 1 << 7) | (1 << 42 if case == "requested" and state == "decoded_native_main" else 0)
+        if not payload.startswith(b"bplist00") or len(payload) > 262144:
+            raise ValueError("Missing native HEVC /info plist")
+        value = plistlib.loads(payload)
+        features = value.get("features") if isinstance(value, dict) else None
+        if type(features) is not int or not 0 <= features < 1 << 64 or features & NATIVE_HEVC_MASK != expected:
+            raise ValueError(f"Native HEVC /info feature flags differ: {case}")
+        if not re.fullmatch(rb"0x[0-9a-fA-F]{1,8},0x[0-9a-fA-F]{1,8}", txt):
+            raise ValueError("Malformed native HEVC TXT flags")
+        low, high = (int(word, 16) for word in txt.split(b","))
+        if (low | high << 32) & NATIVE_HEVC_MASK != expected:
+            raise ValueError(f"Native HEVC TXT feature flags differ: {case}")
+        if case != "hidden" and display(payload) != {"width": 336, "height": 256, "fps": 30, "overscanned": False}:
+            raise ValueError("Native HEVC advertised mode differs")
+        result[case] = {"features": expected, "plist_sha256": hashlib.sha256(payload).hexdigest(),
+                        "txt_sha256": hashlib.sha256(txt).hexdigest()}
+    return result

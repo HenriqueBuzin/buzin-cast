@@ -1,6 +1,10 @@
 package io.buzincast.fireos3probe;
 
 import android.app.Instrumentation;
+import android.app.Activity;
+import java.io.File;
+import java.nio.ByteBuffer;
+import io.buzincast.legacy.LegacyRtspProbe;
 import android.graphics.SurfaceTexture;
 import android.media.MediaCodecInfo;
 import android.media.MediaCodecList;
@@ -12,7 +16,7 @@ import java.io.ByteArrayOutputStream;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
-/** Local HEVC and production relay output proof; RAOP remains AVC-only. */
+/** Local HEVC, production relay output and explicitly requested native receiver proof. */
 public final class LegacyHevcDecodeScenario {
     private static byte[] annex(String... parts) {
         ByteArrayOutputStream out=new ByteArrayOutputStream();
@@ -49,6 +53,17 @@ public final class LegacyHevcDecodeScenario {
     public static String check(Instrumentation runner) throws Exception {
         if(Build.VERSION.SDK_INT<21)return "unsupported_api";
         if(!decoderAvailable())return "no_decoder";
+        return decode(runner,new VideoFrameQueue(false,true),0,null);
+    }
+    private static void input(VideoFrameQueue queue,long handle,byte[] data,long pts) {
+        if(handle==0)queue.onVideoData(data,pts,true);
+        else if(!replay(handle,data,pts,true))throw new AssertionError("Native HEVC callback rejected");
+    }
+    private static boolean replay(long handle,byte[] data,long pts,boolean hevc) {
+        ByteBuffer buffer=ByteBuffer.allocateDirect(data.length);buffer.put(data);
+        return NativeReceiver.replayReceiverVideoCodec(handle,buffer,data.length,pts,hevc);
+    }
+    private static String decode(Instrumentation runner,VideoFrameQueue queue,long handle,String decoder) throws Exception {
         // x265 synthetic color frame; real VPS/SPS/PPS and a cropped 322x242 IDR.
         byte[][] units=relayFixture();
         byte[] vps=units[0],sps=units[1],pps=units[2],inter=units[3],idr=units[4];
@@ -58,7 +73,6 @@ public final class LegacyHevcDecodeScenario {
             target.setDefaultBufferSize(322,242);texture.set(target);
         });
         Surface surface=new Surface(texture.get());
-        VideoFrameQueue queue=new VideoFrameQueue(false,true);
         AtomicBoolean stop=new AtomicBoolean(),size=new AtomicBoolean(),capturedKey=new AtomicBoolean();
         AtomicReference<Throwable> failure=new AtomicReference<>();
         LegacyAvcPlayer player=new LegacyAvcPlayer(surface,queue,new LegacyAvcPlayer.Listener() {
@@ -75,17 +89,17 @@ public final class LegacyHevcDecodeScenario {
                     throw new AssertionError("HEVC capture lost codec configuration, dimensions or time");
                 if(HevcConfig.containsRandomAccess(data))capturedKey.set(true);
             }
-        },new AudioPlaybackClock());
+        },new AudioPlaybackClock(),false,false,LegacyVideoDecoderPolicy.DEFAULT,decoder);
         Thread worker=new Thread(()-> {
             try {player.run(stop::get);}catch(Throwable error) {failure.set(error);}
         },"local-hevc-validation");
         worker.start();
         try {
             long pts=System.nanoTime();
-            queue.onVideoData(vps,pts,true);queue.onVideoData(sps,pts,true);queue.onVideoData(pps,pts,true);
-            queue.onVideoData(inter,pts,true); // must wait for random-access picture
+            input(queue,handle,vps,pts);input(queue,handle,sps,pts);input(queue,handle,pps,pts);
+            input(queue,handle,inter,pts); // must wait for random-access picture
             for(int i=0;i<12 && failure.get()==null && player.renderedFrames==0;i++) {
-                queue.onVideoData(idr,pts+(i+1)*40_000_000L,true);
+                input(queue,handle,idr,pts+(i+1)*40_000_000L);
                 SystemClock.sleep(80);
             }
             long until=SystemClock.elapsedRealtime()+10000;
@@ -100,6 +114,50 @@ public final class LegacyHevcDecodeScenario {
             runner.runOnMainSync(()->texture.get().release());
         }
         return "decoded_cropped_main";
+    }
+    /** Isolated ephemeral native receiver; no network publication or real sender negotiation. */
+    public static String checkNative(Instrumentation runner,Activity activity) throws Exception {
+        String decoder=LegacyHevcCapability.nativeDecoder(true,true,336,256,30);
+        String result=Build.VERSION.SDK_INT<21?"unsupported_api":decoder==null?"unsupported_mode":"decoded_native_main";
+        for(String name:new String[]{"off","hidden","requested"}) {
+            boolean request=!"off".equals(name),mirroring=!"hidden".equals(name);
+            boolean enabled=request && mirroring && decoder!=null;
+            // The hidden case requests HEVC with a permissive queue, to test
+            // the independent mirroring gate even on a capable API.
+            VideoFrameQueue queue=new VideoFrameQueue(false,("hidden".equals(name) || enabled));
+            File key=File.createTempFile("hevc-native-",".key",activity.getFilesDir());
+            if(!key.delete())throw new AssertionError("Cannot prepare isolated native identity");
+            long handle=0;
+            try {
+                handle=NativeReceiver.startNetworkReceiver(key.getAbsolutePath(),queue,"02:00:00:00:00:66",
+                    "127.0.0.1",8,"HEVC native fixture",0,336,256,30,false,true,false,mirroring,false,false,-1,false,false,request);
+                if(handle==0)throw new AssertionError("Isolated native receiver failed");
+                LegacyRtspProbe.info(activity,NativeReceiver.receiverPort(handle),"hevc-native-"+name+".plist");
+                String[] txt=NativeReceiver.receiverTxt(handle,true);
+                String features=null;
+                for(int i=0;i<txt.length;i+=2)if("features".equals(txt[i])) {
+                    if(features!=null)throw new AssertionError("Duplicate native feature flags");
+                    features=txt[i+1];
+                }
+                if(features==null)throw new AssertionError("Missing native feature flags");
+                LegacyRtspProbe.write(activity,"hevc-native-"+name+".txt",features.getBytes("US-ASCII"));
+                if(enabled) {
+                    decode(runner,queue,handle,decoder);
+                } else {
+                    long pts=System.nanoTime();
+                    if(replay(handle,relayFixture()[4],pts,true) || queue.take(0)!=null)
+                        throw new AssertionError("Unavailable HEVC reached native video queue: "+name);
+                    if(!replay(handle,new byte[]{0,0,1,0x65,1},pts,false))
+                        throw new AssertionError("Native AVC callback regressed");
+                    VideoFrameQueue.Frame frame=queue.take(500);
+                    if(frame==null || frame.hevc)throw new AssertionError("Native AVC frame lost");
+                }
+            } finally {
+                if(handle!=0)NativeReceiver.stopReceiver(handle);
+                queue.close();key.delete();
+            }
+        }
+        return result;
     }
     public static String checkRelay(Instrumentation runner) throws Exception {
         // The relay accepts only on API21+ with an installed decoder, even
