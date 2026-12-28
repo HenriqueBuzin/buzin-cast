@@ -5361,3 +5361,47 @@ each, API37 23. All 119 local automation regressions pass; workflow
 YAML parses and diff validation passes. New Android production and
 test changes await hosted compilation/execution. The full gates
 still require all 48 metrics and all 28 sealed replays.
+
+### Android 28 animation lifecycle and graphical replay
+
+The old normal/API28 sealed replay of `16e38e8` (run 52290263121,
+artifact 18050987500, SHA-256
+`8edd250abe7c0e0d4418d5aecc6c0f2355243119573a546893981001d3c1ce53`)
+passed all 21 native cases and 572/585 Android methods. Ten completed
+Android methods failed in the old GPU display/readback fixture,
+including scheduled AVC output. One BrandLaunch method
+(`signalKeepsItsRingsWhenTheReceiverStops`) started but did not finish
+before the 900-second instrumentation deadline; two other BrandLaunch
+methods never ran. The log confirms the host was resumed, but does not
+identify the exact blocking call. These remain failed/incomplete
+evidence, not a coverage checkpoint. The newer GPU display observer
+has already passed API31's focused pixel contracts; its API28 behavior
+requires independent testing.
+
+The stopped Buzin signal keeps its identical static rings but no longer
+owns an infinite animation transition. The rendering contract mounts a
+static host first, activates the real animation with a bounded main
+thread handoff, observes bright moving pixels, checks that stopping
+restores the same original ring pixels, verifies restart restores the
+lights, and always deactivates the animation before ActivityScenario's
+idle-synchronized teardown. It also requires the composition to be
+disposed on destruction. This avoids the known hazard of waiting for
+UI idleness with a continuously animated component, without relaxing
+rendered pixel assertions or changing the brand palette/artwork.
+Stage logs distinguish activation, deactivation, and later failures.
+
+A new independent API28 graphics cohort uses the same emulator GPU
+backend as the sealed API28 replay, running all seven BrandLaunch and
+24 VideoPipeline methods (31 total). The signal contract also runs in
+standard and compatibility profiles. Focused totals: API25 198,
+API22 78, API28 31, API30 5, API31/32 48 each, API37 23. All 120
+local automation regressions passed; YAML and diff validation passed.
+Hosted Android compilation and runtime validation are pending.
+
+Run 52295917211 on `f0985dc` has additionally completed API37:
+21/21 focused methods, artifact 18052480421, SHA-256
+`a774e5674aeccc93b67833f6cd65dfd32a8e6e6b0f4826ded6d2e4ec0f40c2ce`.
+With the previously verified API22/25/31 artifacts from the same run,
+319/320 completed targeted methods are passing; API32 is still
+running. These are not full four-edition metrics. All 48 metric
+thresholds and 28 replay acceptance requirements remain intact.

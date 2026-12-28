@@ -2,9 +2,12 @@ package io.github.jqssun.airplay
 
 import android.content.Intent
 import android.graphics.Bitmap
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import android.view.MotionEvent
 import androidx.activity.compose.BackHandler
@@ -153,9 +156,15 @@ class BrandLaunchContractTest {
     }
 
     @Test fun signalKeepsItsRingsWhenTheReceiverStops() = activity { scenario ->
-        val active = mutableStateOf(true)
+        // ActivityScenario performs idle synchronization; mount a static
+        // receiver first and never ask it to wait for idleness while an
+        // infinite animation is running.
+        val active = mutableStateOf(false)
         val bounds = AtomicReference<Rect>()
+        val disposed = AtomicInteger()
+        val main = Handler(Looper.getMainLooper())
         scenario.onActivity { target -> target.setContent {
+            DisposableEffect(Unit) { onDispose { disposed.incrementAndGet() } }
             Box(Modifier.fillMaxSize().background(Color.Black), contentAlignment = Alignment.Center) {
                 BuzinSignal(
                     Modifier.size(200.dp).onGloballyPositioned { bounds.set(it.boundsInWindow()) },
@@ -165,22 +174,70 @@ class BrandLaunchContractTest {
         } }
         await("Signal did not lay out") { bounds.get() != null }
 
+        fun setActive(value: Boolean) {
+            val changed = CountDownLatch(1)
+            assertTrue("Could not enqueue signal state $value", main.post {
+                active.value = value
+                changed.countDown()
+            })
+            assertTrue("Main thread did not accept signal state $value", changed.await(5, TimeUnit.SECONDS))
+            Log.i("BrandLaunchContract", "Signal active=$value")
+        }
+
+        fun greenPixels(bitmap: Bitmap): IntArray {
+            val pixels = IntArray(bitmap.width * bitmap.height)
+            bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
+            return IntArray(pixels.size) { android.graphics.Color.green(pixels[it]) }
+        }
         fun peakGreen(): Int {
             val bitmap = shot(bounds.get())
+            return try { greenPixels(bitmap).maxOrNull() ?: 0 } finally { bitmap.recycle() }
+        }
+        fun brightPositions(): Set<Int> {
+            val bitmap = shot(bounds.get())
             return try {
-                val pixels = IntArray(bitmap.width * bitmap.height)
-                bitmap.getPixels(pixels, 0, bitmap.width, 0, 0, bitmap.width, bitmap.height)
-                pixels.maxOf { android.graphics.Color.green(it) }
-            } finally {
-                bitmap.recycle()
+                val green = greenPixels(bitmap)
+                green.indices.filterTo(mutableSetOf()) { green[it] >= 40 }
+            } finally { bitmap.recycle() }
+        }
+        fun awaitStatic(message: String, expected: Bitmap? = null) {
+            await(message) {
+                val bitmap = shot(bounds.get())
+                try {
+                    val peak = greenPixels(bitmap).maxOrNull() ?: 0
+                    peak in 6..30 && (expected == null || expected.sameAs(bitmap))
+                } finally { bitmap.recycle() }
             }
         }
 
-        await("Running receiver did not draw orbiting lights") { peakGreen() >= 40 }
-        instrumentation.runOnMainSync { active.value = false }
-        await("Stopped receiver should show faint rings without the lights") { peakGreen() in 6..30 }
-        instrumentation.runOnMainSync { active.value = true }
-        await("Orbiting lights did not return after restarting the receiver") { peakGreen() >= 40 }
+        awaitStatic("Initially stopped receiver did not draw faint rings")
+        val initial = shot(bounds.get())
+        try {
+            setActive(true)
+            await("Running receiver did not draw orbiting lights") { peakGreen() >= 40 }
+            var firstLights = emptySet<Int>()
+            await("Running receiver did not display any bright orbit pixels") {
+                firstLights = brightPositions()
+                firstLights.isNotEmpty()
+            }
+            await("The orbit lights did not move across actual rendered frames") {
+                val current = brightPositions()
+                current.isNotEmpty() && (current - firstLights).size >= 5
+            }
+            setActive(false)
+            awaitStatic("Stopped receiver should show the original faint rings without lights", initial)
+            setActive(true)
+            await("Orbiting lights did not return after restarting the receiver") { peakGreen() >= 40 }
+        } finally {
+            // Quiesce the actual animation even when an assertion fails,
+            // before ActivityScenario synchronizes and destroys the host.
+            try {
+                setActive(false)
+                awaitStatic("The restarted receiver did not return to the original static rings", initial)
+            } finally { initial.recycle() }
+        }
+        scenario.close()
+        assertEquals("Signal composition survived activity destruction", 1, disposed.get())
     }
 
     private class LaunchState {

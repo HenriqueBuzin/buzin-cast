@@ -16,11 +16,15 @@ import kotlin.math.sin
 /** Draw-only animation: does not recompose layout or participate in TV focus. */
 @Composable
 fun BuzinSignal(modifier: Modifier = Modifier, active: Boolean = true) {
-    val transition = rememberInfiniteTransition(label = "buzin-signal")
-    val phase = transition.animateFloat(0f, 1f,
-        infiniteRepeatable(tween(12000, easing = LinearEasing)), label = "orbit")
+    // Keep the stopped receiver's static rings, but dispose its infinite
+    // animation so an idle screen does not continue requesting frame ticks.
+    val phase = if (active) {
+        val transition = rememberInfiniteTransition(label = "buzin-signal")
+        transition.animateFloat(0f, 1f,
+            infiniteRepeatable(tween(12000, easing = LinearEasing)), label = "orbit")
+    } else null
     Canvas(modifier) {
-        val progress = if (active) phase.value else 0f
+        val progress = phase?.value ?: 0f
         val center = Offset(size.width * 0.76f, size.height * 0.46f)
         val unit = minOf(size.width, size.height)
         val mint = Color(0xFF70E3C5)

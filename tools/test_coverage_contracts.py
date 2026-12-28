@@ -108,6 +108,15 @@ class FocusedContractTests(unittest.TestCase):
                            "relayTvFormRepeatedBackAndRemoteOkReturnsToAddress"):
                 self.assertIn((BASE + "ToolsScreenStateContractTest", method), selected)
 
+    def test_android_28_graphics_profile_replays_all_brand_and_video_contracts(self):
+        self.assertEqual((("BrandLaunchContractTest", None), ("VideoPipelineContractTest", None)),
+                         PROFILES["graphics_legacy"])
+        for profile in ("standard", "compat", "graphics_legacy"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "BrandLaunchContractTest")
+            _, selected = contract_selection("BrandLaunchContractTest",
+                (SOURCES / "BrandLaunchContractTest.kt").read_text(), prefix)
+            self.assertIn((BASE + "BrandLaunchContractTest", "signalKeepsItsRingsWhenTheReceiverStops"), selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

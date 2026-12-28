@@ -27,6 +27,8 @@ on:
       - app/src/main/kotlin/io/github/jqssun/airplay/renderer/EglCore.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/renderer/VideoRenderer.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/renderer/DecoderSelector.kt
+      - app/src/main/kotlin/io/github/jqssun/airplay/ui/BuzinMotion.kt
+      - app/src/androidTest/kotlin/io/github/jqssun/airplay/BrandLaunchContractTest.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/ui/AudioPlayerControls.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/ui/SettingsScreen.kt
       - app/src/main/kotlin/io/github/jqssun/airplay/ui/gestures/GestureStates.kt
@@ -97,6 +99,10 @@ jobs:
           - api: 22
             profile: compat
             legacy: true
+            gpu: swiftshader_indirect
+          - api: 28
+            profile: graphics_legacy
+            legacy: false
             gpu: swiftshader_indirect
           - api: 30
             profile: touch
