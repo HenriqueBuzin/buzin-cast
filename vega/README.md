@@ -40,11 +40,16 @@ python3 tools/test_vega_receiver_hub.py --serial emulator-5554 --expect-os 2.0 -
 python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --receivers
 ```
 
-O teste conjunto verifica os quatro serviços no mesmo processo e o
-encerramento pelo controle. No Vega OS 2.0 também valida a troca de FCast
-para Cast V2 e a rejeição de pausa pelo controlador anterior. As imagens
-1.1 e 1.2 recusam o MP4 por HTTP local usado neste teste. O relatório
-registra essa parte como não executada nessas imagens.
+O teste conjunto verifica os quatro serviços no mesmo processo, a troca
+de FCast para Cast V2, a rejeição da pausa pelo controlador anterior e o
+encerramento pelo controle. Use o pacote e o valor de `--expect-os`
+correspondentes à imagem do simulador.
+
+No Vega OS 2.0, o teste usa o MP4 de demonstração do app. As imagens 1.1 e
+1.2 recusam MP4 por HTTP local, então o teste usa FFmpeg para empacotar
+o mesmo vídeo em HLS sem recodificação. Os dois controladores recebem URLs
+distintas. O teste exige que cada um carregue sua própria lista e o primeiro
+segmento. Use `--media hls` para repetir esse caminho no 2.0.
 
 ## Estado verificado em 19 de novembro de 2026
 

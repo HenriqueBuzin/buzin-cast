@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Verify concurrent receivers on an isolated VVD, including HTTP MP4 handoff where supported."""
+"""Verify simultaneous receivers and FCast to Cast V2 playback handoff on an isolated VVD."""
 import argparse
 from contextlib import ExitStack, closing
 import http.client
@@ -11,6 +11,7 @@ import socket
 import ssl
 import struct
 import subprocess
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -38,8 +39,17 @@ def wait_for(read, matches, description, timeout=15):
     raise RuntimeError(f'Timed out waiting for {description}, last observation {last!r}')
 
 
-def serve_fixture(stack):
-    sample = DEFAULT_MEDIA_FILE.read_bytes()
+def serve_fixture(stack, hls):
+    if hls:
+        with tempfile.TemporaryDirectory() as folder:
+            subprocess.run(['ffmpeg', '-hide_banner', '-loglevel', 'error', '-i', str(DEFAULT_MEDIA_FILE),
+                            '-c', 'copy', '-f', 'hls', '-hls_time', '2', '-hls_list_size', '0',
+                            '-hls_playlist_type', 'vod', 'stream.m3u8'], cwd=folder, check=True, timeout=20)
+            files = {path.name: (path.read_bytes(), 'video/mp2t') for path in Path(folder).glob('stream*.ts')}
+            files['stream.m3u8'] = ((Path(folder) / 'stream.m3u8').read_bytes(), 'application/x-mpegURL')
+    else:
+        files = {'stream.mp4': (DEFAULT_MEDIA_FILE.read_bytes(), 'video/mp4')}
+    media = {f'/{protocol}/{name}': item for name, item in files.items() for protocol in ('fcast', 'castv2')}
     fetched = set()
 
     class Media(BaseHTTPRequestHandler):
@@ -53,9 +63,10 @@ def serve_fixture(stack):
             self.serve(True)
 
         def serve(self, body):
-            if self.path not in ('/fcast.mp4', '/castv2.mp4'):
+            if self.path not in media:
                 self.send_error(404)
                 return
+            sample, mime = media[self.path]
             start, end = 0, len(sample) - 1
             requested = self.headers.get('Range')
             if requested:
@@ -69,7 +80,8 @@ def serve_fixture(stack):
                     self.send_error(416)
                     return
             self.send_response(206 if requested else 200)
-            self.send_header('Content-Type', 'video/mp4')
+            self.send_header('Content-Type', mime)
+            self.send_header('Access-Control-Allow-Origin', '*')
             self.send_header('Accept-Ranges', 'bytes')
             self.send_header('Content-Length', str(end - start + 1))
             if requested:
@@ -158,19 +170,26 @@ def connect_controllers(stack, ports, checks):
     return fcast, stream, cast
 
 
-def check_handoff(fcast, stream, cast, fetched, native_state, checks):
+def check_handoff(fcast, stream, cast, fetched, native_state, checks, hls):
+    filename, mime = ('stream.m3u8', 'application/x-mpegURL') if hls else ('stream.mp4', 'video/mp4')
+
+    def verify_fetch(protocol):
+        prefix = f'/{protocol}/'
+        if prefix + filename not in fetched or (hls and prefix + 'stream0.ts' not in fetched):
+            raise RuntimeError(f'{protocol} did not fetch its media, received {sorted(fetched)}')
+        checks[protocol + 'Fetched'] = True
+
     base = f'http://{HOST}:{MEDIA_PORT}'
-    send_fcast(fcast, 1, {'container': 'video/mp4', 'url': base + '/fcast.mp4'})
+    send_fcast(fcast, 1, {'container': mime, 'url': base + '/fcast/' + filename})
     expect_fcast(stream, 6, lambda body: body['state'] == 1 and body['time'] >= 0.5)
     checks['fcastPlaying'] = native_state('playing', 0.5)
-    if '/fcast.mp4' not in fetched:
-        raise RuntimeError('FCast did not load the MP4 fixture')
+    verify_fetch('fcast')
 
     launch = cast.command('receiver', RECEIVER, 'LAUNCH', appId='CC1AD845')
     transport = launch['status']['applications'][0]['transportId']
     cast.send('tp.connection', transport, {'type': 'CONNECT'})
-    url = base + '/castv2.mp4'
-    loaded = cast.command('media', transport, 'LOAD', media={'contentId': url, 'contentType': 'video/mp4'})
+    url = base + '/castv2/' + filename
+    loaded = cast.command('media', transport, 'LOAD', media={'contentId': url, 'contentType': mime})
     session = loaded['status'][0]['mediaSessionId']
 
     def cast_clock(settled=True):
@@ -182,8 +201,7 @@ def check_handoff(fcast, stream, cast, fetched, native_state, checks):
         return status[0]['currentTime'] if status[0]['playerState'] == 'PLAYING' else 0
 
     checks['castV2Playing'] = wait_for(lambda: cast_clock(False), lambda t: t >= 0.5, 'Cast V2 playback')
-    if '/castv2.mp4' not in fetched:
-        raise RuntimeError('Cast V2 did not request its own media URL')
+    verify_fetch('castv2')
     send_fcast(fcast, 2)
     error = expect_fcast(stream, 9)
     if error.get('message') != 'No FCast media is playing':
@@ -201,6 +219,8 @@ def main():
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--expect-os')
+    parser.add_argument('--media', choices=('auto', 'mp4', 'hls'), default='auto',
+                        help='Use HLS on Vega OS 1.1/1.2 and MP4 elsewhere by default. HLS requires ffmpeg.')
     parser.add_argument('--output', type=Path, default=Path('build/vega-receiver-hub'))
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial) or not args.vpkg.is_file():
@@ -260,12 +280,10 @@ def main():
         result['osVersion'] = version[1] if version else None
         if args.expect_os and result['osVersion'] != args.expect_os:
             raise RuntimeError(f'Expected Vega OS {args.expect_os}, found {result["osVersion"]}')
-        # The 1.1 and 1.2 native players reject direct HTTP MP4 URLs, including
-        # loopback. Their RTSP, DLNA, FCast and Cast V2 control paths still work.
-        skip_playback = bool(re.fullmatch(r'1\.[12](?:\.\d+)?', result['osVersion'] or ''))
-        result['playbackSkipped'] = skip_playback
-        if skip_playback:
-            result['playbackSkipReason'] = 'The Vega OS 1.1/1.2 player rejects direct HTTP MP4 URLs'
+        # The older native players refuse direct HTTP MP4, including loopback.
+        legacy = bool(re.fullmatch(r'1\.[12](?:\.\d+)?', result['osVersion'] or ''))
+        hls = args.media == 'hls' or (args.media == 'auto' and legacy)
+        result['media'] = 'hls' if hls else 'mp4'
         if component in shell('vlcm', 'list', '--app-id', component):
             shell('vlcm', 'terminate-app', '--pkg-id', package)
         vega('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
@@ -281,20 +299,19 @@ def main():
                 vega('device', 'launch-app', '--device', args.serial, '--appName', component)
             original = wait_for(instance, bool, 'visible app')
             app('rm', '-f', *PORT_FILES.values(), '/data/playback-state.json')
-            fetched = None if skip_playback else serve_fixture(cleanup)
+            fetched = serve_fixture(cleanup, hls)
             open_receiver(shell, 'hub')
             ports = {'fcast': 46899}
             for name, path in PORT_FILES.items():
                 ports[name] = wait_for(lambda: read_json(path), lambda data: 0 < data.get('port', 0) <= 65535,
                                        f'{name} listener')['port']
             expected = set(ports.values())
-            if len(expected) != 4 or (not skip_playback and MEDIA_PORT in expected):
+            if len(expected) != 4 or MEDIA_PORT in expected:
                 raise RuntimeError(f'Conflicting listener ports {ports}')
             wait_for(listening_ports, lambda active: expected <= active, 'all four simultaneous listeners')
             checks['ports'] = ports
             forwards = [(port, 'true') for port in ports.values()]
-            if not skip_playback:
-                forwards.append((MEDIA_PORT, 'false'))
+            forwards.append((MEDIA_PORT, 'false'))
             for port, direction in forwards:
                 forward = ('--device', args.serial, '--port', str(port), '--forward', direction)
                 vega('device', 'start-port-forwarding', *forward)
@@ -304,8 +321,7 @@ def main():
             check_dlna(ports['dlna'])
             checks['dlnaMediaRenderer'] = True
             controllers = connect_controllers(cleanup, ports, checks)
-            if not skip_playback:
-                check_handoff(*controllers, fetched, native_state, checks)
+            check_handoff(*controllers, fetched, native_state, checks, hls)
             if instance() != original or not expected <= listening_ports():
                 raise RuntimeError('Receiver process or listeners changed while testing the hub')
             checks['sameProcess'] = True
