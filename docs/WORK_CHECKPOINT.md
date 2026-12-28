@@ -1,5 +1,15 @@
 # Retomada — 28 de dezembro de 2026
 
+## H.265 no espelhamento do Vega
+
+O build 65 permite oferecer H.265 na próxima sessão quando a TV informa
+suporte ao modo escolhido. A opção começa desligada e fica salva. A
+gravação na edição geral e a retransmissão preservam o formato do vídeo.
+Passaram 211 testes Jest, TypeScript, lint sem avisos e os testes nativos
+de vídeo, gravação e retransmissão. A imagem na TV e o sincronismo com
+um emissor Apple ainda precisam de validação física.
+Veja [Espelhamento AirPlay em H.265](VEGA_HANDOFF.md#espelhamento-airplay-em-h265).
+
 ## Vídeo por AirPlay no receptor principal do Vega
 
 O build 63 recebe vídeo direto e listas HLS por AirPlay na mesma porta

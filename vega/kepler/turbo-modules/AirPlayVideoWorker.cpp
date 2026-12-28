@@ -3,6 +3,7 @@
 #include "H264AnnexB.h"
 #include "timeline_buffer.h"
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <condition_variable>
 #include <deque>
@@ -43,6 +44,7 @@ struct AirPlayVideoWorker::Impl {
     uint64_t generation = 0, ntp = 0;
     std::vector<uint8_t> bytes;
     int64_t arrivalNs = 0;
+    bool hevc = false;
   };
   std::function<std::unique_ptr<VideoSampleSink>()> factory;
   std::function<int64_t()> audioArrivalClock;
@@ -54,7 +56,7 @@ struct AirPlayVideoWorker::Impl {
   std::thread worker;
   AirPlayVideoState observation;
   bool closing = true, processing = false, inputEnded = false;
-  bool acceptReconnects = false;
+  bool acceptReconnects = false, allowHevc = false;
   bool clearParametersPending = false;
   size_t inFlightBytes = 0, heldBytes = 0, heldCount = 0;
   int audioSamples = 0;
@@ -68,9 +70,10 @@ struct AirPlayVideoWorker::Impl {
     return queue.size() + heldCount + (processing ? 1 : 0) >= 256 ||
       observation.queuedBytes + bytes > 8 * 1024 * 1024;
   }
-  void enqueueSampleLocked(Kind kind, const uint8_t* bytes, size_t size, uint64_t ntp, int64_t arrivalNs = 0) {
+  void enqueueSampleLocked(Kind kind, const uint8_t* bytes, size_t size, uint64_t ntp, int64_t arrivalNs = 0,
+                           bool hevc = false) {
     if (fullLocked(size)) {errorLocked("videoQueueOverflow"); return;}
-    Event event{kind,observation.generation,ntp,{},arrivalNs};
+    Event event{kind,observation.generation,ntp,{},arrivalNs,hevc};
     event.bytes.assign(bytes,bytes+size);
     queue.push_back(std::move(event));
     observation.queuedBytes += size;
@@ -112,7 +115,10 @@ struct AirPlayVideoWorker::Impl {
     size_t minAudioFrames = fixedAudioFrames;
     std::optional<DelayTracker> audioDelay;
     bool prepared = false, draining = false, consumerConnected = false;
-    std::vector<uint8_t> sps, pps;
+    // Index 0 is the HEVC VPS. Both codecs use indices 1 and 2 for SPS/PPS.
+    using ParameterSets = std::array<std::vector<uint8_t>,3>;
+    ParameterSets sets;
+    bool hevc = false;
     std::deque<Event> pendingVideo, pendingAudio;
     auto connectionDeadline = std::chrono::steady_clock::now();
     auto avDeadline = connectionDeadline;
@@ -173,11 +179,13 @@ struct AirPlayVideoWorker::Impl {
         observation.released = false;
         observation.audioStartupTargetMs = 0;
       }
-      std::vector<uint8_t> parameters{0,0,0,1};
-      parameters.insert(parameters.end(),sps.begin(),sps.end());
-      parameters.insert(parameters.end(),{0,0,0,1});
-      parameters.insert(parameters.end(),pps.begin(),pps.end());
-      auto url = sink->start(width,height,parameters,samples);
+      std::vector<uint8_t> parameters;
+      for (const auto& set : sets) {
+        if (set.empty()) continue;
+        parameters.insert(parameters.end(),{0,0,0,1});
+        parameters.insert(parameters.end(),set.begin(),set.end());
+      }
+      auto url = sink->start(width,height,parameters,samples,hevc);
       prepared = true;
       outputAudioSamples = samples;
       minAudioFrames = fixedAudioFrames;
@@ -360,8 +368,8 @@ struct AirPlayVideoWorker::Impl {
                 release();
                 std::lock_guard lock(mutex);
                 if (clearParametersPending) {
-                  sps.clear();
-                  pps.clear();
+                  sets = {};
+                  hevc = false;
                   clearParametersPending = false;
                 }
                 if (event.generation == observation.generation && !closing) observation.phase = "waiting";
@@ -385,30 +393,34 @@ struct AirPlayVideoWorker::Impl {
                   drainAv(event.generation,samples,false);
                 }
               } else {
-                const auto units = BuzinH264::split(event.bytes);
-                bool idr = false, vcl = false, changedParameters = false;
-                auto nextSps = sps, nextPps = pps;
+                const auto units = BuzinH264::split(event.bytes, event.hevc);
+                bool keyframe = false, vcl = false, changedParameters = event.hevc != hevc;
+                auto nextSets = changedParameters ? ParameterSets{} : sets;
                 for (const auto& nal : units) {
-                  if (nal.type == 7 || nal.type == 8) {
-                    if (nal.size > 65536) throw std::invalid_argument("Unbounded H.264 parameters");
-                    auto& next = nal.type == 7 ? nextSps : nextPps;
+                  if (BuzinH264::isParameterSet(nal.type, event.hevc)) {
+                    if (nal.size > 65536) throw std::invalid_argument("Unbounded mirror parameters");
+                    auto& next = nextSets.at(nal.type - (event.hevc ? 32 : 6));
                     const std::vector<uint8_t> value(nal.bytes,nal.bytes+nal.size);
                     if (!next.empty() && next != value) changedParameters = true;
                     next = value;
                   }
-                  idr = idr || nal.type == 5; vcl = vcl || nal.type == 1 || nal.type == 5;
+                  keyframe |= BuzinH264::isKeyframe(nal.type, event.hevc);
+                  vcl |= BuzinH264::isVcl(nal.type, event.hevc);
                 }
-                if (nextSps.size()+nextPps.size()+8 > 65536) throw std::invalid_argument("Unbounded H.264 configuration");
+                if (nextSets[0].size()+nextSets[1].size()+nextSets[2].size()+(event.hevc ? 12 : 8) > 65536)
+                  throw std::invalid_argument("Unbounded mirror configuration");
                 if (changedParameters && (prepared || !pendingVideo.empty())) {
                   release();
                   std::lock_guard lock(mutex);
                   if (event.generation == observation.generation) {observation.phase = "waiting"; stopCommandLocked();}
                 }
-                sps = std::move(nextSps); pps = std::move(nextPps);
+                hevc = event.hevc;
+                sets = std::move(nextSets);
                 if (vcl) {
                   int width, height;
                   {std::lock_guard lock(mutex); width = observation.width; height = observation.height;}
-                  if (!prepared && pendingVideo.empty() && (!idr || sps.empty() || pps.empty() || !width || !height)) {
+                  const bool configured = (!hevc || !sets[0].empty()) && !sets[1].empty() && !sets[2].empty();
+                  if (!prepared && pendingVideo.empty() && (!keyframe || !configured || !width || !height)) {
                     std::lock_guard lock(mutex); ++observation.dropped;
                   } else if (samples) {
                     if (!event.ntp || (prepared && (event.ntp < epoch || ptsUs(event) < lastVideoEnd)) ||
@@ -511,7 +523,8 @@ AirPlayVideoWorker::AirPlayVideoWorker(std::function<std::unique_ptr<VideoSample
   impl->audioArrivalClock = audioArrivalClock ? std::move(audioArrivalClock) : monoNs;
 }
 AirPlayVideoWorker::~AirPlayVideoWorker() {stop();}
-void AirPlayVideoWorker::start(bool acceptReconnects, int maxFps, int startupCushionMs, int audioBufferPercentile) {
+void AirPlayVideoWorker::start(bool acceptReconnects, int maxFps, int startupCushionMs, int audioBufferPercentile,
+                               bool allowHevc) {
   if (maxFps < 1 || maxFps > 60 || startupCushionMs < 0 || startupCushionMs > 200 ||
       audioBufferPercentile < 0 || audioBufferPercentile > 100)
     throw std::invalid_argument("Invalid video startup policy");
@@ -522,6 +535,7 @@ void AirPlayVideoWorker::start(bool acceptReconnects, int maxFps, int startupCus
   impl->observation = {}; impl->observation.generation = generation; impl->observation.phase = "waiting";
   impl->command.reset(); impl->inputEnded = false; impl->closing = false; impl->audioSamples = 0;
   impl->acceptReconnects = acceptReconnects;
+  impl->allowHevc = allowHevc;
   impl->maxFps = maxFps;
   impl->startupCushionMs = startupCushionMs;
   impl->audioBufferPercentile = audioBufferPercentile;
@@ -553,10 +567,10 @@ void AirPlayVideoWorker::sample(const uint8_t* bytes, size_t size, bool h265, ui
     const auto arrivalNs = monoNs();
     std::lock_guard lock(impl->mutex);
     if (impl->closing || !impl->observation.error.empty()) return;
-    if (h265) {impl->errorLocked("unsupportedVideoCodec"); return;}
+    if (h265 && !impl->allowHevc) {impl->errorLocked("unsupportedVideoCodec"); return;}
     if (!bytes || !size || size > 2*1024*1024) {impl->errorLocked("invalidVideoSample"); return;}
     if (impl->inputEnded) {++impl->observation.dropped; return;}
-    impl->enqueueSampleLocked(Impl::Kind::Sample,bytes,size,ntp,arrivalNs);
+    impl->enqueueSampleLocked(Impl::Kind::Sample,bytes,size,ntp,arrivalNs,h265);
   } catch (...) {std::lock_guard lock(impl->mutex); impl->errorLocked("videoQueueFailure");}
 }
 void AirPlayVideoWorker::audioFormat(int codec, int samplesPerFrame) noexcept {

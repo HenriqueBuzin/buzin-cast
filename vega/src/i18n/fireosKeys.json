@@ -38,6 +38,7 @@
   "fullscreen": "cd_fullscreen",
   "mirrorCustomSize": "chip_custom",
   "mirrorHeight": "setting_resolution_height",
+  "mirrorHevc": "setting_h265",
   "mirrorMaxFps": "setting_max_fps",
   "mirrorResolution": "setting_resolution",
   "mirrorWidth": "setting_resolution_width",

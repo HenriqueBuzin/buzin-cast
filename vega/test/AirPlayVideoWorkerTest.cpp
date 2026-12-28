@@ -1,5 +1,6 @@
 #include "../kepler/turbo-modules/AirPlayVideoCallbacks.h"
 #include "../kepler/turbo-modules/AirPlayAudioFormat.h"
+#include "vega_mirror_config.h"
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -24,6 +25,8 @@ struct Trace {
   bool holdStart = false, holdAppend = false, enteredStart = false, enteredAppend = false, cancelled = false, failRelease = false;
   unsigned starts = 0, stops = 0;
   int audioSamples = 0;
+  bool hevc = false;
+  std::vector<uint8_t> parameters;
   std::thread::id owner;
   struct Sample {std::vector<uint8_t> bytes; int64_t pts, duration;};
   std::vector<Sample> samples, audio;
@@ -33,11 +36,13 @@ class Sink final : public VideoSampleSink {
   void owner() {assert(trace->owner == std::this_thread::get_id());}
 public:
   explicit Sink(std::shared_ptr<Trace> value) : trace(std::move(value)) {trace->owner = std::this_thread::get_id();}
-  std::string start(int width, int height, const std::vector<uint8_t>& parameters, int audioSamples) override {
+  std::string start(int width, int height, const std::vector<uint8_t>& parameters, int audioSamples, bool hevc) override {
     owner(); assert(width >= 16 && height >= 16 && !parameters.empty());
     std::unique_lock lock(trace->mutex);
     trace->state = {}; trace->state.released = false; trace->state.connected = true;
     trace->audioSamples = audioSamples;
+    trace->hevc = hevc;
+    trace->parameters = parameters;
     ++trace->starts; trace->cancelled = false; trace->enteredStart = true; trace->changed.notify_all();
     trace->changed.wait(lock,[&] {return !trace->holdStart || trace->cancelled;});
     if (trace->cancelled) throw std::runtime_error("Cancelled mock start");
@@ -69,13 +74,14 @@ struct Test {
   std::shared_ptr<Trace> trace = std::make_shared<Trace>();
   int64_t arrivalNs = 10000000000;
   AirPlayVideoWorker worker{[this] {return std::make_unique<Sink>(trace);}, [this] {return arrivalNs;}};
-  explicit Test(bool reconnects = false, int cushionMs = 0, int percentile = 0) {
-    worker.start(reconnects,30,cushionMs,percentile);
+  explicit Test(bool reconnects = false, int cushionMs = 0, int percentile = 0, bool hevc = false) {
+    worker.start(reconnects,30,cushionMs,percentile,hevc);
     worker.format(320,180);
   }
   template<class Function> auto inspect(Function function) {std::lock_guard lock(trace->mutex); return function(*trace);}
-  void submit(const std::vector<uint8_t>& bytes, uint64_t pts = 1000000000) {
+  void submit(const std::vector<uint8_t>& bytes, uint64_t pts = 1000000000, bool hevc = false) {
     video_decode_struct frame{}; frame.data = const_cast<uint8_t*>(bytes.data()); frame.data_len = bytes.size(); frame.ntp_time_local = pts;
+    frame.is_h265 = hevc;
     forwardAirPlayVideo(worker,&frame);
   }
   void submitAudio(std::vector<uint8_t> bytes, uint64_t pts, int codec = 4) {
@@ -94,6 +100,66 @@ struct Test {
 };
 }
 int main() {
+  {
+    // Lengths are big endian. A large SPS must not shift the following PPS.
+    std::vector<uint8_t> entry(117);
+    for (int i = 0; i < 3; ++i) {
+      const uint8_t kind = 32+i;
+      const uint8_t high = i == 1;
+      entry.insert(entry.end(), {static_cast<uint8_t>(0x80 | kind),0,1,high,3,
+                                 static_cast<uint8_t>(kind << 1),1,0x80});
+      if (high) entry.insert(entry.end(),256,0x81);
+    }
+    const uint8_t* parameters[3]{};
+    size_t lengths[3]{};
+    for (size_t n = 0; n < entry.size(); ++n)
+      assert(!vega_hevc_parameters(entry.data(), n, parameters, lengths));
+    assert(vega_hevc_parameters(entry.data(), entry.size(), parameters, lengths));
+    assert(lengths[0] == 3 && lengths[1] == 259 && lengths[2] == 3 && parameters[2][0] == 0x44);
+    for (const auto index : {117,119,120,121,122,123}) {
+      auto invalid = entry;
+      invalid[index] = 0;
+      if (index == 120) invalid[index] = 0xff;
+      assert(!vega_hevc_parameters(invalid.data(), invalid.size(), parameters, lengths));
+    }
+  }
+  {
+    Test test(true,0,0,true);
+    const std::vector<uint8_t> sets{0,0,0,1,0x40,1,0x80,0,0,0,1,0x42,1,0x81,0,0,0,1,0x44,1,0x82};
+    const std::vector<uint8_t> key{0,0,1,0x26,1,0x83}, predicted{0,0,1,0x02,1,0x80};
+    test.submit({sets.begin()+7,sets.end()},1000000000,true);
+    test.submit(key,1010000000,true);
+    await([&] {return test.worker.state().dropped == 1;});
+    test.submit({sets.begin(),sets.begin()+7},1020000000,true);
+    test.submit(predicted,1030000000,true);
+    await([&] {return test.worker.state().dropped == 2;});
+    test.submit(key,1040000000,true);
+    auto first = test.play();
+    test.submit(predicted,1080000000,true);
+    await([&] {return test.worker.state().accepted == 2;});
+    test.inspect([&](Trace& trace) {
+      assert(trace.starts == 1 && trace.hevc && trace.parameters == sets);
+      assert(trace.samples[0].bytes == key && trace.samples[1].pts == 40000);
+    });
+    // A normal flush retains the negotiated codec and configuration.
+    test.worker.flush();
+    test.submit({0,0,1,0x2a,1,0x84},1100000000,true);
+    auto resumed = test.play();
+    assert(resumed.generation > first.generation);
+    // A reconnect must negotiate parameter sets again, and may select AVC.
+    test.worker.disconnect();
+    test.worker.format(320,180);
+    test.submit(key,2000000000,true);
+    await([&] {return test.worker.state().dropped == 3;});
+    test.submit(initial(),2030000000);
+    assert(test.play().generation > resumed.generation);
+    test.inspect([](Trace& trace) {assert(trace.starts == 3 && !trace.hevc && trace.parameters == config);});
+  }
+  {
+    Test test(false,0,0,true);
+    test.submit({0,0,0,1,0x40,0,0x80},1000000000,true);
+    await([&] {return !test.worker.healthy() && test.worker.state().released;});
+  }
   {
     Test test(false,80,95);
     constexpr uint64_t start = 1000000000;

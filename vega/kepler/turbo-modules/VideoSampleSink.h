@@ -11,7 +11,7 @@ class VideoSampleSink {
 public:
   virtual ~VideoSampleSink() = default;
   virtual std::string start(int width, int height, const std::vector<uint8_t>& parameterSets,
-                            int audioSamplesPerFrame = 0) = 0;
+                            int audioSamplesPerFrame = 0, bool hevc = false) = 0;
   virtual void append(const std::vector<uint8_t>& sample, int64_t ptsUs, int64_t dtsUs, int64_t durationUs) = 0;
   virtual void appendAudio(const std::vector<uint8_t>& sample, int64_t ptsUs) = 0;
   virtual void appendInitialStill(const std::vector<uint8_t>& sample, int64_t ptsUs) {append(sample, ptsUs, ptsUs, 1);}

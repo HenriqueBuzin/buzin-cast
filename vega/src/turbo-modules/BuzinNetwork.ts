@@ -21,10 +21,12 @@ export interface BuzinNetwork extends KeplerTurboModule {
   setExperienceProfile: (profile: string) => void;
   getMirrorVideoOverride: () => string;
   setMirrorVideoOverride: (width: number, height: number, fps: number) => void;
+  getMirrorHevcEnabled: () => boolean;
+  setMirrorHevcEnabled: (enabled: boolean) => void;
   getVideoMargin: () => number;
   setVideoMargin: (percent: number) => void;
-  startAirPlayVideo: (width: number, height: number, fps: number) => number;
-  startAirPlayCombined: (width: number, height: number, fps: number) => number;
+  startAirPlayVideo: (width: number, height: number, fps: number, hevc: boolean) => number;
+  startAirPlayCombined: (width: number, height: number, fps: number, hevc: boolean) => number;
   startRelayReceiver: () => string;
   getRelayReceiverState: () => string;
   pollRelayCommand: () => string;

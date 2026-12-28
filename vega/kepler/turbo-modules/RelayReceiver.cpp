@@ -35,7 +35,6 @@ public:
   explicit Feeder(AirPlayVideoWorker& worker) : worker(worker) {}
 
   void handle(Packet packet) {
-    if (packet.hevc) throw std::invalid_argument("Vega relay requires H.264");
     if (started) {
       feed(packet);
       return;
@@ -105,10 +104,10 @@ private:
         Epoch - (origin - packet.timestamp);
     if (packet.kind == Packet::Kind::Video) {
       worker.format(packet.width, packet.height);
-      worker.sample(packet.data.data(), packet.data.size(), false, time);
+      worker.sample(packet.data.data(), packet.data.size(), packet.hevc, time);
       return;
     }
-    // Late audio announces the track to the muxer, which restarts at the next IDR.
+    // Late audio announces the track to the muxer, which restarts at the next keyframe.
     if (!encoder) enableAudio();
     auto ticks = static_cast<int64_t>(time / NsPerSecond * Rate +
         (time % NsPerSecond * Rate + NsPerSecond / 2) / NsPerSecond);
@@ -126,12 +125,14 @@ private:
 RelayReceiver::RelayReceiver() : video([] {return std::make_unique<Fmp4VideoOutput>();}) {}
 RelayReceiver::~RelayReceiver() {stop();}
 
-RelayReceiver::Endpoint RelayReceiver::start() {
+RelayReceiver::Endpoint RelayReceiver::start() {return start(LocalTransfer::listen);}
+
+RelayReceiver::Endpoint RelayReceiver::start(int (&openListener)(std::string&)) {
   stop();
   Endpoint endpoint;
   endpoint.code = pairingCode();
-  LocalTransfer::Socket listener{LocalTransfer::listen(endpoint.address)};
-  video.start();
+  LocalTransfer::Socket listener{openListener(endpoint.address)};
+  video.start(false, 30, 0, 0, true);
   active = true;
   phase = Phase::Waiting;
   try {

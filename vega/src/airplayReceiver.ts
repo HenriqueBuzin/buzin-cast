@@ -6,6 +6,7 @@ import {createPlaybackSession, PlaybackSnapshot, VideoControls} from './playback
 import {number, object, playRequest} from './fcastProtocol';
 import {chooseMirrorVideoMode, isExperienceProfile, readMirrorVideoOverride} from './experienceProfiles';
 import type {MirrorVideoMode} from './experienceProfiles';
+import {supportsHevcMode} from './mediaCapabilities';
 import type {ReceiverSlot} from './receiverHub';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
@@ -117,8 +118,13 @@ export function createAirPlayReceiver(
         const selected = Network.getExperienceProfile();
         mirrorMode = chooseMirrorVideoMode(isExperienceProfile(selected) ? selected : 'default', readMirrorVideoOverride());
         const {width, height, fps} = mirrorMode;
-        port = combined ? Network.startAirPlayCombined(width, height, fps)
-          : Network.startAirPlayVideo(width, height, fps);
+        // Keep H.264 available at the negotiated size even if HEVC is requested.
+        let hevc = false;
+        try {
+          hevc = Network.getMirrorHevcEnabled() === true && supportsHevcMode(mirrorMode);
+        } catch { /* An unavailable preference or decoder query leaves H.264 only. */ }
+        port = combined ? Network.startAirPlayCombined(width, height, fps, hevc)
+          : Network.startAirPlayVideo(width, height, fps, hevc);
       } else {
         port = Network.startAirPlayUrl();
       }

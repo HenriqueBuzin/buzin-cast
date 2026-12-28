@@ -7,6 +7,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
     getReceiverProtocols: jest.fn(() => 0), setReceiverProtocols: jest.fn(),
+    getMirrorHevcEnabled: jest.fn(() => false), setMirrorHevcEnabled: jest.fn(),
     getAirPlayPort: jest.fn(() => 0), setAirPlayPort: jest.fn(),
     getAirPlayAutoFullscreen: jest.fn(() => true), setAirPlayAutoFullscreen: jest.fn(),
     getAllowNewAirPlaySender: jest.fn(() => true), setAllowNewAirPlaySender: jest.fn(),
@@ -166,4 +167,39 @@ test('salva a recuperação de rede e restaura seu valor ao abrir Configuraçõe
   expect(reopened.getByRole('switch', {name}).props.accessibilityState.checked).toBe(false);
   fireEvent.press(reopened.getByRole('switch', {name}));
   expect(Network.setNetworkRecovery).toHaveBeenLastCalledWith(true);
+});
+
+test('H.265 começa desligado, explica o uso no próximo espelhamento e preserva a escolha entre sessões', () => {
+  const settings = () => render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const screen = settings();
+  const name = 'H.265 (HEVC)';
+  const hevc = () => screen.getByRole('switch', {name});
+  expect(hevc().props.accessibilityState.checked).toBe(false);
+  expect(hevc().props.accessibilityHint).toContain('H.264');
+  fireEvent(hevc(), 'focus');
+  expect(screen.getByText(/próximo espelhamento AirPlay/)).toBeTruthy();
+  fireEvent.press(hevc());
+  expect(Network.setMirrorHevcEnabled).toHaveBeenCalledWith(true);
+  expect(hevc().props.accessibilityState.checked).toBe(true);
+  jest.mocked(Network.setMirrorHevcEnabled).mockImplementationOnce(() => {throw new Error('disk full');});
+  fireEvent.press(hevc());
+  expect(screen.getByText('Não foi possível salvar a preferência.')).toBeTruthy();
+  expect(hevc().props.accessibilityState.checked).toBe(true);
+  screen.unmount();
+  jest.mocked(Network.getMirrorHevcEnabled).mockReturnValueOnce(true);
+  const reopened = settings();
+  expect(reopened.getByRole('switch', {name}).props.accessibilityState.checked).toBe(true);
+  fireEvent.press(reopened.getByRole('switch', {name}));
+  expect(Network.setMirrorHevcEnabled).toHaveBeenLastCalledWith(false);
+  expect(reopened.getByRole('switch', {name}).props.accessibilityState.checked).toBe(false);
+});
+
+test('erro ao ler a preferência de H.265 desativa apenas essa opção', () => {
+  jest.mocked(Network.getMirrorHevcEnabled).mockImplementationOnce(() => {throw new Error('unavailable');});
+  const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const option = screen.getByRole('switch', {name: 'H.265 (HEVC)'});
+  expect(option.props.accessibilityState).toMatchObject({disabled: true, checked: false});
+  fireEvent.press(option);
+  expect(Network.setMirrorHevcEnabled).not.toHaveBeenCalled();
+  expect(screen.getByRole('switch', {name: 'Iniciar ao abrir o app'}).props.accessibilityState.disabled).toBe(false);
 });

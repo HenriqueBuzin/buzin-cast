@@ -43,6 +43,9 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   const [allowNewSender, setAllowNewSender] = useState<boolean | null>(() => {
     try {return Network.getAllowNewAirPlaySender();} catch {return null;}
   });
+  const [mirrorHevc, setMirrorHevc] = useState<boolean | null>(() => {
+    try {return Network.getMirrorHevcEnabled();} catch {return null;}
+  });
   const [protocols, setProtocols] = useState(readReceiverProtocols);
   const [profile, setProfile] = useState<ExperienceProfile | null>(() => {
     try {
@@ -89,6 +92,11 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
       hint: t('allowNewAirPlaySenderHelp'),
       save: (enabled: boolean) => {Network.setAllowNewAirPlaySender(enabled); setAllowNewSender(enabled);},
     },
+    {
+      id: 'mirrorHevc', label: t('mirrorHevc'), value: mirrorHevc,
+      hint: t('mirrorHevcHelp'),
+      save: (enabled: boolean) => {Network.setMirrorHevcEnabled(enabled); setMirrorHevc(enabled);},
+    },
   ];
 
   /* eslint-disable no-bitwise -- Each listener owns one bit in the saved mask. */
@@ -108,7 +116,7 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   }));
   /* eslint-enable no-bitwise */
 
-  const protocolHint = protocolSwitches.find(item => item.id === focus)?.hint;
+  const focusHint = focus === 'mirrorHevc' ? t('mirrorHevcHelp') : protocolSwitches.find(item => item.id === focus)?.hint;
 
   function renderSwitch({id, label, hint, value, save}: typeof switches[number]) {
     return (
@@ -219,7 +227,7 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
         <Text style={styles.text}>{t('receivers')}</Text>
         <View style={styles.actions}>{protocolSwitches.map(renderSwitch)}</View>
       </ScrollView>
-      <Text style={styles.text} aria-live="polite">{message ? t(message) : protocolHint}</Text>
+      <Text style={styles.text} aria-live="polite">{message ? t(message) : focusHint}</Text>
       <View style={styles.actions}>
         {actions.map(({id, label, hint, onPress}) => (
           <TvButton

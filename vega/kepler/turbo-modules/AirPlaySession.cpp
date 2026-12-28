@@ -40,6 +40,7 @@ struct AirPlaySession::Impl {
   playback_info_t playback{};
   std::condition_variable playbackChanged;
   bool urlActive = false, closing = false;
+  bool allowHevc = false;
   double requestedVolumeDb = 0;
   bool volumePending = false;
   std::atomic<bool> failed{false};
@@ -162,6 +163,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   impl->loopbackOnly = loopbackOnly;
   impl->audio = audio;
   impl->video = video;
+  impl->allowHevc = video && options.hevc;
   raop_callbacks_t callbacks{};
   callbacks.cls = impl.get();
   callbacks.mirror_end_on_eof = video != nullptr;
@@ -196,6 +198,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.video_set_codec = [](void* cls, video_codec_t codec) {
     const auto& state = Impl::self(cls);
+    if (codec == VIDEO_CODEC_H265) return state.allowHevc ? 0 : -1;
     return (state.video || !state.audio) && codec == VIDEO_CODEC_H264 ? 0 : -1;
   };
   callbacks.video_report_size = [](void* cls, float*, float*, float* width, float* height) {
@@ -373,7 +376,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     // Startup of either worker is covered by the same rollback as transport.
     if (audio && video) impl->route.emplace(*audio, *video);
     if (audio) audio->start();
-    if (video) video->start(true, options.fps, options.startupCushionMs, options.audioBufferPercentile);
+    if (video) video->start(true, options.fps, options.startupCushionMs, options.audioBufferPercentile, impl->allowHevc);
     impl->receiver = raop_init(&callbacks);
     if (!impl->receiver || raop_init2(impl->receiver, allowNewSender ? 1 : 0, identity.c_str(), keyPath.c_str()) != 0)
       throw std::runtime_error("Could not initialize AirPlay session");
@@ -399,6 +402,8 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
       dnssd_set_airplay_features(impl->discovery, 4, 1);
     }
     if (advertiseMirror) {
+      // SupportsScreenMultiCodec. Senders may still select H.264.
+      if (impl->allowHevc) dnssd_set_airplay_features(impl->discovery, 42, 1);
       // H.264 mirroring, audio, FairPlay, and legacy pairing.
       for (int bit : {7, 9, 12, 14, 18, 19, 20, 21, 22, 27, 30})
         dnssd_set_airplay_features(impl->discovery, bit, 1);

@@ -30,9 +30,10 @@ def main():
     parser.add_argument('--transport-only', action='store_true', help='Verify progressive transport/lifecycle; does not validate rendered frames')
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--mirror', action='store_true', help='Pass a fixture with a public test key through the native loopback TCP/AES-CTR mirror parser, without FairPlay negotiation')
-    modes.add_argument('--alac-conversion', action='store_true', help='Feed ALAC and H.264 callbacks to the production AAC-LC conversion and HTTP output')
+    modes.add_argument('--alac-conversion', action='store_true', help='Feed ALAC and video callbacks to the production AAC-LC conversion and HTTP output')
     modes.add_argument('--static-mirror', action='store_true', help='Play one mirror picture with audio before video frames resume')
-    parser.add_argument('--recording', action='store_true', help='Save the live ALAC/H.264 output and verify the recording library')
+    parser.add_argument('--recording', action='store_true', help='Save the live ALAC/video output and verify the recording library')
+    parser.add_argument('--hevc', action='store_true', help='Use low-delay H.265 for --mirror or --recording')
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--runner', type=Path, required=True)
     parser.add_argument('--profile', choices=['baseline', 'high'], default='baseline')
@@ -42,12 +43,14 @@ def main():
         parser.error('Only VVD is allowed')
     if args.recording and not args.alac_conversion:
         parser.error('--recording requires --alac-conversion')
+    if args.hevc and (not (args.mirror or args.recording) or args.profile != 'baseline'):
+        parser.error('--hevc requires --mirror or --recording without an AVC profile')
     args.output.mkdir(parents=True, exist_ok=True)
     sdk = shutil.which('vega')
     history, forwards, cycles, recordings = [], [], [], []
     with_audio = args.alac_conversion or args.static_mirror
     result = {'passed': False, 'physicalValidation': False, 'transportOnly': args.transport_only, 'visualValidation': False,
-              'staticMirror': args.static_mirror,
+              'staticMirror': args.static_mirror, 'hevc': args.hevc,
               'encryptedMirrorLoopback': args.mirror, 'fairPlayNegotiation': False, 'alacConversion': with_audio}
     producer = log = client = None
 
@@ -105,7 +108,7 @@ def main():
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
         _, fixture, frame_count = make_fixture(args.output, args.profile, True,
-                                               static_until_ms=6000 if args.static_mirror else None)
+                                               static_until_ms=6000 if args.static_mirror else None, hevc=args.hevc)
         if with_audio:
             fixture, _, audio_packets = append_audio_fixture(args.output, fixture, 'alac-aac')
             mode = '--av-transcode-record' if args.recording else '--av-transcode-serve'
@@ -113,6 +116,8 @@ def main():
                 mode = '--av-static-serve'
         else:
             mode = '--mirror-serve' if args.mirror else '--serve'
+        if args.hevc:
+            mode += '-hevc'
         if COMPONENT in shell('vlcm', 'list', '--app-id', COMPONENT):
             shell('vlcm', 'terminate-app', '--pkg-id', 'com.buzincast.tv')
         run('run-app', str(args.vpkg.resolve()), COMPONENT, '-d', args.serial, timeout=120)
@@ -191,7 +196,7 @@ def main():
                     'ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,codec_type:format=duration',
                     '-of', 'json', str(copied)], timeout=20))
                 codecs = {track['codec_type']: track['codec_name'] for track in tracks['streams']}
-                if codecs != {'video': 'h264', 'audio': 'aac'} or float(tracks['format']['duration']) <= 0.25:
+                if codecs != {'video': 'hevc' if args.hevc else 'h264', 'audio': 'aac'} or float(tracks['format']['duration']) <= 0.25:
                     raise RuntimeError('Saved recording lacks a usable A/V timeline')
                 subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(copied), '-f', 'null', '-'],
                                check=True, timeout=20)
@@ -227,7 +232,8 @@ def main():
             shell('inputd-cli', 'button_press', 'KEY_ENTER')
             wait_export_listener(baseline, False)
             result['recordingExportListener'] = True
-        result.update(passed=True, nativeCallbackWorker=True, profile=args.profile, cycles=cycles)
+        result.update(passed=True, nativeCallbackWorker=True,
+                      profile='hevc-main' if args.hevc else args.profile, cycles=cycles)
         print(json.dumps(result, indent=2))
     except Exception as error:
         result['error'] = str(error)

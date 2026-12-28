@@ -16,7 +16,8 @@ public:
   void stop() noexcept;
   void endSource() noexcept;
   void video(int width, int height, const std::vector<uint8_t>& config, int audioSamples,
-             const std::vector<uint8_t>& bytes, int64_t pts, int64_t dts, int64_t duration) noexcept;
+             const std::vector<uint8_t>& bytes, int64_t pts, int64_t dts, int64_t duration,
+             bool hevc = false) noexcept;
   void audio(const std::vector<uint8_t>& bytes, int64_t pts) noexcept;
   std::vector<Entry> list() const;
   std::string path(const std::string& name) const;

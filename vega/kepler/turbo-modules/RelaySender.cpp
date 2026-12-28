@@ -187,28 +187,29 @@ std::string RelaySender::state() const {
 }
 
 void RelaySender::video(int width, int height, const std::vector<uint8_t>& config,
-                        const std::vector<uint8_t>& sample, int64_t ptsUs) noexcept {
+                        const std::vector<uint8_t>& sample, int64_t ptsUs, bool hevc) noexcept {
   if (!impl->canQueue()) return;
   std::lock_guard lock(impl->mutex);
   if (!impl->canQueue()) return;
   try {
     BuzinRelay::Bytes data;
     if (!impl->primed) {
-      bool idr = false, sps = false, pps = false;
-      for (const auto& nal : BuzinH264::split(sample)) {
-        idr |= nal.type == 5;
-        sps |= nal.type == 7;
-        pps |= nal.type == 8;
+      bool keyframe = false, vps = !hevc, sps = false, pps = false;
+      for (const auto& nal : BuzinH264::split(sample, hevc)) {
+        keyframe |= BuzinH264::isKeyframe(nal.type, hevc);
+        vps |= nal.type == 32;
+        sps |= nal.type == (hevc ? 33 : 7);
+        pps |= nal.type == (hevc ? 34 : 8);
       }
-      if (!idr) return;
-      if (!sps || !pps) data = config;
+      if (!keyframe) return;
+      if (!vps || !sps || !pps) data = config;
       impl->firstVideoPts = ptsUs;
       impl->primed = true;
       impl->phase = Impl::Phase::Sending;
     }
     if (data.size() + sample.size() > 2 * 1024 * 1024) throw std::runtime_error("Relay video access unit too large");
     data.insert(data.end(), sample.begin(), sample.end());
-    impl->enqueue({{Packet::Kind::Video, timestamp(ptsUs), width, height, false, std::move(data)}});
+    impl->enqueue({{Packet::Kind::Video, timestamp(ptsUs), width, height, hevc, std::move(data)}});
   } catch (...) {impl->failLocked();}
 }
 

@@ -35,9 +35,9 @@ struct AirPlayMirrorProbe::Impl {
   const std::vector<AirPlayVideoFixtureFrame>& frames;
   std::vector<std::vector<uint8_t>> expected, wire;
   std::vector<bool> configurationFrame;
-  std::vector<uint8_t> avcc;
+  std::vector<uint8_t> configurationPacket;
   const int width, height;
-  const bool disconnectOnEof;
+  const bool disconnectOnEof, hevc;
   std::unique_ptr<logger_t,decltype(&logger_destroy)> logger{nullptr,logger_destroy};
   std::unique_ptr<raop_ntp_t,decltype(&raop_ntp_destroy)> ntp{nullptr,raop_ntp_destroy};
   std::unique_ptr<raop_rtp_mirror_t,decltype(&raop_rtp_mirror_destroy)> mirror{nullptr,raop_rtp_mirror_destroy};
@@ -51,8 +51,8 @@ struct AirPlayMirrorProbe::Impl {
   std::atomic<uint64_t> received{0}, timed{0}, fragmentedWrites{0};
   std::thread timing;
   Impl(AirPlayVideoWorker& output, int w, int h, const std::vector<AirPlayVideoFixtureFrame>& input,
-       bool disconnectOnEof)
-    : worker(output), frames(input), width(w), height(h), disconnectOnEof(disconnectOnEof) {}
+       bool disconnectOnEof, bool hevc)
+    : worker(output), frames(input), width(w), height(h), disconnectOnEof(disconnectOnEof), hevc(hevc) {}
   ~Impl() {
     closing = true;
     mirror.reset(); ntp.reset();
@@ -63,17 +63,43 @@ struct AirPlayMirrorProbe::Impl {
   void prepare(const std::vector<uint8_t>& configuration) {
     if (frames.empty() || frames.size() > 600 || configuration.size() > 65536 ||
         width < 16 || width > 3840 || height < 16 || height > 2160) throw std::invalid_argument("Invalid mirror fixture");
-    std::vector<uint8_t> sps, pps, prefix;
-    for (const auto& nal : BuzinH264::split(configuration)) {
-      auto* parameter = nal.type == 7 ? &sps : nal.type == 8 ? &pps : nullptr;
+    std::vector<uint8_t> vps, sps, pps, prefix;
+    auto parameterFor = [&](int type) -> std::vector<uint8_t>* {
+      if (!BuzinH264::isParameterSet(type, hevc)) return nullptr;
+      if (type == 32) return &vps;
+      return type == 7 || type == 33 ? &sps : &pps;
+    };
+    for (const auto& nal : BuzinH264::split(configuration, hevc)) {
+      auto* parameter = parameterFor(nal.type);
       if (!parameter || !parameter->empty() || nal.size > 32767) throw std::invalid_argument("Invalid mirror fixture parameters");
       parameter->assign(nal.bytes,nal.bytes+nal.size); appendNal(prefix,nal);
     }
-    if (sps.size() < 4 || pps.empty()) throw std::invalid_argument("Missing mirror fixture parameters");
-    avcc = {1,sps[1],sps[2],sps[3],0xff,0xe1,static_cast<uint8_t>(sps.size()>>8),static_cast<uint8_t>(sps.size())};
-    avcc.insert(avcc.end(),sps.begin(),sps.end()); avcc.push_back(1);
-    avcc.push_back(static_cast<uint8_t>(pps.size()>>8)); avcc.push_back(static_cast<uint8_t>(pps.size()));
-    avcc.insert(avcc.end(),pps.begin(),pps.end());
+    if (sps.size() < 4 || pps.empty() || (hevc && vps.empty()))
+      throw std::invalid_argument("Missing mirror fixture parameters");
+    auto& record = configurationPacket;
+    auto add = [&](const std::vector<uint8_t>& bytes) {
+      record.push_back(static_cast<uint8_t>(bytes.size() >> 8));
+      record.push_back(static_cast<uint8_t>(bytes.size()));
+      record.insert(record.end(),bytes.begin(),bytes.end());
+    };
+    if (hevc) {
+      // Mirror video sample entry. UxPlay reads the hvc1 tag and the three
+      // arrays after the 23-byte HEVC configuration header at byte 94.
+      record.resize(117);
+      std::memcpy(record.data()+4, "hvc1", 4);
+      record[94] = 1;
+      record[115] = 3;
+      record[116] = 3;
+      for (const auto* parameter : {&vps, &sps, &pps}) {
+        record.insert(record.end(), {static_cast<uint8_t>(0x80 | (parameter->front() >> 1)), 0, 1});
+        add(*parameter);
+      }
+    } else {
+      record = {1,sps[1],sps[2],sps[3],0xff,0xe1};
+      add(sps);
+      record.push_back(1);
+      add(pps);
+    }
     size_t total = 0;
     uint32_t previous = 0;
     for (size_t i=0; i<frames.size(); ++i) {
@@ -82,16 +108,16 @@ struct AirPlayMirrorProbe::Impl {
       previous = frame.pts;
       std::vector<uint8_t> packet, canonical;
       bool parameters = i == 0, idr = false;
-      for (const auto& nal : BuzinH264::split(frame.data)) {
-        if (nal.type == 7 || nal.type == 8) {
-          const auto& reference = nal.type == 7 ? sps : pps;
+      for (const auto& nal : BuzinH264::split(frame.data, hevc)) {
+        if (const auto* parameter = parameterFor(nal.type)) {
+          const auto& reference = *parameter;
           if (nal.size != reference.size() || std::memcmp(nal.bytes,reference.data(),nal.size)) throw std::invalid_argument("Unexpected mirror fixture format change");
           parameters = true; continue;
         }
-        idr = idr || nal.type == 5;
+        idr |= BuzinH264::isKeyframe(nal.type, hevc);
         big32(packet,nal.size); packet.insert(packet.end(),nal.bytes,nal.bytes+nal.size); appendNal(canonical,nal);
       }
-      if (packet.size() < 16 || packet.size() > 2*1024*1024 || (parameters && !idr)) throw std::invalid_argument("Expected bounded mirror IDR configuration");
+      if (packet.size() < 16 || packet.size() > 2*1024*1024 || (parameters && !idr)) throw std::invalid_argument("Expected bounded mirror keyframe configuration");
       if (parameters) canonical.insert(canonical.begin(),prefix.begin(),prefix.end());
       expected.push_back(std::move(canonical)); wire.push_back(std::move(packet)); configurationFrame.push_back(parameters);
     }
@@ -112,7 +138,7 @@ struct AirPlayMirrorProbe::Impl {
     callbacks.video_process = [](void* cls,raop_ntp_t*,video_decode_struct* frame) {
       auto& self = *static_cast<Impl*>(cls);
       const auto index = self.received.load();
-      if (!frame || index >= self.expected.size() || frame->is_h265 || !frame->data || frame->data_len <= 0 ||
+      if (!frame || index >= self.expected.size() || bool(frame->is_h265) != self.hevc || !frame->data || frame->data_len <= 0 ||
           static_cast<size_t>(frame->data_len) != self.expected[index].size() ||
           std::memcmp(frame->data,self.expected[index].data(),self.expected[index].size())) {self.mismatch = true; return;}
       const auto expectedTime = raop_ntp_timestamp_to_nano_seconds(fixedNtp(self.ntpBase+uint64_t(self.frames[index].pts)*1000000),false);
@@ -122,7 +148,9 @@ struct AirPlayMirrorProbe::Impl {
     callbacks.video_report_size = [](void* cls,float*,float*,float* width,float* height) {
       forwardAirPlayVideoSize(static_cast<Impl*>(cls)->worker,width,height);
     };
-    callbacks.video_set_codec = [](void*,video_codec_t codec) {return codec == VIDEO_CODEC_H264 ? 0 : -1;};
+    callbacks.video_set_codec = [](void* cls,video_codec_t codec) {
+      return codec == (static_cast<Impl*>(cls)->hevc ? VIDEO_CODEC_H265 : VIDEO_CODEC_H264) ? 0 : -1;
+    };
     callbacks.video_pause = [](void*) {};
     callbacks.video_resume = [](void*) {};
     callbacks.video_reset = [](void* cls,reset_type_t) {static_cast<Impl*>(cls)->worker.flush();};
@@ -201,19 +229,21 @@ struct AirPlayMirrorProbe::Impl {
 };
 AirPlayMirrorProbe::AirPlayMirrorProbe(AirPlayVideoWorker& worker, int width, int height,
     const std::vector<uint8_t>& configuration, const std::vector<AirPlayVideoFixtureFrame>& frames,
-    bool disconnectOnEof)
-  : impl(std::make_unique<Impl>(worker,width,height,frames,disconnectOnEof)) {impl->prepare(configuration); impl->initialize();}
+    bool disconnectOnEof, bool hevc)
+  : impl(std::make_unique<Impl>(worker,width,height,frames,disconnectOnEof,hevc)) {impl->prepare(configuration); impl->initialize();}
 AirPlayMirrorProbe::~AirPlayMirrorProbe() = default;
 void AirPlayMirrorProbe::send(size_t index) {
   if (index != impl->nextFrame || index >= impl->frames.size() || impl->released) throw std::invalid_argument("Expected sequential mirror fixture frame");
   const auto timestamp = impl->ntpBase+uint64_t(impl->frames[index].pts)*1000000;
   if (impl->configurationFrame[index]) {
-    auto packet = impl->header(impl->avcc.size(),1,timestamp); packet[6] = 0x16; packet[7] = 1;
+    auto packet = impl->header(impl->configurationPacket.size(),1,timestamp);
+    packet[6] = impl->hevc ? 0x1e : 0x16;
+    packet[7] = 1;
     for (const auto offset : {16,40,56}) {
       const float width = impl->width, height = impl->height;
       std::memcpy(packet.data()+offset,&width,4); std::memcpy(packet.data()+offset+4,&height,4);
     }
-    packet.insert(packet.end(),impl->avcc.begin(),impl->avcc.end()); impl->transmit(packet);
+    packet.insert(packet.end(),impl->configurationPacket.begin(),impl->configurationPacket.end()); impl->transmit(packet);
   }
   const auto& frame = impl->wire[index];
   auto packet = impl->header(frame.size(),0,timestamp); packet[5] = impl->frames[index].keyframe ? 0x10 : 0;

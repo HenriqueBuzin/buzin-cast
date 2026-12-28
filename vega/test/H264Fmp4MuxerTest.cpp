@@ -1,4 +1,5 @@
 #include "../kepler/turbo-modules/H264Fmp4Muxer.h"
+#include "../kepler/turbo-modules/H264AnnexB.h"
 #include "../kepler/turbo-modules/AlacAacTranscoder.h"
 #include <algorithm>
 #include <cassert>
@@ -6,6 +7,12 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+extern "C" {
+#include <libavcodec/avcodec.h>
+#include <libavformat/avformat.h>
+#include <libavutil/imgutils.h>
+#include <libavutil/intreadwrite.h>
+}
 
 const std::vector<uint8_t> parameters{0,0,0,1,0x67,0x42,0xc0,0x0c,0xda,0x05,0x06,0x7e,0x7c,0x04,0x40,0,0,3,0,0x40,0,0,7,0x83,0xc5,0x0a,0xa8,0,0,0,1,0x68,0xce,0x0f,0xc8};
 const std::vector<uint8_t> idr{0,0,0,1,0x65,0x88,0x84};
@@ -26,6 +33,145 @@ uint64_t readBigEndian(const std::vector<uint8_t>& output, size_t offset, size_t
   uint64_t value = 0;
   for (size_t i = 0; i < width; ++i) value = (value << 8) | output[offset+i];
   return value;
+}
+
+// Decode both the original Annex B fixture and the emitted MP4 with the
+// pinned host build. The receiver itself only needs the MOV muxer.
+std::vector<uint8_t> decodeHevc(const char* path, bool mp4, bool audio = false) {
+  AVFormatContext* input = nullptr;
+  assert(avformat_open_input(&input,path,nullptr,nullptr) == 0);
+  assert(avformat_find_stream_info(input,nullptr) >= 0);
+  assert(input->nb_streams == (audio ? 2u : 1u));
+  if (audio) assert(input->streams[1]->codecpar->codec_id == AV_CODEC_ID_AAC);
+  const auto* stream = input->streams[0];
+  assert(stream->codecpar->codec_id == AV_CODEC_ID_HEVC);
+  if (mp4) {
+    assert(stream->codecpar->codec_tag == MKTAG('h','v','c','1'));
+    assert(stream->codecpar->extradata_size > 23 && stream->codecpar->extradata[0] == 1);
+    assert((stream->codecpar->extradata[21] & 3) == 3);
+    assert(stream->codecpar->extradata[22] == 3); // VPS, SPS and PPS arrays
+  }
+  const auto* codec = avcodec_find_decoder(AV_CODEC_ID_HEVC);
+  AVCodecContext* decoder = avcodec_alloc_context3(codec);
+  assert(codec && decoder && avcodec_parameters_to_context(decoder,stream->codecpar) == 0);
+  decoder->thread_count = 1;
+  decoder->err_recognition = AV_EF_EXPLODE;
+  assert(avcodec_open2(decoder,codec,nullptr) == 0);
+  AVFrame* frame = av_frame_alloc();
+  AVPacket* packet = av_packet_alloc();
+  assert(frame && packet);
+  constexpr int frameSize = 64*48*3/2;
+  std::vector<uint8_t> pixels;
+  auto decode = [&](AVPacket* sample) {
+    assert(avcodec_send_packet(decoder,sample) == 0);
+    for (;;) {
+      const int result = avcodec_receive_frame(decoder,frame);
+      if (result == AVERROR(EAGAIN) || result == AVERROR_EOF) break;
+      assert(result == 0 && frame->width == 64 && frame->height == 48 && frame->format == AV_PIX_FMT_YUV420P);
+      const auto offset = pixels.size();
+      pixels.resize(offset + frameSize);
+      assert(av_image_copy_to_buffer(pixels.data()+offset,frameSize,frame->data,frame->linesize,
+                                     AV_PIX_FMT_YUV420P,64,48,1) == frameSize);
+    }
+  };
+  int index = 0;
+  while (av_read_frame(input,packet) == 0) {
+    if (packet->stream_index == 0) {
+      if (mp4) {
+        assert(packet->pts == packet->dts && av_rescale_q(packet->pts,stream->time_base,{1,1000000}) == index*40000);
+        assert(bool(packet->flags & AV_PKT_FLAG_KEY) == (index == 0 || index == 5));
+        // hvc1 carries its VPS/SPS/PPS only in hvcC, including at the CRA.
+        for (int pos = 0; pos < packet->size;) {
+          assert(pos + 4 <= packet->size);
+          const uint32_t length = AV_RB32(packet->data+pos);
+          pos += 4;
+          assert(length >= 3 && length <= static_cast<uint32_t>(packet->size-pos));
+          const int type = (packet->data[pos] >> 1) & 63;
+          assert(type < 32 || type > 34);
+          pos += length;
+        }
+      }
+      decode(packet);
+      ++index;
+    }
+    av_packet_unref(packet);
+  }
+  decode(nullptr);
+  assert(index == 10 && pixels.size() == 10*frameSize);
+  av_packet_free(&packet);
+  av_frame_free(&frame);
+  avcodec_free_context(&decoder);
+  avformat_close_input(&input);
+  return pixels;
+}
+
+void verifyHevc(const char* input, const std::string& outputStem) {
+  std::ifstream fixture(input,std::ios::binary);
+  const std::vector<uint8_t> stream{std::istreambuf_iterator<char>(fixture),{}};
+  std::vector<std::vector<uint8_t>> frames;
+  std::vector<uint8_t> config;
+  for (const auto& nal : BuzinH264::split(stream,true)) {
+    if (nal.type == 35) frames.emplace_back(); // fixture has one AUD per frame
+    assert(!frames.empty());
+    auto append = [&](std::vector<uint8_t>& dst) {
+      dst.insert(dst.end(),{0,0,0,1});
+      dst.insert(dst.end(),nal.bytes,nal.bytes+nal.size);
+    };
+    if (frames.size() == 1 && BuzinH264::isParameterSet(nal.type,true)) append(config);
+    append(frames.back());
+  }
+  assert(frames.size() == 10);
+  assert(BuzinH264::split(frames[0],true).back().type == 20);
+  assert(BuzinH264::split(frames[5],true).back().type == 21);
+  const auto sets = BuzinH264::split(config,true);
+  assert(sets.size() == 3 && sets[0].type == 32 && sets[1].type == 33 && sets[2].type == 34);
+  const auto ignore = [](const uint8_t*,size_t) {};
+  for (const auto& set : sets) {
+    const auto offset = set.bytes - config.data();
+    auto missing = config;
+    missing.erase(missing.begin()+offset-4,missing.begin()+offset+set.size);
+    refuses([&] {H264Fmp4Muxer mux(64,48,missing,ignore,0,false,true);});
+    auto truncated = config;
+    truncated.erase(truncated.begin()+offset+3,truncated.begin()+offset+set.size);
+    refuses([&] {H264Fmp4Muxer mux(64,48,truncated,ignore,0,false,true);});
+  }
+  refuses([&] {H264Fmp4Muxer mux(64,48,parameters,ignore,0,false,true);});
+  auto duplicate = config;
+  duplicate.insert(duplicate.end(),config.begin(),config.end());
+  refuses([&] {H264Fmp4Muxer mux(64,48,duplicate,ignore,0,false,true);});
+  const auto expected = decodeHevc(input,false);
+  for (bool audio : {false,true}) {
+    std::vector<uint8_t> output;
+    H264Fmp4Muxer mux(64,48,config,[&](const uint8_t* data, size_t size) {
+      output.insert(output.end(),data,data+size);
+    },audio ? 1024 : 0,false,true);
+    refuses([&] {mux.append(frames[1],0,0,40000);});
+    refuses([&] {mux.append(config,0,0,40000);});
+    int64_t pts = 0, audioTicks = 0;
+    for (const auto& frame : frames) {
+      mux.append(frame,pts,pts,40000);
+      pts += 40000;
+      while (audio && audioTicks*1000000 < pts*44100) {
+        mux.appendAudio({0x21,0x10,0,0,0,0x1c},(audioTicks*1000000+22050)/44100);
+        audioTicks += 1024;
+      }
+      assert(mux.hasFragments());
+    }
+    for (const auto& set : sets) {
+      auto changed = config;
+      changed[set.bytes-config.data()+2] ^= 1;
+      changed.insert(changed.end(),frames[1].begin(),frames[1].end());
+      refuses([&] {mux.append(changed,pts,pts,40000);});
+    }
+    mux.finish();
+    assert(boxTag(output,"hvc1") < boxTag(output,"hvcC"));
+    assert(boxTag(output,"hvcC") < boxTag(output,"moof"));
+    const auto path = outputStem + (audio ? "-av.mp4" : ".mp4");
+    std::ofstream file(path,std::ios::binary);
+    file.write(reinterpret_cast<const char*>(output.data()),static_cast<std::streamsize>(output.size()));
+    file.close();
+    assert(file && decodeHevc(path.c_str(),true,audio) == expected);
+  }
 }
 
 void verifyAvTimeline(bool audioFirst, int samples, const char* exportPath) {
@@ -128,8 +274,15 @@ void verifyAlacConversion(const std::vector<uint8_t>& alac) {
 }
 
 int main(int argc, char** argv) {
+  refuses([] {BuzinH264::split({0,0,1,0x26},true);});
+  refuses([] {BuzinH264::split({0,0,1,0x26,0,0x80},true);});
+  refuses([] {BuzinH264::split({0,0,1,0x26,9,0x80},true);});
+  refuses([] {BuzinH264::split({0,0,1,0xa6,1,0x80},true);});
+  refuses([] {BuzinH264::split({0,0,1,44,1,0x80},true);});
+  assert(BuzinH264::split({0,0,1,0x26,1,0x80},true).front().type == 19);
+  if (argc == 5) verifyHevc(argv[3],argv[4]);
   verifyAvTimeline(true,960,nullptr);
-  verifyAvTimeline(false,1024,argc == 3 ? argv[2] : nullptr);
+  verifyAvTimeline(false,1024,argc >= 3 ? argv[2] : nullptr);
   for (int samples : {352,480,512}) verifyAvTimeline(false,samples,nullptr);
   if (argc >= 2) {
     std::ifstream fixture(argv[1],std::ios::binary);

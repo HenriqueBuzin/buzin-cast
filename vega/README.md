@@ -13,6 +13,13 @@ O vídeo por link oferece pausa, busca e velocidade de reprodução. Quando
 há legendas compatíveis, você pode selecioná-las na TV. Ao parar o
 vídeo pelo emissor, a TV volta a aguardar uma transmissão.
 
+O espelhamento usa H.264 por padrão. Em **Configurações → H.265 (HEVC)**,
+você pode oferecer H.265 ao celular na próxima sessão. A escolha fica
+salva nas duas edições. O receptor principal e o atalho de espelhamento
+só oferecem H.265 quando a TV confirma que aceita a resolução e a taxa
+de quadros escolhidas. O H.264 continua disponível. O suporte a H.265
+é experimental para vídeo de baixa latência sem quadros B.
+
 Durante a música, a TV
 mostra a faixa, a capa e o progresso quando o emissor envia esses dados.
 O progresso acompanha o relógio da reprodução entre as atualizações do emissor.
@@ -200,8 +207,9 @@ encerrar o receptor e limpar a retomada.
 O modo **Receber → Espelhamento AirPlay** gera um PIN de quatro
 dígitos ao abrir. O receptor anuncia `_airplay._tcp.local` e
 `_raop._tcp.local`, exige pareamento e verificação da chave e encerra o
-anúncio ao sair ou ir para segundo plano. A saída usa H.264 e AAC ou
-ALAC convertido para AAC. No VVD, os testes verificaram anúncio e
+anúncio ao sair ou ir para segundo plano. A saída mantém o vídeo em
+H.264 ou H.265 e o áudio em AAC, com conversão de ALAC quando necessário.
+No VVD, os testes verificaram anúncio e
 encerramento, bloqueio de comandos sem PIN e transporte criptografado
 com amostras sintéticas. Ainda faltam testes de descoberta, pareamento e
 reprodução com um emissor Apple em aparelho físico.
@@ -248,8 +256,9 @@ arquivo e fecha ao cancelar, sair do vídeo ou após dois minutos. O arquivo
 fica em memória durante a sessão.
 
 Em **Receber → Espelhamento AirPlay**, use **Gravar espelhamento**
-para começar no próximo quadro-chave. A gravação salva vídeo H.264 e áudio
-compatível em MP4 no sandbox. **Mídia → Biblioteca de gravações** lista os
+para começar no próximo quadro-chave. A edição geral salva o vídeo H.264
+ou H.265 e o áudio compatível em MP4 no armazenamento privado do app.
+**Mídia → Biblioteca de gravações** lista os
 arquivos salvos, permite reproduzir e pede confirmação antes de excluir.
 **Exportar** abre um endereço HTTP de uso único para baixar a gravação
 selecionada no navegador de outro aparelho na rede local. O endereço
@@ -259,10 +268,12 @@ cancelar ou sair da tela.
 Em **Receber → Retransmissão Buzin**, o Vega mostra
 um endereço IPv4, uma porta e um código de pareamento. Informe esses
 dados na tela de retransmissão do Buzin Cast emissor na mesma rede.
-O receptor aceita uma sessão autenticada com vídeo H.264 e áudio PCM
+O receptor aceita uma sessão autenticada com vídeo H.264 ou H.265 e áudio PCM
 estéreo de 44,1 kHz. Voltar encerra a sessão.
 Em **Espelhamento AirPlay → Retransmitir**, o Vega também envia o
-espelhamento H.264 para outro Buzin Cast. Informe o IP, a porta e o código
+espelhamento para outro Buzin Cast. A retransmissão mantém o formato
+original, então as duas TVs precisam conseguir reproduzi-lo.
+Informe o IP, a porta e o código
 exibidos no receptor. O envio começa no próximo quadro-chave, com áudio
 convertido para PCM. **Parar retransmissão** encerra o envio e a reprodução
 local continua.

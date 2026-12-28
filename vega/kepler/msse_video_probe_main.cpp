@@ -22,7 +22,7 @@ namespace {
 class FileVideoOutput final : public VideoSampleSink {
 public:
   explicit FileVideoOutput(bool convertAlac) : convertAlac(convertAlac) {}
-  std::string start(int width, int height, const std::vector<uint8_t>& config, int audioSamples) override {
+  std::string start(int width, int height, const std::vector<uint8_t>& config, int audioSamples, bool hevc) override {
     stop();
     file.clear();
     file.open("/data/buzin-video-remux.mp4",std::ios::binary);
@@ -33,7 +33,7 @@ public:
     mux = std::make_unique<H264Fmp4Muxer>(width,height,config,[this](const uint8_t* bytes,size_t size) {
       file.write(reinterpret_cast<const char*>(bytes),size);
       if (!file) throw std::runtime_error("Could not write A/V probe output");
-    },audioSamples,convertAlac);
+    },audioSamples,convertAlac,hevc);
     return "file-probe-output";
   }
   void append(const std::vector<uint8_t>& sample, int64_t pts, int64_t dts, int64_t duration) override {
@@ -91,7 +91,14 @@ int main(int argc, char** argv) {
       if (key > 1 || total > 16*1024*1024) throw std::runtime_error("Unbounded video fixture");
       frames.push_back({pts,duration,key != 0,std::move(data)});
     }
-    const std::string mode = argc == 3 ? argv[2] : "";
+    std::string mode = argc == 3 ? argv[2] : "";
+    const bool hevc = mode.ends_with("-hevc");
+    if (hevc) {
+      mode.resize(mode.size()-5);
+      if (mode != "--relay-send" && mode != "--mirror-reconnect" && mode != "--mirror-mux" &&
+          mode != "--av-mux" && mode != "--av-transcode" && mode != "--mirror-serve" && mode != "--av-transcode-record")
+        throw std::invalid_argument("Invalid HEVC probe mode");
+    }
     const bool relaySend = mode == "--relay-send";
     const bool recording = mode == "--av-transcode-record";
     const bool staticScene = mode == "--av-static-serve";
@@ -166,12 +173,42 @@ int main(int argc, char** argv) {
       std::cout << "{\"staticFrameReleased\":true}" << std::endl;
       return 0;
     }
+    if (mode == "--mirror-mux") {
+      for (int cycle = 0; cycle < 2; ++cycle) {
+        AirPlayVideoWorker worker([] {return std::make_unique<FileVideoOutput>(false);});
+        worker.start(false,30,0,0,hevc);
+        AirPlayMirrorProbe probe(worker,width,height,config,frames,false,hevc);
+        const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(15);
+        auto waitFor = [&](auto ready) {
+          while (!ready()) {
+            if (!worker.healthy() || !probe.healthy() || std::chrono::steady_clock::now() >= deadline)
+              throw std::runtime_error("Failed to receive the complete mirror fixture");
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+          }
+        };
+        for (size_t index = 0; index < count; ++index) {
+          waitFor([&] {return index < worker.state().accepted + 16;});
+          probe.send(index);
+        }
+        waitFor([&] {return probe.received() == count && worker.state().accepted == count;});
+        worker.end();
+        waitFor([&] {return worker.state().phase == "ended";});
+        const auto state = worker.state();
+        probe.stop();
+        if (!state.released || !probe.socketsReleased() || state.dropped || state.queuedBytes)
+          throw std::runtime_error("Incomplete mirror release");
+        std::cout << "{\"cycle\":" << cycle+1 << ",\"frames\":" << state.accepted
+                  << ",\"received\":" << probe.received() << ",\"timed\":" << probe.timed()
+                  << ",\"hevc\":" << (hevc ? "true" : "false") << ",\"released\":true}" << std::endl;
+      }
+      return 0;
+    }
     if (mode == "--mirror-reconnect") {
       AirPlayVideoWorker worker([] {return std::make_unique<Fmp4VideoOutput>();});
-      worker.start(true);
+      worker.start(true,30,0,0,hevc);
       AirPlayVideoCommand previous;
       for (int cycle = 0; cycle < 2; ++cycle) {
-        AirPlayMirrorProbe probe(worker,width,height,config,frames,true);
+        AirPlayMirrorProbe probe(worker,width,height,config,frames,true,hevc);
         const auto accepted = worker.state().accepted;
         auto waitFor = [&](auto ready) {
           const auto deadline = std::chrono::steady_clock::now()+std::chrono::seconds(4);
@@ -226,12 +263,12 @@ int main(int argc, char** argv) {
         throw std::runtime_error("Relay sender probe endpoint missing");
       RelaySender sender;
       Fmp4VideoOutput output(nullptr, &sender);
-      output.start(width, height, config, audioSamplesPerFrame);
+      output.start(width, height, config, audioSamplesPerFrame, hevc);
       auto videoFrame = [&](size_t index) {
         const auto& frame = frames[index];
         std::vector<uint8_t> picture;
-        for (const auto& nal : BuzinH264::split(frame.data)) {
-          if (nal.type == 7 || nal.type == 8) continue;
+        for (const auto& nal : BuzinH264::split(frame.data,hevc)) {
+          if (BuzinH264::isParameterSet(nal.type,hevc)) continue;
           picture.insert(picture.end(), {0, 0, 0, 1});
           picture.insert(picture.end(), nal.bytes, nal.bytes + nal.size);
         }
@@ -272,11 +309,11 @@ int main(int argc, char** argv) {
       MirrorRecording capture("/data/recordings");
       const auto initialRecordings = recording ? capture.list() : std::vector<MirrorRecording::Entry>{};
       AirPlayVideoWorker worker([&] {return std::make_unique<Fmp4VideoOutput>(recording ? &capture : nullptr);});
-      worker.start();
+      worker.start(false,30,0,0,hevc);
       if (avServe) worker.audioFormat(audioCodec,audioSamplesPerFrame);
       const bool encryptedMirror = mode == "--mirror-serve";
       std::unique_ptr<AirPlayMirrorProbe> mirror;
-      if (encryptedMirror) mirror = std::make_unique<AirPlayMirrorProbe>(worker,width,height,config,frames);
+      if (encryptedMirror) mirror = std::make_unique<AirPlayMirrorProbe>(worker,width,height,config,frames,false,hevc);
       const float reportedWidth = width, reportedHeight = height;
       if (!mirror) forwardAirPlayVideoSize(worker,&reportedWidth,&reportedHeight);
       auto submit = [&](size_t index) {
@@ -284,6 +321,7 @@ int main(int argc, char** argv) {
         const auto& frame = frames[index];
         video_decode_struct sample{};
         sample.data = const_cast<uint8_t*>(frame.data.data()); sample.data_len = frame.data.size();
+        sample.is_h265 = hevc;
         sample.ntp_time_local = uint64_t(1000000000)+uint64_t(frame.pts)*1000000;
         forwardAirPlayVideo(worker,&sample);
       };
@@ -408,7 +446,7 @@ int main(int argc, char** argv) {
     if (avMux) {
       for (int cycle = 0; cycle < 2; ++cycle) {
         AirPlayVideoWorker worker([convertAlac] {return std::make_unique<FileVideoOutput>(convertAlac);});
-        worker.start(false,30,0,95);
+        worker.start(false,30,0,95,hevc);
         worker.audioFormat(audioCodec,audioSamplesPerFrame);
         const float reportedWidth = width, reportedHeight = height;
         forwardAirPlayVideoSize(worker,&reportedWidth,&reportedHeight);
@@ -452,6 +490,7 @@ int main(int argc, char** argv) {
             video_decode_struct sample{};
             sample.data = frame.data.data();
             sample.data_len = frame.data.size();
+            sample.is_h265 = hevc;
             sample.ntp_time_local = EpochNs+uint64_t(frame.pts)*1000000;
             forwardAirPlayVideo(worker,&sample);
           } else {

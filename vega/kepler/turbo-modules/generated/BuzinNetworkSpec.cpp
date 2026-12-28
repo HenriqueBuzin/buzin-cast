@@ -37,6 +37,8 @@ void BuzinNetworkSpec::aggregateMethods(MethodAggregator<KeplerTurboModule>& met
   methodAggregator.addMethod("setExperienceProfile", &BuzinNetworkSpec::setExperienceProfile);
   methodAggregator.addMethod("getMirrorVideoOverride", &BuzinNetworkSpec::getMirrorVideoOverride);
   methodAggregator.addMethod("setMirrorVideoOverride", &BuzinNetworkSpec::setMirrorVideoOverride);
+  methodAggregator.addMethod("getMirrorHevcEnabled", &BuzinNetworkSpec::getMirrorHevcEnabled);
+  methodAggregator.addMethod("setMirrorHevcEnabled", &BuzinNetworkSpec::setMirrorHevcEnabled);
   methodAggregator.addMethod("getVideoMargin", &BuzinNetworkSpec::getVideoMargin);
   methodAggregator.addMethod("setVideoMargin", &BuzinNetworkSpec::setVideoMargin);
   methodAggregator.addMethod("startAirPlayVideo", &BuzinNetworkSpec::startAirPlayVideo);

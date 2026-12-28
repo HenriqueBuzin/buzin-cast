@@ -12,7 +12,7 @@
 #include <thread>
 
 // This host test provides no relay sender. The VVD relay test exercises it.
-void RelaySender::video(int, int, const std::vector<uint8_t>&, const std::vector<uint8_t>&, int64_t) noexcept {
+void RelaySender::video(int, int, const std::vector<uint8_t>&, const std::vector<uint8_t>&, int64_t, bool) noexcept {
   std::abort();
 }
 void RelaySender::audio(int, const std::vector<uint8_t>&, int64_t) noexcept {std::abort();}

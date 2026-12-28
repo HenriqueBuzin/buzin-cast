@@ -2,13 +2,16 @@
 /* global globalThis */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {createAirPlayReceiver} from '../src/airplayReceiver';
+import {supportsH264Mode, supportsHevcMode} from '../src/mediaCapabilities';
 import {createPlaybackSession, type PlaybackRequest} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 const {URL: StandardURL} = jest.requireActual<{URL: typeof URL}>('url');
-jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
+jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn(), supportsHevcMode: jest.fn()}));
 jest.mock('../src/playbackSession', () => ({createPlaybackSession: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   getVegaOsVersion: jest.fn(() => '2.0'),
+  getMirrorVideoOverride: jest.fn(() => '{"width":0,"height":0,"fps":0}'),
+  getMirrorHevcEnabled: jest.fn(() => false),
   readMirrorPlayback: jest.fn(),
   startAirPlayUrl: jest.fn(() => 7001), stopAirPlayUrl: jest.fn(),
   startAirPlayVideo: jest.fn(() => 7002), getExperienceProfile: jest.fn(() => 'default'),
@@ -47,6 +50,7 @@ function setup(mode: 'url' | 'mirror' | 'relay' = 'url') {
 test('encaminha URL e controles ao player e devolve observação real', () => {
   const {receiver, send, change, media} = setup();
   send('play', 1.5, 'https://example.com/clip.mp4');
+  expect(Network.getMirrorHevcEnabled).not.toHaveBeenCalled();
   expect(media.load).toHaveBeenCalledWith({url: 'https://example.com/clip.mp4', headers: {}, position: 1.5, speed: 1});
   receiver.attachSurface(1, 'current'); receiver.attachSurface(0, 'old');
   expect(media.attachSurface).toHaveBeenCalledTimes(1);
@@ -76,7 +80,8 @@ test('URL inválida encerra o receptor sem entregar arquivos locais ao player', 
 
 test('vídeo nativo troca URLs locais sem bloquear mudanças rápidas de formato', () => {
   const {receiver, send, media, failed, onPin} = setup('mirror');
-  expect(Network.startAirPlayVideo).toHaveBeenCalledWith(1920, 1080, 30);
+  expect(Network.startAirPlayVideo).toHaveBeenCalledWith(1920, 1080, 30, false);
+  expect(supportsHevcMode).not.toHaveBeenCalled();
   expect(Network.startAirPlayUrl).not.toHaveBeenCalled();
   const url = `http://127.0.0.1:43210/${'a'.repeat(64)}.mp4`;
   send('pin', 42);
@@ -139,6 +144,7 @@ test('retransmissão apresenta o pareamento e toca apenas o fluxo local nativo',
   expect(onRelay).toHaveBeenCalledWith({address: '192.0.2.10:7003', code: 'ABCDEFGH2345', phase: 'waiting'});
   expect(Network.startAirPlayUrl).not.toHaveBeenCalled();
   expect(Network.startAirPlayVideo).not.toHaveBeenCalled();
+  expect(Network.getMirrorHevcEnabled).not.toHaveBeenCalled();
   jest.mocked(Network.getRelayReceiverState).mockReturnValueOnce('receiving');
   const url = `http://127.0.0.1:43210/${'b'.repeat(64)}.mp4`;
   send('mirror', 0, url);
@@ -171,5 +177,33 @@ test('o atalho de URL aceita HLS e urlStop e não mantém controles ou download 
   controls?.setSpeed(2);
   expect(media.setSpeed).not.toHaveBeenCalled();
   expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
+  receiver.stop();
+});
+
+test('o atalho de espelhamento só anuncia HEVC para o modo final compatível com H.264', () => {
+  jest.mocked(Network.getMirrorHevcEnabled).mockReturnValueOnce(true);
+  jest.mocked(Network.getMirrorVideoOverride).mockReturnValueOnce('{"width":3840,"height":2160,"fps":60}');
+  jest.mocked(supportsH264Mode).mockReturnValueOnce(false).mockReturnValueOnce(true);
+  jest.mocked(supportsHevcMode).mockReturnValueOnce(true);
+  const {receiver} = setup('mirror');
+  expect(supportsHevcMode).toHaveBeenCalledTimes(1);
+  expect(supportsHevcMode).toHaveBeenCalledWith({width: 3840, height: 2160, fps: 30});
+  expect(Network.startAirPlayVideo).toHaveBeenCalledWith(3840, 2160, 30, true);
+  receiver.stop();
+});
+
+test.each(['sem HEVC', 'falha na consulta', 'falha na preferência'])('mantém H.264 no espelhamento em caso de %s', reason => {
+  const unavailable = () => {throw new Error('unavailable');};
+  if (reason === 'falha na preferência') {
+    jest.mocked(Network.getMirrorHevcEnabled).mockImplementationOnce(unavailable);
+  } else {
+    jest.mocked(Network.getMirrorHevcEnabled).mockReturnValueOnce(true);
+    if (reason === 'falha na consulta') {jest.mocked(supportsHevcMode).mockImplementationOnce(unavailable);}
+    else {jest.mocked(supportsHevcMode).mockReturnValueOnce(false);}
+  }
+  const {receiver, failed} = setup('mirror');
+  expect(Network.startAirPlayVideo).toHaveBeenCalledWith(1920, 1080, 30, false);
+  expect(supportsHevcMode).toHaveBeenCalledTimes(reason === 'falha na preferência' ? 0 : 1);
+  expect(failed).not.toHaveBeenCalled();
   receiver.stop();
 });

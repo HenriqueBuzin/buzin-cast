@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Build the pinned media libraries and check ALAC PCM and H.264 MP4 mux contracts."""
+"""Build the pinned media libraries and check ALAC PCM and AVC/HEVC MP4 mux contracts."""
 import argparse
 import base64
 import json
@@ -25,9 +25,11 @@ def main():
         def run(command):
             subprocess.run([str(value) for value in command], cwd=output, stdout=log,
                            stderr=subprocess.STDOUT, check=True, timeout=300)
+        # HEVC decoding and file input are only for the host round-trip test.
         run(['bash', source / 'configure', f'--prefix={prefix}', '--disable-all',
              '--disable-asm', '--disable-x86asm', '--disable-autodetect', '--disable-network',
-             '--disable-doc', '--disable-programs', '--enable-avcodec', '--enable-decoder=alac', '--enable-encoder=aac',
+             '--disable-doc', '--disable-programs', '--enable-avcodec', '--enable-decoder=alac,hevc', '--enable-encoder=aac',
+             '--enable-demuxer=hevc,mov', '--enable-parser=hevc', '--enable-protocol=file',
              '--enable-static', '--disable-shared', '--enable-pic', '--enable-avformat', '--enable-muxer=mp4'])
         run(['make', '-j2'])
         run(['make', 'DESTDIR=', 'install'])
@@ -48,7 +50,8 @@ def main():
              f'-I{prefix / "include"}', ROOT / 'vega/test/H264Fmp4MuxerTest.cpp',
              ROOT / 'vega/kepler/turbo-modules/H264Fmp4Muxer.cpp', *transcoder_sources, prefix / 'lib/libavformat.a',
              prefix / 'lib/libavcodec.a', prefix / 'lib/libavutil.a', '-lm', '-pthread', '-o', mux_test])
-        run([mux_test, output / 'packet.bin'])
+        run([mux_test, output / 'packet.bin', output / 'avc-av.mp4',
+             ROOT / 'dlna-domain/src/test/resources/mirror/sample.h265', output / 'hevc'])
         still_test = output / 'h264-still-test'
         run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
              ROOT / 'vega/test/H264StillCycleTest.cpp', '-o', still_test])
@@ -63,7 +66,7 @@ def main():
         run([output_test])
     result['passed'] = True
     (output / 'result.json').write_text(json.dumps(result) + '\n')
-    print('Pinned media libraries: ALAC PCM, H.264 MP4 and cancellable video output contracts passed')
+    print('Pinned media libraries: ALAC PCM, AVC/HEVC MP4 and cancellable video output contracts passed')
 
 
 if __name__ == '__main__':

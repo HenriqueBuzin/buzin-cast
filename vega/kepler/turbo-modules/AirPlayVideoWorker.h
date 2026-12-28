@@ -21,7 +21,7 @@ struct AirPlayVideoCommand {
 
 // Copies bounded transport callbacks. All mux/player ownership belongs to its
 // native worker. Legacy players can consume bounded chunks by output URL.
-// Initial implementation expects low-delay H.264 (no reordered pictures).
+// Mirror timestamps require low-delay AVC or HEVC without reordered pictures.
 class AirPlayVideoWorker {
 public:
   explicit AirPlayVideoWorker(std::function<std::unique_ptr<VideoSampleSink>()> factory,
@@ -30,7 +30,7 @@ public:
   AirPlayVideoWorker(const AirPlayVideoWorker&) = delete;
   AirPlayVideoWorker& operator=(const AirPlayVideoWorker&) = delete;
   void start(bool acceptReconnects = false, int maxFps = 30, int startupCushionMs = 0,
-             int audioBufferPercentile = 0);
+             int audioBufferPercentile = 0, bool allowHevc = false);
   void stop() noexcept;
   void format(int width, int height) noexcept;
   void sample(const uint8_t* bytes, size_t length, bool h265, uint64_t localNtpNs) noexcept;

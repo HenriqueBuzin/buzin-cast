@@ -2,18 +2,20 @@
 /* global globalThis */
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import {createReceiverHub, HubApproval} from '../src/receiverHub';
+import {supportsHevcMode} from '../src/mediaCapabilities';
 import {createPlaybackSession} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import {loadDlnaPhoto} from '../src/dlnaPhoto';
 
 const {URL: StandardURL} = jest.requireActual<{URL: typeof URL}>('url');
 const originalURL = globalThis.URL;
-jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
+jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn(), supportsHevcMode: jest.fn()}));
 jest.mock('../src/playbackSession', () => ({createPlaybackSession: jest.fn()}));
 jest.mock('../src/dlnaPhoto', () => ({...jest.requireActual('../src/dlnaPhoto'), loadDlnaPhoto: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   getReceiverProtocols: jest.fn(() => 7), getVegaOsVersion: jest.fn(() => '2.0'),
   getExperienceProfile: jest.fn(() => 'default'),
+  getMirrorHevcEnabled: jest.fn(() => false),
   getAirPlayAudioState: jest.fn(() => '{"phase":"playing","musicActive":true}'),
   setAirPlayAudioForeground: jest.fn(),
   startAirPlayCombined: jest.fn(() => 7000), stopAirPlayUrl: jest.fn(), pollAirPlayCommand: jest.fn(),
@@ -530,3 +532,20 @@ test('erro na comunicação com o emissor encerra AirPlay e preserva os outros r
   hub.stop();
   expect(jest.getTimerCount()).toBe(0);
 });
+
+test.each([[false, true], [true, false], [true, true]])(
+  'o hub oferece H.265 somente com a opção ligada (%s) e suporte no aparelho (%s)', async (enabled, supported) => {
+    jest.mocked(Network.getMirrorHevcEnabled).mockReturnValueOnce(enabled);
+    if (enabled) {jest.mocked(supportsHevcMode).mockReturnValueOnce(supported);}
+    const {hub, connect} = setup();
+    await connect();
+    expect(Network.startAirPlayCombined).toHaveBeenCalledWith(1920, 1080, 30, enabled && supported);
+    expect(supportsHevcMode).toHaveBeenCalledTimes(enabled ? 1 : 0);
+    airplay('music', 1);
+    expect(hub.setMusicForeground(false)).toBe(true);
+    expect(hub.setMusicForeground(true)).toBe(true);
+    expect(Network.getMirrorHevcEnabled).toHaveBeenCalledTimes(1);
+    expect(Network.startAirPlayCombined).toHaveBeenCalledTimes(1);
+    hub.stop();
+  },
+);

@@ -1,0 +1,140 @@
+--- a/lib/raop_rtp_mirror.c
++++ b/lib/raop_rtp_mirror.c
+@@ -37,0 +38 @@
++#include "vega_mirror_config.h"
+@@ -331,0 +333,2 @@
++            if (payload_size < 0 || payload_size > 2 * 1024 * 1024 ||
++                (packet[4] == 0 && payload_size < 5)) break;
+@@ -375,0 +379 @@
++                if (payload_size && !payload) break;
+@@ -467,0 +472 @@
++                    if (payload_size - nalu_size < 4) {valid_data = false; break;}
+@@ -471 +476 @@
+-                    if (nc_len < 0 || nalu_size + 4 > payload_size ||
++                    if (nc_len < (h265_video ? 3 : 1) ||
+@@ -486 +491 @@
+-                        nalu_type = payload_decrypted[nalu_size] & 0x7e >> 1;;
++                        nalu_type = (payload_decrypted[nalu_size] & 0x7e) >> 1;
+@@ -634,0 +640,2 @@
++                prepend_sps_pps = false;
++                if (payload_size < 8) {unsupported_codec = true; break;}
+@@ -655,9 +662,4 @@
+-                    unsigned char vps_start_code[] = { 0xa0, 0x00, 0x01, 0x00 };
+-                    unsigned char sps_start_code[] = { 0xa1, 0x00, 0x01, 0x00 };
+-                    unsigned char pps_start_code[] = { 0xa2, 0x00, 0x01, 0x00 };
+-
+-                    unsigned char * ptr = payload + 0x75;
+- 
+-                    if (memcmp(ptr, vps_start_code, 4)) {
+-                        logger_log(raop_rtp_mirror->logger, LOGGER_ERR, "non-conforming HEVC VPS/SPS/PPS payload (VPS)");
+-                        raop_rtp_mirror->callbacks.video_pause(raop_rtp_mirror->callbacks.cls);
++                    const uint8_t *sets[3];
++                    size_t lengths[3];
++                    if (!vega_hevc_parameters(payload, (size_t)payload_size, sets, lengths)) {
++                        unsupported_codec = true;
+@@ -666,52 +668,9 @@
+-                    short vps_size = byteutils_get_short_be(ptr, 3);
+-                    ptr += 5;
+-                    unsigned char *vps = ptr;
+-                    if (logger_debug) {
+-                        char *str = utils_data_to_string(vps, vps_size, 16);
+-                        logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "h265 vps size %d\n%s",vps_size, str);
+-                        free(str);
+-                    }
+-                    ptr += vps_size;
+-                    if (memcmp(ptr, sps_start_code, 4)) {
+-                        logger_log(raop_rtp_mirror->logger, LOGGER_ERR, "non-conforming HEVC VPS/SPS/PPS payload (SPS)");
+-                        raop_rtp_mirror->callbacks.video_pause(raop_rtp_mirror->callbacks.cls);
+-                        break;
+-                    }
+-                    short sps_size = byteutils_get_short_be(ptr, 3);
+-                    ptr += 5;
+-                    unsigned char *sps = ptr;
+-                    if (logger_debug) {
+-                        char *str = utils_data_to_string(sps, sps_size, 16);
+-                        logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "h265 sps size %d\n%s",vps_size, str);
+-                        free(str);
+-                    }
+-                    ptr += sps_size;
+-                    if (memcmp(ptr, pps_start_code, 4)) {
+-                       logger_log(raop_rtp_mirror->logger, LOGGER_ERR, "non-conforming HEVC VPS/SPS/PPS payload (PPS)");			
+-                        raop_rtp_mirror->callbacks.video_pause(raop_rtp_mirror->callbacks.cls);
+-                        break;
+-                    }
+-                    short pps_size = byteutils_get_short_be(ptr, 3);
+-                    ptr += 5;
+-                    unsigned char *pps = ptr;
+-                    if (logger_debug) {
+-                        char *str = utils_data_to_string(pps, pps_size, 16);
+-                        logger_log(raop_rtp_mirror->logger, LOGGER_INFO, "h265 pps size %d\n%s",pps_size, str);
+-                        free(str);
+-                    }
+-
+-                    sps_pps_len = vps_size + sps_size + pps_size + 12;
+-                    sps_pps = (unsigned char*) malloc(sps_pps_len);
+-                    assert(sps_pps);
+-                    ptr = sps_pps;
+-                    memcpy(ptr, nal_start_code, 4);
+-                    ptr += 4;
+-                    memcpy(ptr, vps, vps_size);
+-                    ptr += vps_size;
+-                    memcpy(ptr, nal_start_code, 4);
+-                    ptr += 4;
+-                    memcpy(ptr, sps, sps_size);
+-                    ptr += sps_size;
+-                    memcpy(ptr, nal_start_code, 4);
+-                    ptr += 4;
+-                    memcpy(ptr, pps, pps_size);
++                    sps_pps_len = (int)(lengths[0] + lengths[1] + lengths[2] + 12);
++                    sps_pps = malloc(sps_pps_len);
++                    if (!sps_pps) {unsupported_codec = true; break;}
++                    unsigned char *ptr = sps_pps;
++                    for (int i = 0; i < 3; ++i) {
++                        memcpy(ptr, nal_start_code, 4);
++                        memcpy(ptr + 4, sets[i], lengths[i]);
++                        ptr += 4 + lengths[i];
++                    }
+@@ -734 +693,3 @@
+-                    short sps_size = byteutils_get_short_be(payload,6);
++                    if (payload_size < 11) {unsupported_codec = true; break;}
++                    int sps_size = (payload[6] << 8) | payload[7];
++                    if (!sps_size || sps_size > payload_size - 11) {unsupported_codec = true; break;}
+@@ -736 +697,3 @@
+-                    short pps_size = byteutils_get_short_be(payload, sps_size + 9);
++                    int pps_size = (payload[sps_size + 9] << 8) | payload[sps_size + 10];
++                    if (!pps_size || pps_size > payload_size - 11 - sps_size ||
++                        sps_size + pps_size > 65536 - 8) {unsupported_codec = true; break;}
+--- /dev/null
++++ b/lib/vega_mirror_config.h
+@@ -0,0 +1,31 @@
++#ifndef VEGA_MIRROR_CONFIG_H
++#define VEGA_MIRROR_CONFIG_H
++
++#include <stddef.h>
++#include <stdbool.h>
++#include <stdint.h>
++
++/* The mirror transport supplies an hvc1 sample entry followed by one
++ * configuration record. Accept one VPS, SPS and PPS in that order. */
++static bool vega_hevc_parameters(const uint8_t *payload, size_t size,
++                                 const uint8_t *sets[3], size_t lengths[3]) {
++    size_t offset = 117;
++    size_t total = 12; /* Three four-byte Annex B start codes. */
++    for (unsigned i = 0; i < 3; ++i) {
++        if (size < offset || size - offset < 5) return false;
++        const uint8_t *array = payload + offset;
++        if ((array[0] & 63) != 32 + i || array[1] || array[2] != 1) return false;
++        size_t length = ((size_t)array[3] << 8) | array[4];
++        offset += 5;
++        if (length < 3 || length > size - offset || length > 65536 - total) return false;
++        const uint8_t *unit = payload + offset;
++        if (unit[0] != 2 * (32 + i) || !unit[1] || unit[1] > 7) return false;
++        sets[i] = unit;
++        lengths[i] = length;
++        offset += length;
++        total += length;
++    }
++    return true;
++}
++
++#endif

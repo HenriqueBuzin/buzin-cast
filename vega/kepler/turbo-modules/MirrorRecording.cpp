@@ -84,6 +84,7 @@ struct MirrorRecording::Impl {
     int width = 0, height = 0, audioSamples = 0;
     int64_t start = 0;
     std::vector<uint8_t> config;
+    bool hevc = false;
   };
   explicit Impl(std::string path) : directory(std::move(path)) {}
   const fs::path directory;
@@ -155,7 +156,7 @@ struct MirrorRecording::Impl {
       hasAudio = samples != 0;
       mux = std::make_unique<H264Fmp4Muxer>(captured.width, captured.height, captured.config,
           [&](const uint8_t* bytes, size_t size) {file.write(bytes, size);},
-          samples, airPlayAudioCodec(samples) == 2);
+          samples, airPlayAudioCodec(samples) == 2, captured.hevc);
       append(initialVideo.front());
       if (firstAudio) append(*firstAudio);
       for (size_t n = 1; n < initialVideo.size(); ++n) append(initialVideo[n]);
@@ -265,16 +266,23 @@ void MirrorRecording::endSource() noexcept {
 }
 
 void MirrorRecording::video(int width, int height, const std::vector<uint8_t>& config, int audioSamples,
-                            const std::vector<uint8_t>& bytes, int64_t pts, int64_t dts, int64_t duration) noexcept {
+                            const std::vector<uint8_t>& bytes, int64_t pts, int64_t dts, int64_t duration,
+                            bool hevc) noexcept {
   if (!impl->accepting) return;
   std::lock_guard lock(impl->mutex);
   if (!impl->accepting) return;
   try {
     if (impl->phase == "waiting") {
-      const auto units = BuzinH264::split(bytes);
-      if (std::none_of(units.begin(), units.end(), [](const auto& nal) {return nal.type == 5;})) return;
-      impl->format = {width, height, audioSamples, dts, config};
+      const auto units = BuzinH264::split(bytes, hevc);
+      if (std::none_of(units.begin(), units.end(), [hevc](const auto& nal) {
+            return BuzinH264::isKeyframe(nal.type, hevc);
+          })) return;
+      impl->format = {width, height, audioSamples, dts, config, hevc};
       impl->phase = "recording";
+    } else if (impl->format.hevc != hevc) {
+      // Each MP4 track has one decoder configuration.
+      impl->finishLocked();
+      return;
     }
     impl->enqueue(false, bytes, pts, dts, duration);
   } catch (...) {impl->finishLocked(true);}
@@ -283,7 +291,7 @@ void MirrorRecording::video(int width, int height, const std::vector<uint8_t>& c
 void MirrorRecording::audio(const std::vector<uint8_t>& bytes, int64_t pts) noexcept {
   if (!impl->accepting) return;
   std::lock_guard lock(impl->mutex);
-  // The disk worker owns its own copy of the format once the IDR is queued.
+  // The disk worker owns the parameter sets once the first keyframe is queued.
   if (impl->phase != "recording" || !impl->format.audioSamples || pts < impl->format.start) return;
   try {impl->enqueue(true, bytes, pts, pts, 0);}
   catch (...) {impl->finishLocked(true);}

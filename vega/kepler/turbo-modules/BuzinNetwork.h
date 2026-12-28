@@ -46,10 +46,12 @@ public:
   void setExperienceProfile(std::string profile) override;
   std::string getMirrorVideoOverride() override;
   void setMirrorVideoOverride(double width, double height, double fps) override;
+  bool getMirrorHevcEnabled() override;
+  void setMirrorHevcEnabled(bool enabled) override;
   double getVideoMargin() override;
   void setVideoMargin(double percent) override;
-  double startAirPlayVideo(double width, double height, double fps) override;
-  double startAirPlayCombined(double width, double height, double fps) override;
+  double startAirPlayVideo(double width, double height, double fps, bool hevc) override;
+  double startAirPlayCombined(double width, double height, double fps, bool hevc) override;
   bool supportsMediaSaving() override;
   bool getAirPlayAutoStart() override;
   void setAirPlayAutoStart(bool enabled) override;
@@ -127,7 +129,7 @@ public:
   void recordPlaybackState(std::string state, double seconds) override;
   std::string recordMediaCapabilities(double h264, double hevc, double aac) override;
 private:
-  double startMirror(double width, double height, double fps, bool music);
+  double startMirror(double width, double height, double fps, bool music, bool hevc);
   double startAirPlayReceiver(bool audioMode, bool videoMode = false, AirPlayMirrorOptions options = {});
   AirPlayAudioWorker audio;
 #if BUZIN_MEDIA_SAVING

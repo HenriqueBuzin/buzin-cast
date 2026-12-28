@@ -20,6 +20,7 @@
 namespace BuzinNetworkTurboModule {
 namespace {
 constexpr auto ExperienceProfilePath = "/data/experience-profile";
+constexpr auto MirrorHevcPath = "/data/airplay-mirror-hevc";
 constexpr auto ReceiverProtocolsPath = "/data/receiver-protocols";
 constexpr auto AirPlayPortPath = "/data/airplay-port";
 constexpr auto AirPlayAutoFullscreenPath = "/data/airplay-auto-fullscreen";
@@ -99,15 +100,17 @@ std::string BuzinNetwork::getMirrorVideoOverride() {
 void BuzinNetwork::setMirrorVideoOverride(double width, double height, double fps) {
   writeMirrorVideoOverride(ExperienceProfilePath, width, height, fps);
 }
+bool BuzinNetwork::getMirrorHevcEnabled() {return readBooleanSetting(MirrorHevcPath, false);}
+void BuzinNetwork::setMirrorHevcEnabled(bool enabled) {writeBooleanSetting(MirrorHevcPath, enabled);}
 double BuzinNetwork::getVideoMargin() {return readVideoMargin("/data/video-margin");}
 void BuzinNetwork::setVideoMargin(double percent) {writeVideoMargin("/data/video-margin", percent);}
-double BuzinNetwork::startAirPlayVideo(double width, double height, double fps) {
-  return startMirror(width, height, fps, false);
+double BuzinNetwork::startAirPlayVideo(double width, double height, double fps, bool hevc) {
+  return startMirror(width, height, fps, false, hevc);
 }
-double BuzinNetwork::startAirPlayCombined(double width, double height, double fps) {
-  return startMirror(width, height, fps, true);
+double BuzinNetwork::startAirPlayCombined(double width, double height, double fps, bool hevc) {
+  return startMirror(width, height, fps, true, hevc);
 }
-double BuzinNetwork::startMirror(double width, double height, double fps, bool music) {
+double BuzinNetwork::startMirror(double width, double height, double fps, bool music, bool hevc) {
   if (!width || !height || !fps || !validMirrorVideoOverride(width, height, fps))
     throw std::invalid_argument("Invalid AirPlay mirror mode");
   const auto profile = getExperienceProfile();
@@ -116,6 +119,7 @@ double BuzinNetwork::startMirror(double width, double height, double fps, bool m
   const int percentile = profile == "games" ? 0 : profile == "cinema" ? 99 : profile == "presentation" ? 90 : 95;
   return startAirPlayReceiver(music, true, {
     static_cast<int>(width), static_cast<int>(height), static_cast<int>(fps), cushion, percentile,
+    hevc && getMirrorHevcEnabled(),
   });
 }
 bool BuzinNetwork::supportsMediaSaving() {return BUZIN_MEDIA_SAVING;}
@@ -306,7 +310,8 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
   if (videoMode) {
     report << ",\"width\":" << options.width << ",\"height\":" << options.height
            << ",\"fps\":" << options.fps << ",\"startupCushionMs\":" << options.startupCushionMs
-           << ",\"audioBufferPercentile\":" << options.audioBufferPercentile;
+           << ",\"audioBufferPercentile\":" << options.audioBufferPercentile
+           << ",\"hevc\":" << (options.hevc ? "true" : "false");
   }
   report << '}';
   report.close();

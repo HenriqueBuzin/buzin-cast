@@ -5,7 +5,7 @@ import {
   KeplerMediaDescriptor,
   VideoDecoderConfig,
 } from '@amazon-devices/keplermediadescriptor';
-import {getMediaReport} from '../src/mediaCapabilities';
+import {getMediaReport, supportsHevcMode} from '../src/mediaCapabilities';
 import {chooseMirrorVideoMode} from '../src/experienceProfiles';
 import Network from '../src/turbo-modules/BuzinNetwork';
 
@@ -80,4 +80,18 @@ test('só anuncia UHD quando a consulta H.264 confirma o modo e respeita o teto 
   query.mockReturnValue([]);
   expect(chooseMirrorVideoMode('default', requested)).toEqual({width: 1920, height: 1080, fps: 30});
   expect(chooseMirrorVideoMode('default', {width: 640, height: 360, fps: 24})).toEqual({width: 640, height: 360, fps: 24});
+});
+
+test('verifica HEVC com a resolução e a taxa do modo de espelhamento, sem usar apenas a lista de codecs', () => {
+  const query = jest.spyOn(KeplerMediaDescriptor, 'queryMediaCapabilitiesSync')
+    .mockReturnValueOnce([]).mockReturnValueOnce(new Array(1));
+  expect(supportsHevcMode({width: 3840, height: 2160, fps: 60})).toBe(false);
+  expect(supportsHevcMode({width: 1920, height: 1080, fps: 30})).toBe(true);
+  const configs = query.mock.calls.map(([config]) => config as VideoDecoderConfig);
+  expect(configs.every(config => config instanceof VideoDecoderConfig &&
+    config.mediaFormat.mimeType === CodecMimeType.MIME_HEVC)).toBe(true);
+  expect(configs.map(config => config.videoFormat.frameRate)).toEqual([60, 30]);
+  expect(configs.map(config => config.videoFormat.resolution)).toEqual([
+    {width: 3840, height: 2160}, {width: 1920, height: 1080},
+  ]);
 });

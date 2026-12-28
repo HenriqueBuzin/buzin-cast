@@ -15,7 +15,7 @@ class AirPlayMirrorProbe {
 public:
   AirPlayMirrorProbe(AirPlayVideoWorker& worker, int width, int height,
     const std::vector<uint8_t>& configuration, const std::vector<AirPlayVideoFixtureFrame>& frames,
-    bool disconnectOnEof = false);
+    bool disconnectOnEof = false, bool hevc = false);
   ~AirPlayMirrorProbe();
   void send(size_t index);
   void closeSender();

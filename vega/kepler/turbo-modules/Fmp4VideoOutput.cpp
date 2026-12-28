@@ -29,7 +29,7 @@ struct Fmp4VideoOutput::Impl {
     int64_t stillPts = 0, playbackOffset = 0;
     int64_t stillEnd = 0, previewStillEnd = 0, audioPts = 0;
     bool consumerConnected = false, directPlayback = false;
-    bool canRepeat = false;
+    bool canRepeat = false, hevc = false;
     H264StillCycle pictures;
     H264StillCycle::Cycle cycle;
     size_t nextPicture = 0;
@@ -101,10 +101,12 @@ Fmp4VideoOutput::Fmp4VideoOutput(MirrorRecording* recording, RelaySender* relay)
   : impl(std::make_unique<Impl>(recording, relay)) {}
 Fmp4VideoOutput::~Fmp4VideoOutput() {stop();}
 std::string Fmp4VideoOutput::start(int width, int height, const std::vector<uint8_t>& parameters,
-                                 int audioSamplesPerFrame) {
+                                 int audioSamplesPerFrame, bool hevc) {
   stop();
   auto next = std::make_shared<Impl::Run>();
-  next->canRepeat = audioSamplesPerFrame && next->pictures.configure(parameters, width, height);
+  next->hevc = hevc;
+  // The skip-picture generator understands only AVC frame numbers.
+  next->canRepeat = !hevc && audioSamplesPerFrame && next->pictures.configure(parameters, width, height);
   if (impl->recording || impl->relay) {
     next->width = width;
     next->height = height;
@@ -121,7 +123,7 @@ std::string Fmp4VideoOutput::start(int width, int height, const std::vector<uint
   try {
     next->mux = std::make_unique<H264Fmp4Muxer>(width,height,parameters,
       [run = next.get()](const uint8_t* data, size_t size) {run->stream.write(data,size);},
-      audioSamplesPerFrame, airPlayAudioCodec(audioSamplesPerFrame) == 2);
+      audioSamplesPerFrame, airPlayAudioCodec(audioSamplesPerFrame) == 2, hevc);
     return next->url;
   } catch (...) {stop(); throw;}
 }
@@ -177,10 +179,10 @@ void Fmp4VideoOutput::appendVideo(const std::vector<uint8_t>& sample, int64_t pt
 #if BUZIN_MEDIA_SAVING
   if (impl->recording) {
     impl->recording->video(run->width, run->height, run->parameters, run->audioSamples,
-                          sample, pts, dts, duration);
+                          sample, pts, dts, duration, run->hevc);
   }
 #endif
-  if (impl->relay) impl->relay->video(run->width, run->height, run->parameters, sample, pts);
+  if (impl->relay) impl->relay->video(run->width, run->height, run->parameters, sample, pts, run->hevc);
 }
 void Fmp4VideoOutput::appendInitialStill(const std::vector<uint8_t>& sample, int64_t ptsUs) {
   const auto run = impl->active();

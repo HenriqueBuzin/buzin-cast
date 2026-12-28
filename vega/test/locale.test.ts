@@ -37,6 +37,8 @@ test('exposes shared controls and navigation for all 22 Fire OS languages', () =
     expect(placeholders(germanCopy[key as keyof typeof germanCopy])).toEqual(placeholders(english));
   }
   expect(translate('de', 'receive')).toBe('Empfangen');
+  expect(translate('ja', 'mirrorHevc')).toBe('H.265（HEVC）');
+  expect(translate('de', 'mirrorHevcHelp')).toContain('Bildschirmspiegelung');
   expect(translate('de', 'permitConnection', 'AirPlay', '127.0.0.1')).toBe('AirPlay-Verbindung von 127.0.0.1 zulassen?');
   expect(translate('fr', 'permitConnection', 'AirPlay', '127.0.0.1')).toBe('Allow the AirPlay connection from 127.0.0.1?');
   expect(translate('pt-BR', 'photoPosition', 2, 3)).toBe('Foto 2 de 3');

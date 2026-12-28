@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VVD: AirPlay mirror output sends BZCAST02 video and stereo PCM to a peer."""
+"""Verify BZCAST02 AVC or HEVC video and stereo PCM from a VVD mirror sender."""
 import argparse
 import hashlib
 import json
@@ -22,7 +22,7 @@ SETTINGS = '/data/buzin-relay-sender-settings'
 CODE = 'ABCDEFGH2345'
 
 
-def receive_peer(peer):
+def receive_peer(peer, expect_hevc=False):
     stream = peer.makefile('rb')
     def read(size):
         result = stream.read(size)
@@ -54,11 +54,15 @@ def receive_peer(peer):
                 break
             if packet[0] == 1:
                 _, stamp, width, height, hevc, size = struct.unpack_from('>BQII?I', packet)
-                assert (width, height) != (0, 0) and not hevc and size == len(packet) - 22
+                assert width > 0 and height > 0 and hevc == expect_hevc and size == len(packet) - 22
                 if first_video is None:
                     first_video = stamp
-                    nals = [part[0] % 32 for part in packet[22:].split(b'\0\0\0\1') if part]
-                    assert {5, 7, 8} <= set(nals)
+                    units = [part for part in re.split(b'\x00\x00\x00?\x01', packet[22:]) if part]
+                    if hevc:
+                        types = {(part[0] >> 1) & 63 for part in units}
+                        assert {32, 33, 34} <= types and any(16 <= kind <= 21 for kind in types)
+                    else:
+                        assert {5, 7, 8} <= {part[0] & 31 for part in units}
                     assert first_video > 1_000_000_000
                 video += packet[22:]
                 frames += 1
@@ -82,6 +86,7 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--vpkg', required=True, type=Path)
     parser.add_argument('--runner', required=True, type=Path)
+    parser.add_argument('--hevc', action='store_true', help='Send low-delay H.265 and verify VPS, SPS and PPS')
     parser.add_argument('--output', type=Path, default=Path('build/vega-relay-sender'))
     parser.add_argument('--profiles', nargs='+', choices=('alac', 'lc', 'eld480', 'eld512'),
                         default=['alac', 'lc', 'eld480', 'eld512'])
@@ -89,7 +94,7 @@ def main():
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the Vega virtual device is allowed')
     args.output.mkdir(parents=True, exist_ok=True)
-    _, fixture, _ = make_fixture(args.output, annex_b=True)
+    _, fixture, _ = make_fixture(args.output, annex_b=True, hevc=args.hevc)
 
     def vega(*command, data=None, timeout=30):
         return subprocess.run(['vega', *command], input=data, capture_output=True, check=True,
@@ -124,23 +129,23 @@ def main():
                     with (args.output / f'{profile}.log').open('w') as log:
                         producer = subprocess.Popen(['vega', 'exec', 'vda', '-s', args.serial, 'shell', '-T',
                                                      '-c', COMPONENT, 'timeout', '25',
-                                                     PROBE, FIXTURE, '--relay-send'],
+                                                     PROBE, FIXTURE, '--relay-send-hevc' if args.hevc else '--relay-send'],
                                                     stdout=log, stderr=subprocess.STDOUT)
                         peer, _ = listener.accept()
                         with peer:
                             peer.settimeout(8)
-                            video, frames, audio = receive_peer(peer)
+                            video, frames, audio = receive_peer(peer, args.hevc)
                         assert producer.wait(12) == 0
                 finally:
                     if producer and producer.poll() is None:
                         producer.terminate()
                         producer.wait(5)
                     vega('device', 'stop-port-forwarding', '--device', args.serial, '--port', port, '--forward', 'false')
-            h264 = args.output / f'{profile}.h264'
-            h264.write_bytes(video)
-            subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(h264), '-f', 'null', '-'],
+            media = args.output / (profile + ('.h265' if args.hevc else '.h264'))
+            media.write_bytes(video)
+            subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(media), '-f', 'null', '-'],
                            check=True, timeout=15)
-            results[profile] = {'videoFrames': frames, 'pcmPackets': audio}
+            results[profile] = {'videoFrames': frames, 'pcmPackets': audio, 'videoCodec': 'hevc' if args.hevc else 'h264'}
             print(json.dumps({profile: results[profile]}), flush=True)
         print(json.dumps({'passed': True, 'profiles': results, 'physicalValidation': False}))
     finally:

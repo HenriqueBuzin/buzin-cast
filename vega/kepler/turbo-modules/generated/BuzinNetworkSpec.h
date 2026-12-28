@@ -51,10 +51,12 @@ public:
   virtual void setExperienceProfile(std::string profile) = 0;
   virtual std::string getMirrorVideoOverride() = 0;
   virtual void setMirrorVideoOverride(double width, double height, double fps) = 0;
+  virtual bool getMirrorHevcEnabled() = 0;
+  virtual void setMirrorHevcEnabled(bool enabled) = 0;
   virtual double getVideoMargin() = 0;
   virtual void setVideoMargin(double percent) = 0;
-  virtual double startAirPlayVideo(double width, double height, double fps) = 0;
-  virtual double startAirPlayCombined(double width, double height, double fps) = 0;
+  virtual double startAirPlayVideo(double width, double height, double fps, bool hevc) = 0;
+  virtual double startAirPlayCombined(double width, double height, double fps, bool hevc) = 0;
   virtual std::string startRelayReceiver() = 0;
   virtual std::string getRelayReceiverState() = 0;
   virtual std::string pollRelayCommand() = 0;

@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""VVD BZCAST02 interoperability, authenticated H.264/PCM input and Vega playback."""
+"""Verify authenticated BZCAST02 H.264 or H.265 input with PCM and playback on VVD."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
@@ -62,9 +62,9 @@ class Sender:
         assert self.aead.decrypt(nonce, self.read(size), struct.pack('>Q', seq)) == b'ready'
 
 
-def media_packets(directory, static_first=False, static_middle=False):
+def media_packets(directory, static_first=False, static_middle=False, hevc=False):
     duration = STATIC_SECONDS + 2 if static_first or static_middle else 3
-    _, fixture, _ = make_fixture(directory, annex_b=True,
+    _, fixture, _ = make_fixture(directory, annex_b=True, hevc=hevc,
                                  static_until_ms=STATIC_SECONDS * 1000 if static_first else None)
     width, height, config_size = struct.unpack_from('<III', fixture)
     offset = 12 + config_size
@@ -85,7 +85,7 @@ def media_packets(directory, static_first=False, static_middle=False):
             pts += STATIC_SECONDS * 1000 - MIDDLE_PAUSE_MS
         if pts < duration * 1000:
             timestamp = epoch + pts * 1_000_000
-            video.append((timestamp, struct.pack('>BQII?I', VIDEO_PACKET, timestamp, width, height, False, size)
+            video.append((timestamp, struct.pack('>BQII?I', VIDEO_PACKET, timestamp, width, height, hevc, size)
                           + fixture[offset:offset + size]))
         offset += size
     if static_middle and not shifted:
@@ -106,6 +106,7 @@ def main():
     parser.add_argument('--serial', required=True)
     parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--vpkg', type=Path, required=True)
+    parser.add_argument('--hevc', action='store_true', help='Receive low-delay H.265')
     case = parser.add_mutually_exclusive_group(required=True)
     case.add_argument('--runner', type=Path)
     case.add_argument('--app-receiver', action='store_true',
@@ -125,7 +126,8 @@ def main():
     if args.static_middle and not args.app_receiver:
         parser.error('--static-middle requires --app-receiver')
     args.output.mkdir(parents=True, exist_ok=True)
-    fixture = media_packets(args.output, args.static_first, args.static_middle)
+    fixture = media_packets(args.output, args.static_first, args.static_middle, args.hevc)
+    video_codec = 'hevc' if args.hevc else 'h264'
 
     def vega(*command, data=None, timeout=30):
         return subprocess.run(['vega', *command], input=data, capture_output=True,
@@ -267,7 +269,7 @@ def main():
             version = re.search(r'^OS_VERSION="?([\d.]+)"?$', shell('cat', '/etc/os-release'), re.M)
             print(json.dumps({'passed': True, 'physicalValidation': False, 'edition': args.edition,
                               'osVersion': version[1] if version else None,
-                              'relayAppReceiver': True, 'vegaPlayerClock': True,
+                              'relayAppReceiver': True, 'vegaPlayerClock': True, 'videoCodec': video_codec,
                               'staticPictureBeforeVideoResumed': args.static_first, 'releasedOnBack': True, **middle}))
         finally:
             try:
@@ -349,7 +351,7 @@ def main():
         result = json.loads(subprocess.check_output([
             'ffprobe', '-v', 'error', '-show_entries', 'stream=codec_name,codec_type',
             '-of', 'json', str(saved)], timeout=15))
-        assert {track['codec_type']: track['codec_name'] for track in result['streams']} == {'audio': 'aac', 'video': 'h264'}
+        assert {track['codec_type']: track['codec_name'] for track in result['streams']} == {'audio': 'aac', 'video': video_codec}
         subprocess.run(['ffmpeg', '-v', 'error', '-xerror', '-i', str(saved), '-f', 'null', '-'], check=True, timeout=15)
         print(json.dumps({'passed': True, 'physicalValidation': False, 'edition': args.edition, 'wrongPairingCodeRejected': True,
                           'relayUiLifecycle': True, 'decodedTracks': result['streams'], 'vegaPlayerClock': True}))

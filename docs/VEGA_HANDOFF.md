@@ -1,5 +1,46 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Espelhamento AirPlay em H.265
+
+No build 65, **Configurações → H.265 (HEVC)** fica desligado por padrão.
+A opção vale para o receptor principal e o atalho de espelhamento na
+próxima sessão. A TV só anuncia o bit 42 se a opção estiver ligada e a
+consulta ao Vega confirmar H.265 na resolução e nos quadros por segundo
+escolhidos. Se a consulta falhar ou voltar vazia, a TV oferece H.264 e
+mantém a escolha salva. A edição DE/AT continua sem gravação.
+
+O receptor aceita vídeo HEVC de baixa latência, sem reordenação de
+quadros. A fila mantém VPS, SPS e PPS separados e aguarda o primeiro
+quadro de acesso aleatório. A saída MP4 usa `hvc1`. A retransmissão
+preserva o formato do vídeo e requer um destino compatível. O recurso
+de repetir uma imagem estática em 1.x continua limitado a H.264.
+
+Para repetir as verificações, use os argumentos de pacote, simulador e
+executável descritos no [guia do Vega](../vega/README.md#teste-no-simulador).
+
+- `tools/test_vega_touch.py --mirror-hevc` verifica o padrão, o toque,
+  as setas e a seleção, a preferência após reabrir e o anúncio do receptor.
+- `tools/test_vega_msse_video.py --mirror-mux --hevc` exercita o caminho
+  nativo com uma amostra local. Use `--mirror-reconnect --hevc` para
+  alternar entre H.265 e H.264 e `--av-mux --hevc` para adicionar áudio.
+- `tools/test_vega_local_video.py --mirror --hevc --transport-only`
+  verifica avanço, fim e interrupção. Na edição geral, substitua
+  `--mirror` por `--alac-conversion --recording` para verificar também
+  a gravação, a biblioteca e a exportação.
+- `tools/test_vega_relay_media.py` testa os dois formatos com gravação e
+  retransmissão desde o início e a partir de uma sessão em andamento.
+  Com FFmpeg e ffprobe no computador, compara os pixels dos oito arquivos,
+  os tempos de apresentação e a presença de áudio estéreo.
+
+No VVD 2.0, o receptor comum ofereceu só H.264 após a consulta vazia.
+O teste nativo habilitou H.265 diretamente para exercitar a recepção. A
+decodificação no Mac preservou os 120 quadros e, na amostra com AAC,
+os 346 pacotes de áudio. O relógio do player avançou, mas o contador de
+quadros exibidos ficou em zero. A opção `--transport-only` dispensa
+essa verificação visual. Falta confirmar a negociação por um emissor
+Apple, a imagem, a latência e o sincronismo em sessões longas em TV
+física compatível.
+
 ## Vídeo AirPlay no receptor principal
 
 **Receber → Iniciar · Buzin Cast** anuncia vídeo por URL na mesma porta de

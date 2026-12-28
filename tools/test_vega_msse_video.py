@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Generate our own H.264 fixture and exercise native mux/MSSE probes on VVD."""
+"""Generate low-delay AVC/HEVC fixtures and exercise native video probes on VVD."""
 import argparse
 import base64
 import hashlib
@@ -14,11 +14,40 @@ ROOT = Path(__file__).resolve().parents[1]
 COMPONENT = 'com.buzincast.tv.main'
 
 
-def make_fixture(output, profile='baseline', annex_b=True, static_until_ms=None):
+def hevc_parameters(config):
+    """Extract only VPS, SPS and PPS from the fixture's HEVCDecoderConfigurationRecord."""
+    if len(config) < 23 or config[0] != 1 or config[21] & 3 != 3:
+        raise RuntimeError('Expected HEVC configuration with four-byte NAL lengths')
+    offset = 23
+    parameters = {}
+    for _ in range(config[22]):
+        array_type, count = struct.unpack_from('>BH', config, offset)
+        offset += 3
+        kind = array_type & 63
+        for _ in range(count):
+            size, = struct.unpack_from('>H', config, offset)
+            offset += 2
+            unit = config[offset:offset + size]
+            if size < 3 or len(unit) != size or (unit[0] >> 1) & 63 != kind:
+                raise RuntimeError('Invalid HEVC fixture configuration')
+            offset += size
+            if kind in (32, 33, 34):
+                if kind in parameters:
+                    raise RuntimeError('Duplicate HEVC parameter set in fixture')
+                parameters[kind] = b'\0\0\0\1' + unit
+    if offset != len(config) or len(parameters) != 3:
+        raise RuntimeError('Incomplete HEVC fixture configuration')
+    return b''.join(parameters[k] for k in (32, 33, 34))
+
+
+def make_fixture(output, profile='baseline', annex_b=True, static_until_ms=None, *, hevc=False):
     media = output / 'sample.mp4'
+    encoder = (['-c:v', 'libx265', '-tag:v', 'hvc1', '-preset', 'ultrafast',
+                '-x265-params', 'pools=1:frame-threads=1:log-level=error:open-gop=0:scenecut=0:bframes=0']
+               if hevc else ['-c:v', 'libx264', '-profile:v', profile,
+                             '-preset', 'fast' if profile == 'high' else 'ultrafast'])
     subprocess.run(['ffmpeg', '-v', 'error', '-y', '-i', str(ROOT / 'vega/assets/raw/media/playback-sample.mp4'),
-                    '-an', '-c:v', 'libx264', '-profile:v', profile, '-pix_fmt', 'yuv420p',
-                    '-bf', '0', '-g', '15', '-preset', 'fast' if profile == 'high' else 'ultrafast', str(media)], check=True, timeout=30)
+                    '-an', *encoder, '-pix_fmt', 'yuv420p', '-bf', '0', '-g', '15', str(media)], check=True, timeout=30)
     info = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v:0',
                      '-show_entries', 'stream=width,height,extradata:packet=pts_time,dts_time,pos,size,flags',
                      '-show_streams', '-show_packets', '-show_data', '-of', 'json', str(media)], timeout=30))
@@ -26,7 +55,9 @@ def make_fixture(output, profile='baseline', annex_b=True, static_until_ms=None)
     config = bytes.fromhex(''.join(line.split(':', 1)[1].strip().split('  ', 1)[0]
                            for line in stream['extradata'].splitlines() if ':' in line))
     prefix = b''
-    if annex_b:
+    if annex_b and hevc:
+        config = prefix = hevc_parameters(config)
+    elif annex_b:
         offset = 6
         for count in [config[5] & 31, None]:
             if count is None:
@@ -60,7 +91,7 @@ def make_fixture(output, profile='baseline', annex_b=True, static_until_ms=None)
                 size = int.from_bytes(data[offset:offset + 4], 'big')
                 offset += 4
                 if size < 1 or offset + size > len(data):
-                    raise RuntimeError('Invalid fixture AVC access unit')
+                    raise RuntimeError('Invalid fixture video access unit')
                 units += b'\0\0\0\1' + data[offset:offset + size]
                 offset += size
             data = (prefix if 'K' in packet['flags'] else b'') + units
@@ -169,6 +200,7 @@ def main():
     parser.add_argument('--serial', required=True)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--mux', action='store_true', help='Verify native lossless video fMP4 remuxing')
+    modes.add_argument('--mirror-mux', action='store_true', help='Receive a synthetic AirPlay mirror through UxPlay and check every remuxed frame')
     modes.add_argument('--av-mux', action='store_true', help='Verify native A/V fMP4 and the shared timeline')
     modes.add_argument('--silent-start', action='store_true',
                        help='Negotiate audio, start video on silence, then verify unchanged source packets from +1 s')
@@ -176,6 +208,7 @@ def main():
     modes.add_argument('--profile-cushion', action='store_true', help='Verify mirror startup pacing and the static-frame fallback')
     parser.add_argument('--audio-profile', choices=AUDIO_PROFILES, default='lc')
     parser.add_argument('--profile', choices=['baseline', 'high'], default='baseline')
+    parser.add_argument('--hevc', action='store_true', help='Use low-delay HEVC for --mirror-mux, --av-mux or --mirror-reconnect')
     parser.add_argument('--mime', choices=['video/avc', 'video/h264'], default='video/avc')
     parser.add_argument('--gst-debug', action='store_true', help='Capture native H.264 caps negotiation diagnostics')
     parser.add_argument('--annex-b', action='store_true', help='Send Annex B access units like UxPlay')
@@ -185,11 +218,13 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only VVD is allowed')
+    if args.hevc and (not (args.mirror_mux or args.av_mux or args.mirror_reconnect) or args.profile != 'baseline'):
+        parser.error('--hevc requires --mirror-mux, --av-mux or --mirror-reconnect without an AVC profile')
     if args.silent_start:
         if args.audio_profile == 'alac-aac':
             parser.error('--silent-start requires a passthrough audio profile to compare source packets')
         args.av_mux = True
-    remuxing = args.mux or args.av_mux
+    remuxing = args.mux or args.av_mux or args.mirror_mux
     args.annex_b = args.annex_b or remuxing or args.mirror_reconnect or args.profile_cushion
     args.output.mkdir(parents=True, exist_ok=True)
     history = []
@@ -211,7 +246,7 @@ def main():
         devices = run('exec', 'vda', 'devices')
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
-        media, fixture, packet_count = make_fixture(args.output, args.profile, args.annex_b)
+        media, fixture, packet_count = make_fixture(args.output, args.profile, args.annex_b, hevc=args.hevc)
         if args.av_mux:
             fixture, audio_delay, audio_packets = append_audio_fixture(
                 args.output, fixture, args.audio_profile, delay=1000000 if args.silent_start else 80000)
@@ -223,12 +258,16 @@ def main():
             mode = '--profile-cushion'
         elif args.mirror_reconnect:
             mode = '--mirror-reconnect'
+        elif args.mirror_mux:
+            mode = '--mirror-mux'
         elif args.silent_start:
             mode = '--silent-start'
         elif args.av_mux:
             mode = '--av-transcode' if args.audio_profile == 'alac-aac' else '--av-mux'
         else:
             mode = '--mux' if args.mux else args.mime
+        if args.hevc:
+            mode += '-hevc'
         output = shell(*(['env', 'GST_DEBUG=6', 'GST_DEBUG_FILE=/data/buzin-video-gst.log'] if args.gst_debug else []), 'timeout', '55', '/data/buzin-msse-video-probe', '/data/buzin-msse-video.bin', mode, timeout=60)
         (args.output / 'runner.log').write_text(output)
         cycles = [json.loads(line) for line in output.splitlines() if line.startswith('{')]
@@ -242,6 +281,9 @@ def main():
             return
         if len(cycles) != 2 or any(c.get('released') is not True for c in cycles):
             raise RuntimeError('Two native video playback cycles were not observed')
+        if args.mirror_mux and any(c.get('frames') != packet_count or c.get('timed') != packet_count or
+                                   c.get('received') != packet_count or c.get('hevc') != args.hevc for c in cycles):
+            raise RuntimeError('Mirror did not transport every fixture frame through UxPlay')
         if args.av_mux and any(c.get('workerOwned') is not True or c.get('audioPackets') != len(audio_packets) for c in cycles):
             raise RuntimeError('Expected both tracks to pass through the native callback worker')
         if args.silent_start and any(not 0 <= c.get('playAtMs', -1) < 1000 or c.get('audioStartupTargetMs') != 0
@@ -259,6 +301,13 @@ def main():
                                        'cat', '/data/buzin-video-remux.mp4'], capture_output=True, check=True, timeout=30)
             remux = args.output / 'remux.mp4'
             remux.write_bytes(completed.stdout)
+            if args.hevc:
+                track = json.loads(subprocess.check_output(['ffprobe', '-v', 'error', '-select_streams', 'v',
+                                   '-show_entries', 'stream=codec_name,codec_tag_string,extradata_size',
+                                   '-of', 'json', str(remux)], timeout=20))['streams']
+                if (len(track) != 1 or track[0].get('codec_name') != 'hevc' or
+                        track[0].get('codec_tag_string') != 'hvc1' or track[0].get('extradata_size', 0) <= 23):
+                    raise RuntimeError('Expected an hvc1 stream with decoder configuration')
             hashes = []
             for path in [media, remux]:
                 raw = subprocess.check_output(['ffmpeg', '-v', 'error', '-i', str(path), '-an', '-f', 'framemd5', '-'], timeout=30).decode()
@@ -273,7 +322,8 @@ def main():
                 if args.silent_start:
                     result.update(silentStart=True, silentPackets=result['audioPacketsWritten'] - len(audio_packets))
         result.update(passed=True, mux=remuxing, avMux=args.av_mux, mirrorReconnect=args.mirror_reconnect,
-                      rendered=False, annexB=args.annex_b, profile=args.profile, cycles=cycles)
+                      rendered=False, annexB=args.annex_b, profile='hevc-main' if args.hevc else args.profile,
+                      mirrorMux=args.mirror_mux, cycles=cycles)
         print(json.dumps(result, indent=2))
     except Exception as error:
         result['error'] = str(error)
