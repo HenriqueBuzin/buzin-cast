@@ -1,5 +1,42 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Opções de descoberta AirPlay no receptor principal
+
+No build 70, **Configurações** permite oferecer vídeo por link, espelhamento
+e música separadamente. O padrão do receptor principal segue o Fire OS.
+As três modalidades começam ligadas, com AAC ativo e ALAC desativado.
+A tela permite oferecer ambos. Pelo menos um precisa ficar ligado porque
+o Vega recebe áudio comprimido. A tela de espera mostra como usar as
+modalidades escolhidas ou reativá-las se estiverem todas ocultas.
+
+O receptor lê a preferência ao iniciar. O anúncio de áudio controla
+`_raop._tcp`. A entrada `_airplay._tcp`, o PIN e a aprovação permanecem
+independentes das escolhas. Desativar o anúncio de espelho também oculta
+H.265 sem apagar a preferência. Desativar o vídeo bloqueia `/play` e
+`/reverse` no receptor principal. O protocolo de áudio continua disponível
+para emissores pareados. Ocultar uma saída de áudio não serve para revogar
+uma autorização. Os atalhos individuais continuam independentes.
+
+O [guia de testes](../vega/README.md#iniciar-o-receptor) inclui a troca das
+opções por toque e controle, o retorno à tela de espera e a leitura dos
+registros em `/info`. O teste nativo cobre as 24 combinações válidas com
+e sem H.265. Ele confere os serviços entregues ao anunciador mDNS.
+A presença da TV nas listas de um aparelho Apple precisa de teste em rede real.
+
+### Pareamento de sessões consecutivas
+
+O gerador local devolve inteiros sem zeros à esquerda. A integração com o
+UxPlay exigia que os dois campos locais já tivessem o tamanho exato do
+registro. A correção exclusiva do Vega preenche o espaço inicial com zeros
+e libera as alocações temporárias. As verificações dos dados recebidos do
+emissor e a exigência de PIN continuam as mesmas.
+
+Em uma comparação local com o PIN válido de cada receptor, a versão anterior
+recusou 19 de 2.048 configurações iniciais. Na versão corrigida, 2.048 de
+2.048 sessões completaram o pareamento e a consulta após autenticação.
+O teste `AirPlayPairingFieldsTest.c` verifica a cópia em campos de 16 e 256
+bytes, inclusive entradas incompletas e limites de escrita.
+
 ## Parar o vídeo e manter o receptor disponível
 
 Em **Receber → Iniciar · Buzin Cast**, o botão **Parar vídeo** encerra

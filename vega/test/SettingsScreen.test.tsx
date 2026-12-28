@@ -7,6 +7,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
     getReceiverProtocols: jest.fn(() => 0), setReceiverProtocols: jest.fn(),
+    getAirPlayAdvertisement: jest.fn(() => 23), setAirPlayAdvertisement: jest.fn(),
     getMirrorHevcEnabled: jest.fn(() => false), setMirrorHevcEnabled: jest.fn(),
     getAirPlayPort: jest.fn(() => 0), setAirPlayPort: jest.fn(),
     getAirPlayAutoFullscreen: jest.fn(() => true), setAirPlayAutoFullscreen: jest.fn(),
@@ -202,4 +203,93 @@ test('erro ao ler a preferência de H.265 desativa apenas essa opção', () => {
   fireEvent.press(option);
   expect(Network.setMirrorHevcEnabled).not.toHaveBeenCalled();
   expect(screen.getByRole('switch', {name: 'Iniciar ao abrir o app'}).props.accessibilityState.disabled).toBe(false);
+});
+
+test('anuncia as modalidades AirPlay e AAC por padrão e permite ocultar todas as modalidades', () => {
+  const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  expect(screen.getByText('AirPlay na próxima sessão do receptor principal')).toBeTruthy();
+  const options = [
+    ['video', 'Disponibilizar vídeo AirPlay', 'HLS', true],
+    ['mirroring', 'Disponibilizar espelhamento AirPlay', 'espelhar a tela', true],
+    ['audio', 'Disponibilizar áudio AirPlay', 'apps de música', true],
+    ['alac', 'Disponibilizar codec ALAC', 'ALAC', false],
+    ['aac', 'Disponibilizar codec AAC', 'AAC-ELD', true],
+  ] as const;
+  for (const [id, name, hint, checked] of options) {
+    const option = screen.getByRole('switch', {name});
+    expect(option.props.testID).toBe(`airplay-advertise-${id}`);
+    expect(option.props.accessibilityState).toMatchObject({checked, disabled: false});
+    expect(option.props.accessibilityHint).toContain(hint);
+    fireEvent(option, 'focus');
+    expect(screen.getByText(option.props.accessibilityHint)).toBeTruthy();
+  }
+  expect(screen.queryByRole('switch', {name: /PCM/})).toBeNull();
+  expect(Network.setAirPlayAdvertisement).not.toHaveBeenCalled();
+  for (const id of ['video', 'mirroring', 'audio']) {
+    fireEvent.press(screen.getByTestId(`airplay-advertise-${id}`));
+    expect(screen.getByTestId(`airplay-advertise-${id}`).props.accessibilityState.checked).toBe(false);
+  }
+  expect(jest.mocked(Network.setAirPlayAdvertisement).mock.calls).toEqual([[22], [20], [16]]);
+  expect(Network.setReceiverProtocols).not.toHaveBeenCalled();
+  expect(Network.setMirrorHevcEnabled).not.toHaveBeenCalled();
+});
+
+test('preserva o último codec, avisa no toque e no controle e restaura ALAC sem modalidades', () => {
+  const settings = () => render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const screen = settings();
+  const aac = () => screen.getByTestId('airplay-advertise-aac');
+  const alac = () => screen.getByTestId('airplay-advertise-alac');
+  const warning = 'airplay-advertise-codec-required';
+  const text = 'Mantenha pelo menos um codec de áudio ativo, ALAC ou AAC.';
+  fireEvent.press(aac());
+  fireEvent(aac(), 'focus');
+  expect(screen.getByTestId(warning).props.children).toBe(text);
+  expect(aac().props.accessibilityState.checked).toBe(true);
+  expect(Network.setAirPlayAdvertisement).not.toHaveBeenCalled();
+  fireEvent(alac(), 'focus');
+  expect(screen.queryByTestId(warning)).toBeNull();
+  fireEvent.press(alac());
+  fireEvent.press(aac());
+  expect(alac().props.accessibilityState.checked).toBe(true);
+  expect(aac().props.accessibilityState.checked).toBe(false);
+  fireEvent(alac(), 'focus');
+  fireEvent.press(alac());
+  expect(screen.getByText(text)).toBeTruthy();
+  expect(jest.mocked(Network.setAirPlayAdvertisement).mock.calls).toEqual([[31], [15]]);
+  for (const id of ['video', 'mirroring', 'audio']) {
+    fireEvent.press(screen.getByTestId(`airplay-advertise-${id}`));
+  }
+  expect(Network.setAirPlayAdvertisement).toHaveBeenLastCalledWith(8);
+  screen.unmount();
+
+  jest.mocked(Network.getAirPlayAdvertisement).mockReturnValueOnce(8);
+  const reopened = settings();
+  expect(reopened.getByText('Disponibilizar codec ALAC · ativado')).toBeTruthy();
+  expect(reopened.getByText('Disponibilizar codec AAC · desativado')).toBeTruthy();
+  const video = () => reopened.getByTestId('airplay-advertise-video');
+  expect(video().props.accessibilityState.checked).toBe(false);
+  jest.mocked(Network.setAirPlayAdvertisement).mockImplementationOnce(() => {throw new Error('disk full');});
+  fireEvent.press(video());
+  expect(reopened.getByText('Não foi possível salvar a preferência.')).toBeTruthy();
+  expect(video().props.accessibilityState.checked).toBe(false);
+  fireEvent.press(video());
+  expect(Network.setAirPlayAdvertisement).toHaveBeenLastCalledWith(9);
+  expect(video().props.accessibilityState.checked).toBe(true);
+});
+
+test.each([null, 0, 7, 23.5, 48])('desativa apenas os anúncios se não puder ler uma configuração válida (%s)', mask => {
+  jest.mocked(Network.getAirPlayAdvertisement).mockImplementationOnce(() => {
+    if (mask === null) {throw new Error('storage');}
+    return mask;
+  });
+  const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const switches = screen.getAllByRole('switch', {name: /Disponibilizar/});
+  expect(switches).toHaveLength(5);
+  for (const option of switches) {
+    expect(option.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(option);
+  }
+  expect(Network.setAirPlayAdvertisement).not.toHaveBeenCalled();
+  expect(screen.getByRole('switch', {name: /H.265/}).props.accessibilityState.disabled).toBe(false);
+  expect(screen.getByRole('switch', {name: /DLNA/}).props.accessibilityState.disabled).toBe(false);
 });

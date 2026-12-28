@@ -1,5 +1,6 @@
 #pragma once
 
+#include "AirPlayAdvertisement.h"
 #include "AirPlayRemote.h"
 #include <cstdint>
 #include <memory>
@@ -36,7 +37,8 @@ public:
                  const std::string& identity, bool loopbackOnly = true,
                  AirPlayAudioWorker* audio = nullptr, AirPlayVideoWorker* video = nullptr,
                  bool requireApproval = false, AirPlayMirrorOptions options = {}, bool recoverNetwork = true,
-                 uint16_t requestedPort = 0, bool allowNewSender = true);
+                 uint16_t requestedPort = 0, bool allowNewSender = true,
+                 AirPlayAdvertisement advertisement = {});
   void stop() noexcept;
   void setApprovalPromptAvailable(bool available);
   std::string pollApproval();

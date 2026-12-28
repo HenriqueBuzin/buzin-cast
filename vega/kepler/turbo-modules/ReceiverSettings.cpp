@@ -80,6 +80,39 @@ void writeReceiverProtocols(const std::string& path, double mask) {
   writeSetting(path, std::to_string(static_cast<int>(mask)));
 }
 
+static bool validAdvertisementMask(int mask) {
+  // The Vega receiver supports compressed audio only, including mirroring.
+  return mask >= 0 && mask <= AirPlayAdvertisement::All &&
+      (mask & (AirPlayAdvertisement::Alac | AirPlayAdvertisement::Aac));
+}
+
+AirPlayAdvertisement readAirPlayAdvertisement(const std::string& path) {
+  errno = 0;
+  std::ifstream input(path, std::ios::binary);
+  if (!input && errno == ENOENT) return {};
+  if (!input) throw std::runtime_error("Could not read AirPlay advertisement");
+  char bytes[3];
+  input.read(bytes, sizeof(bytes));
+  if (input.bad()) throw std::runtime_error("Could not read AirPlay advertisement");
+  const auto end = bytes + input.gcount();
+  int mask = 0;
+  const auto parsed = std::from_chars(bytes, end, mask);
+  using Ad = AirPlayAdvertisement;
+  // Do not re-enable a hidden mode if storage is corrupt. The next setting
+  // change replaces the invalid record with a valid one.
+  if (parsed.ec != std::errc{} || parsed.ptr != end || end == bytes + sizeof(bytes) ||
+      bytes[0] == '0' || !validAdvertisementMask(mask)) mask = Ad::Aac;
+  return {bool(mask & Ad::Video), bool(mask & Ad::Mirror), bool(mask & Ad::Audio),
+          bool(mask & Ad::Alac), bool(mask & Ad::Aac)};
+}
+
+void writeAirPlayAdvertisement(const std::string& path, double mask) {
+  if (!(mask >= 0 && mask <= AirPlayAdvertisement::All) || std::floor(mask) != mask ||
+      !validAdvertisementMask(static_cast<int>(mask)))
+    throw std::invalid_argument("Invalid AirPlay advertisement mask");
+  writeSetting(path, std::to_string(static_cast<int>(mask)));
+}
+
 uint16_t readReceiverPort(const std::string& path) {
   errno = 0;
   std::ifstream input(path, std::ios::binary);

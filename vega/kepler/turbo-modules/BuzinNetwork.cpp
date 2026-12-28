@@ -22,6 +22,7 @@ namespace {
 constexpr auto ExperienceProfilePath = "/data/experience-profile";
 constexpr auto MirrorHevcPath = "/data/airplay-mirror-hevc";
 constexpr auto ReceiverProtocolsPath = "/data/receiver-protocols";
+constexpr auto AirPlayAdvertisementPath = "/data/airplay-advertisement";
 constexpr auto AirPlayPortPath = "/data/airplay-port";
 constexpr auto AirPlayAutoFullscreenPath = "/data/airplay-auto-fullscreen";
 constexpr auto AllowNewAirPlaySenderPath = "/data/airplay-allow-new-sender";
@@ -73,6 +74,8 @@ std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/rec
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
 double BuzinNetwork::getReceiverProtocols() {return readReceiverProtocols(ReceiverProtocolsPath);}
 void BuzinNetwork::setReceiverProtocols(double mask) {writeReceiverProtocols(ReceiverProtocolsPath, mask);}
+double BuzinNetwork::getAirPlayAdvertisement() {return readAirPlayAdvertisement(AirPlayAdvertisementPath).mask();}
+void BuzinNetwork::setAirPlayAdvertisement(double mask) {writeAirPlayAdvertisement(AirPlayAdvertisementPath, mask);}
 double BuzinNetwork::getAirPlayPort() {return readReceiverPort(AirPlayPortPath);}
 void BuzinNetwork::setAirPlayPort(double port) {writeReceiverPort(AirPlayPortPath, port);}
 bool BuzinNetwork::getAirPlayAutoFullscreen() {return readBooleanSetting(AirPlayAutoFullscreenPath, true);}
@@ -298,10 +301,12 @@ double BuzinNetwork::startAirPlayReceiver(bool audioMode, bool videoMode, AirPla
     if (!output || std::rename("/data/airplay-identity.tmp", "/data/airplay-identity") != 0)
       throw std::runtime_error("Could not save local AirPlay identity");
   }
+  const auto advertisement = audioMode && videoMode
+      ? readAirPlayAdvertisement(AirPlayAdvertisementPath) : AirPlayAdvertisement{};
   const auto port = airplay.start("/data/airplay.key", getReceiverName(), identity, false,
     audioMode ? &audio : nullptr, videoMode ? &video : nullptr, getConnectionApproval(), options,
     getNetworkRecovery(), readReceiverPort(AirPlayPortPath),
-    (!audioMode && !videoMode) || getAllowNewAirPlaySender());
+    (!audioMode && !videoMode) || getAllowNewAirPlaySender(), advertisement);
   videoModeActive = videoMode;
   combinedMode = audioMode && videoMode;
   musicVisible = false;

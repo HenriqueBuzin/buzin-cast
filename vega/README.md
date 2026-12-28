@@ -45,6 +45,23 @@ de velocidade ou a tela cheia estiver aberto, **Voltar** fecha primeiro
 essa tela. Quando a TV estiver aguardando, use **Parar** ou **Voltar**
 para desligar o receptor e retornar à opção escolhida no menu.
 
+Em **Configurações**, na seção **AirPlay na próxima sessão do receptor principal**,
+escolha como o Buzin Cast aparece para quem transmite. As três opções
+começam ligadas. As alterações ficam salvas para a próxima vez que você
+iniciar o receptor, inclusive se ele abrir automaticamente.
+
+- **Vídeo** permite enviar links de vídeo. Desligar essa opção também
+  impede que um emissor pareado inicie um vídeo direto ou por HLS.
+- **Espelhamento** mostra o receptor na lista de telas. Quando oculto,
+  o receptor também deixa de oferecer H.265. A preferência de H.265 fica salva.
+- **Áudio** mostra o receptor como saída nos apps de música. Ocultar essa
+  saída preserva o som do espelhamento.
+
+O receptor oferece AAC por padrão. Ative ALAC se precisar desse formato.
+Para trocar de AAC para ALAC, ligue ALAC antes de desligar AAC. Mantenha
+ao menos um dos dois ligado. Os atalhos individuais mantêm suas próprias
+opções. Para encerrar todas as conexões, use **Parar** na tela de espera.
+
 Em **Configurações → Receber transmissão**, ative os protocolos opcionais que desejar
 usar junto com o AirPlay. DLNA, FCast e Cast V2 começam desligados.
 A seleção fica salva neste dispositivo e vale a partir da próxima sessão.
@@ -79,6 +96,7 @@ passe o pacote regional e acrescente `--edition deat` aos comandos.
 VPKG=vega/build/aarch64-release/buzincast_aarch64.vpkg
 python3 tools/test_vega_receiver_hub.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
 python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --receivers
+python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --airplay-advertisement --output build/vega-airplay-options
 python3 tools/test_vega_hub_audio.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
 python3 tools/test_vega_hub_url.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
 python3 tools/test_vega_hub_url.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --reverse-hls --output build/vega-hub-reverse
@@ -92,9 +110,16 @@ de mídia **Parar**. Uma última ação de **Voltar** na espera deve fechar
 os quatro serviços. Use o pacote e o valor de `--expect-os` correspondentes
 à imagem do simulador.
 
-O teste de música confere a exigência de PIN, a negociação ALAC, o volume,
+O teste `--airplay-advertisement` muda as opções por toque e pelo controle,
+reabre o app e confere os registros de descoberta em `/info`. Ele cobre
+o padrão, os dois formatos juntos, cada modalidade isolada e as três
+ocultas. O pareamento continua obrigatório. O teste restaura as opções
+anteriores ao terminar. Acrescente `--mirror-hevc` para testar também
+a preferência H.265.
+
+O teste de música confere a exigência de PIN, a negociação AAC-LC, o volume,
 a troca de títulos DMAP, o retorno à espera e a conexão de áudio para
-espelhamento na mesma porta. Use `--auto-start` para testar a abertura
+espelhamento com ALAC na mesma porta. Use `--auto-start` para testar a abertura
 automática e `--dacp-probe vega/build/aarch64-release/bin/buzin-dacp-sender-probe`
 para conferir o toque em Próxima e a tecla de reproduzir ou pausar no controle.
 Com o mesmo emissor de teste, acrescente `--volume` para verificar arrasto,
@@ -111,6 +136,13 @@ testar comandos atrasados e iniciar outra transmissão. No modo direto,
 o segundo vídeo também é interrompido por toque. Com `--reverse-hls`,
 um novo par de conexões autenticadas assume a reprodução. Ainda falta
 validar o pareamento com iPhone e Mac reais.
+
+No teste `test_vega_hub_url.py`, use `--advertise video` para repetir
+a reprodução com áudio e espelhamento ocultos. Com `--advertise audio`,
+o emissor pareado deve receber uma recusa para vídeo direto e canal
+reverso, sem baixar mídia. O teste negocia música na mesma porta em
+ambos os casos. A visibilidade no menu de um dispositivo Apple requer
+uma verificação separada na rede local.
 
 Para conferir o envio de pacotes e o relógio
 do reprodutor nativo, execute `tools/test_vega_msse.py` com `--rtp` e o

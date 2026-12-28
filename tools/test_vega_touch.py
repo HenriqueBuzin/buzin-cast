@@ -2,7 +2,6 @@
 """Verify Buzin Cast touch and remote focus on a Vega Virtual Device."""
 import argparse
 from contextlib import ExitStack
-import plistlib
 import socket
 from types import SimpleNamespace
 import json
@@ -17,6 +16,10 @@ ROOT = Path(__file__).resolve().parents[1]
 TOOLKIT_FLAG = '/tmp/automation-toolkit.enable'
 
 
+class TouchFailed(RuntimeError):
+    """A diagnostic generated here, with no raw UI or connection data."""
+
+
 def save_observation(destination, app):
     # A waiting receiver can expose the live pairing code in text and labels.
     xml = ET.tostring(app, encoding='unicode')
@@ -26,28 +29,16 @@ def save_observation(destination, app):
 def center(button):
     x, y, width, height = (int(button[key]) for key in ('x', 'y', 'width', 'height'))
     if min(width, height) <= 0:
-        raise RuntimeError('Button has no visible touch area')
+        raise TouchFailed('Button has no visible touch area')
     return x + width // 2, y + height // 2
 
 
-def hevc_discovery(port):
-    # Reuse the bounded /info reader. This check requires no pairing or media.
-    from test_vega_airplay_audio import txt_fields
-    from test_vega_hub_audio import rtsp
+def hub_discovery(port, advertisement):
+    from test_vega_hub_audio import check_discovery
 
-    flags = []
     with socket.create_connection(('127.0.0.1', port), timeout=5) as client, client.makefile('rb') as stream:
         peer = SimpleNamespace(socket=client, stream=stream, sequence=0)
-        for key, field in (('txtAirPlay', 'features'), ('txtRAOP', 'ft')):
-            body = rtsp(peer, 'GET', {'qualifier': [key]}, path='/info')
-            value = txt_fields(plistlib.loads(body)[key])[field]
-            low, high = (int(word, 16) for word in value.split(','))
-            if not (0 <= low < 2**32 and 0 <= high < 2**32 and low & (1 << 7)):
-                raise RuntimeError('Invalid mirroring features in /info')
-            flags.append((high << 32) | low)
-    if flags[0] != flags[1]:
-        raise RuntimeError('AirPlay and RAOP features differ')
-    return bool(flags[0] & (1 << 42))
+        return check_discovery(peer, advertisement)
 
 
 def main():
@@ -60,9 +51,12 @@ def main():
                         help='On an isolated VVD, also start and stop the configured receivers by touch')
     parser.add_argument('--mirror-hevc', action='store_true',
                         help='Check H.265 focus, persistence and fallback on an isolated VVD with Appium response logging off')
+    parser.add_argument('--airplay-advertisement', action='store_true',
+                        help='Check hub switches, persistence, /info and PIN on an isolated VVD with Appium response logging off')
     parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-touch-checks')
     args = parser.parse_args()
+    check_airplay = args.mirror_hevc or args.airplay_advertisement
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only the VVD is allowed')
     if not args.vpkg.is_file():
@@ -79,12 +73,14 @@ def main():
     enabled_toolkit = False
     local_http = build_opener(ProxyHandler({}))
 
-    def shell(*command):
+    def shell(*command, data=None):
         result = subprocess.run(['vega', 'exec', 'vda', '-s', args.serial, 'shell', *command],
-                                text=True, capture_output=True, timeout=15)
+                                input=data, capture_output=True, timeout=15)
         if result.returncode:
-            raise RuntimeError('VVD shell command failed' if args.mirror_hevc else result.stderr or result.stdout)
-        return result.stdout
+            if check_airplay:
+                raise TouchFailed('VVD shell command failed')
+            raise RuntimeError((result.stderr or result.stdout).decode())
+        return result.stdout.decode()
 
     def appium(path, body=None, method=None):
         request = Request(f'http://127.0.0.1:{args.appium_port}{path}',
@@ -109,14 +105,14 @@ def main():
                 for element in app.findall(".//*[@role='button']") if element.findtext('.//text')
             }
             if app is not None and predicate(buttons, app):
-                if not args.mirror_hevc:
+                if not check_airplay:
                     save_observation(args.output / f'{step}.xml', app)
                 report['checks'][step] = True
                 return buttons
             if time.monotonic() >= deadline:
-                if app is not None and not args.mirror_hevc:
+                if app is not None and not check_airplay:
                     save_observation(args.output / 'last-observation.xml', app)
-                raise RuntimeError(f'App did not reach the expected screen or focus state for {step}')
+                raise TouchFailed(f'App did not reach the expected screen or focus state for {step}')
             time.sleep(0.2)
 
     def key(name):
@@ -138,30 +134,27 @@ def main():
         if component in shell('vlcm', 'list', '--app-id', component):
             shell('vlcm', 'terminate-app', '--pkg-id', package)
 
-    def prepare_hevc():
-        # Test the default by removing the setting, never by writing false.
+    def prepare_airplay():
+        from test_vega_hub_audio import temporary_preference
+
+        def app(*command, data=None):
+            return shell('-T', '-c', component, *command, data=data)
+
+        # Remove both settings so we test the actual defaults.
         # Access to the app's data directory needs a running component.
         # ExitStack restores the saved preferences before terminating it.
         cleanup.callback(terminate)
-        for name in ('airplay-mirror-hevc', 'airplay-auto-start', 'airplay-audio-restore',
-                     'dlna-approval', 'receiver-protocols', 'airplay-port'):
-            path = '/data/' + name
-            saved = sandbox(f'if test -f {path}; then cat {path}; else printf absent; fi')
-            if saved == 'absent':
-                cleanup.callback(sandbox, f'rm -f {path}')
-            elif re.fullmatch('[0-9]{1,5}', saved):
-                cleanup.callback(sandbox, f'printf {saved} > {path}')
-            else:
-                raise RuntimeError('Could not preserve a receiver setting')
-            sandbox(f'rm -f {path}' if name == 'airplay-mirror-hevc' else f'printf 0 > {path}')
+        for name in ('airplay-mirror-hevc', 'airplay-advertisement'):
+            temporary_preference(cleanup, app, name)
+        for name in ('airplay-auto-start', 'airplay-audio-restore', 'dlna-approval', 'receiver-protocols', 'airplay-port'):
+            temporary_preference(cleanup, app, name, 0)
         sandbox('rm -f /data/media-capabilities.json /data/airplay-video-port.json')
         terminate()
         vega('device', 'launch-app', '--device', args.serial, '--appName', component)
 
-    def check_hevc(home, locale, words):
-        from test_vega_hub_audio import wait_for as wait_native
+    def check_hub_options(home, locale, words):
+        from test_vega_hub_audio import DEFAULT_ADVERTISEMENT, wait_for as wait_native
 
-        nonlocal session
         checks = report['checks']
         settings = words['settings']
         label = words['mirrorHevc']
@@ -179,7 +172,7 @@ def main():
                                'the HEVC decoder count')['hevcDecoders']
         checks['hevcDecoders'] = decoders
 
-        def hub(buttons, stage, enabled):
+        def hub(buttons, stage, enabled, mask=DEFAULT_ADVERTISEMENT):
             touch(buttons[receive])
             wait_for(stage + '_hub_selected', lambda b, _: flag(b, start, 'focused') and flag(b, start, 'selected'))
             key('ENTER')
@@ -188,22 +181,51 @@ def main():
                                'the combined AirPlay listener')
             effective = info.get('hevc')
             if type(effective) is not bool or (effective and (not enabled or not decoders)):
-                raise RuntimeError('Unexpected HEVC mode for this preference and decoder count')
+                raise TouchFailed('Unexpected HEVC mode for this preference and decoder count')
             # A generic decoder does not necessarily support this resolution and frame rate.
             forward = ('--device', args.serial, '--port', str(info['port']), '--forward', 'true')
             vega('device', 'start-port-forwarding', *forward)
             try:
-                advertised = hevc_discovery(info['port'])
+                advertised = hub_discovery(info['port'], mask)
             finally:
                 vega('device', 'stop-port-forwarding', *forward)
-            if advertised != effective:
-                raise RuntimeError('Discovery bit 42 disagrees with the negotiated HEVC mode')
+            if advertised != bool(effective and mask & 2):
+                raise TouchFailed('Discovery bit 42 disagrees with the negotiated HEVC mode')
             checks[stage + '_mode'] = {'effective': effective, 'bit42': advertised}
+            if args.airplay_advertisement:
+                checks[stage + '_mode'].update(mask=mask, pinRequired=True)
+
+                def instructions(_, app):
+                    texts = {item.text or '' for item in app.iter('text')}
+                    if not any(re.fullmatch(r'PIN\s*[0-9]{4}', text.strip()) for text in texts):
+                        return False
+                    if (words['stepMirror'] in texts) != bool(mask & 2):
+                        return False
+                    if (words['stepChoose'] in texts) != bool(mask & 7):
+                        return False
+                    expected = None if mask & 2 else 'video' if mask & 1 else 'music' if mask & 4 else 'hidden'
+                    for mode, identifier in (('video', 'airplay-step-video'), ('music', 'airplay-step-music'),
+                                             ('hidden', 'airplay-hidden')):
+                        shown = app.find(f".//*[@test_id='{identifier}']") is not None
+                        if shown != (expected == mode):
+                            return False
+                    return True
+
+                wait_for(stage + '_instructions', instructions)
             key('BACK')
             wait_for(stage + '_hub_closed', lambda b, _: flag(b, start, 'focused') and flag(b, start, 'selected'))
             wait_native(lambda: read(listener), lambda value: not value, 'listener shutdown')
             key('BACK')
             return wait_for(stage + '_back', lambda b, _: flag(b, receive, 'focused') and flag(b, receive, 'selected'))
+
+        def relaunch(step):
+            nonlocal session
+            appium(f'/session/{session}', method='DELETE')
+            session = None
+            terminate()
+            vega('device', 'launch-app', '--device', args.serial, '--appName', component)
+            session = open_session()
+            return wait_for(step, lambda b, _: flag(b, receive, 'focused') and flag(b, receive, 'selected'))
 
         def switch(step, enabled, focused=False):
             caption = label + ' · ' + state_words['on' if enabled else 'off']
@@ -226,7 +248,10 @@ def main():
 
             return wait_for(step, matches)
 
-        home = hub(home, 'hevc_default', False)
+        home = hub(home, 'hevc_default' if args.mirror_hevc else 'advertisement_default', False)
+        if not args.mirror_hevc:
+            check_advertisement(home, words, state_words, hub, relaunch)
+            return
         touch(home[settings])
         buttons = switch('hevc_default_off', False)
         # A smaller viewport can clip the last row of the scrolling settings.
@@ -238,7 +263,7 @@ def main():
             time.sleep(0.4)
             buttons = switch('hevc_visible', False)
         if not top < center(buttons[label])[1] < bottom:
-            raise RuntimeError('HEVC switch outside the visible settings area')
+            raise TouchFailed('HEVC switch outside the visible settings area')
         touch(buttons[label])
         switch('hevc_touch_focus', True, True)
         for enabled in (False, True):
@@ -247,24 +272,137 @@ def main():
             wait_native(lambda: sandbox(f'cat {pref}'), lambda value: value == str(int(enabled)), 'saved HEVC preference')
         key('BACK')
         wait_for('hevc_settings_back', lambda b, _: flag(b, settings, 'focused') and flag(b, settings, 'selected'))
-        appium(f'/session/{session}', method='DELETE')
-        session = None
-        terminate()
-        vega('device', 'launch-app', '--device', args.serial, '--appName', component)
-        session = open_session()
-        home = wait_for('hevc_relaunch', lambda b, _: flag(b, receive, 'focused') and flag(b, receive, 'selected'))
+        home = relaunch('hevc_relaunch')
         touch(home[settings])
         switch('hevc_persisted', True)
         key('BACK')
         home = wait_for('hevc_reopened_back', lambda b, _: flag(b, settings, 'focused') and flag(b, settings, 'selected'))
-        hub(home, 'hevc_requested', True)
+        home = hub(home, 'hevc_requested', True)
         if sandbox(f'cat {pref}') != '1':
-            raise RuntimeError('Capability fallback changed the stored HEVC preference')
+            raise TouchFailed('Capability fallback changed the stored HEVC preference')
+        if args.airplay_advertisement:
+            check_advertisement(home, words, state_words, hub, relaunch)
+
+    def check_advertisement(home, words, state_words, hub, relaunch):
+        from test_vega_hub_audio import DEFAULT_ADVERTISEMENT, wait_for as wait_native
+
+        settings = words['settings']
+        names = {'video': 1, 'mirroring': 2, 'audio': 4, 'alac': 8, 'aac': 16}
+        mask = DEFAULT_ADVERTISEMENT
+        pref = '/data/airplay-advertisement'
+
+        def switches(step, focused=None, warning=False, settle=False):
+            previous = None
+
+            def matches(buttons, app):
+                nonlocal previous
+                if not flag(buttons, settings, 'selected') or words['back'] not in buttons:
+                    return False
+                for name, bit in names.items():
+                    item = app.find(f".//*[@test_id='airplay-advertise-{name}']")
+                    if item is None or 'width' not in item.attrib:
+                        return False
+                    caption = words['advertise' + name.capitalize()] + ' · ' + state_words['on' if mask & bit else 'off']
+                    if (item.findtext('.//text') != caption and
+                            item.get('checked') != str(bool(mask & bit)).lower()):
+                        return False
+                    if focused == name and item.get('focused') != 'true':
+                        return False
+                    buttons[name] = item.attrib
+                if settle:
+                    # inputd-cli returns before the list stops moving. A tap
+                    # during the animation stops the scroll without activating.
+                    positions = [center(buttons[name]) for name in names]
+                    if positions != previous:
+                        previous = positions
+                        return False
+                if warning:
+                    notice = app.find(".//*[@test_id='airplay-advertise-codec-required']")
+                    return notice is not None and bool(''.join(notice.itertext()).strip())
+                return True
+
+            return wait_for('advertisement_' + step, matches)
+
+        def open_settings(home, step):
+            touch(home[settings])
+            # The VVD omits switches outside the visible scroll area from
+            # the accessibility tree. Reveal the group before reading it.
+            def loaded(buttons, app):
+                if not flag(buttons, settings, 'selected') or words['back'] not in buttons:
+                    return False
+                buttons['group_visible'] = all(
+                    app.find(f".//*[@test_id='airplay-advertise-{name}']") is not None for name in names)
+                return True
+
+            buttons = wait_for('advertisement_' + step + '_open', loaded)
+            if not buttons['group_visible']:
+                top = int(buttons[settings]['y']) + int(buttons[settings]['height'])
+                bottom = int(buttons[words['back']]['y']) - 72
+                x = str(center(buttons[settings])[0])
+                shell('inputd-cli', 'swipe', x, str(bottom), x, str(top + (bottom - top) // 4), '--delay-release')
+                time.sleep(1.1)
+            return switches(step, settle=True)
+
+        def visible(buttons, name, step):
+            for attempt in range(3):
+                top = int(buttons[settings]['y']) + int(buttons[settings]['height']) + 18
+                bottom = int(buttons[words['back']]['y']) - 64  # Leave room for the live hint.
+                x, y = center(buttons[name])
+                if top < y < bottom:
+                    return buttons[name]
+                mid = (top + bottom) // 2
+                start = bottom if y >= bottom else top
+                shell('inputd-cli', 'swipe', str(x), str(start), str(x), str(mid), '--delay-release')
+                time.sleep(1.1)
+                buttons = switches(f'{step}_scroll_{attempt}', settle=True)
+            raise TouchFailed('AirPlay switch outside the visible settings area')
+
+        def saved():
+            wait_native(lambda: sandbox(f'if test -f {pref}; then cat {pref}; fi'), lambda value: value == str(mask),
+                        'the selected AirPlay advertisement')
+
+        def back(step):
+            key('BACK')
+            return wait_for('advertisement_' + step + '_settings_back',
+                            lambda b, _: flag(b, settings, 'focused') and flag(b, settings, 'selected'))
+
+        # Only the UI changes the mask. Start and stop a real listener for
+        # each selection, including when all three media announcements are off.
+        for stage, target in (('both_codecs', 31), ('audio_only', 12), ('mirror_only', 10),
+                              ('video_only', 9), ('all_off', 8)):
+            buttons = open_settings(home, stage + '_before')
+            for name, bit in names.items():
+                if (mask ^ target) & bit:
+                    step = stage + '_' + name
+                    touch(visible(buttons, name, step))
+                    mask ^= bit
+                    buttons = switches(step, name)
+                    saved()
+            if stage == 'both_codecs':
+                # Touch focused ALAC. Toggle it with the remote without
+                # disturbing any of the other four choices.
+                for suffix in ('off', 'on'):
+                    key('ENTER')
+                    mask ^= names['alac']
+                    switches('remote_alac_' + suffix, 'alac')
+                    saved()
+            if stage == 'audio_only':
+                touch(visible(buttons, 'alac', 'last_codec'))
+                switches('last_codec_kept', 'alac', warning=True)
+                saved()
+                back('before_relaunch')
+                home = relaunch('advertisement_relaunch')
+                open_settings(home, 'persisted')
+                saved()
+            home = hub(back(stage), 'advertisement_' + stage, args.mirror_hevc, target)
+            saved()
 
     try:
         version = re.search(r'^OS_VERSION="?([\d.]+)"?\s*$', shell('cat', '/etc/os-release'), re.M)
         report['osVersion'] = version[1] if version else None
         if report['osVersion'] != args.expect_os:
+            if check_airplay:
+                raise TouchFailed('Unexpected Vega OS version')
             raise RuntimeError(f'Expected Vega OS {args.expect_os}, found {report["osVersion"]}')
         enabled_toolkit = shell(f'if test -e {TOOLKIT_FLAG}; then echo existing; '
                                 f'else touch {TOOLKIT_FLAG} && echo enabled; fi').strip() == 'enabled'
@@ -273,9 +411,11 @@ def main():
         launch = subprocess.run(['vega', 'run-app', str(args.vpkg.resolve()), component, '-d', args.serial],
                                 capture_output=True, text=True, timeout=120)
         if launch.returncode:
-            raise RuntimeError('VPKG launch failed' if args.mirror_hevc else launch.stderr or launch.stdout)
-        if args.mirror_hevc:
-            prepare_hevc()
+            if check_airplay:
+                raise TouchFailed('VPKG launch failed')
+            raise RuntimeError(launch.stderr or launch.stdout)
+        if check_airplay:
+            prepare_airplay()
         session = open_session()
         catalog = json.loads((ROOT / 'vega/src/i18n/navigation.json').read_text())
         menus = [(labels['receive'], labels['media'], labels['about']) for labels in catalog.values()]
@@ -301,7 +441,7 @@ def main():
         wait_for('about_reports_os_version', lambda _, app: any(os_label in (text.text or '') for text in app.iter('text')))
         key('BACK')
         buttons = wait_for('remote_back_restores_about', lambda b, _: flag(b, about, 'selected') and flag(b, about, 'focused'))
-        if args.receivers or args.mirror_hevc:
+        if args.receivers or check_airplay:
             locale = next(key for key, nav in catalog.items()
                           if (nav['receive'], nav['media'], nav['about']) == (receive, media, about))
             words = json.loads((ROOT / 'vega/src/i18n/fireosStrings.json').read_text())[locale]
@@ -321,13 +461,14 @@ def main():
                      flag(b, catalog[locale]['mirror'], 'focused') and flag(b, start, 'selected'))
             key('BACK')
             buttons = wait_for('receivers_return_home', lambda b, _: flag(b, receive, 'focused') and flag(b, receive, 'selected'))
-        if args.mirror_hevc:
-            check_hevc(buttons, locale, words)
+        if check_airplay:
+            check_hub_options(buttons, locale, words)
         report['passed'] = True
     except Exception as error:
-        if args.mirror_hevc:
-            # Never save raw UI trees or protocol errors in the HEVC exercise.
-            reason = str(error) if type(error) is RuntimeError else type(error).__name__
+        if check_airplay:
+            # Never save UI trees, identities, PINs or raw protocol errors.
+            from test_vega_hub_audio import CheckFailed
+            reason = str(error) if type(error) in (TouchFailed, CheckFailed) else type(error).__name__
             report.update(passed=False, error=reason)
             raise SystemExit(reason) from None
         report.update(passed=False, error=str(error))
@@ -339,6 +480,13 @@ def main():
                     appium(f'/session/{session}', method='DELETE')
             finally:
                 cleanup.close()
+            if check_airplay and report.get('passed'):
+                report['checks']['receiverPreferencesRestored'] = True
+        except Exception:
+            if not check_airplay:
+                raise
+            report.update(passed=False, error='AirPlay test cleanup failed')
+            raise SystemExit(report['error']) from None
         finally:
             try:
                 if enabled_toolkit:

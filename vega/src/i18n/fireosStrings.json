@@ -1,5 +1,12 @@
 {
   "en": {
+    "advertiseAac": "Advertise AAC codec",
+    "advertiseAacHelp": "Offer AAC-ELD/AAC-LC in the mDNS record; used for screen mirroring audio",
+    "advertiseAlac": "Advertise ALAC codec",
+    "advertiseAlacHelp": "Offer ALAC in the mDNS record; used for music streaming",
+    "advertiseAudio": "Advertise AirPlay audio support",
+    "advertiseMirroring": "Advertise AirPlay mirroring support",
+    "advertiseVideo": "Advertise AirPlay video support",
     "allow": "Allow",
     "allowNewAirPlaySender": "Allow new connections",
     "approval": "Approve connections",
@@ -105,6 +112,13 @@
     "stopReceiver": "Stop"
   },
   "ar": {
+    "advertiseAac": "الإعلان عن ترميز AAC",
+    "advertiseAacHelp": "تقديم AAC-ELD/AAC-LC في سجل mDNS؛ يُستخدم لصوت نسخ الشاشة",
+    "advertiseAlac": "الإعلان عن ترميز ALAC",
+    "advertiseAlacHelp": "تقديم ALAC في سجل mDNS؛ يُستخدم لبث الموسيقى",
+    "advertiseAudio": "الإعلان عن دعم صوت AirPlay",
+    "advertiseMirroring": "الإعلان عن دعم نسخ شاشة AirPlay",
+    "advertiseVideo": "الإعلان عن دعم فيديو AirPlay",
     "allow": "السماح",
     "allowNewAirPlaySender": "السماح باتصالات جديدة",
     "approval": "الموافقة على الاتصالات",
@@ -210,6 +224,13 @@
     "stopReceiver": "إيقاف"
   },
   "cs": {
+    "advertiseAac": "Nabízet kodek AAC",
+    "advertiseAacHelp": "Nabízet AAC-ELD/AAC-LC v záznamu mDNS; používá se pro zvuk při zrcadlení obrazovky",
+    "advertiseAlac": "Nabízet kodek ALAC",
+    "advertiseAlacHelp": "Nabízet ALAC v záznamu mDNS; používá se pro streamování hudby",
+    "advertiseAudio": "Nabízet podporu zvuku AirPlay",
+    "advertiseMirroring": "Nabízet podporu zrcadlení AirPlay",
+    "advertiseVideo": "Nabízet podporu videa AirPlay",
     "allow": "Povolit",
     "allowNewAirPlaySender": "Povolit nová připojení",
     "approval": "Schvalovat připojení",
@@ -315,6 +336,13 @@
     "stopReceiver": "Zastavit"
   },
   "de": {
+    "advertiseAac": "AAC-Codec ankündigen",
+    "advertiseAacHelp": "AAC-ELD/AAC-LC im mDNS-Eintrag anbieten; wird für Audio bei der Bildschirmspiegelung verwendet",
+    "advertiseAlac": "ALAC-Codec ankündigen",
+    "advertiseAlacHelp": "ALAC im mDNS-Eintrag anbieten; wird für Musik-Streaming verwendet",
+    "advertiseAudio": "AirPlay-Audiounterstützung ankündigen",
+    "advertiseMirroring": "AirPlay-Spiegelungsunterstützung ankündigen",
+    "advertiseVideo": "AirPlay-Videounterstützung ankündigen",
     "allow": "Zulassen",
     "allowNewAirPlaySender": "Neue Verbindungen zulassen",
     "approval": "Verbindungen genehmigen",
@@ -420,6 +448,13 @@
     "stopReceiver": "Stoppen"
   },
   "el": {
+    "advertiseAac": "Διαφήμιση κωδικοποιητή AAC",
+    "advertiseAacHelp": "Προσφέρει AAC-ELD/AAC-LC στην εγγραφή mDNS· χρησιμοποιείται για ήχο αντικατοπτρισμού οθόνης",
+    "advertiseAlac": "Διαφήμιση κωδικοποιητή ALAC",
+    "advertiseAlacHelp": "Προσφέρει ALAC στην εγγραφή mDNS· χρησιμοποιείται για ροή μουσικής",
+    "advertiseAudio": "Διαφήμιση υποστήριξης ήχου AirPlay",
+    "advertiseMirroring": "Διαφήμιση υποστήριξης αντικατοπτρισμού AirPlay",
+    "advertiseVideo": "Διαφήμιση υποστήριξης βίντεο AirPlay",
     "allow": "Αποδοχή",
     "allowNewAirPlaySender": "Αποδοχή νέων συνδέσεων",
     "approval": "Έγκριση συνδέσεων",
@@ -525,6 +560,13 @@
     "stopReceiver": "Διακοπή"
   },
   "es": {
+    "advertiseAac": "Anunciar códec AAC",
+    "advertiseAacHelp": "Ofrece AAC-ELD/AAC-LC en el registro mDNS; se usa para el audio de la duplicación de pantalla",
+    "advertiseAlac": "Anunciar códec ALAC",
+    "advertiseAlacHelp": "Ofrece ALAC en el registro mDNS; se usa para transmisión de música",
+    "advertiseAudio": "Anunciar soporte de audio AirPlay",
+    "advertiseMirroring": "Anunciar soporte de duplicación AirPlay",
+    "advertiseVideo": "Anunciar soporte de video AirPlay",
     "allow": "Permitir",
     "allowNewAirPlaySender": "Permitir nuevas conexiones",
     "approval": "Aprobar conexiones",
@@ -630,6 +672,13 @@
     "stopReceiver": "Detener"
   },
   "fr": {
+    "advertiseAac": "Annoncer le codec AAC",
+    "advertiseAacHelp": "Proposer AAC-ELD/AAC-LC dans l'enregistrement mDNS ; utilisé pour l'audio de la recopie d'écran",
+    "advertiseAlac": "Annoncer le codec ALAC",
+    "advertiseAlacHelp": "Proposer ALAC dans l'enregistrement mDNS ; utilisé pour la diffusion de musique",
+    "advertiseAudio": "Annoncer la prise en charge audio AirPlay",
+    "advertiseMirroring": "Annoncer la prise en charge de la recopie AirPlay",
+    "advertiseVideo": "Annoncer la prise en charge vidéo AirPlay",
     "allow": "Autoriser",
     "allowNewAirPlaySender": "Autoriser les nouvelles connexions",
     "approval": "Approuver les connexions",
@@ -735,6 +784,13 @@
     "stopReceiver": "Arrêter"
   },
   "he": {
+    "advertiseAac": "הכרזה על קודק AAC",
+    "advertiseAacHelp": "הצעת AAC-ELD/AAC-LC ברשומת ה-mDNS; משמש לאודיו של שידור מסך",
+    "advertiseAlac": "הכרזה על קודק ALAC",
+    "advertiseAlacHelp": "הצעת ALAC ברשומת ה-mDNS; משמש לשידור מוזיקה",
+    "advertiseAudio": "הכרזה על תמיכת אודיו ב-AirPlay",
+    "advertiseMirroring": "הכרזה על תמיכת שידור מסך ב-AirPlay",
+    "advertiseVideo": "הכרזה על תמיכת וידאו ב-AirPlay",
     "allow": "אפשר",
     "allowNewAirPlaySender": "אפשר חיבורים חדשים",
     "approval": "אישור חיבורים",
@@ -840,6 +896,13 @@
     "stopReceiver": "הפסקה"
   },
   "hi": {
+    "advertiseAac": "AAC कोडेक दिखाएं",
+    "advertiseAacHelp": "mDNS रिकॉर्ड में AAC-ELD/AAC-LC ऑफ़र करें; स्क्रीन मिररिंग ऑडियो के लिए उपयोग किया जाता है",
+    "advertiseAlac": "ALAC कोडेक दिखाएं",
+    "advertiseAlacHelp": "mDNS रिकॉर्ड में ALAC ऑफ़र करें; संगीत स्ट्रीमिंग के लिए उपयोग किया जाता है",
+    "advertiseAudio": "AirPlay ऑडियो समर्थन दिखाएं",
+    "advertiseMirroring": "AirPlay मिररिंग समर्थन दिखाएं",
+    "advertiseVideo": "AirPlay वीडियो समर्थन दिखाएं",
     "allow": "अनुमति दें",
     "allowNewAirPlaySender": "नए कनेक्शन की अनुमति दें",
     "approval": "कनेक्शन की मंज़ूरी",
@@ -945,6 +1008,13 @@
     "stopReceiver": "बंद करें"
   },
   "it": {
+    "advertiseAac": "Annuncia codec AAC",
+    "advertiseAacHelp": "Offri AAC-ELD/AAC-LC nel record mDNS; usato per l'audio della duplicazione schermo",
+    "advertiseAlac": "Annuncia codec ALAC",
+    "advertiseAlacHelp": "Offri ALAC nel record mDNS; usato per lo streaming musicale",
+    "advertiseAudio": "Annuncia supporto audio AirPlay",
+    "advertiseMirroring": "Annuncia supporto duplicazione schermo AirPlay",
+    "advertiseVideo": "Annuncia supporto video AirPlay",
     "allow": "Consenti",
     "allowNewAirPlaySender": "Consenti nuove connessioni",
     "approval": "Approva le connessioni",
@@ -1050,6 +1120,13 @@
     "stopReceiver": "Interrompi"
   },
   "ja": {
+    "advertiseAac": "AACコーデックをアナウンス",
+    "advertiseAacHelp": "mDNSレコードでAAC-ELD/AAC-LCを提供します。画面ミラーリングの音声に使用されます",
+    "advertiseAlac": "ALACコーデックをアナウンス",
+    "advertiseAlacHelp": "mDNSレコードでALACを提供します。音楽ストリーミングに使用されます",
+    "advertiseAudio": "AirPlayオーディオ対応をアナウンス",
+    "advertiseMirroring": "AirPlayミラーリング対応をアナウンス",
+    "advertiseVideo": "AirPlay動画対応をアナウンス",
     "allow": "許可",
     "allowNewAirPlaySender": "新しい接続を許可",
     "approval": "接続を承認",
@@ -1155,6 +1232,13 @@
     "stopReceiver": "停止"
   },
   "kk": {
+    "advertiseAac": "AAC кодегін жариялау",
+    "advertiseAacHelp": "mDNS жазбасында AAC-ELD/AAC-LC ұсынады; экранды айналандыру дыбысы үшін қолданылады",
+    "advertiseAlac": "ALAC кодегін жариялау",
+    "advertiseAlacHelp": "mDNS жазбасында ALAC ұсынады; музыка ағындату үшін қолданылады",
+    "advertiseAudio": "AirPlay дыбыс қолдауын жариялау",
+    "advertiseMirroring": "AirPlay айналандыру қолдауын жариялау",
+    "advertiseVideo": "AirPlay бейне қолдауын жариялау",
     "allow": "Рұқсат ету",
     "allowNewAirPlaySender": "Жаңа қосылымдарға рұқсат ету",
     "approval": "Қосылымдарды мақұлдау",
@@ -1260,6 +1344,13 @@
     "stopReceiver": "Тоқтату"
   },
   "ko": {
+    "advertiseAac": "AAC 코덱 알리기",
+    "advertiseAacHelp": "mDNS 레코드에서 AAC-ELD/AAC-LC를 제공합니다. 화면 미러링 오디오에 사용됩니다",
+    "advertiseAlac": "ALAC 코덱 알리기",
+    "advertiseAlacHelp": "mDNS 레코드에서 ALAC를 제공합니다. 음악 스트리밍에 사용됩니다",
+    "advertiseAudio": "AirPlay 오디오 지원 알리기",
+    "advertiseMirroring": "AirPlay 미러링 지원 알리기",
+    "advertiseVideo": "AirPlay 비디오 지원 알리기",
     "allow": "허용",
     "allowNewAirPlaySender": "새 연결 허용",
     "approval": "연결 승인",
@@ -1365,6 +1456,13 @@
     "stopReceiver": "중지"
   },
   "kw": {
+    "advertiseAac": "Dyskwedhes codec AAC",
+    "advertiseAacHelp": "Profya AAC-ELD/AAC-LC y'n kovrenn mDNS; devnydhys rag son dysqwedhyans skrin",
+    "advertiseAlac": "Dyskwedhes codec ALAC",
+    "advertiseAlacHelp": "Profya ALAC y'n kovrenn mDNS; devnydhys rag liflow ilow",
+    "advertiseAudio": "Dyskwedhes gweres son AirPlay",
+    "advertiseMirroring": "Dyskwedhes gweres dysqwedhyans AirPlay",
+    "advertiseVideo": "Dyskwedhes gweres video AirPlay",
     "allow": "Gasa",
     "allowNewAirPlaySender": "Gasa junyansow nowydh",
     "approval": "Apruvya junyansow",
@@ -1470,6 +1568,13 @@
     "stopReceiver": "Hedhi"
   },
   "nl": {
+    "advertiseAac": "AAC-codec adverteren",
+    "advertiseAacHelp": "Biedt AAC-ELD/AAC-LC aan in het mDNS-record; gebruikt voor audio bij schermspiegeling",
+    "advertiseAlac": "ALAC-codec adverteren",
+    "advertiseAlacHelp": "Biedt ALAC aan in het mDNS-record; gebruikt voor muziekstreaming",
+    "advertiseAudio": "AirPlay-audio-ondersteuning adverteren",
+    "advertiseMirroring": "AirPlay-spiegelingsondersteuning adverteren",
+    "advertiseVideo": "AirPlay-video-ondersteuning adverteren",
     "allow": "Toestaan",
     "allowNewAirPlaySender": "Nieuwe verbindingen toestaan",
     "approval": "Verbindingen goedkeuren",
@@ -1575,6 +1680,13 @@
     "stopReceiver": "Stoppen"
   },
   "pl": {
+    "advertiseAac": "Ogłaszaj kodek AAC",
+    "advertiseAacHelp": "Udostępnia AAC-ELD/AAC-LC we wpisie mDNS; używane do audio przy dublowaniu ekranu",
+    "advertiseAlac": "Ogłaszaj kodek ALAC",
+    "advertiseAlacHelp": "Udostępnia ALAC we wpisie mDNS; używane przy strumieniowaniu muzyki",
+    "advertiseAudio": "Ogłaszaj obsługę audio AirPlay",
+    "advertiseMirroring": "Ogłaszaj obsługę dublowania AirPlay",
+    "advertiseVideo": "Ogłaszaj obsługę wideo AirPlay",
     "allow": "Zezwól",
     "allowNewAirPlaySender": "Zezwalaj na nowe połączenia",
     "approval": "Zatwierdzaj połączenia",
@@ -1680,6 +1792,13 @@
     "stopReceiver": "Zatrzymaj"
   },
   "pt-BR": {
+    "advertiseAac": "Disponibilizar codec AAC",
+    "advertiseAacHelp": "Oferecer AAC-ELD e AAC-LC para áudio do espelhamento",
+    "advertiseAlac": "Disponibilizar codec ALAC",
+    "advertiseAlacHelp": "Oferecer áudio ALAC para transmissão de música",
+    "advertiseAudio": "Disponibilizar áudio AirPlay",
+    "advertiseMirroring": "Disponibilizar espelhamento AirPlay",
+    "advertiseVideo": "Disponibilizar vídeo AirPlay",
     "allow": "Permitir",
     "allowNewAirPlaySender": "Permitir nova conexão",
     "approval": "Aprovar conexões",
@@ -1785,6 +1904,13 @@
     "stopReceiver": "Parar"
   },
   "ru": {
+    "advertiseAac": "Объявлять кодек AAC",
+    "advertiseAacHelp": "Предлагать AAC-ELD/AAC-LC в записи mDNS; используется для аудио при повторе экрана",
+    "advertiseAlac": "Объявлять кодек ALAC",
+    "advertiseAlacHelp": "Предлагать ALAC в записи mDNS; используется для потоковой передачи музыки",
+    "advertiseAudio": "Объявлять поддержку аудио AirPlay",
+    "advertiseMirroring": "Объявлять поддержку повтора экрана AirPlay",
+    "advertiseVideo": "Объявлять поддержку видео AirPlay",
     "allow": "Разрешить",
     "allowNewAirPlaySender": "Разрешить новые подключения",
     "approval": "Подтверждать подключения",
@@ -1890,6 +2016,13 @@
     "stopReceiver": "Остановить"
   },
   "sv": {
+    "advertiseAac": "Annonsera AAC-kodek",
+    "advertiseAacHelp": "Ange AAC-ELD/AAC-LC i mDNS-posten för ljud vid skärmdubblering",
+    "advertiseAlac": "Annonsera ALAC-kodek",
+    "advertiseAlacHelp": "Ange ALAC i mDNS-posten för musikströmning",
+    "advertiseAudio": "Annonsera stöd för AirPlay-ljud",
+    "advertiseMirroring": "Annonsera stöd för AirPlay-skärmdubblering",
+    "advertiseVideo": "Annonsera stöd för AirPlay-video",
     "allow": "Tillåt",
     "allowNewAirPlaySender": "Tillåt nya anslutningar",
     "approval": "Godkänn anslutningar",
@@ -1995,6 +2128,13 @@
     "stopReceiver": "Stoppa"
   },
   "tl": {
+    "advertiseAac": "I-advertise ang AAC codec",
+    "advertiseAacHelp": "Mag-offer ng AAC-ELD/AAC-LC sa mDNS record; ginagamit para sa audio ng screen mirroring",
+    "advertiseAlac": "I-advertise ang ALAC codec",
+    "advertiseAlacHelp": "Mag-offer ng ALAC sa mDNS record; ginagamit para sa music streaming",
+    "advertiseAudio": "I-advertise ang suporta sa AirPlay audio",
+    "advertiseMirroring": "I-advertise ang suporta sa AirPlay mirroring",
+    "advertiseVideo": "I-advertise ang suporta sa AirPlay video",
     "allow": "Payagan",
     "allowNewAirPlaySender": "Payagan ang bagong koneksyon",
     "approval": "Aprubahan ang mga koneksyon",
@@ -2100,6 +2240,13 @@
     "stopReceiver": "Itigil"
   },
   "vi": {
+    "advertiseAac": "Quảng bá codec AAC",
+    "advertiseAacHelp": "Cung cấp AAC-ELD/AAC-LC trong bản ghi mDNS; dùng cho âm thanh khi nhân bản màn hình",
+    "advertiseAlac": "Quảng bá codec ALAC",
+    "advertiseAlacHelp": "Cung cấp ALAC trong bản ghi mDNS; dùng cho truyền phát nhạc",
+    "advertiseAudio": "Quảng bá hỗ trợ âm thanh AirPlay",
+    "advertiseMirroring": "Quảng bá hỗ trợ nhân bản màn hình AirPlay",
+    "advertiseVideo": "Quảng bá hỗ trợ video AirPlay",
     "allow": "Cho phép",
     "allowNewAirPlaySender": "Cho phép kết nối mới",
     "approval": "Phê duyệt kết nối",
@@ -2205,6 +2352,13 @@
     "stopReceiver": "Dừng"
   },
   "zh-CN": {
+    "advertiseAac": "广播 AAC 编码支持",
+    "advertiseAacHelp": "在 mDNS 记录中提供 AAC-ELD/AAC-LC；用于屏幕镜像音频",
+    "advertiseAlac": "广播 ALAC 编码支持",
+    "advertiseAlacHelp": "在 mDNS 记录中提供 ALAC；用于音乐串流",
+    "advertiseAudio": "广播 AirPlay 音频支持",
+    "advertiseMirroring": "广播 AirPlay 镜像支持",
+    "advertiseVideo": "广播 AirPlay 视频支持",
     "allow": "允许",
     "allowNewAirPlaySender": "允许新连接",
     "approval": "批准连接",

@@ -34,6 +34,8 @@ public:
   void setReceiverName(std::string name) override;
   double getReceiverProtocols() override;
   void setReceiverProtocols(double mask) override;
+  double getAirPlayAdvertisement() override;
+  void setAirPlayAdvertisement(double mask) override;
   double getAirPlayPort() override;
   void setAirPlayPort(double port) override;
   bool getAirPlayAutoFullscreen() override;

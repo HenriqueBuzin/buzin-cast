@@ -1,12 +1,22 @@
 import TvButton from './TvButton';
 import React, {useState} from 'react';
 import {ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {airPlayFlags, audioCodecs, readAdvertisement} from './airPlayAdvertisement';
 import {protocolFlags, readReceiverProtocols} from './receiverProtocols';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
 import type {Message} from './i18n/locale';
 import {experienceProfiles, isExperienceProfile} from './experienceProfiles';
 import type {ExperienceProfile} from './experienceProfiles';
+
+type SettingSwitch = {
+  id: string;
+  testID?: string;
+  label: string;
+  hint: string;
+  value: boolean | null;
+  save: (enabled: boolean) => Message | void;
+};
 
 export default function SettingsScreen({onBack, onCalibration, onMirrorSettings, preferredAction = 'save'}: {
   onBack: () => void;
@@ -46,6 +56,7 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   const [mirrorHevc, setMirrorHevc] = useState<boolean | null>(() => {
     try {return Network.getMirrorHevcEnabled();} catch {return null;}
   });
+  const [advertisement, setAdvertisement] = useState(readAdvertisement);
   const [protocols, setProtocols] = useState(readReceiverProtocols);
   const [profile, setProfile] = useState<ExperienceProfile | null>(() => {
     try {
@@ -99,7 +110,26 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
     },
   ];
 
-  /* eslint-disable no-bitwise -- Each listener owns one bit in the saved mask. */
+  /* eslint-disable no-bitwise -- Each switch owns one bit in its saved mask. */
+  const advertisementSwitches = [
+    {id: 'video', flag: airPlayFlags.video, label: t('advertiseVideo'), hint: t('advertiseVideoHelp')},
+    {id: 'mirroring', flag: airPlayFlags.mirroring, label: t('advertiseMirroring'), hint: t('advertiseMirroringHelp')},
+    {id: 'audio', flag: airPlayFlags.audio, label: t('advertiseAudio'), hint: t('advertiseAudioHelp')},
+    {id: 'alac', flag: airPlayFlags.alac, label: t('advertiseAlac'), hint: t('advertiseAlacHelp')},
+    {id: 'aac', flag: airPlayFlags.aac, label: t('advertiseAac'), hint: t('advertiseAacHelp')},
+  ].map(({flag, ...item}) => ({
+    ...item,
+    testID: `airplay-advertise-${item.id}`,
+    value: advertisement === null ? null : Boolean(advertisement & flag),
+    save: (enabled: boolean): Message | void => {
+      if (advertisement === null) {return;}
+      const next = enabled ? advertisement | flag : advertisement & ~flag;
+      if (!(next & audioCodecs)) {return 'advertiseCodecRequired';}
+      Network.setAirPlayAdvertisement(next);
+      setAdvertisement(next);
+    },
+  }));
+
   const protocolSwitches = [
     {id: 'dlna', flag: protocolFlags.dlna, label: t('settingDlna'), hint: t('settingDlnaHelp')},
     {id: 'fcast', flag: protocolFlags.fcast, label: t('settingFcast'), hint: t('settingFcastHelp')},
@@ -116,18 +146,20 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   }));
   /* eslint-enable no-bitwise */
 
-  const focusHint = focus === 'mirrorHevc' ? t('mirrorHevcHelp') : protocolSwitches.find(item => item.id === focus)?.hint;
+  const focusHint = focus === 'mirrorHevc' ? t('mirrorHevcHelp')
+    : [...advertisementSwitches, ...protocolSwitches].find(item => item.id === focus)?.hint;
 
-  function renderSwitch({id, label, hint, value, save}: typeof switches[number]) {
+  function renderSwitch({id, testID, label, hint, value, save}: SettingSwitch) {
     return (
-      <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
+      <TvButton key={id} testID={testID} role="switch" aria-label={label} accessibilityHint={hint}
         accessibilityState={{checked: value === true, disabled: value === null}}
         disabled={value === null}
-        onFocus={() => {setFocus(id); setMessage(null);}}
+        onFocus={() => {if (focus !== id) {setMessage(null);} setFocus(id);}}
         onBlur={() => setFocus(current => current === id ? '' : current)}
         style={[styles.button, focus === id && styles.focused]}
         onPress={() => {
-          try {save(!value); setMessage('preferenceSaved');}
+          setFocus(id);
+          try {setMessage(save(!value) ?? 'preferenceSaved');}
           catch {setMessage('preferenceFailed');}
         }}>
         <Text style={styles.switchLabel}>{label} {`· ${t(value === null ? 'unavailable' : value ? 'on' : 'off')}`}</Text>
@@ -203,6 +235,8 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
           </TvButton>
         </View>
         <View style={styles.actions}>{switches.map(renderSwitch)}</View>
+        <Text style={styles.text}>{t('airPlayAdvertisement')}</Text>
+        <View style={styles.actions}>{advertisementSwitches.map(renderSwitch)}</View>
         <Text style={styles.text}>{t('profiles')}</Text>
         <View style={styles.actions} aria-label={t('profiles')}>
           {(Object.entries(experienceProfiles) as [ExperienceProfile, typeof experienceProfiles[ExperienceProfile]][]).map(([key, label]) => (
@@ -227,7 +261,10 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
         <Text style={styles.text}>{t('receivers')}</Text>
         <View style={styles.actions}>{protocolSwitches.map(renderSwitch)}</View>
       </ScrollView>
-      <Text style={styles.text} aria-live="polite">{message ? t(message) : focusHint}</Text>
+      <Text style={styles.text} aria-live="polite"
+        testID={message === 'advertiseCodecRequired' ? 'airplay-advertise-codec-required' : undefined}>
+        {message ? t(message) : focusHint}
+      </Text>
       <View style={styles.actions}>
         {actions.map(({id, label, hint, onPress}) => (
           <TvButton

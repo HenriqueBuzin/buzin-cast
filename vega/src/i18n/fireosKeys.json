@@ -1,4 +1,11 @@
 {
+  "advertiseAac": "setting_aac",
+  "advertiseAacHelp": "setting_aac_desc",
+  "advertiseAlac": "setting_alac",
+  "advertiseAlacHelp": "setting_alac_desc",
+  "advertiseAudio": "setting_advertise_audio",
+  "advertiseMirroring": "setting_advertise_mirroring",
+  "advertiseVideo": "setting_advertise_video",
   "allow": "btn_allow",
   "allowNewAirPlaySender": "setting_allow_new_conn",
   "approval": "setting_approve_connections",

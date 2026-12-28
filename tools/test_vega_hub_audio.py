@@ -28,10 +28,38 @@ AUDIO = '/data/airplay-audio-state.json'
 VIDEO = '/data/airplay-video-state.json'
 TOOLKIT = '/tmp/automation-toolkit.enable'
 PLIST = 'application/x-apple-binary-plist'
+DEFAULT_ADVERTISEMENT = 23  # URL video, mirroring, music and AAC.
 
 
 class CheckFailed(Exception):
     """Only fixed diagnostics may be written to the report."""
+
+
+def temporary_preference(cleanup, app, name, value=None):
+    """Clear a setting to test its actual default, or set an integer temporarily."""
+    path = '/data/' + name
+
+    def snapshot():
+        return app(f'if test -f {path}; then printf Y; cat {path}; else printf N; fi')
+
+    saved = snapshot()
+    if saved != 'N' and not saved.startswith('Y'):
+        raise CheckFailed('Could not preserve receiver preferences')
+
+    def restore():
+        if saved == 'N':
+            app('rm', '-f', path)
+        else:
+            app(f'cat > {path}', data=saved[1:].encode())
+        if snapshot() != saved:
+            raise CheckFailed('Could not restore receiver preferences')
+
+    cleanup.callback(restore)
+    if value is None:
+        app('rm', '-f', path)
+    else:
+        app(f'printf {value} > {path}')
+    return saved == 'Y1'
 
 
 def wait_for(read, matches, description, timeout=12):
@@ -54,9 +82,11 @@ def rtsp(peer, method, body=b'', content_type='text/parameters', path='/audio', 
         content_type = PLIST
     peer.sequence += 1
     headers = 'DACP-ID: AABBCCDDEEFF0011\r\nActive-Remote: 742300\r\n' if controls else ''
+    if content_type:
+        headers += f'Content-Type: {content_type}\r\n'
     peer.socket.sendall(
         (f'{method} rtsp://127.0.0.1{path} RTSP/1.0\r\nCSeq: {peer.sequence}\r\n'
-         f'{headers}Content-Type: {content_type}\r\nContent-Length: {len(body)}\r\n\r\n').encode() + body)
+         f'{headers}Content-Length: {len(body)}\r\n\r\n').encode() + body)
     if not peer.stream.readline(4096).startswith(f'RTSP/1.0 {expected} '.encode()):
         raise CheckFailed(f'Unexpected response to {method}')
     length = 0
@@ -79,24 +109,42 @@ def rtsp(peer, method, body=b'', content_type='text/parameters', path='/audio', 
     return data
 
 
-def check_discovery(peer):
+def check_discovery(peer, advertisement=DEFAULT_ADVERTISEMENT):
+    """Read both TXT records even if RAOP publication is off. Retain no identity data."""
     records = {}
     for key in ('txtRAOP', 'txtAirPlay'):
         response = rtsp(peer, 'GET', {'qualifier': [key]}, path='/info')
         records[key] = txt_fields(plistlib.loads(response)[key])
     audio, video = records['txtRAOP'], records['txtAirPlay']
-    required = sum(1 << bit for bit in (0, 4, 7, 9, 15, 16, 17, 19, 20, 21))
-    if (audio.get('md') != '0,1,2' or audio.get('cn') != '1,2,3' or
+    codecs = {8: '1', 16: '2,3', 24: '1,2,3'}[advertisement & 24]
+    if (audio.get('md') != '0,1,2' or audio.get('cn') != codecs or
             audio.get('pw') != 'true' or video.get('pw') != 'true' or
             not audio.get('pk') or audio['pk'] != video.get('pk') or
-            audio.get('ft') != video.get('features') or int(audio['ft'].split(',')[0], 16) & required != required):
+            not audio.get('ft') or audio['ft'] != video.get('features')):
         raise CheckFailed('Missing combined AirPlay and RAOP identity, PIN or capabilities')
+    low, high = (int(word, 16) for word in audio['ft'].split(','))
+    features = low | (high << 32)
+    if (not (0 <= low < 2**32 and 0 <= high < 2**32) or
+            plistlib.loads(rtsp(peer, 'GET', path='/info', content_type=None)).get('features') != features):
+        raise CheckFailed('AirPlay feature words disagree with /info')
+    required = sum(1 << bit for bit in (15, 16, 17, 19, 20, 21))
+    if features & required != required:
+        raise CheckFailed('Missing combined receiver metadata or audio features')
+    for bit, flag in ((0, 1), (4, 1), (7, 2), (9, 4)):
+        if bool(features & (1 << bit)) != bool(advertisement & flag):
+            raise CheckFailed(f'Unexpected AirPlay feature bit {bit}')
+    hevc = bool(features & (1 << 42))
+    if hevc and not advertisement & 2:
+        raise CheckFailed('HEVC advertised while mirroring is disabled')
     rtsp(peer, 'SETUP', expected=470)
+    return hevc
 
 
-def start_stream(peer, texts, using_screen, controls=False):
+def pair(peer, texts):
     if peer.request('/pair-pin-start')[0] != 200:
         raise CheckFailed('Pairing did not start')
+    # Allow the UI to refresh after another connection used this listener.
+    time.sleep(0.3)
 
     def displayed_pin():
         for label in texts():
@@ -105,16 +153,41 @@ def start_stream(peer, texts, using_screen, controls=False):
                 return match[1]
 
     pin = wait_for(displayed_pin, bool, 'the on-screen pairing prompt')
-    peer.finish(peer.prove(pin), pin)
-    del pin
+    step = 'setup'
+    try:
+        proof = peer.prove(pin)
+        step = 'confirmation'
+        peer.finish(proof, pin)
+    except AssertionError as error:
+        # Report the failing stage without copying exception text or any
+        # pairing material from the client into logs or test artifacts.
+        category = {
+            'Native PIN request did not return an HTTP/RTSP response': 'missing response',
+            'Invalid native PIN response headers': 'invalid headers',
+            'Truncated native PIN response': 'incomplete response',
+            'SRP setup was rejected': 'setup rejected',
+            'Native SRP server proof did not verify': 'verification failed',
+            'Valid PIN setup confirmation failed': 'confirmation rejected',
+            'PIN-authenticated peer did not reach pair verification': 'verification unavailable',
+        }.get(str(error), 'client check failed')
+        raise CheckFailed(f'Pairing {step} failed ({category})') from None
+    finally:
+        del pin
+
+
+def start_stream(peer, texts, using_screen, controls=False):
+    pair(peer, texts)
     # Match the existing synthetic DACP control fixture. No media is encrypted
     # or transmitted with these placeholder fields.
     rtsp(peer, 'SETUP', {'ekey': bytes(72), 'eiv': bytes(16), 'timingPort': 52001}, controls=controls)
-    audio = {'type': 96, 'ct': 2, 'spf': 352, 'controlPort': 52002,
+    # Use advertised AAC-LC for music. Keep covering ALAC reception during
+    # mirroring even when it is absent from the default advertisement.
+    codec, samples = (2, 352) if using_screen else (4, 1024)
+    audio = {'type': 96, 'ct': codec, 'spf': samples, 'controlPort': 52002,
              'usingScreen': using_screen, 'isMedia': not using_screen}
     stream, = plistlib.loads(rtsp(peer, 'SETUP', {'streams': [audio]}))['streams']
     if stream.get('type') != 96 or not all(0 < stream.get(key, 0) <= 65535 for key in ('controlPort', 'dataPort')):
-        raise CheckFailed('ALAC audio transport did not start')
+        raise CheckFailed('Audio transport did not start')
     rtsp(peer, 'RECORD')
 
 
@@ -259,18 +332,6 @@ def main():
 
     def app(*command, **options):
         return shell('-c', component, *command, **options)
-
-    def preference(name, value):
-        path = '/data/' + name
-        saved = app(f'if test -f {path}; then printf Y; cat {path}; else printf N; fi')
-        if saved == 'N':
-            cleanup.callback(app, 'rm', '-f', path)
-        elif saved.startswith('Y'):
-            cleanup.callback(app, f'cat > {path}', data=saved[1:].encode())
-        else:
-            raise CheckFailed('Could not preserve receiver preferences')
-        app(f'printf {value} > {path}')
-        return saved == 'Y1'
 
     def read(path):
         return json.loads(app(f'if test -f {path}; then cat {path}; fi') or '{}')
@@ -423,14 +484,15 @@ def main():
             vega('run-app', str(args.vpkg.resolve()), component, '-d', args.serial, timeout=120)
             cleanup.callback(terminate)
             stage = 'receiver preferences'
-            auto = preference('airplay-auto-start', int(args.auto_start))
+            auto = temporary_preference(cleanup, app, 'airplay-auto-start', int(args.auto_start))
             if args.background:
                 # A remembered standalone audio screen takes precedence over the hub.
-                preference('airplay-audio-restore', 0)
-            background = preference('airplay-audio-background', int(args.background))
-            preference('receiver-protocols', 7 if args.background else 0)
-            preference('dlna-approval', 0)
-            preference('airplay-port', 0)
+                temporary_preference(cleanup, app, 'airplay-audio-restore', 0)
+            background = temporary_preference(cleanup, app, 'airplay-audio-background', int(args.background))
+            temporary_preference(cleanup, app, 'receiver-protocols', 7 if args.background else 0)
+            temporary_preference(cleanup, app, 'dlna-approval', 0)
+            temporary_preference(cleanup, app, 'airplay-port', 0)
+            temporary_preference(cleanup, app, 'airplay-advertisement')
             if args.auto_start or args.background or auto or background:
                 stage = 'app restart'
                 app('rm', '-f', PORT, AUDIO, VIDEO)
@@ -459,7 +521,7 @@ def main():
                 stage = 'combined AirPlay discovery'
                 check_discovery(peer)
                 checks['combinedIdentityAndPinRequired'] = True
-                stage = 'music pairing and ALAC setup'
+                stage = 'music pairing and AAC setup'
                 start_stream(peer, texts, using_screen=False, controls=observe is not None)
                 rtsp(peer, 'SET_PARAMETER', b'volume: -18.000000\r\n')
                 wait_for(lambda: read(VIDEO), lambda s: s.get('volumeDb') == -18, 'shared sender volume')
@@ -522,6 +584,7 @@ def main():
                     raise CheckFailed('AirPlay listener survived Back')
                 checks['stoppedOnBack'] = True
             stage = 'VVD cleanup'
+        checks['receiverPreferencesRestored'] = True
         report['passed'] = True
     except Exception as error:
         # Never serialize raw Appium, pairing, subprocess or protocol exceptions.

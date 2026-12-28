@@ -126,27 +126,31 @@
 +        free(response_data);
 +        return;
 +    }
-@@ -317,0 +335,8 @@
-+    if (hub_video_enabled(raop)) {
+@@ -282 +299 @@
+-    if (!cseq && !raop->hls_support && !ble) {
++    if (!cseq && !raop->hls_support && !ble && !raop->callbacks.combined_receiver) {
+@@ -317,0 +335,9 @@
++    if (raop->callbacks.combined_receiver) {
 +        int status = hub_check_request(conn, method, protocol, url, cseq, client_session_id);
 +        if (status) {
 +            *response = http_response_create();
-+            http_response_init(*response, protocol, status, status == 409 ? "Conflict" : "Bad Request");
++            http_response_init(*response, protocol, status, status == 409 ? "Conflict" :
++                               status == 403 ? "Forbidden" : "Bad Request");
 +            goto finish;
 +        }
 +    }
-@@ -319 +344,2 @@
+@@ -319 +345,2 @@
 -        httpd_nohold(raop->httpd);
-+        (httpd_nohold(raop->httpd) || (hub_video_enabled(raop) &&
++        (httpd_nohold(raop->httpd) || (raop->callbacks.combined_receiver &&
 +            !httpd_count_connection_type(raop->httpd, CONNECTION_TYPE_RAOP)));
-@@ -350 +376 @@
+@@ -350 +377 @@
 -            if (raop_conn) {
-+            if (raop_conn && !hub_video_enabled(raop)) {
-@@ -762,0 +789 @@
++            if (raop_conn && !raop->callbacks.combined_receiver) {
+@@ -762,0 +790 @@
 +    httpd_cbs.poll = &hub_apply_local_stop;
-@@ -779,0 +807 @@
+@@ -779,0 +808 @@
 +        raop_stop_httpd(raop);
-@@ -781 +808,0 @@
+@@ -781 +809,0 @@
 -        raop_stop_httpd(raop);
 --- a/lib/raop.h
 +++ b/lib/raop.h
@@ -154,7 +158,9 @@
 -    void  (*on_video_play) (void *cls, const char *location, const float start_position);
 +    void  (*on_video_play) (void *cls, const char *location, const float start_position, uint64_t generation);
 +    uint64_t (*on_video_local_stop)(void *cls);
-@@ -129 +130 @@
+@@ -118,0 +120 @@
++    bool combined_receiver; /* retain hub ownership checks even with HLS disabled */
+@@ -129 +131 @@
 -airplay_video_t *airplay_video_init(raop_t *raop, unsigned short port, const char *lang);
 +airplay_video_t *airplay_video_init(raop_t *raop, unsigned short port, const char *lang, const char *path);
 --- a/lib/raop_handlers.h
@@ -165,14 +171,14 @@
 +                    if (conn->raop_rtp) hub_begin_rtp(raop);
 --- /dev/null
 +++ b/lib/vega_hub_video.h
-@@ -0,0 +1,146 @@
+@@ -0,0 +1,149 @@
 +/* Part of raop.c, called on the HTTP thread. Keep the standalone listeners
 + * on their existing contracts. All sender sockets still require their own
 + * PIN verification before they can become control or reverse channels. */
 +#include <math.h>
 +
 +static bool hub_video_enabled(const raop_t *r) {
-+    return r->hls_support && r->callbacks.require_verified_pin;
++    return r->callbacks.combined_receiver && r->hls_support;
 +}
 +
 +static bool hub_video_owner(raop_conn_t *c, const char *session) {
@@ -273,6 +279,9 @@
 +        strspn(session, "0123456789abcdefABCDEF-") != 36 ||
 +        c->connection_type == CONNECTION_TYPE_RAOP ||
 +        (c->client_session_id && strcmp(session, c->client_session_id))) return 400;
++    /* PIN checks run before dispatch. Disabling URL playback must leave
++     * paired RTSP audio, mirror setup and discovery available. */
++    if (!r->hls_support) return 403;
 +    if (!strcmp(url, "/server-info")) return 0;
 +    if (!strcmp(url, "/reverse")) {
 +        if (httpd_count_connection_type(r->httpd, CONNECTION_TYPE_PTTH)) return 409;

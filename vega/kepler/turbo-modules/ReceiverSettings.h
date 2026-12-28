@@ -1,4 +1,5 @@
 #pragma once
+#include "AirPlayAdvertisement.h"
 #include <cstdint>
 #include <string>
 
@@ -9,6 +10,8 @@ void validateReceiverName(const std::string& name);
 // Optional listeners alongside AirPlay: DLNA = 1, FCast = 2, Cast V2 = 4.
 int readReceiverProtocols(const std::string& path);
 void writeReceiverProtocols(const std::string& path, double mask);
+AirPlayAdvertisement readAirPlayAdvertisement(const std::string& path);
+void writeAirPlayAdvertisement(const std::string& path, double mask);
 uint16_t readReceiverPort(const std::string& path);
 void writeReceiverPort(const std::string& path, double port);
 std::string readExperienceProfile(const std::string& path);

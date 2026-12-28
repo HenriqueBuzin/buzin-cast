@@ -41,6 +41,7 @@ def prepare(destination=DESTINATION):
         'uxplay-audio-session-end.patch', 'uxplay-audio-discovery.patch', 'uxplay-audio-dacp.patch',
         'uxplay-authenticated-handoff.patch', 'uxplay-hls-loopback.patch', 'uxplay-hub-video.patch',
         'uxplay-mirror-codecs.patch', 'uxplay-llhttp-neon.patch',
+        'uxplay-pairing-fields.patch',
     ))
     specification = {
         'upstreamCommit': REVISION,

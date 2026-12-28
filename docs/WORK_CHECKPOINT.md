@@ -1,5 +1,16 @@
 # Retomada — 28 de dezembro de 2026
 
+## Descoberta AirPlay e pareamento no Vega
+
+O build 70 permite escolher vídeo, espelhamento, música e os formatos
+ALAC e AAC do receptor principal. No simulador 2.0, as escolhas persistiram
+ao reabrir o app. A tela de espera e os registros do receptor acompanharam
+as mudanças. O PIN permaneceu obrigatório. A correção para recusas
+intermitentes de pareamento passou em duas rodadas locais de 2.048
+sessões válidas. Passaram também 243 testes Jest, TypeScript e lint.
+Falta conferir a descoberta e a reprodução com aparelhos físicos.
+Veja [Opções de descoberta AirPlay](VEGA_HANDOFF.md#opções-de-descoberta-airplay-no-receptor-principal).
+
 ## Parada local do vídeo no Vega
 
 O receptor principal aceita **Parar vídeo**, **Voltar** e a tecla de mídia

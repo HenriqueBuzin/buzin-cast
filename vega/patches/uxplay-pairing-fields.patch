@@ -1,0 +1,82 @@
+--- /dev/null
++++ b/lib/vega_pairing_fields.h
+@@ -0,0 +1,15 @@
++#pragma once
++#include <stddef.h>
++#include <string.h>
++
++/* Local unsigned integers arrive in minimal big-endian form. Preserve
++ * their value when copying into a fixed-width AirPlay session field.
++ * This is never used for inbound client fields or authentication proofs. */
++static inline int store_pairing_field(unsigned char *out, size_t width,
++                                      const unsigned char *bytes, int count) {
++    if (!bytes || count <= 0 || (size_t) count > width) return 0;
++    const size_t pad = width - (size_t) count;
++    memset(out, 0, pad);
++    memcpy(out + pad, bytes, (size_t) count);
++    return 1;
++}
+--- a/lib/pairing.c
++++ b/lib/pairing.c
+@@ -25,0 +26 @@
++#include "vega_pairing_fields.h"
+@@ -532 +533,2 @@
+-    get_random_bytes(session->srp->private_key, SRP_PRIVATE_KEY_SIZE);
++    if (get_random_bytes(session->srp->private_key, SRP_PRIVATE_KEY_SIZE) != 1)
++        goto setup_failed;
+@@ -547,9 +549,5 @@
+-    if (len_s != SRP_SALT_SIZE || len_v != SRP_VERIFIER_SIZE) {
+-        return -3;
+-    }
+-
+-    memcpy(session->srp->salt, srp_s, SRP_SALT_SIZE);
+-    memcpy(session->srp->verifier, srp_v, SRP_VERIFIER_SIZE);
+-
+-    *salt = (char *) session->srp->salt;
+-    *len_salt = len_s;
++    int valid = store_pairing_field(session->srp->salt, SRP_SALT_SIZE, srp_s, len_s) &&
++                store_pairing_field(session->srp->verifier, SRP_VERIFIER_SIZE, srp_v, len_v);
++    free(srp_s);
++    free(srp_v);
++    if (!valid) goto setup_failed;
+@@ -558 +556 @@
+-                                    srp_v, len_v,
++                                    session->srp->verifier, SRP_VERIFIER_SIZE,
+@@ -562 +560,6 @@
+-
++    if (!srp_B || len_B <= 0 || len_B > SRP_PK_SIZE) {
++        free(srp_B);
++        goto setup_failed;
++    }
++    *salt = (char *) session->srp->salt;
++    *len_salt = SRP_SALT_SIZE;
+@@ -565,2 +568,6 @@
+-
+-    return 0;
++    return 0;
++
++setup_failed:
++    free(session->srp);
++    session->srp = NULL;
++    return -3;
+--- a/lib/raop_handlers.h
++++ b/lib/raop_handlers.h
+@@ -357,0 +358 @@
++        free((void *) pk);
+--- a/lib/srp.c
++++ b/lib/srp.c
+@@ -649 +649 @@
+-    BN_rand(s, 128, -1, 0);
++    if (BN_rand(s, 128, -1, 0) != 1) goto cleanup_and_exit;
+@@ -666 +666 @@
+-    if (!bytes_s || !bytes_v)
++    if (!*bytes_s || !*bytes_v)
+@@ -695 +695 @@
+-  BIGNUM             *b    = BN_new();
++  BIGNUM             *b    = BN_bin2bn(bytes_b, len_b, NULL);
+@@ -706 +705,0 @@
+-  b = BN_bin2bn(bytes_b, len_b, NULL);
+@@ -731,0 +731 @@
++   if (!*bytes_B) goto cleanup_and_exit;
+@@ -734,0 +735 @@
++   delete_ng(ng);

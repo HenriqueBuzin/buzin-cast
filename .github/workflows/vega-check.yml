@@ -56,6 +56,15 @@ jobs:
           clang++ -std=c++23 -Wall -Wextra -Werror -pthread -I"$llhttp" -Ikepler/turbo-modules test/DlnaTransportTest.cpp kepler/turbo-modules/DlnaTransport.cpp ../build/vega-native-tests/{api,http,llhttp}.o -o ../build/vega-native-tests/dlna-transport
           ../build/vega-native-tests/dlna-transport
           python3 -m py_compile ../tools/test_vega_dlna.py
+      - name: Testar anúncios AirPlay, formatos de áudio e pareamento
+        run: |
+          mkdir -p ../build/vega-native-tests
+          clang -DBUZIN_DNSSD_WIRE_TXT -Igenerated/UxPlay/lib -c ../app/src/main/cpp/android_dnssd_shim.c -o ../build/vega-native-tests/dnssd.o
+          clang -c generated/UxPlay/lib/utils.c -o ../build/vega-native-tests/ux-utils.o
+          clang++ -std=c++23 -Wall -Wextra -Werror -Igenerated/UxPlay/lib -I../app/src/main/cpp test/AirPlaySessionDiscoveryTest.cpp ../build/vega-native-tests/{dnssd,ux-utils}.o -o ../build/vega-native-tests/airplay-discovery
+          ../build/vega-native-tests/airplay-discovery
+          clang -std=c11 -Wall -Wextra -Werror -Igenerated/UxPlay/lib test/AirPlayPairingFieldsTest.c -o ../build/vega-native-tests/airplay-fields
+          ../build/vega-native-tests/airplay-fields
       - name: Testar fila e relógio de áudio AirPlay
         run: |
           mkdir -p ../build/vega-native-tests

@@ -49,6 +49,29 @@ int main() {
     }
     writeReceiverProtocols(protocols, 5);
     check(readReceiverProtocols(protocols) == 5);
+    const auto ad = std::string(folder) + "/airplay-advertisement";
+    const auto defaults = readAirPlayAdvertisement(ad);
+    check(defaults.video && defaults.mirror && defaults.audio && defaults.aac && !defaults.alac);
+    check(defaults.mask() == 23);
+    for (int mask = 8; mask <= 31; ++mask) {
+      writeAirPlayAdvertisement(ad, mask);
+      const auto record = readAirPlayAdvertisement(ad);
+      check(record.mask() == mask && record.video == bool(mask & 1) && record.mirror == bool(mask & 2));
+      check(record.audio == bool(mask & 4) && record.alac == bool(mask & 8) && record.aac == bool(mask & 16));
+      check(readReceiverProtocols(protocols) == 5);
+    }
+    for (double mask : {-1.0, 0.0, 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.5, 32.0, 40.0,
+                        std::numeric_limits<double>::quiet_NaN(), std::numeric_limits<double>::infinity()}) {
+      bool rejected = false;
+      try {writeAirPlayAdvertisement(ad, mask);} catch (const std::invalid_argument&) {rejected = true;}
+      check(rejected && readAirPlayAdvertisement(ad).mask() == 31);
+    }
+    for (auto bad : {"", "08", "009", "-1", "7", "32", "23x", "9\n", "1.0"}) {
+      {std::ofstream corrupt(ad); corrupt << bad;}
+      check(readAirPlayAdvertisement(ad).mask() == 16);
+    }
+    writeAirPlayAdvertisement(ad, 22);
+    check(readAirPlayAdvertisement(ad).mask() == 22);
     const auto port = std::string(folder) + "/airplay-port";
     check(readReceiverPort(port) == 0);
     writeReceiverPort(port, 65535);

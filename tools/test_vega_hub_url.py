@@ -20,7 +20,8 @@ import uuid
 import xml.etree.ElementTree as ET
 
 from test_vega_airplay_url import ROOT, start_reverse_hls
-from test_vega_hub_audio import AUDIO, PORT, TOOLKIT, VIDEO, CheckFailed, rtsp, send_track, start_stream, wait_for
+from test_vega_hub_audio import (AUDIO, DEFAULT_ADVERTISEMENT, PORT, TOOLKIT, VIDEO, CheckFailed,
+                                 check_discovery, pair, rtsp, send_track, start_stream, temporary_preference, wait_for)
 from test_vega_receiver_hub import HOST, MEDIA_PORT, serve_fixture
 from test_vega_touch import center
 from vega_receiver_navigation import open_receiver
@@ -29,32 +30,6 @@ PLAYER = '/data/playback-state.json'
 BASE = f'http://{HOST}:{MEDIA_PORT}'
 # The second path lets us verify a replacement in the same AirPlay session.
 MEDIA_PATH = '/fcast'
-PIN = re.compile(r'PIN\s*([0-9]{4})')
-
-
-def pair(peer, texts):
-    if peer.request('/pair-pin-start')[0] != 200:
-        raise CheckFailed('Pairing did not start')
-    # The previous prompt may still be visible when pairing the second socket.
-    # Give the receiver's event poll time to publish a new code, if any.
-    time.sleep(0.3)
-
-    def displayed_pin():
-        for label in texts():
-            match = PIN.fullmatch(label.strip())
-            if match:
-                return match[1]
-
-    pin = wait_for(displayed_pin, bool, 'the on-screen pairing prompt')
-    try:
-        proof = peer.prove(pin)
-    except AssertionError:
-        raise CheckFailed('Pairing setup failed') from None
-    try:
-        peer.finish(proof, pin)
-    except AssertionError:
-        raise CheckFailed('Pairing completion failed') from None
-    del pin
 
 
 def request(peer, method, path, body=b'', content_type='text/parameters', *, session_id, expected=(200,)):
@@ -202,12 +177,16 @@ def main():
     parser.add_argument('--reverse-hls', action='store_true', help='Pair both sockets and serve playlists over PTTH')
     parser.add_argument('--local-stop', action='store_true',
                         help='Stop with Back, then replay and test touch or a new reverse HLS session')
+    parser.add_argument('--advertise', choices=('video', 'audio'),
+                        help='Advertise just video or just audio and AAC on the combined receiver')
     parser.add_argument('--output', type=Path, default=Path('build/vega-hub-url'))
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-[0-9]+', args.serial) or not args.vpkg.is_file():
         parser.error('Supply an isolated emulator-N VVD and its built Vega package')
     if not 1 <= args.appium_port <= 65535:
         parser.error('Invalid local Appium port')
+    if args.advertise == 'audio' and (args.local_stop or args.reverse_hls):
+        parser.error('The audio-only scenario rejects both direct URLs and reverse HLS')
     try:
         from legacy_pin_client import Client
     except ModuleNotFoundError:
@@ -230,16 +209,7 @@ def main():
         return shell('-c', component, *command, **options)
 
     def disable(name):
-        path = '/data/' + name
-        saved = app(f'if test -f {path}; then printf Y; cat {path}; else printf N; fi')
-        if saved == 'N':
-            cleanup.callback(app, 'rm', '-f', path)
-        elif saved.startswith('Y'):
-            cleanup.callback(app, f'cat > {path}', data=saved[1:].encode())
-        else:
-            raise CheckFailed('Could not preserve receiver preferences')
-        app(f'printf 0 > {path}')
-        return saved == 'Y1'
+        return temporary_preference(cleanup, app, name, 0)
 
     def read(path):
         return json.loads(app(f'if test -f {path}; then cat {path}; fi') or '{}')
@@ -331,6 +301,8 @@ def main():
             disable('dlna-approval')
             disable('airplay-port')
             disable('airplay-allow-new-sender')
+            advertisement = {'video': 17, 'audio': 20}.get(args.advertise)
+            temporary_preference(cleanup, app, 'airplay-advertisement', advertisement)
             if auto or background:
                 terminate()
                 vega('device', 'launch-app', '--device', args.serial, '--appName', component)
@@ -363,23 +335,37 @@ def main():
                 with Client(port) as guest:
                     return request(guest, method, path, body, session_id=session_id, expected=expected)
 
+            stage = 'discovery and pairing requirement'
+            with Client(port) as probe:
+                check_discovery(probe, advertisement or DEFAULT_ADVERTISEMENT)
+            checks['advertised'] = args.advertise or 'default'
             stage = 'unpaired URL commands'
             filename = 'stream.m3u8' if hls else 'stream.mp4'
             play = f'Content-Location: {BASE}{MEDIA_PATH}/{filename}\r\nStart-Position: 1\r\n'.encode()
             unpaired('POST', '/play', play)
             unpaired('GET', '/playback-info')
-            if args.reverse_hls:
+            if args.reverse_hls or args.advertise == 'audio':
                 unpaired('POST', '/reverse')
             if fetched:
                 raise CheckFailed('An unpaired request loaded media')
             checks['unpairedCommandsRejected'] = True
 
-            with ExitStack() as channels:
+            def exercise_video(channels):
+                nonlocal stage
                 stage = 'control channel pairing'
                 peer = channels.enter_context(Client(port))
                 pair(peer, texts)
                 control = partial(request, peer, session_id=session_id)
                 checks['pairedControl'] = True
+                if args.advertise == 'audio':
+                    stage = 'disabled video routes'
+                    control('POST', '/play', play, expected=(403,))
+                    control('POST', '/reverse', expected=(403,))
+                    welcome()
+                    if fetched:
+                        raise CheckFailed('The receiver loaded a URL with video off')
+                    checks['disabledVideoRejected'] = True
+                    return
                 if args.reverse_hls:
                     stage = 'reverse channel pairing'
                     reverse = channels.enter_context(Client(port))
@@ -457,6 +443,11 @@ def main():
                     welcome()
                     checks['playlistRemoved'] = True
 
+            with ExitStack() as channels:
+                exercise_video(channels)
+
+            # Music visibility affects discovery only. A paired RTSP sender
+            # must still be able to use the underlying audio transport.
             stage = 'paired music after URL'
             with Client(port) as audio:
                 start_stream(audio, texts, using_screen=False)
@@ -470,12 +461,15 @@ def main():
                          s.get('released') is True, 'music release')
             welcome()
             checks['pairedMusicOnSameListener'] = True
+            if args.advertise == 'audio' and fetched:
+                raise CheckFailed('Disabled video fetched media during music')
             stage = 'receiver shutdown'
             shell('inputd-cli', 'button_press', 'KEY_BACK')
             wait_for(lambda: read(PLAYER), lambda s: s.get('state') == 'released', 'native player release')
             wait_for(lambda: read(PORT), lambda s: not s, 'listener shutdown')
             checks['stoppedOnBack'] = True
             stage = 'VVD cleanup'
+        checks['receiverPreferencesRestored'] = True
         report['passed'] = True
     except Exception as error:
         # Never serialize raw Appium, pairing, process, URL or protocol exceptions.

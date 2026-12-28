@@ -47,6 +47,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default
   supportsMediaSaving: jest.fn(),
   shouldRestoreAirPlayAudio: jest.fn(() => false), getAirPlayAutoStart: jest.fn(() => false),
   getAirPlayAudioBackground: jest.fn(() => false),
+  getAirPlayAdvertisement: jest.fn(() => 23),
   getAirPlayAutoFullscreen: jest.fn(() => true),
   getAllowNewAirPlaySender: jest.fn(() => true),
 }}));
@@ -202,6 +203,65 @@ function renderHub(url?: string, inApp = false) {
   return {screen, events, createReceiverHub, stop, stopVideo, onBack, answerHubApproval, setMusicForeground,
     getDownloadUrl, togglePause, playbackControls};
 }
+
+test.each([
+  [23, 'mirror', true],
+  [22, 'mirror', true],
+  [19, 'mirror', false],
+  [18, 'mirror', false],
+  [21, 'video', true],
+  [17, 'video', false],
+  [12, 'music', true],
+  [16, 'hidden', false],
+] as const)('a espera orienta apenas sobre as modalidades AirPlay anunciadas (%i)', (mask, mode, audio) => {
+  jest.mocked(Network.getAirPlayAdvertisement).mockReturnValueOnce(mask);
+  const {screen, events} = renderHub();
+  act(() => {
+    events.status({mirror: 'ready'});
+    events.pin('0025');
+  });
+  expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+  expect(screen.getByText(/PIN +0025/)).toBeTruthy();
+  expect(!!screen.queryByText('AirPlay')).toBe(mode !== 'hidden');
+  expect(!!screen.queryByText('Conecte em três passos')).toBe(mode !== 'hidden');
+  expect(!!screen.queryByText(/Espelhar a Tela/)).toBe(mode === 'mirror');
+  expect(!!screen.queryByText(/Abra o link do vídeo/)).toBe(mode === 'video');
+  expect(!!screen.queryByText(/Abra o app de música/)).toBe(mode === 'music');
+  expect(!!screen.queryByText(/saída de áudio AirPlay/)).toBe(audio);
+  expect(!!screen.queryByText('O AirPlay está oculto.')).toBe(mode === 'hidden');
+  expect(!!screen.queryByText(/Em Configurações, ative vídeo/)).toBe(mode === 'hidden');
+});
+
+test('ocultar o AirPlay preserva o estado dos outros protocolos e o PIN durante a aprovação', () => {
+  jest.mocked(Network.getAirPlayAdvertisement).mockReturnValueOnce(8);
+  const {screen, events} = renderHub();
+  act(() => {
+    events.status({mirror: 'ready', fcast: 'ready', dlna: 'failed'});
+    events.pin('0123');
+  });
+  expect(screen.getByText('FCast')).toBeTruthy();
+  expect(screen.getByText(/· DLNA/)).toBeTruthy();
+  expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+  expect(screen.getByTestId('airplay-hidden')).toBeTruthy();
+  act(() => events.approval({id: 1, peer: 'sender.invalid', protocol: 'fcast'}));
+  expect(screen.getByText(/PIN +0123/)).toBeTruthy();
+  expect(screen.queryByTestId('airplay-hidden')).toBeNull();
+  act(() => events.approval(null));
+  expect(screen.getByTestId('airplay-hidden')).toBeTruthy();
+  act(() => events.status({mirror: 'failed', fcast: 'ready'}));
+  expect(screen.getByText('FCast')).toBeTruthy();
+  expect(screen.getByText(/· AirPlay/)).toBeTruthy();
+  expect(screen.queryByTestId('airplay-hidden')).toBeNull();
+  expect(screen.queryByText(/PIN +0123/)).toBeNull();
+});
+
+test('a espera usa as instruções padrão quando não consegue consultar os anúncios', () => {
+  jest.mocked(Network.getAirPlayAdvertisement).mockImplementationOnce(() => {throw new Error('storage');});
+  const {screen, events} = renderHub();
+  act(() => events.status({mirror: 'ready'}));
+  expect(screen.getByText(/Espelhar a Tela/)).toBeTruthy();
+  expect(screen.getByText(/saída de áudio AirPlay/)).toBeTruthy();
+});
 
 test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autorização durante um vídeo', () => {
   jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);

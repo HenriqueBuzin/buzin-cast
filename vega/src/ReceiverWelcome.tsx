@@ -1,5 +1,6 @@
 import React, {useState} from 'react';
 import {StyleSheet, Text, View} from 'react-native';
+import {airPlayFlags, defaultAdvertisement, readAdvertisement} from './airPlayAdvertisement';
 import {HubProtocol, HubStatus, protocolNames} from './receiverHub';
 import {useText} from './i18n/LocaleProvider';
 import Network from './turbo-modules/BuzinNetwork';
@@ -11,8 +12,18 @@ export default function ReceiverWelcome({status, pin, failed, approving}: {
   const [name] = useState(() => {
     try {return Network.getReceiverName();} catch {return '';}
   });
+  const [advertisement] = useState(() => readAdvertisement() ?? defaultAdvertisement);
+  /* eslint-disable no-bitwise -- Use the discovery capabilities independently of the audio codecs. */
+  const mirroring = Boolean(advertisement & airPlayFlags.mirroring);
+  const video = Boolean(advertisement & airPlayFlags.video);
+  const audio = Boolean(advertisement & airPlayFlags.audio);
+  /* eslint-enable no-bitwise */
+  const hidden = status.mirror === 'ready' && !mirroring && !video && !audio;
+  const showHelp = status.mirror === 'ready' && !approving;
+  const destination = mirroring ? 'stepMirror' : video ? 'stepVideo' : 'stepMusic';
   const protocols = Object.keys(status) as HubProtocol[];
   const ready = protocols.filter(id => status[id] === 'ready');
+  const advertised = ready.filter(id => id !== 'mirror' || !hidden);
   const unavailable = protocols.filter(id => status[id] === 'failed');
   const available = ready.length > 0;
   const error = failed || (!available && unavailable.length > 0);
@@ -25,23 +36,32 @@ export default function ReceiverWelcome({status, pin, failed, approving}: {
             {error ? t('receiverStartFailed') : available ? t('receiverReady') : t('loading')}
           </Text>
         </View>
-        <Text style={styles.eyebrow}>{t('receiverLabel')}</Text>
+        <Text style={styles.eyebrow}>{t(hidden && !advertised.length ? 'receiverName' : 'receiverLabel')}</Text>
         <Text style={styles.name} numberOfLines={2} adjustsFontSizeToFit>{name}</Text>
-        {available && <Text style={styles.services}>{ready.map(id => protocolNames[id]).join('  ·  ')}</Text>}
-        {status.mirror === 'ready' && !approving && <Text style={styles.audio}>{t('audioInstructions')}</Text>}
+        {advertised.length > 0 && <Text style={styles.services}>{advertised.map(id => protocolNames[id]).join('  ·  ')}</Text>}
+        {showHelp && audio && <Text style={styles.audio}>{t('audioInstructions')}</Text>}
         {status.mirror === 'ready' && !!pin && <Text style={styles.pin}>PIN  {pin}</Text>}
         {available && unavailable.length > 0 &&
           <Text style={styles.warning} aria-live="polite">
             {t('receiverStartFailed')} · {unavailable.map(id => protocolNames[id]).join(', ')}
           </Text>}
       </View>
-      {status.mirror === 'ready' && !approving && (
+      {showHelp && hidden && (
+        <View style={styles.steps}>
+          <Text style={styles.heading} testID="airplay-hidden">{t('airPlayHidden')}</Text>
+          <Text style={styles.help}>{t('airPlayShow')}</Text>
+        </View>
+      )}
+      {showHelp && !hidden && (
         <View style={styles.steps}>
           <Text style={styles.heading}>{t('connectHeading')}</Text>
-          {(['stepWifi', 'stepMirror', 'stepChoose'] as const).map((key, index) => (
+          {(['stepWifi', destination, 'stepChoose'] as const).map((key, index) => (
             <View key={key} style={styles.step}>
               <Text style={styles.number}>0{index + 1}</Text>
-              <Text style={styles.instruction}>{t(key)}</Text>
+              <Text style={[styles.instruction, styles.help]}
+                testID={key === 'stepVideo' ? 'airplay-step-video' : key === 'stepMusic' ? 'airplay-step-music' : undefined}>
+                {t(key)}
+              </Text>
             </View>
           ))}
         </View>
@@ -68,5 +88,6 @@ const styles = StyleSheet.create({
   heading: {fontWeight: 'bold', fontSize: 22, color: 'white'},
   step: {flexDirection: 'row', gap: 14},
   number: {fontSize: 19, fontWeight: 'bold', color: '#69D8FF'},
-  instruction: {flex: 1, color: '#DFECFA', fontSize: 17, lineHeight: 22},
+  instruction: {flex: 1},
+  help: {color: '#DFECFA', fontSize: 17, lineHeight: 22},
 });
