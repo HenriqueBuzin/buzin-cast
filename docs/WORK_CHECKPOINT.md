@@ -1,5 +1,17 @@
 # Retomada — 28 de dezembro de 2026
 
+## Gestos e entregas ARM64 do Vega
+
+O build 72 trouxe toque duplo, busca por arrasto, ajustes locais de
+brilho e volume, bloqueio e indicação dos saltos acumulados pelo controle.
+Passaram 256 testes Jest, dez testes de imagem e três de empacotamento,
+além das verificações de tipos, idiomas e lint. A compilação 1.1 passou
+a usar uma pasta própria para não sobrescrever o pacote 1.2. Com os
+seis VPKGs reais, o novo empacotador gerou duas cópias idênticas do ZIP e
+rejeitou trocas de versão, edição ou número de build. A validação física
+continua em aberto. Veja [Gestos de vídeo](VEGA_HANDOFF.md#gestos-de-vídeo-no-vega)
+e [ZIP de teste](../vega/README.md#zip-de-teste-das-duas-edições-arm64).
+
 ## Enquadramento na tela cheia do Vega
 
 O build 71 acrescenta pinça com dois dedos para vídeos com duração conhecida.

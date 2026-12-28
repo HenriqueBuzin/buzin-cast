@@ -4,10 +4,10 @@ from random import Random
 
 if __package__:
     from .vega_video_frames import match_frames
-    from .vega_video_scale import expected_sizes, measure_marker
+    from .vega_video_scale import expected_sizes, marker_levels, measure_marker
 else:
     from vega_video_frames import match_frames
-    from vega_video_scale import expected_sizes, measure_marker
+    from vega_video_scale import expected_sizes, marker_levels, measure_marker
 
 
 class MeasureVideoTest(unittest.TestCase):
@@ -36,6 +36,16 @@ class MeasureVideoTest(unittest.TestCase):
         for rgb in (self.frame(432, 324, shift=30), bytes(640 * 360 * 3), b''):
             with self.assertRaises(ValueError):
                 measure_marker(rgb, 640, 360, self.bounds)
+
+    def test_samples_brightness_of_both_colours_without_the_controls(self):
+        original = self.frame(432, 324)
+        dimmed = original.replace(b'\xff', b'\xe6')
+        panel = bytes([255]) * (640 * 90 * 3)
+        self.assertEqual(marker_levels(original, 640, 360), [255, 255])
+        self.assertEqual(marker_levels(dimmed[:-len(panel)] + panel, 640, 360), [230, 230])
+        for invalid in (b'', bytes(len(original)), bytes([255]) * len(original), self.frame(320, 240, shift=96)):
+            with self.assertRaises(ValueError):
+                marker_levels(invalid, 640, 360)
 
 
 class MatchFramesTest(unittest.TestCase):

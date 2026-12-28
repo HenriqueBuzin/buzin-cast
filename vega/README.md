@@ -378,6 +378,27 @@ da edição é `com.buzincast.tv.deat` e o componente é
 incluindo retransmissão ao vivo. Download, gravação e exportação de arquivos
 da biblioteca são exclusivos da edição geral.
 
+### ZIP de teste das duas edições ARM64
+
+Com os SDKs de 1.1 e 2.0 instalados, use o mesmo número nas seis compilações.
+O exemplo a seguir gera o build 72 a partir dos fontes locais.
+
+```sh
+python3 tools/package_vega_arm64.py --build-number 72
+```
+
+A saída é `build/Buzin-Cast-Vega-72-arm64.zip`. Cada nome indica a edição,
+a versão de Vega e o número do build. Antes de substituir um ZIP existente,
+o comando verifica o identificador do app, a arquitetura da biblioteca, os
+recursos de gravação, a versão do sistema e o número de cada pacote. Ele
+confere o conteúdo gravado com a lista `SHA256SUMS.txt` do ZIP.
+
+Para reunir pacotes que já estão nas pastas padrão, acrescente
+`--archive-only`. A opção `--output` troca a pasta que contém as seis
+subpastas e recebe o ZIP. A verificação do pacote não identifica alterações
+de código entre duas compilações com o mesmo número. Use os mesmos fontes
+em toda a rodada e confira o ZIP contra os pacotes testados no VVD.
+
 ### Candidatos para Vega OS 1.2
 
 Use o SDK 2.0.13986 na raiz do repositório para gerar os pacotes ARM64 de
@@ -455,6 +476,30 @@ com pelo menos cinco segundos. Passe `--edition deat` para usar a edição
 regional. Use `--reverse-hls` para exercitar a troca de playlists pelo
 canal reverso e a reprodução dos segmentos sintéticos.
 
+### Gestos e bloqueio do vídeo em tela cheia
+
+Um toque mostra ou esconde o painel. Para vídeos com duração conhecida,
+use os seguintes gestos sobre a imagem.
+
+| Gesto | Ação |
+| --- | --- |
+| Dois toques no centro | Pausar ou retomar |
+| Dois toques na esquerda ou direita | Voltar ou avançar dez segundos, se o vídeo permitir busca |
+| Arrastar na horizontal | Procurar um trecho e conferir o horário de destino antes de soltar |
+| Arrastar para cima ou para baixo à esquerda | Clarear ou escurecer o vídeo até o limite da imagem original |
+| Arrastar para cima ou para baixo à direita | Aumentar ou reduzir o volume local até o nível definido pelo emissor |
+
+Com o painel oculto, as setas esquerda e direita somam os saltos e mostram
+a posição de destino. **Bloquear controles** impede os gestos de reprodução
+e os saltos pelas setas. Para liberar, toque em **Desbloquear controles**
+ou pressione OK. Se o botão estiver oculto, o primeiro OK o revela.
+**Voltar** continua disponível. O bloqueio não interfere no emissor.
+
+O brilho volta ao normal ao sair da tela cheia. O volume local acompanha o
+vídeo ao voltar à prévia e em uma nova tentativa de rede. Outro vídeo começa
+com o nível do emissor. O mudo do emissor tem prioridade. Os ajustes afetam
+apenas o conteúdo do app.
+
 ### Enquadramento e zoom no vídeo
 
 Na tela cheia, o botão de enquadramento alterna entre **Ajustar**,
@@ -474,7 +519,11 @@ uma região central. As legendas e a barra de controle mantêm o tamanho.
 Para medir a imagem no VVD, use FFmpeg local e o Appium com o registro
 das respostas desativado. O teste gera um vídeo 4:3 de 30 segundos e
 mede a marca central em memória. No sistema 2.0 usa MP4. Nos sistemas
-1.1 e 1.2 usa HLS local. Ajuste o pacote e a porta conforme o ambiente.
+1.1 e 1.2 usa HLS local. Além da pinça, o roteiro testa o bloqueio, o toque
+duplo e os arrastos. Compara a posição no emissor e no player, lê o ganho
+registrado e mede a intensidade das cores na tela. O vídeo é silencioso.
+Acrescente `--volume` para combinar o gesto com mudo e comandos do emissor.
+Ajuste o pacote e a porta conforme o ambiente.
 
 ```sh
 python3 tools/test_vega_airplay_url.py --serial emulator-5554 \

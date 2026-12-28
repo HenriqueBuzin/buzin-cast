@@ -44,6 +44,7 @@
     "exitFullscreen": "Exit fullscreen",
     "fastForward": "Fast forward",
     "fullscreen": "Fullscreen",
+    "lockControls": "Lock controls",
     "mirrorCustomSize": "Custom",
     "mirrorHeight": "Height",
     "mirrorHevc": "H.265 (HEVC)",
@@ -110,7 +111,8 @@
     "stepChoose": "Select the receiver name shown on the left.",
     "stepMirror": "Open Control Center and choose Screen Mirroring.",
     "stepWifi": "Connect your iPhone, iPad or Mac to the same local network as this TV.",
-    "stopReceiver": "Stop"
+    "stopReceiver": "Stop",
+    "unlockControls": "Unlock controls"
   },
   "ar": {
     "advertiseAac": "الإعلان عن ترميز AAC",
@@ -157,6 +159,7 @@
     "exitFullscreen": "الخروج من ملء الشاشة",
     "fastForward": "تقديم سريع",
     "fullscreen": "ملء الشاشة",
+    "lockControls": "قفل عناصر التحكم",
     "mirrorCustomSize": "مخصص",
     "mirrorHeight": "الارتفاع",
     "mirrorHevc": "H.265 (HEVC)",
@@ -223,7 +226,8 @@
     "stepChoose": "اختر اسم المستقبل الظاهر على اليسار.",
     "stepMirror": "افتح مركز التحكم واختر \"نسخ الشاشة\" (Screen Mirroring).",
     "stepWifi": "وصّل آيفون أو آيباد أو ماك بنفس الشبكة المحلية لهذا التلفاز.",
-    "stopReceiver": "إيقاف"
+    "stopReceiver": "إيقاف",
+    "unlockControls": "إلغاء قفل عناصر التحكم"
   },
   "cs": {
     "advertiseAac": "Nabízet kodek AAC",
@@ -270,6 +274,7 @@
     "exitFullscreen": "Ukončit celou obrazovku",
     "fastForward": "Přetočit vpřed",
     "fullscreen": "Celá obrazovka",
+    "lockControls": "Zamknout ovládání",
     "mirrorCustomSize": "Vlastní",
     "mirrorHeight": "Výška",
     "mirrorHevc": "H.265 (HEVC)",
@@ -336,7 +341,8 @@
     "stepChoose": "Vyberte název přijímače zobrazený vlevo.",
     "stepMirror": "Otevřete Ovládací centrum a vyberte Zrcadlení obrazovky.",
     "stepWifi": "Připojte iPhone, iPad nebo Mac ke stejné místní síti jako tato televize.",
-    "stopReceiver": "Zastavit"
+    "stopReceiver": "Zastavit",
+    "unlockControls": "Odemknout ovládání"
   },
   "de": {
     "advertiseAac": "AAC-Codec ankündigen",
@@ -383,6 +389,7 @@
     "exitFullscreen": "Vollbild beenden",
     "fastForward": "Vorspulen",
     "fullscreen": "Vollbild",
+    "lockControls": "Steuerung sperren",
     "mirrorCustomSize": "Benutzerdefiniert",
     "mirrorHeight": "Höhe",
     "mirrorHevc": "H.265 (HEVC)",
@@ -449,7 +456,8 @@
     "stepChoose": "Wähle den links angezeigten Empfängernamen aus.",
     "stepMirror": "Öffne das Kontrollzentrum und wähle Bildschirmsynchronisierung.",
     "stepWifi": "Verbinde dein iPhone, iPad oder Mac mit demselben lokalen Netzwerk wie diesen Fernseher.",
-    "stopReceiver": "Stoppen"
+    "stopReceiver": "Stoppen",
+    "unlockControls": "Steuerung entsperren"
   },
   "el": {
     "advertiseAac": "Διαφήμιση κωδικοποιητή AAC",
@@ -496,6 +504,7 @@
     "exitFullscreen": "Έξοδος από πλήρη οθόνη",
     "fastForward": "Γρήγορη προώθηση",
     "fullscreen": "Πλήρης οθόνη",
+    "lockControls": "Κλείδωμα χειριστηρίων",
     "mirrorCustomSize": "Προσαρμοσμένο",
     "mirrorHeight": "Ύψος",
     "mirrorHevc": "H.265 (HEVC)",
@@ -562,7 +571,8 @@
     "stepChoose": "Επιλέξτε το όνομα του δέκτη που εμφανίζεται αριστερά.",
     "stepMirror": "Ανοίξτε το Κέντρο Ελέγχου και επιλέξτε Αντικατοπτρισμό Οθόνης.",
     "stepWifi": "Συνδέστε το iPhone, iPad ή Mac σας στο ίδιο τοπικό δίκτυο με αυτή την τηλεόραση.",
-    "stopReceiver": "Διακοπή"
+    "stopReceiver": "Διακοπή",
+    "unlockControls": "Ξεκλείδωμα χειριστηρίων"
   },
   "es": {
     "advertiseAac": "Anunciar códec AAC",
@@ -609,6 +619,7 @@
     "exitFullscreen": "Salir de pantalla completa",
     "fastForward": "Avanzar",
     "fullscreen": "Pantalla completa",
+    "lockControls": "Bloquear controles",
     "mirrorCustomSize": "Personalizado",
     "mirrorHeight": "Alto",
     "mirrorHevc": "H.265 (HEVC)",
@@ -675,7 +686,8 @@
     "stepChoose": "Selecciona el nombre del receptor que aparece a la izquierda.",
     "stepMirror": "Abre el Centro de Control y elige Duplicar pantalla.",
     "stepWifi": "Conecta tu iPhone, iPad o Mac a la misma red local que esta TV.",
-    "stopReceiver": "Detener"
+    "stopReceiver": "Detener",
+    "unlockControls": "Desbloquear controles"
   },
   "fr": {
     "advertiseAac": "Annoncer le codec AAC",
@@ -722,6 +734,7 @@
     "exitFullscreen": "Quitter le plein écran",
     "fastForward": "Avance rapide",
     "fullscreen": "Plein écran",
+    "lockControls": "Verrouiller les commandes",
     "mirrorCustomSize": "Personnalisé",
     "mirrorHeight": "Hauteur",
     "mirrorHevc": "H.265 (HEVC)",
@@ -788,7 +801,8 @@
     "stepChoose": "Sélectionnez le nom du récepteur affiché à gauche.",
     "stepMirror": "Ouvrez le Centre de contrôle et choisissez Recopie d'écran.",
     "stepWifi": "Connectez votre iPhone, iPad ou Mac au même réseau local que ce téléviseur.",
-    "stopReceiver": "Arrêter"
+    "stopReceiver": "Arrêter",
+    "unlockControls": "Déverrouiller les commandes"
   },
   "he": {
     "advertiseAac": "הכרזה על קודק AAC",
@@ -835,6 +849,7 @@
     "exitFullscreen": "יציאה ממסך מלא",
     "fastForward": "הרצה קדימה",
     "fullscreen": "מסך מלא",
+    "lockControls": "נעילת פקדים",
     "mirrorCustomSize": "מותאם אישית",
     "mirrorHeight": "גובה",
     "mirrorHevc": "H.265 (HEVC)",
@@ -901,7 +916,8 @@
     "stepChoose": "בחרו את שם המקלט המוצג בצד.",
     "stepMirror": "פתחו את מרכז הבקרה ובחרו שידור מסך.",
     "stepWifi": "חברו את ה-iPhone, ה-iPad או ה-Mac שלכם לאותה רשת מקומית של הטלוויזיה הזו.",
-    "stopReceiver": "הפסקה"
+    "stopReceiver": "הפסקה",
+    "unlockControls": "שחרור נעילת פקדים"
   },
   "hi": {
     "advertiseAac": "AAC कोडेक दिखाएं",
@@ -948,6 +964,7 @@
     "exitFullscreen": "फुलस्क्रीन से बाहर निकलें",
     "fastForward": "आगे बढ़ाएं",
     "fullscreen": "फुलस्क्रीन",
+    "lockControls": "नियंत्रण लॉक करें",
     "mirrorCustomSize": "कस्टम",
     "mirrorHeight": "ऊंचाई",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1014,7 +1031,8 @@
     "stepChoose": "बाईं ओर दिखाया गया रिसीवर नाम चुनें।",
     "stepMirror": "कंट्रोल सेंटर खोलें और स्क्रीन मिररिंग चुनें।",
     "stepWifi": "अपने iPhone, iPad या Mac को इस टीवी वाले स्थानीय नेटवर्क से कनेक्ट करें।",
-    "stopReceiver": "बंद करें"
+    "stopReceiver": "बंद करें",
+    "unlockControls": "नियंत्रण अनलॉक करें"
   },
   "it": {
     "advertiseAac": "Annuncia codec AAC",
@@ -1061,6 +1079,7 @@
     "exitFullscreen": "Esci da schermo intero",
     "fastForward": "Avanzamento rapido",
     "fullscreen": "Schermo intero",
+    "lockControls": "Blocca controlli",
     "mirrorCustomSize": "Personalizzato",
     "mirrorHeight": "Altezza",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1127,7 +1146,8 @@
     "stepChoose": "Seleziona il nome del ricevitore mostrato a sinistra.",
     "stepMirror": "Apri il Centro di Controllo e seleziona Duplicazione schermo.",
     "stepWifi": "Collega iPhone, iPad o Mac alla stessa rete locale di questa TV.",
-    "stopReceiver": "Interrompi"
+    "stopReceiver": "Interrompi",
+    "unlockControls": "Sblocca controlli"
   },
   "ja": {
     "advertiseAac": "AACコーデックをアナウンス",
@@ -1174,6 +1194,7 @@
     "exitFullscreen": "フルスクリーンを終了",
     "fastForward": "早送り",
     "fullscreen": "フルスクリーン",
+    "lockControls": "操作をロック",
     "mirrorCustomSize": "カスタム",
     "mirrorHeight": "高さ",
     "mirrorHevc": "H.265（HEVC）",
@@ -1240,7 +1261,8 @@
     "stepChoose": "左側に表示されているレシーバー名を選択します。",
     "stepMirror": "コントロールセンターを開き、画面ミラーリングを選択します。",
     "stepWifi": "iPhone、iPad、またはMacをこのテレビと同じローカルネットワークに接続します。",
-    "stopReceiver": "停止"
+    "stopReceiver": "停止",
+    "unlockControls": "操作のロックを解除"
   },
   "kk": {
     "advertiseAac": "AAC кодегін жариялау",
@@ -1287,6 +1309,7 @@
     "exitFullscreen": "Толық экраннан шығу",
     "fastForward": "Алға жылдам айналдыру",
     "fullscreen": "Толық экран",
+    "lockControls": "Басқару элементтерін бекіту",
     "mirrorCustomSize": "Таза баптау",
     "mirrorHeight": "Биіктігі",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1353,7 +1376,8 @@
     "stepChoose": "Сол жақта көрсетілген қабылдағыш атауын таңдаңыз.",
     "stepMirror": "Басқару орталығын ашып, «Экранды қайталау» пәрменін таңдаңыз.",
     "stepWifi": "iPhone, iPad немесе Mac құрылғыңызды осы теледидармен бірдей жергілікті желіге қосыңыз.",
-    "stopReceiver": "Тоқтату"
+    "stopReceiver": "Тоқтату",
+    "unlockControls": "Басқару элементтерін босату"
   },
   "ko": {
     "advertiseAac": "AAC 코덱 알리기",
@@ -1400,6 +1424,7 @@
     "exitFullscreen": "전체 화면 종료",
     "fastForward": "빨리 감기",
     "fullscreen": "전체 화면",
+    "lockControls": "컨트롤 잠금",
     "mirrorCustomSize": "사용자 지정",
     "mirrorHeight": "세로",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1466,7 +1491,8 @@
     "stepChoose": "왼쪽에 표시된 수신기 이름을 선택하세요.",
     "stepMirror": "제어 센터를 열고 화면 미러링을 선택하세요.",
     "stepWifi": "iPhone, iPad 또는 Mac을 이 TV와 같은 로컬 네트워크에 연결하세요.",
-    "stopReceiver": "중지"
+    "stopReceiver": "중지",
+    "unlockControls": "컨트롤 잠금 해제"
   },
   "kw": {
     "advertiseAac": "Dyskwedhes codec AAC",
@@ -1513,6 +1539,7 @@
     "exitFullscreen": "Mos yn-mes a skrin leun",
     "fastForward": "Yn-rag skon",
     "fullscreen": "Skrin leun",
+    "lockControls": "Prennya rewlansow",
     "mirrorCustomSize": "Honan",
     "mirrorHeight": "Ughelder",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1579,7 +1606,8 @@
     "stepChoose": "Dewisewgh an hanow a dhegemerer dysqwedhys a'n barth kledh.",
     "stepMirror": "Egerewgh an Kresenn Rewlans ha dewisewgh Dysqwedhyans Skrin.",
     "stepWifi": "Junyewgh agas iPhone, iPad po Mac dhe'n keth rosweyth tosel avel an pellwolok ma.",
-    "stopReceiver": "Hedhi"
+    "stopReceiver": "Hedhi",
+    "unlockControls": "Dyprennya rewlansow"
   },
   "nl": {
     "advertiseAac": "AAC-codec adverteren",
@@ -1626,6 +1654,7 @@
     "exitFullscreen": "Volledig scherm verlaten",
     "fastForward": "Vooruitspoelen",
     "fullscreen": "Volledig scherm",
+    "lockControls": "Bediening vergrendelen",
     "mirrorCustomSize": "Aangepast",
     "mirrorHeight": "Hoogte",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1692,7 +1721,8 @@
     "stepChoose": "Selecteer de ontvangernaam die links wordt weergegeven.",
     "stepMirror": "Open het Bedieningspaneel en kies Schermspiegeling.",
     "stepWifi": "Verbind je iPhone, iPad of Mac met hetzelfde lokale netwerk als deze tv.",
-    "stopReceiver": "Stoppen"
+    "stopReceiver": "Stoppen",
+    "unlockControls": "Bediening ontgrendelen"
   },
   "pl": {
     "advertiseAac": "Ogłaszaj kodek AAC",
@@ -1739,6 +1769,7 @@
     "exitFullscreen": "Zamknij pełny ekran",
     "fastForward": "Przewiń do przodu",
     "fullscreen": "Pełny ekran",
+    "lockControls": "Zablokuj elementy sterujące",
     "mirrorCustomSize": "Niestandardowe",
     "mirrorHeight": "Wysokość",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1805,7 +1836,8 @@
     "stepChoose": "Wybierz nazwę odbiornika widoczną po lewej stronie.",
     "stepMirror": "Otwórz Centrum kontrolne i wybierz Dublowanie ekranu.",
     "stepWifi": "Połącz swój iPhone, iPad lub Mac z tą samą siecią lokalną co ten telewizor.",
-    "stopReceiver": "Zatrzymaj"
+    "stopReceiver": "Zatrzymaj",
+    "unlockControls": "Odblokuj elementy sterujące"
   },
   "pt-BR": {
     "advertiseAac": "Disponibilizar codec AAC",
@@ -1852,6 +1884,7 @@
     "exitFullscreen": "Sair da tela cheia",
     "fastForward": "Avançar",
     "fullscreen": "Tela cheia",
+    "lockControls": "Bloquear controles",
     "mirrorCustomSize": "Personalizado",
     "mirrorHeight": "Altura",
     "mirrorHevc": "H.265 (HEVC)",
@@ -1918,7 +1951,8 @@
     "stepChoose": "Selecione o nome do receptor mostrado ao lado.",
     "stepMirror": "Abra a Central de Controle e selecione Espelhar a Tela.",
     "stepWifi": "Conecte o iPhone, iPad ou Mac à mesma rede local desta TV.",
-    "stopReceiver": "Parar"
+    "stopReceiver": "Parar",
+    "unlockControls": "Desbloquear controles"
   },
   "ru": {
     "advertiseAac": "Объявлять кодек AAC",
@@ -1965,6 +1999,7 @@
     "exitFullscreen": "Выйти из полноэкранного режима",
     "fastForward": "Вперёд",
     "fullscreen": "Полный экран",
+    "lockControls": "Заблокировать элементы управления",
     "mirrorCustomSize": "Пользовательский",
     "mirrorHeight": "Высота",
     "mirrorHevc": "H.265 (HEVC)",
@@ -2031,7 +2066,8 @@
     "stepChoose": "Выберите имя приёмника, показанное слева.",
     "stepMirror": "Откройте Пункт управления и выберите Повтор экрана.",
     "stepWifi": "Подключите iPhone, iPad или Mac к той же локальной сети, что и этот телевизор.",
-    "stopReceiver": "Остановить"
+    "stopReceiver": "Остановить",
+    "unlockControls": "Разблокировать элементы управления"
   },
   "sv": {
     "advertiseAac": "Annonsera AAC-kodek",
@@ -2078,6 +2114,7 @@
     "exitFullscreen": "Avsluta helskärm",
     "fastForward": "Spola framåt",
     "fullscreen": "Helskärm",
+    "lockControls": "Lås kontrollerna",
     "mirrorCustomSize": "Anpassad",
     "mirrorHeight": "Höjd",
     "mirrorHevc": "H.265 (HEVC)",
@@ -2144,7 +2181,8 @@
     "stepChoose": "Välj mottagarnamnet som visas till vänster.",
     "stepMirror": "Öppna Kontrollcenter och välj Skärmdubblering.",
     "stepWifi": "Anslut din iPhone, iPad eller Mac till samma lokala nätverk som den här TV:n.",
-    "stopReceiver": "Stoppa"
+    "stopReceiver": "Stoppa",
+    "unlockControls": "Lås upp kontrollerna"
   },
   "tl": {
     "advertiseAac": "I-advertise ang AAC codec",
@@ -2191,6 +2229,7 @@
     "exitFullscreen": "Lumabas sa fullscreen",
     "fastForward": "Pabilisin",
     "fullscreen": "Fullscreen",
+    "lockControls": "I-lock ang mga control",
     "mirrorCustomSize": "Custom",
     "mirrorHeight": "Taas",
     "mirrorHevc": "H.265 (HEVC)",
@@ -2257,7 +2296,8 @@
     "stepChoose": "Piliin ang pangalan ng receiver na nakikita sa kaliwa.",
     "stepMirror": "Buksan ang Control Center at piliin ang Screen Mirroring.",
     "stepWifi": "Ikonekta ang iyong iPhone, iPad, o Mac sa parehong local network ng TV na ito.",
-    "stopReceiver": "Itigil"
+    "stopReceiver": "Itigil",
+    "unlockControls": "I-unlock ang mga control"
   },
   "vi": {
     "advertiseAac": "Quảng bá codec AAC",
@@ -2304,6 +2344,7 @@
     "exitFullscreen": "Thoát toàn màn hình",
     "fastForward": "Tiến nhanh",
     "fullscreen": "Toàn màn hình",
+    "lockControls": "Khóa điều khiển",
     "mirrorCustomSize": "Tùy chỉnh",
     "mirrorHeight": "Chiều cao",
     "mirrorHevc": "H.265 (HEVC)",
@@ -2370,7 +2411,8 @@
     "stepChoose": "Chọn tên thiết bị nhận hiển thị ở bên trái.",
     "stepMirror": "Mở Trung tâm điều khiển và chọn Nhân bản màn hình.",
     "stepWifi": "Kết nối iPhone, iPad hoặc Mac của bạn vào cùng mạng local với TV này.",
-    "stopReceiver": "Dừng"
+    "stopReceiver": "Dừng",
+    "unlockControls": "Mở khóa điều khiển"
   },
   "zh-CN": {
     "advertiseAac": "广播 AAC 编码支持",
@@ -2417,6 +2459,7 @@
     "exitFullscreen": "退出全屏",
     "fastForward": "快进",
     "fullscreen": "全屏",
+    "lockControls": "锁定控制",
     "mirrorCustomSize": "自定义",
     "mirrorHeight": "高度",
     "mirrorHevc": "H.265（HEVC）",
@@ -2483,6 +2526,7 @@
     "stepChoose": "选择左侧显示的接收器名称。",
     "stepMirror": "打开控制中心并选择\"屏幕镜像\"。",
     "stepWifi": "将 iPhone、iPad 或 Mac 连接到与此电视相同的本地网络。",
-    "stopReceiver": "停止"
+    "stopReceiver": "停止",
+    "unlockControls": "解锁控制"
   }
 }

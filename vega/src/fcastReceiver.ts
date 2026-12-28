@@ -24,6 +24,9 @@ export function createFCastReceiver(
   let closed = false;
   let listening = false;
   let ownsMedia = false;
+  // The native player's output also includes the local video adjustment.
+  // Only the sender's own level belongs in FCast volume updates.
+  let senderVolume = 1;
   let snapshot: PlaybackSnapshot | null = null;
   let poll: ReturnType<typeof setInterval> | undefined;
   let tick: ReturnType<typeof setInterval> | undefined;
@@ -63,7 +66,7 @@ export function createFCastReceiver(
       }),
       JSON.stringify({
         generationTime: Date.now(),
-        volume: ownsMedia && player ? player.volume : 1,
+        volume: ownsMedia ? senderVolume : 1,
       }),
     );
   }
@@ -152,9 +155,12 @@ export function createFCastReceiver(
       case 5:
         session.seek(number(body, 'time', 0, 31536000));
         break;
-      case 8:
-        session.setVolume(number(body, 'volume', 0, 1));
+      case 8: {
+        const level = number(body, 'volume', 0, 1);
+        session.setVolume(level);
+        senderVolume = level;
         break;
+      }
       case 10:
         session.setSpeed(number(body, 'speed', 0.25, 4));
         break;

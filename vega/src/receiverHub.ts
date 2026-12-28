@@ -257,6 +257,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
             setPlaying(value) {if (active()) {session.setPlaying(value);}},
             seek(value) {if (active()) {session.seek(value);}},
             seekFromControls(seconds, relative) {if (active()) {session.seekFromControls(seconds, relative);}},
+            setLocalVolume(level) {if (active()) {session.setLocalVolume?.(level);}},
             setSpeed(speed) {if (active()) {session.setSpeed(speed);}},
             togglePause() {if (active()) {session.togglePause();}},
             async stop() {

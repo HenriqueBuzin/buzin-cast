@@ -88,6 +88,9 @@ test('comandos válidos controlam o player; Play inválido e eventos antigos nã
   expect(media.seek).toHaveBeenCalledWith(3);
   send(8, {volume: 0.35});
   expect(media.setVolume).toHaveBeenCalledWith(0.35);
+  player.volume = 0;
+  jest.advanceTimersByTime(250);
+  expect(Network.updateFCastState).toHaveBeenLastCalledWith(expect.any(String), expect.stringContaining('"volume":0.35'));
   send(10, {speed: 1.25});
   expect(media.setSpeed).toHaveBeenCalledWith(1.25);
   jest.advanceTimersByTime(600);

@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 from urllib.request import ProxyHandler, Request, build_opener
 import xml.etree.ElementTree as ET
 from vega_receiver_navigation import open_receiver
-from vega_video_scale import expected_sizes, measure_video, scale_fixture
+from vega_video_scale import decode_frame, expected_sizes, marker_levels, measure_video, scale_fixture
 from legacy_download_timing import check_audio_presentation
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -152,7 +152,7 @@ def main():
     parser.add_argument('--fullscreen-touch', action='store_true',
                         help='Include --fullscreen and drag the seek bar using the Appium layout on the VVD')
     parser.add_argument('--fullscreen-scale', action='store_true',
-                        help='Include --fullscreen-touch, check the available framing modes and pinch on a synthetic MP4 '
+                        help='Include --fullscreen-touch, lock, double taps, seeking, brightness, local volume, framing and pinch on MP4 '
                              '(HLS on 1.x, local FFmpeg, isolated VVD, Appium response logging off)')
     parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--download', choices=['mp4', 'hls', 'dash', *VORBIS_FIXTURES, *VP8_FIXTURES, 'opus'],
@@ -207,6 +207,7 @@ def main():
     client = None
     reverse_client = None
     volume_client = None
+    stream_path = args.output / 'receiver-stream.log'
     log_stream = None
     log_output = None
     media_requests = []
@@ -327,7 +328,7 @@ def main():
         with build_opener(ProxyHandler({})).open(call, timeout=20) as response:
             return json.load(response)['value']
 
-    def fullscreen_bounds(identifier, visible=True):
+    def fullscreen_bounds(identifier, visible=True, percent=None):
         deadline = time.monotonic() + 6
         while time.monotonic() < deadline:
             tree = ET.fromstring(appium(f'/session/{touch_session}/source'))
@@ -342,10 +343,13 @@ def main():
                     return
                 if visible and node is not None:
                     bounds = {key: int(node.attrib[key]) for key in ('x', 'y', 'width', 'height')}
-                    if min(bounds['width'], bounds['height']) > 0:
+                    label = f'{percent}%'
+                    if min(bounds['width'], bounds['height']) > 0 and (
+                            percent is None or label in node.attrib.values() or
+                            any((text or '').strip() == label for text in node.itertext())):
                         return bounds
             time.sleep(0.1)
-        raise RuntimeError(f'Appium did not observe {identifier} with visible={visible}')
+        raise RuntimeError(f'Appium did not observe {identifier} with visible={visible}, percent={percent}')
 
     def download_files():
         files = shell('-c', component, 'if test -d /data/downloads; then ls /data/downloads; fi')
@@ -377,7 +381,7 @@ def main():
     def info():
         return plistlib.loads(request('GET', '/playback-info'))
 
-    def wait(predicate):
+    def wait(predicate, label='expected state'):
         deadline = time.monotonic() + 20
         last = None
         while time.monotonic() < deadline:
@@ -385,10 +389,10 @@ def main():
             if predicate(last):
                 return last
             time.sleep(0.25)
-        raise RuntimeError(f'Playback did not reach expected state: {last}')
+        raise RuntimeError(f'Playback did not reach {label}: {last}')
 
     def paused_position(target, label):
-        sender = wait(lambda value: value.get('rate') == 0 and abs(value.get('position', 0) - target) < 0.4)
+        sender = wait(lambda value: value.get('rate') == 0 and abs(value.get('position', 0) - target) < 0.4, label)
         native = wait_native_playback(
             lambda value: value['state'] == 'paused' and abs(value['seconds'] - target) < 0.4, label)
         return {'sender': sender, 'native': native}
@@ -408,17 +412,107 @@ def main():
             shell('inputd-cli', 'swipe', str(source), str(y), str(destination), str(y))
             result['checks'][label] = paused_position(target, label)
 
+    def touch_button(identifier):
+        button = fullscreen_bounds(identifier)
+        shell('inputd-cli', 'touch', str(button['x'] + button['width'] // 2),
+              str(button['y'] + button['height'] // 2), 'short')
+
+    def fullscreen_frame(viewport):
+        # Only keep measurements. Never write the UI or images to disk.
+        if fullscreen_bounds('fullscreen-video') != viewport:
+            raise RuntimeError('The gesture layer moved with the video')
+        return base64.b64decode(appium(f'/session/{touch_session}/screenshot'), validate=True)
+
+    def check_fullscreen_gestures(viewport):
+        observed = result['checks']['fullscreenGestures'] = {}
+        y = viewport['y'] + round(0.4 * viewport['height'])
+        centre = viewport['x'] + viewport['width'] // 2
+
+        def double_tap(fraction):
+            x = viewport['x'] + round(fraction * viewport['width'])
+            # Keep both touches on the device clock, independent of VDA latency.
+            tap = f'inputd-cli touch {x} {y} --holdDuration 45'
+            shell(f'{tap} && sleep 0.075 && {tap}')
+
+        touch_button('fullscreen-lock')
+        fullscreen_bounds('fullscreen-unlock')
+        fullscreen_bounds('fullscreen-seek', visible=False)
+        double_tap(0.8)
+        # Give the recogniser its full double-tap window before checking that
+        # the locked player and sender both held their original position.
+        time.sleep(0.5)
+        observed['locked'] = paused_position(3, 'locked double tap')
+        touch_button('fullscreen-unlock')
+        fullscreen_bounds('fullscreen-seek')
+        for label, fraction, target in (('forward', 0.8, 13), ('rewind', 0.2, 3)):
+            double_tap(fraction)
+            fullscreen_bounds('fullscreen-step-indicator')
+            observed[label] = paused_position(target, 'double tap ' + label)
+            fullscreen_bounds('fullscreen-step-indicator', visible=False)
+
+        # Appium bounds and inputd-cli both use physical pixels. Exercise a
+        # different distance from the buttons (160 px * 50 ms = 8 seconds).
+        for label, source, destination, target in (
+            ('swipeForward', centre, centre + 160, 11),
+            ('swipeBack', centre + 160, centre, 3),
+        ):
+            shell('inputd-cli', 'swipe', str(source), str(y), str(destination), str(y))
+            observed[label] = paused_position(target, label)
+
+        # Decode fresh frames at the fullscreen size before sampling the colours.
+        started = time.monotonic()
+        double_tap(0.5)
+        playing = wait(lambda state: state.get('rate', 0) > 0 and state.get('position', 0) > 3.4,
+                       'centre double tap resume')
+        observed['resume'] = {'sender': playing, 'native': wait_native_playback(
+            lambda state: state['state'] == 'playing' and state['seconds'] > 3.4, 'centre double tap resume')}
+        double_tap(0.5)
+        paused = wait(lambda state: state.get('rate') == 0, 'centre double tap pause')
+        if not 3.4 <= paused['position'] <= 3 + (time.monotonic() - started) + 1:
+            raise RuntimeError('Centre double tap jumped the playback clock')
+        observed['pause'] = paused_position(paused['position'], 'centre double tap pause')
+        request('POST', '/scrub?position=3')
+        paused_position(3, 'held before vertical gestures')
+
+        # Vertical drags adjust the local level by 0.05 percentage points per
+        # physical pixel. Check both overlays on a paused, unscaled frame.
+        levels = observed['markerRedGreen'] = [marker_levels(*decode_frame(fullscreen_frame(viewport)))]
+        for name, fraction in (('brightness', 0.2), ('volume', 0.8)):
+            identifier = f'fullscreen-{name}-indicator'
+            x = str(viewport['x'] + round(fraction * viewport['width']))
+            values = observed[name] = []
+            for source, destination, percent in ((y, y + 200, 90), (y + 200, y, 100)):
+                offset = stream_path.stat().st_size
+                shell('inputd-cli', 'swipe', x, str(source), x, str(destination))
+                fullscreen_bounds(identifier, percent=percent)
+                values.append(percent)
+                fullscreen_bounds(identifier, visible=False)
+                paused_position(3, f'{name} at {percent}%')
+                if name == 'brightness':
+                    levels.append(marker_levels(*decode_frame(fullscreen_frame(viewport))))
+                elif args.volume and percent == 90:
+                    # The sender started muted. Moving the local slider cannot
+                    # unmute it. Restore -18 dB and check the combined gain.
+                    if any(gain != 0 for gain in read_gains(offset)):
+                        raise RuntimeError('Local volume overrode the muted sender')
+                    observed['nativeGain'] = [set_volume(3, -18, 0.9 * 10 ** (-18 / 20))]
+                else:
+                    source_gain = 10 ** (-18 / 20) if args.volume else 1
+                    observed.setdefault('nativeGain', []).append(wait_for_gain(offset, source_gain * percent / 100))
+        if args.volume:
+            observed['mutedAgain'] = set_volume(4, -144, 0)
+        for initial, dimmed, restored in zip(*levels):
+            if abs(dimmed / initial - 0.9) > 0.04 or abs(restored / initial - 1) > 0.02:
+                raise RuntimeError(f'Unexpected change in the video brightness: {levels}')
+
     def check_fullscreen_scale():
         viewport = fullscreen_bounds('fullscreen-video')
+        check_fullscreen_gestures(viewport)
         sizes = expected_sizes(viewport)
         observed = result['checks']['fullscreenScale'] = {'viewport': viewport}
 
         def capture(label, expected=None):
-            # Only keep measured dimensions. Never write the UI or images to disk.
-            if fullscreen_bounds('fullscreen-video') != viewport:
-                raise RuntimeError('The gesture layer moved with the video')
-            png = base64.b64decode(appium(f'/session/{touch_session}/screenshot'), validate=True)
-            measured = observed[label] = measure_video(png, viewport)
+            measured = observed[label] = measure_video(fullscreen_frame(viewport), viewport)
             if expected and any(abs(a - b) > b * 0.03 for a, b in zip(measured, expected)):
                 raise RuntimeError(f'{label}: expected video size {expected}, observed {measured}')
             return measured
@@ -477,9 +571,7 @@ def main():
         # Changing the scale must clear the previous pinch zoom.
         modes = ('crop', 'original', 'fit') if result['osVersion'] == '1.1' else ('stretch', 'crop', 'original', 'fit')
         for mode in modes:
-            button = fullscreen_bounds('fullscreen-scale')
-            shell('inputd-cli', 'touch', str(button['x'] + button['width'] // 2),
-                  str(button['y'] + button['height'] // 2), 'short')
+            touch_button('fullscreen-scale')
             wait_indicator()
             paused_position(3, mode)
             resume()
@@ -487,8 +579,7 @@ def main():
             hold()
 
     def set_volume(sequence, db, gain):
-        log_path = args.output / 'receiver-stream.log'
-        offset = log_path.stat().st_size
+        offset = stream_path.stat().st_size
         payload = f'volume: {db}\r\n'.encode()
         header = (
             f'SET_PARAMETER rtsp://127.0.0.1/video RTSP/1.0\r\nCSeq: {sequence}\r\n'
@@ -503,13 +594,20 @@ def main():
             response += chunk
         if not response.startswith(b'RTSP/1.0 200 '):
             raise RuntimeError('RTSP volume command was rejected')
+        return wait_for_gain(offset, gain)
+
+    def read_gains(offset):
+        with stream_path.open('rb') as log:
+            log.seek(offset)
+            values = re.findall(rb'(?:HtmlMediaElement::setVolumeLevel:|MediaPlayer: set volume)\s*([0-9.]+)', log.read())
+        return [float(value) for value in values]
+
+    def wait_for_gain(offset, gain):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
-            with log_path.open('rb') as log:
-                log.seek(offset)
-                levels = re.findall(rb'(?:HtmlMediaElement::setVolumeLevel:|MediaPlayer: set volume)\s*([0-9.]+)', log.read())
-            if any(abs(float(level) - gain) < 0.000001 for level in levels):
-                return gain
+            levels = read_gains(offset)
+            if levels and abs(levels[-1] - gain) < 0.000001:
+                return levels[-1]
             time.sleep(0.15)
         raise RuntimeError(f'Player did not report the requested volume level {gain}')
 
@@ -543,7 +641,7 @@ def main():
                 raise RuntimeError('Unexpected AirPlay port preference')
             saved_port = saved.strip()
             shell('-c', component, f'printf {args.receiver_port} > /data/airplay-port')
-        log_output = (args.output / 'receiver-stream.log').open('w')
+        log_output = stream_path.open('w')
         log_stream = subprocess.Popen([sdk, 'exec', 'vda', '-s', args.serial, 'shell', 'loggingctl', 'log', '-f', '-v', package_id], stdout=log_output, stderr=subprocess.STDOUT)
         shell('-c', component, 'rm', '-f', '/data/airplay-port.json')
         open_receiver(shell, 'url')

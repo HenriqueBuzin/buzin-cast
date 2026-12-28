@@ -185,6 +185,7 @@ export function createAirPlayReceiver(
             const current = token;
             urlControls = {
               seekFromControls(seconds, relative) {if (current === token) {session?.seekFromControls(seconds, relative);}},
+              setLocalVolume(level) {if (current === token) {session?.setLocalVolume?.(level);}},
               setSpeed(speed) {if (current === token) {session?.setSpeed(speed);}},
             };
             session.load(request);

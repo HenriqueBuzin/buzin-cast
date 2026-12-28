@@ -29,8 +29,8 @@ def scale_fixture(hls):
                 if part.suffix in ('.m3u8', '.ts')}
 
 
-def measure_video(png, bounds):
-    """Infer the uncropped frame size in layout units. Never save the capture."""
+def decode_frame(png):
+    """Read a virtual display capture in memory and never save it to disk."""
     if len(png) < 24 or not png.startswith(b'\x89PNG\r\n\x1a\n'):
         raise ValueError('Expected a PNG from the virtual device')
     width, height = struct.unpack_from('>II', png, 16)
@@ -40,7 +40,27 @@ def measure_video(png, bounds):
         'ffmpeg', '-nostdin', '-v', 'error', '-xerror', '-i', 'pipe:0',
         '-frames:v', '1', '-pix_fmt', 'rgb24', '-f', 'rawvideo', '-',
     ], input=png, timeout=10)
-    return measure_marker(rgb, width, height, bounds)
+    return rgb, width, height
+
+
+def measure_video(png, bounds):
+    """Infer the uncropped frame size in layout units."""
+    return measure_marker(*decode_frame(png), bounds)
+
+
+def marker_levels(rgb, width, height):
+    """Sample the red field and green marker in fit mode away from the controls."""
+    if len(rgb) != width * height * 3:
+        raise ValueError('Incomplete virtual display capture')
+    levels = []
+    for y, channel in ((height // 6, 0), (height // 2, 1)):
+        index = (y * width + width // 2) * 3
+        pixel = rgb[index:index + 3]
+        level = pixel[channel]
+        if level < max(pixel[1 - channel], pixel[2]) + 100:
+            raise ValueError('Expected a red background and green marker in fit mode')
+        levels.append(level)
+    return levels
 
 
 def measure_marker(rgb, width, height, bounds):

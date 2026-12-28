@@ -5,6 +5,8 @@ import {KeplerVideoSurfaceView} from '@amazon-devices/react-native-w3cmedia';
 import {UserInputEventName, useAddUserInputListenerCallback} from '@amazon-devices/react-native-kepler';
 import {SubtitleCaption} from './PlaybackSubtitles';
 import {MEDIA_SEEK_STEP_SECONDS, PlaybackSnapshot, VideoControls} from './playbackSession';
+import {useVideoGestures} from './useVideoGestures';
+import {useVideoScrub, VideoScrub} from './useVideoScrub';
 import TvButton from './TvButton';
 import Network from './turbo-modules/BuzinNetwork';
 import VideoViewport from './VideoViewport';
@@ -90,17 +92,16 @@ function clock(value: number) {
   return (hours ? `${hours}:` : '') + minutes + ':' + String(time % 60).padStart(2, '0');
 }
 
-function Timeline({snapshot, onSeek, onDrag}: {
+function Timeline({snapshot, scrub, onStart}: {
   snapshot: PlaybackSnapshot;
-  onSeek: (seconds: number) => void;
-  onDrag: (dragging: boolean) => void;
+  scrub: VideoScrub;
+  onStart: () => void;
 }) {
   const t = useText();
   const [remaining, setRemaining] = useState(false);
-  const [target, setTarget] = useState<number>();
   const width = useRef(0);
   const {duration, seekRange: range} = snapshot;
-  const seconds = target ?? snapshot.seconds;
+  const {seconds} = scrub;
   const end = range?.end ?? duration;
   const start = range?.start ?? 0;
   const fraction = end ? Math.max(0, Math.min(1, (seconds - start) / (end - start))) : 0;
@@ -109,7 +110,6 @@ function Timeline({snapshot, onSeek, onDrag}: {
     const ratio = Math.max(0, Math.min(1, nativeEvent.locationX / width.current));
     if (Number.isFinite(ratio)) {return range.start + ratio * (range.end - range.start);}
   };
-  const cancel = () => {setTarget(undefined); onDrag(false);};
   return (
     <View style={styles.row}>
       <Text style={styles.time}>{clock(seconds)}</Text>
@@ -119,13 +119,16 @@ function Timeline({snapshot, onSeek, onDrag}: {
         accessibilityValue={{text: clock(seconds)}}
         onLayout={event => {width.current = event.nativeEvent.layout.width;}}
         onStartShouldSetResponder={() => !!range && width.current > 0}
-        onResponderGrant={event => {onDrag(true); setTarget(position(event));}}
-        onResponderMove={event => setTarget(position(event))}
-        onResponderTerminate={cancel}
+        onResponderGrant={event => {onStart(); scrub.begin(position(event));}}
+        onResponderMove={event => {
+          const next = position(event);
+          if (next !== undefined) {scrub.move(next);}
+        }}
+        onResponderTerminate={scrub.cancel}
         onResponderRelease={event => {
           const next = position(event);
-          cancel();
-          if (next !== undefined) {onSeek(next);}
+          if (next !== undefined) {scrub.move(next, true);}
+          else {scrub.cancel();}
         }}>
         <View pointerEvents="none" style={styles.track}>
           <View style={[styles.progress, {width: `${fraction * 100}%`}]}>
@@ -140,11 +143,8 @@ function Timeline({snapshot, onSeek, onDrag}: {
   );
 }
 
-function distance({nativeEvent: {touches}}: GestureResponderEvent) {
-  if (touches.length !== 2) {return 0;}
-  const [a, b] = touches;
-  const span = Math.hypot(a.pageX - b.pageX, a.pageY - b.pageY);
-  return Number.isFinite(span) ? span : 0;
+function offset(seconds: number) {
+  return (seconds < 0 ? '−' : '+') + clock(Math.abs(seconds));
 }
 
 function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFullscreenRef, caption, mode, zoom, extended, onFrame}:
@@ -154,17 +154,31 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
   const [visible, setVisible] = useState(true);
   const [focused, setFocused] = useState('');
   const [editingSpeed, setEditingSpeed] = useState(false);
-  const [dragging, setDragging] = useState(false);
+  const [locked, setLocked] = useState(false);
   const [hint, setHint] = useState('');
   const [showMode, setShowMode] = useState(false);
-  const [zooming, setZooming] = useState(false);
-  const pinch = useRef<{span: number; initial: number} | undefined>(undefined);
-  const ignoreTap = useRef(false);
   const [activity, setActivity] = useState(0);
   const paused = snapshot.state === 'paused';
   const seekable = !!controls && !!snapshot.seekRange;
   const speed = snapshot.speed ?? 1;
   const interact = useCallback(() => setActivity(count => count + 1), []);
+  const seek = useCallback((seconds: number, relative = false) => {
+    if (locked || !controls) {return false;}
+    try {
+      controls.seekFromControls(seconds, relative);
+      return true;
+    } catch {setHint(t('playbackFailed')); return false;}
+  }, [controls, locked, t]);
+  const scrub = useVideoScrub(snapshot, seek, seekable && !locked);
+  const gestures = useVideoGestures({
+    snapshot, controls, scrub, locked, zoom, maxZoom: mode === 'none' ? 0 : extended ? 4 : 1,
+    onZoom: factor => {setShowMode(false); onFrame(mode, factor);},
+    onStep: delta => {scrub.clearPending(); return seek(delta, true);},
+    onTap: () => {setEditingSpeed(false); setVisible(current => !current);},
+    onTogglePause, onActivity: interact, onError: () => setHint(t('playbackFailed')),
+  });
+  const {zooming, brightness, level, step, skip, cancelTap} = gestures;
+  const dragging = !!scrub.preview || gestures.adjusting;
   useLayoutEffect(() => {
     if (!exitFullscreenRef) {return;}
     exitFullscreenRef.current = editingSpeed ? () => setEditingSpeed(false) : onExit;
@@ -189,12 +203,6 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
     return () => clearTimeout(clear);
   }, [activity, hint]);
 
-  const seek = useCallback((seconds: number, relative = false) => {
-    try {
-      controls?.seekFromControls(seconds, relative);
-      if (relative) {setHint(t('secondsShort', (seconds > 0 ? '+' : '−') + Math.abs(seconds)));}
-    } catch {setHint(t('playbackFailed'));}
-  }, [controls, t]);
   useEffect(() => {
     // When hidden, consume the complete key press before mounting buttons so
     // the release that reveals the controls cannot also pause the video.
@@ -202,11 +210,18 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
       UserInputEventName.Left, UserInputEventName.Right];
     const listeners = keys.map(key => {
       const listener = addInputListener(key, ({phase}) => {
-        if (phase === 'PRESSED') {interact();}
+        if (phase === 'PRESSED') {cancelTap(); interact();}
+        if (locked) {
+          if (phase === 'RELEASED') {
+            if (visible && key === UserInputEventName.Select) {setLocked(false);}
+            else {setVisible(true);}
+          }
+          return true;
+        }
         if (visible) {return false;}
         if (phase === 'RELEASED') {
           if (seekable && (key === UserInputEventName.Left || key === UserInputEventName.Right)) {
-            seek(key === UserInputEventName.Left ? -MEDIA_SEEK_STEP_SECONDS : MEDIA_SEEK_STEP_SECONDS, true);
+            skip(key === UserInputEventName.Left ? -MEDIA_SEEK_STEP_SECONDS : MEDIA_SEEK_STEP_SECONDS, false);
           } else {setVisible(true);}
         }
         return true;
@@ -214,38 +229,15 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
       return listener;
     });
     return () => listeners.forEach(listener => listener.remove());
-  }, [addInputListener, interact, seek, seekable, visible]);
+  }, [addInputListener, cancelTap, interact, locked, seekable, skip, visible]);
 
-  function endPinch() {
-    pinch.current = undefined;
-    setZooming(false);
-  }
-  function startPinch(event: GestureResponderEvent) {
-    const count = event.nativeEvent.touches.length;
-    if (count === 1) {ignoreTap.current = false; return;}
-    ignoreTap.current = true;
-    const span = distance(event);
-    if (mode === 'none' || dragging || !span || !Number.isFinite(snapshot.duration) || (snapshot.duration ?? 0) <= 0) {
-      endPinch();
-      return;
-    }
-    pinch.current = {span, initial: zoom};
-    setShowMode(false);
-    interact();
-  }
-  function movePinch(event: GestureResponderEvent) {
-    const start = pinch.current;
-    if (!start) {return;}
-    const span = distance(event);
-    if (!span) {endPinch(); return;}
-    setZooming(true);
-    onFrame(mode, Math.max(0.25, Math.min(extended ? 4 : 1, start.initial * span / start.span)));
-  }
   function changeMode() {
-    endPinch();
     setShowMode(true);
     const next = modes[(modes.indexOf(mode) + 1) % modes.length];
     onFrame(!extended && next === 'stretch' ? 'fill' : next, 1);
+  }
+  function skipButton(delta: number) {
+    if (seek(delta, true)) {setHint(t('secondsShort', (delta > 0 ? '+' : '−') + Math.abs(delta)));}
   }
   function changeSpeed(value: number) {
     try {controls?.setSpeed(Math.min(4, Math.max(0.2, Math.round(value * 100) / 100)));}
@@ -254,7 +246,7 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
   function button(id: string, label: string, press: () => void, preferred = false, description?: string) {
     return (
       <TvButton key={id} testID={`fullscreen-${id}`} role="button" aria-label={description ?? label}
-        hasTVPreferredFocus={preferred} onPress={() => {interact(); press();}}
+        hasTVPreferredFocus={preferred} onPress={() => {gestures.reset(); scrub.clearPending(); interact(); press();}}
         onFocus={() => {interact(); setFocused(id);}} onBlur={() => setFocused('')}
         style={[styles.button, focused === id && styles.focused]}>
         <Text numberOfLines={1} style={styles.label}>{label}</Text>
@@ -263,22 +255,41 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
   }
   return (
     <View style={StyleSheet.absoluteFill}>
+      {brightness < 100 && <View testID="fullscreen-dimmer" pointerEvents="none"
+        style={[StyleSheet.absoluteFill, styles.dimmer, {opacity: 1 - brightness / 100}]} />}
       <Pressable style={StyleSheet.absoluteFill} testID="fullscreen-video" focusable={false}
         role="button" aria-label={t('videoControls')} accessibilityHint={t('controlsHint')}
-        onTouchStart={startPinch} onTouchMove={movePinch} onTouchEnd={endPinch} onTouchCancel={endPinch}
-        onPress={() => {
-          if (!ignoreTap.current) {setEditingSpeed(false); setVisible(!visible);}
-        }} />
+        {...gestures.handlers} />
       <View style={styles.space} pointerEvents="none">
         {!!caption && <SubtitleCaption text={caption} />}
-        {zooming || showMode
-          ? <Text testID="fullscreen-scale-indicator" style={styles.hint}>
-              {zooming ? `${Math.round(zoom * 100)}%` : t(modeLabels[mode])}
-            </Text>
-          : !!hint && <Text style={styles.hint}>{hint}</Text>}
+        {scrub.preview ? (
+          <Text testID="fullscreen-scrub-indicator" style={styles.hint}>
+            {offset(scrub.preview.target - scrub.preview.start) + '\n[' + clock(scrub.preview.target) + ']'}
+          </Text>
+        ) : zooming || showMode ? (
+          <Text testID="fullscreen-scale-indicator" style={styles.hint}>
+            {zooming ? `${Math.round(zoom * 100)}%` : t(modeLabels[mode])}
+          </Text>
+        ) : !!hint && <Text style={styles.hint}>{hint}</Text>}
+        {!!step?.amount && <Text testID="fullscreen-step-indicator"
+          style={[styles.hint, styles.step, step.touch && (step.amount < 0 ? styles.left : styles.right)]}>
+          {t('secondsShort', (step.amount > 0 ? '+' : '−') + Math.abs(step.amount))}
+          {!step.touch && '\n' + clock(step.target)}
+        </Text>}
+        {level && <View style={[styles.meter, level.kind === 'volume' ? styles.left : styles.right]}>
+          <Text style={styles.label}>{t(level.kind === 'volume' ? 'audioReceiverVolume' : 'videoBrightness')}</Text>
+          <View style={styles.meterTrack}>
+            <View style={[styles.meterFill, {height: `${level.value}%`}]} />
+          </View>
+          <Text testID={`fullscreen-${level.kind}-indicator`} style={styles.label}>{level.value}%</Text>
+        </View>}
       </View>
-      {visible && <View style={styles.panel}>
-        {controls && <Timeline snapshot={snapshot} onSeek={seek} onDrag={setDragging} />}
+      {visible && locked && <View style={styles.unlock}>
+        {button('unlock', t('unlockControls'), () => setLocked(false), true)}
+      </View>}
+      {visible && !locked && <View style={styles.panel}>
+        {controls && <Timeline snapshot={snapshot} scrub={scrub}
+          onStart={() => {gestures.reset(); interact();}} />}
         {editingSpeed ? (
           <View style={styles.row}>
             <Text style={styles.label}>{speed}×</Text>
@@ -291,12 +302,13 @@ function FullscreenControls({snapshot, controls, onTogglePause, onExit, exitFull
         ) : (
           <View style={styles.row}>
             {seekable && button('rewind', t('secondsShort', '−' + MEDIA_SEEK_STEP_SECONDS),
-              () => seek(-MEDIA_SEEK_STEP_SECONDS, true), false, t('rewind'))}
+              () => skipButton(-MEDIA_SEEK_STEP_SECONDS), false, t('rewind'))}
             {controls && button('pause', t(paused ? 'resume' : 'pause'), onTogglePause, true)}
             {seekable && button('forward', t('secondsShort', '+' + MEDIA_SEEK_STEP_SECONDS),
-              () => seek(MEDIA_SEEK_STEP_SECONDS, true), false, t('fastForward'))}
+              () => skipButton(MEDIA_SEEK_STEP_SECONDS), false, t('fastForward'))}
             {controls && !!snapshot.duration && button('speed', speed + '×', () => setEditingSpeed(true), false, t('playbackSpeed'))}
             {button('scale', t(modeLabels[mode]), changeMode)}
+            {button('lock', t('lockControls'), () => {setShowMode(false); setLocked(true);})}
             {button('exit', t('exitFullscreen'), onExit, !controls)}
           </View>
         )}
@@ -311,7 +323,15 @@ const styles = StyleSheet.create({
   clip: {...StyleSheet.absoluteFillObject, overflow: 'hidden', alignItems: 'center', justifyContent: 'center'},
   surface: {position: 'absolute'},
   space: {flex: 1, justifyContent: 'center', alignItems: 'center'},
-  hint: {fontSize: 32, color: 'white', backgroundColor: '#081323EA', padding: 18, borderRadius: 12},
+  dimmer: {backgroundColor: 'black'},
+  step: {position: 'absolute'},
+  left: {left: '8%'},
+  right: {right: '8%'},
+  unlock: {position: 'absolute', top: 24, left: 24},
+  meter: {position: 'absolute', alignItems: 'center', padding: 12, gap: 8, borderRadius: 16, backgroundColor: '#081323EA'},
+  meterTrack: {width: 16, height: 120, justifyContent: 'flex-end', borderRadius: 8, backgroundColor: '#677C94'},
+  meterFill: {borderRadius: 8, backgroundColor: '#69D8FF'},
+  hint: {textAlign: 'center', fontSize: 32, color: 'white', backgroundColor: '#081323EA', padding: 18, borderRadius: 12},
   panel: {backgroundColor: '#081323EE', paddingHorizontal: 24, paddingBottom: 16, paddingTop: 8, gap: 8},
   row: {flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: 12},
   trackArea: {flex: 1, height: 44, justifyContent: 'center'},

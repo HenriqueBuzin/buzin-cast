@@ -22,8 +22,13 @@ export type PlaybackSnapshot = {
   duration?: number;
   seekRange?: {start: number; end: number};
   speed?: number;
+  localVolume?: number;
 };
-export type VideoControls = Pick<ReturnType<typeof createPlaybackSession>, 'seekFromControls' | 'setSpeed'>;
+export type VideoControls = {
+  seekFromControls(seconds: number, relative?: boolean): void;
+  setSpeed(speed: number): void;
+  setLocalVolume?(level: number): void;
+};
 export type PlaybackRequest = {
   url: string;
   headers: Record<string, string>;
@@ -90,7 +95,8 @@ export function createPlaybackSession(
   const listeners: Array<[string, () => void]> = [];
   let position: number | undefined;
   let speed = 1;
-  let volume = 1;
+  let senderVolume = 1;
+  let localVolume = 1;
   let volumeOverride = false;
   let volumeOnPlaying = false;
   let hasSource = request !== null;
@@ -133,12 +139,19 @@ export function createPlaybackSession(
     cancelRetry();
     retryAttempt = 0;
     currentSource = source;
+    localVolume = 1;
     ++sourceId;
     mediaSessionId = mediaControls && !source.liveMirror ? allocateMediaControlId() : 0;
     position = source.position || undefined;
     speed = source.speed;
     autoplay = source.autoplay !== false;
     return configure(source);
+  }
+
+  // Keep the sender's level (including mute) separate from this video's
+  // attenuation. The bundled diagnostic sample always has a 15% ceiling.
+  function outputVolume(level = localVolume) {
+    return senderVolume * level * (currentSource ? 1 : 0.15);
   }
 
   function configure(source: PlaybackRequest) {
@@ -159,7 +172,7 @@ export function createPlaybackSession(
       await interrupted;
       adaptive = undefined;
       if (closed || generation !== sourceGeneration || !player) {return;}
-      const volumeAtLoad = volume;
+      const volumeAtLoad = outputVolume();
       player.volume = volumeAtLoad;
       sourceStarted = true;
       if (source.readMirrorPlayback) {
@@ -186,7 +199,8 @@ export function createPlaybackSession(
         player.src = source.url;
       }
       if (closed || generation !== sourceGeneration || retryTimer !== undefined || failed) {return;}
-      if (volume !== volumeAtLoad) {player.volume = volume;}
+      const volumeAtReady = outputVolume();
+      if (volumeAtReady !== volumeAtLoad) {player.volume = volumeAtReady;}
       // Both URL loads and MSE attachment reset the native playback rate.
       player.playbackRate = speed;
       sourceReady = true;
@@ -314,6 +328,7 @@ export function createPlaybackSession(
       snapshot = {state, seconds: snapshot.seconds};
     }
     if (controls && hasSource && sourceId) {snapshot.sourceId = sourceId;}
+    if (hasSource && localVolume !== 1) {snapshot.localVolume = localVolume;}
     try {
       Network.recordPlaybackState(state, snapshot.seconds);
     } catch {
@@ -457,8 +472,8 @@ export function createPlaybackSession(
             recovering = false;
             if (state === 'playing' && volumeOnPlaying && volumeOverride && !closed && player) {
               // Vega may acknowledge volume before the native pipeline can
-              // apply it. Reapply the sender's level when playback starts.
-              player.volume = volume;
+              // apply it. Reapply the combined level when playback starts.
+              player.volume = outputVolume();
               volumeOnPlaying = false;
             }
             publish(state);
@@ -496,7 +511,8 @@ export function createPlaybackSession(
       load(request);
     } else if (request === undefined) {
       if (mediaControls) {mediaSessionId = allocateMediaControlId();}
-      player.volume = 0.15;
+      player.volume = outputVolume();
+      volumeOnPlaying = true;
       sourceStarted = true;
       player.src = SAMPLE;
       sourceReady = true;
@@ -507,7 +523,28 @@ export function createPlaybackSession(
   // Attach rejection handling immediately, including cancellation during init.
   starting.catch(fail);
 
+  const videoControls: VideoControls = {
+    seekFromControls,
+    setSpeed(value) {
+      if (!closed && sourceReady && player) {player.playbackRate = value;}
+      speed = value;
+    },
+    setLocalVolume(level) {
+      if (closed || failed || !hasSource || currentSource?.liveMirror || level === localVolume) {return;}
+      if (!Number.isFinite(level) || level < 0 || level > 1) {
+        throw new Error('Invalid local volume');
+      }
+      if (sourceReady && player) {player.volume = outputVolume(level);}
+      localVolume = level;
+      volumeOverride = true;
+      // Update the gesture immediately without polling the player or logging a
+      // new playback position for every step.
+      snapshot = {...snapshot, localVolume};
+      onChange(snapshot);
+    },
+  };
   return {
+    ...videoControls,
     load,
     clearSource() {
       if (closed || !hasSource) {return;}
@@ -546,9 +583,9 @@ export function createPlaybackSession(
         throw new Error('Invalid playback volume');
       }
       if (closed) {return;}
-      volume = value;
+      senderVolume = value;
       volumeOverride = true;
-      if (sourceReady && player) {player.volume = value;}
+      if (sourceReady && player) {player.volume = outputVolume();}
     },
     attachSurface(handle: string) {
       if (!closed && initialized && player) {
@@ -571,11 +608,6 @@ export function createPlaybackSession(
     },
     setPlaying,
     seek,
-    seekFromControls,
-    setSpeed(value: number) {
-      if (!closed && sourceReady && player) {player.playbackRate = value;}
-      speed = value;
-    },
     togglePause,
     stop(): Promise<void> {
       if (closing) {

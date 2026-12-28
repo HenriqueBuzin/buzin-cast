@@ -43,6 +43,7 @@
   "exitFullscreen": "cd_exit_fullscreen",
   "fastForward": "cd_fast_forward",
   "fullscreen": "cd_fullscreen",
+  "lockControls": "cd_lock_controls",
   "mirrorCustomSize": "chip_custom",
   "mirrorHeight": "setting_resolution_height",
   "mirrorHevc": "setting_h265",
@@ -109,5 +110,6 @@
   "stepChoose": "buzin_step_choose",
   "stepMirror": "buzin_step_mirror",
   "stepWifi": "buzin_step_wifi",
-  "stopReceiver": "btn_stop"
+  "stopReceiver": "btn_stop",
+  "unlockControls": "cd_unlock_controls"
 }

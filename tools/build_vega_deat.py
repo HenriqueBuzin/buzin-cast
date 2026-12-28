@@ -69,6 +69,15 @@ def stage_legacy_runtime(project):
     return env
 
 
+def edition_directory(edition, os_min=None):
+    return f'vega-{os_min}-{edition}' if os_min else f'vega-{edition}'
+
+
+def package_filename(edition, architecture):
+    prefix = 'buzincast_deat' if edition == 'deat' else 'buzincast'
+    return f'{prefix}_{architecture}.vpkg'
+
+
 def check_identity(manifest, app, package_id):
     interactive, = manifest['components']['interactive']
     providers = [extra['component-id'] for extra in manifest.get('extras', [])
@@ -158,6 +167,11 @@ def verify_package(package, architecture, build_number, package_id, os_version, 
         subprocess.run(['vega', 'exec', 'vpt', 'dump', '--dest-path', library, package,
                         f'lib/{architecture}/libBuzinNetwork.so'], cwd=project, check=True, stdout=subprocess.DEVNULL)
         native = library.read_bytes()
+    # Check the ELF itself as well as the architecture in its VPKG path.
+    elf_class, machine = {'aarch64': (2, 183), 'armv7': (1, 40), 'x86_64': (2, 62)}[architecture]
+    if (len(native) < 20 or native[:6] != b'\x7fELF' + bytes([elf_class, 1])
+            or int.from_bytes(native[18:20], 'little') != machine):
+        raise RuntimeError(f'{package.name} does not contain a {architecture} native library')
     saving_markers = (b'/data/recordings', b'/data/downloads', b'libopenh264')
     saving_unavailable = b'Media saving is unavailable in this edition' in native
     if package_id == REGIONAL_ID:
@@ -182,8 +196,7 @@ def main():
         parser.error('Install the Vega project dependencies with npm ci first')
 
     package_id = REGIONAL_ID if args.edition == 'deat' else GENERAL_ID
-    filename = 'buzincast_deat' if args.edition == 'deat' else 'buzincast'
-    default_directory = f'vega-1.2-{args.edition}' if args.os_min else f'vega-{args.edition}'
+    default_directory = edition_directory(args.edition, args.os_min)
     output = (args.output or ROOT / 'build' / default_directory).resolve()
     output.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(prefix='.stage-', dir=output) as work:
@@ -202,7 +215,7 @@ def main():
             verify_package(source, architecture, args.build_number, package_id, os_version, project)
             packages[architecture] = source
         for architecture, source in packages.items():
-            destination = output / f'{filename}_{architecture}.vpkg'
+            destination = output / package_filename(args.edition, architecture)
             source.replace(destination)
             print(destination)
 

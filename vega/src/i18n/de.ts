@@ -73,6 +73,7 @@ export const germanCopy = {
   seekHint: 'Zum Ändern der Wiedergabeposition ziehen',
   timeHint: 'Zwischen Gesamtdauer und Restzeit wechseln',
   videoControls: 'Videosteuerung',
+  videoBrightness: 'Videohelligkeit',
   controlsHint: 'Videosteuerung ein- oder ausblenden',
   videoFailed: 'Das Video konnte auf diesem Gerät nicht abgespielt werden.',
   playbackTitle: 'Lokaler Wiedergabetest',

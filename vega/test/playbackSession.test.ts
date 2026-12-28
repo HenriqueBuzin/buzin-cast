@@ -256,6 +256,91 @@ test('preserva o volume do AirPlay durante a troca assíncrona de fonte', async 
   await session.stop();
 });
 
+test('o volume local acompanha somente o vídeo atual e respeita o mudo e o ganho do emissor', async () => {
+  jest.useFakeTimers();
+  const player = fakePlayer();
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let ready!: () => void;
+  const opened = new Promise<void>(resolve => {ready = resolve;});
+  const changed = jest.fn();
+  const session = createPlaybackSession(ready, changed, null, {});
+  await opened;
+  const source = {url: 'https://example.com/test.mp4', headers: {}, position: 0, speed: 1, autoplay: false};
+  await session.load(source);
+  session.setVolume(0.8);
+  session.setLocalVolume?.(0.5);
+  expect(player.volume).toBeCloseTo(0.4);
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({state: 'paused', sourceId: 1, localVolume: 0.5}));
+  session.setVolume(0);
+  session.setLocalVolume?.(0.75);
+  expect(player.volume).toBe(0);
+  session.setVolume(0.4);
+  expect(player.volume).toBeCloseTo(0.3);
+  session.attachSurface('fullscreen');
+  session.detachSurface('fullscreen');
+  session.attachSurface('preview');
+  jest.advanceTimersByTime(250);
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({localVolume: 0.75}));
+  for (const invalid of [-0.01, 1.01, NaN, Infinity]) {
+    expect(() => session.setLocalVolume?.(invalid)).toThrow('Invalid local volume');
+  }
+  expect(player.volume).toBeCloseTo(0.3);
+  session.setLocalVolume?.(0);
+  session.setVolume(0.6);
+  expect(player.volume).toBe(0);
+  await session.load({...source, url: 'https://example.com/next.mp4'});
+  expect(player.volume).toBeCloseTo(0.6);
+  expect(changed.mock.calls.at(-1)![0]).not.toHaveProperty('localVolume');
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({sourceId: 2}));
+  session.setLocalVolume?.(0.4);
+  await session.load({...source, liveMirror: true});
+  session.setLocalVolume?.(0);
+  expect(player.volume).toBeCloseTo(0.6);
+  expect(changed.mock.calls.at(-1)![0]).not.toHaveProperty('localVolume');
+  await session.stop();
+});
+
+test('a recuperação preserva o volume local mesmo com mudança do emissor e reinicialização do áudio', async () => {
+  jest.useFakeTimers();
+  const player = fakePlayer();
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let ready!: () => void;
+  const opened = new Promise<void>(resolve => {ready = resolve;});
+  const changed = jest.fn();
+  const session = createPlaybackSession(ready, changed, null, {});
+  await opened;
+  await session.load({url: 'https://example.com/test.mp4', headers: {}, position: 0, speed: 1});
+  session.setLocalVolume?.(0.5);
+  player.listeners.get('playing')?.();
+  player.error = {code: 2, message: 'Offline'};
+  player.listeners.get('error')?.();
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({retryAttempt: 1, sourceId: 1, localVolume: 0.5}));
+  session.setVolume(0.3);
+  await jest.advanceTimersByTimeAsync(1500);
+  expect(player.volume).toBeCloseTo(0.15);
+  player.volume = 1;
+  player.listeners.get('playing')?.();
+  expect(player.volume).toBeCloseTo(0.15);
+  expect(changed).toHaveBeenLastCalledWith(expect.objectContaining({state: 'playing', sourceId: 1, localVolume: 0.5}));
+  await session.stop();
+  session.setLocalVolume?.(1);
+  expect(player.volume).toBeCloseTo(0.15);
+});
+
+test('a amostra de diagnóstico mantém seu limite de volume ao ajustar e restaurar o nível local', async () => {
+  const player = fakePlayer();
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let ready!: () => void;
+  const opened = new Promise<void>(resolve => {ready = resolve;});
+  const session = createPlaybackSession(ready, jest.fn(), undefined, {});
+  await opened;
+  session.setLocalVolume?.(0.5);
+  expect(player.volume).toBeCloseTo(0.075);
+  session.setLocalVolume?.(1);
+  expect(player.volume).toBeCloseTo(0.15);
+  await session.stop();
+});
+
 test('Voltar durante initialize aguarda a liberação antes de uma nova sessão', async () => {
   const first = fakePlayer();
   const second = fakePlayer();

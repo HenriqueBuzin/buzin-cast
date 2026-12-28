@@ -1,6 +1,6 @@
 import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
-import {AppState, AppStateStatus} from 'react-native';
+import {AppState, AppStateStatus, PixelRatio} from 'react-native';
 import PlaybackScreen from '../src/PlaybackScreen';
 import VideoPlayerView from '../src/VideoPlayerView';
 import {createPlaybackSession, PlaybackSnapshot} from '../src/playbackSession';
@@ -123,9 +123,15 @@ test('a tela cheia usa a janela de busca, mantém os atalhos e sai ao terminar',
     fireEvent(bar, 'responderMove', {nativeEvent: {locationX: 100}});
     act(() => jest.advanceTimersByTime(4500));
     expect(screen.getByText('00:50')).toBeTruthy();
-    expect(seek).not.toHaveBeenCalled();
+    expect(screen.getByTestId('fullscreen-scrub-indicator')).toHaveTextContent('+00:18 [00:50]');
+    expect(seek.mock.calls).toEqual([[50, false]]);
     fireEvent(bar, 'responderRelease', {nativeEvent: {locationX: 100}});
-    expect(seek).toHaveBeenLastCalledWith(50, false);
+    expect(seek.mock.calls).toEqual([[50, false]]);
+    expect(screen.queryByTestId('fullscreen-scrub-indicator')).toBeNull();
+    // The HLS clock may still be reporting 32s while the new segment loads.
+    expect(screen.getByText('00:50')).toBeTruthy();
+    act(() => jest.advanceTimersByTime(3000));
+    expect(screen.getByText('00:32')).toBeTruthy();
     fireEvent(bar, 'responderRelease', {nativeEvent: {locationX: -2}});
     expect(seek).toHaveBeenLastCalledWith(10, false);
     fireEvent(bar, 'responderRelease', {nativeEvent: {locationX: 250}});
@@ -289,4 +295,228 @@ test('importa legenda, acompanha a posição do player e fecha o envio ao sair',
     subscription.mockRestore();
     jest.useRealTimers();
   }
+});
+
+describe('gestos sobre o vídeo em tela cheia', () => {
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.spyOn(PixelRatio, 'get').mockReturnValue(2);
+  });
+  afterEach(() => {
+    jest.restoreAllMocks();
+    jest.useRealTimers();
+  });
+
+  function setup(initial: Partial<PlaybackSnapshot> = {}) {
+    const pause = jest.fn();
+    const seek = jest.fn();
+    const volume = jest.fn();
+    const exit = jest.fn();
+    const controls = {seekFromControls: seek, setSpeed: jest.fn(), setLocalVolume: volume};
+    const renderVideo = (values: Partial<PlaybackSnapshot>) => {
+      const snapshot: PlaybackSnapshot = {sourceId: 1, state: 'paused', duration: 70, seconds: 30,
+        seekRange: {start: 10, end: 65}, ...initial, ...values};
+      return <VideoPlayerView ready onCreated={jest.fn()} onDestroyed={jest.fn()} caption="Legenda"
+        fullscreen={{snapshot, controls, onTogglePause: pause, onExit: exit}} />;
+    };
+    const screen = render(renderVideo({}));
+    const video = () => screen.getByTestId('fullscreen-video');
+    const layout = () => act(() => video().props.onLayout({nativeEvent: {layout: {width: 1000}}}));
+    layout();
+    const point = (x: number, y: number) => ({locationX: x, pageX: x + 30, pageY: y});
+    const touch = (name: string, x: number, y = 200) => {
+      const finger = point(x, y);
+      const touches = name === 'touchEnd' ? [] : [finger];
+      fireEvent(video(), name, {nativeEvent: {touches, changedTouches: [finger]}});
+    };
+    const tap = (x: number) => {
+      touch('touchStart', x);
+      touch('touchEnd', x);
+      fireEvent.press(video(), {nativeEvent: point(x, 200)});
+    };
+    const double = (x: number) => {tap(x); tap(x);};
+    const wait = (ms: number) => act(() => jest.advanceTimersByTime(ms));
+    const update = (values: Partial<PlaybackSnapshot>) => {screen.rerender(renderVideo(values)); layout();};
+    const key = (name: string) => act(() => {
+      expect(mockKeys.get(name)?.({phase: 'PRESSED'})).toBe(true);
+      expect(mockKeys.get(name)?.({phase: 'RELEASED'})).toBe(true);
+    });
+    return {screen, pause, seek, volume, tap, double, touch, wait, update, video, key};
+  }
+
+  test('um toque alterna os controles e dois usam as zonas de 35%, 30% e 35%', () => {
+    const {screen, double, tap, wait, pause, seek} = setup();
+    const step = () => screen.queryByTestId('fullscreen-step-indicator');
+    const panel = () => screen.queryByTestId('fullscreen-pause');
+    tap(400);
+    wait(299);
+    expect(panel()).toBeTruthy();
+    wait(1);
+    expect(panel()).toBeNull();
+    double(651);
+    expect(step()).toHaveTextContent('+10s');
+    wait(200);
+    double(900);
+    expect(step()).toHaveTextContent('+20s');
+    double(349);
+    expect(step()).toHaveTextContent('−10s');
+    expect(seek.mock.calls).toEqual([[10, true], [10, true], [-10, true]]);
+    tap(500);
+    wait(749);
+    expect(step()).toBeTruthy();
+    expect(panel()).toBeNull();
+    wait(1);
+    expect(step()).toBeNull();
+    double(350);
+    double(650);
+    expect(pause).toHaveBeenCalledTimes(2);
+    expect(seek).toHaveBeenCalledTimes(3);
+    expect(panel()).toBeNull();
+  });
+
+  test('arrastar a imagem procura durante o movimento e entrega o último destino dentro da janela', () => {
+    const {screen, touch, seek, video, update} = setup();
+    touch('touchStart', 500);
+    touch('touchMove', 505);
+    expect(seek).not.toHaveBeenCalled();
+    touch('touchMove', 580);
+    expect(seek.mock.calls).toEqual([[38, false]]);
+    expect(screen.getByTestId('fullscreen-scrub-indicator')).toHaveTextContent('+00:08 [00:38]');
+    touch('touchMove', 900);
+    expect(screen.getByTestId('fullscreen-seek').props.accessibilityValue.text).toBe('01:05');
+    expect(seek).toHaveBeenCalledTimes(1);
+    touch('touchEnd', 880);
+    expect(seek).toHaveBeenLastCalledWith(65, false);
+    fireEvent.press(video());
+    expect(screen.getByTestId('fullscreen-seek').props.accessibilityValue.text).toBe('01:05');
+    update({seconds: 64});
+    expect(screen.getByText('01:04')).toBeTruthy();
+    touch('touchStart', 800);
+    touch('touchMove', 100);
+    expect(seek).toHaveBeenLastCalledWith(10, false);
+    touch('touchCancel', 100);
+    expect(screen.queryByTestId('fullscreen-scrub-indicator')).toBeNull();
+    expect(screen.getByText('01:04')).toBeTruthy();
+  });
+
+  test('um segundo dedo não transfere um arrasto para a pinça nem muda o ponto de busca', () => {
+    const {screen, touch, video, seek, pause} = setup();
+    touch('touchStart', 100);
+    touch('touchMove', 180);
+    expect(seek.mock.calls).toEqual([[38, false]]);
+    const fingers = (second: number) => ({nativeEvent: {touches: [
+      {pageX: 210, pageY: 200}, {pageX: second, pageY: 200},
+    ]}});
+    fireEvent(video(), 'touchStart', fingers(600));
+    fireEvent(video(), 'touchMove', fingers(700));
+    touch('touchEnd', 670);
+    touch('touchEnd', 180);
+    fireEvent.press(video());
+    expect(screen.queryByTestId('fullscreen-scale-indicator')).toBeNull();
+    expect(screen.queryByTestId('fullscreen-scrub-indicator')).toBeNull();
+    expect(screen.getByTestId('fullscreen-scale')).toBeTruthy();
+    expect(seek.mock.calls).toEqual([[38, false]]);
+    expect(pause).not.toHaveBeenCalled();
+  });
+
+  test('a soltura sem coordenadas entrega a última posição e a perda de sinal cancela o arrasto', () => {
+    const {screen, touch, video, seek, update} = setup();
+    touch('touchStart', 100);
+    touch('touchMove', 120);
+    touch('touchMove', 180);
+    fireEvent(video(), 'touchEnd', {nativeEvent: {touches: []}});
+    expect(seek.mock.calls).toEqual([[32, false], [38, false]]);
+    touch('touchStart', 150);
+    touch('touchMove', 200);
+    expect(seek).toHaveBeenLastCalledWith(43, false);
+    update({state: 'loading', seekRange: undefined, duration: undefined});
+    touch('touchEnd', 400);
+    expect(screen.queryByTestId('fullscreen-scrub-indicator')).toBeNull();
+    expect(seek).toHaveBeenCalledTimes(3);
+  });
+
+  test('gesto vertical conserva o lado inicial, não busca e deixa a legenda acima do filtro', () => {
+    const {screen, touch, wait, volume, seek, update} = setup({localVolume: 0.4});
+    touch('touchStart', 490);
+    touch('touchMove', 510, 300);
+    touch('touchEnd', 510, 300);
+    expect(screen.getByTestId('fullscreen-dimmer')).toHaveStyle({opacity: expect.closeTo(0.1)});
+    expect(screen.getByTestId('fullscreen-brightness-indicator')).toHaveTextContent('90%');
+    expect(screen.getByText('Legenda')).toBeTruthy();
+    expect(volume).not.toHaveBeenCalled();
+    wait(1000);
+    expect(screen.queryByTestId('fullscreen-brightness-indicator')).toBeNull();
+    touch('touchStart', 500);
+    touch('touchMove', 480, 100);
+    expect(volume).toHaveBeenLastCalledWith(0.5);
+    touch('touchEnd', 480, 650);
+    expect(volume).toHaveBeenLastCalledWith(0);
+    expect(screen.getByTestId('fullscreen-volume-indicator')).toHaveTextContent('0%');
+    expect(seek).not.toHaveBeenCalled();
+    update({sourceId: 2});
+    expect(screen.queryByTestId('fullscreen-dimmer')).toBeNull();
+    expect(screen.queryByTestId('fullscreen-volume-indicator')).toBeNull();
+  });
+
+  test('bloqueio protege os gestos, o controle remoto revela Desbloquear e OK libera sem pausar', () => {
+    const {screen, tap, double, pause, seek, volume, key, wait, touch, video} = setup({state: 'playing'});
+    tap(700);
+    fireEvent.press(screen.getByTestId('fullscreen-lock'));
+    double(850);
+    double(450);
+    touch('touchStart', 700);
+    touch('touchMove', 710, 350);
+    touch('touchEnd', 710, 350);
+    const pinch = (span: number) => ({nativeEvent: {touches: [{pageX: 200, pageY: 50}, {pageX: 200 + span, pageY: 50}]}});
+    fireEvent(video(), 'touchStart', pinch(100));
+    fireEvent(video(), 'touchMove', pinch(150));
+    expect(screen.queryByTestId('fullscreen-scale-indicator')).toBeNull();
+    expect(screen.getByTestId('fullscreen-unlock')).toBeTruthy();
+    expect(screen.queryByTestId('fullscreen-seek')).toBeNull();
+    wait(4000);
+    expect(screen.queryByTestId('fullscreen-unlock')).toBeNull();
+    key('Right');
+    expect(screen.getByTestId('fullscreen-unlock')).toBeTruthy();
+    key('Select');
+    expect(screen.getByTestId('fullscreen-pause')).toBeTruthy();
+    expect(pause).not.toHaveBeenCalled();
+    expect(seek).not.toHaveBeenCalled();
+    expect(volume).not.toHaveBeenCalled();
+  });
+
+  test('cancelamento, troca de fonte e transmissão sem duração não disparam gestos atrasados', () => {
+    const {screen, tap, double, touch, wait, update, seek, pause} = setup();
+    tap(500);
+    touch('touchCancel', 500);
+    wait(500);
+    expect(screen.getByTestId('fullscreen-scale')).toBeTruthy();
+    tap(500);
+    update({sourceId: 2, duration: undefined});
+    wait(500);
+    double(900);
+    touch('touchStart', 200);
+    touch('touchMove', 300);
+    touch('touchEnd', 300);
+    expect(screen.getByTestId('fullscreen-scale')).toBeTruthy();
+    expect(seek).not.toHaveBeenCalled();
+    expect(pause).not.toHaveBeenCalled();
+    update({sourceId: 2, seekRange: undefined});
+    double(100);
+    expect(seek).not.toHaveBeenCalled();
+    double(500);
+    expect(pause).toHaveBeenCalledTimes(1);
+  });
+
+  test('setas com painel oculto acumulam o tempo e delimitam o destino', () => {
+    const {screen, wait, key} = setup({state: 'playing', seconds: 52});
+    wait(4000);
+    key('Right');
+    key('Right');
+    const step = () => screen.queryByTestId('fullscreen-step-indicator');
+    expect(step()).toHaveTextContent('+20s 01:05');
+    key('Left');
+    expect(step()).toHaveTextContent('+10s 00:55');
+    wait(1000);
+    expect(step()).toBeNull();
+  });
 });

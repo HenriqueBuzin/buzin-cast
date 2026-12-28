@@ -1,5 +1,30 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Gestos de vídeo no Vega
+
+O build 72 usa as mesmas zonas de toque duplo do Fire OS. Cada lateral
+ocupa 35% da imagem e desloca a reprodução em dez segundos. Os saltos
+na mesma direção acumulam por 750 ms. O centro pausa ou retoma.
+Arrastar na horizontal avança ou retrocede 50 ms por pixel físico.
+A barra e a imagem compartilham a prévia de busca. Durante o movimento,
+o app limita os pedidos ao player a um a cada 120 ms. Ao soltar, envia
+o último destino e o mantém visível por até três segundos enquanto o
+relógio se aproxima. As setas com o painel oculto indicam o total dos
+saltos e o destino por um segundo. O bloqueio vale para a tela cheia
+da fonte atual. Consulte [Gestos e bloqueio](../vega/README.md#gestos-e-bloqueio-do-vídeo-em-tela-cheia).
+
+O arrasto vertical à esquerda controla uma camada preta entre o vídeo
+e as legendas. À direita, o ganho local multiplica o nível do emissor.
+Cada 20 pixels físicos correspondem a um ponto percentual. O volume
+anunciado pelo FCast permanece o que o emissor definiu. A amostra de
+diagnóstico mantém o teto de 15%. O ajuste não requer acesso ao volume
+global da TV.
+
+O teste `--fullscreen-scale` usa um vídeo sintético sem áudio. Os dados
+em `fullscreenGestures` comparam os relógios do emissor e do player e
+registram o ganho do player e a intensidade de duas cores do vídeo.
+O nível audível e a resposta do controle em uma TV física seguem pendentes.
+
 ## Tela cheia, enquadramento e pinça
 
 O controle e o toque alternam **Ajustar**, **Esticar**, **Preencher** e
@@ -414,8 +439,9 @@ Com a barra visível, use as setas para escolher um botão ou toque nele.
 Quando há um intervalo de busca disponível, arraste a barra ou use os saltos
 de dez segundos. Toque na duração para ver o tempo restante. Em vídeos com
 duração conhecida, o seletor de velocidade oferece valores predefinidos e
-ajustes de 0,1×. O botão de escala alterna entre ajustar, preencher e tamanho
-original. Espelhamento e Relay ficam com escala e saída da tela cheia.
+ajustes de 0,1×. O botão de escala alterna entre Ajustar, Esticar (1.2 e
+2.0), Preencher e 100%. Espelhamento e Relay têm escala, bloqueio dos
+controles e saída da tela cheia.
 
 Durante a reprodução, a barra some após quatro segundos sem interação.
 OK, cima, baixo ou toque na imagem mostram os controles. Com a barra oculta,

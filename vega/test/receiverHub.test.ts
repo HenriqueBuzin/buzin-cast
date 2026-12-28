@@ -45,7 +45,7 @@ function setup() {
     photo: jest.fn(), pin: jest.fn(), music: jest.fn(), approval: jest.fn(), failure: jest.fn()};
   const player = {duration: 30, playbackRate: 1, volume: 1, pause: jest.fn()};
   const session = {
-    load: jest.fn(() => Promise.resolve()), clearSource: jest.fn(), setVolume: jest.fn(),
+    load: jest.fn(() => Promise.resolve()), clearSource: jest.fn(), setVolume: jest.fn(), setLocalVolume: jest.fn(),
     attachSurface: jest.fn(), detachSurface: jest.fn(), setPlaying: jest.fn(), seek: jest.fn(),
     seekFromControls: jest.fn(), setSpeed: jest.fn(), togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve()),
   };
@@ -153,6 +153,8 @@ test('só mídia espelhada assume a tela, mantendo o volume, superfícies e cont
   const first = events.ready.mock.calls.at(-1)![0];
   hub.attachSurface(first, 'old');
   const stale = hub.playbackControls;
+  stale?.setLocalVolume?.(0.5);
+  expect(session.setLocalVolume).toHaveBeenCalledWith(0.5);
   airplay('pin', 89);
   airplay('volume', 0.2);
   airplay('stop');
@@ -171,6 +173,8 @@ test('só mídia espelhada assume a tela, mantendo o volume, superfícies e cont
   hub.detachSurface(first, 'old');
   hub.attachSurface(first, 'stale');
   stale?.seekFromControls(10);
+  stale?.setLocalVolume?.(0);
+  expect(session.setLocalVolume).toHaveBeenCalledTimes(1);
   expect(session.seekFromControls).not.toHaveBeenCalled();
   expect(session.attachSurface).toHaveBeenLastCalledWith('new');
   expect(session.detachSurface).toHaveBeenCalledTimes(1);
@@ -551,6 +555,9 @@ test('a URL AirPlay compartilha o receptor, a posição, a velocidade, o volume 
   expect(session.setPlaying).toHaveBeenLastCalledWith(true);
   hub.togglePause();
   hub.playbackControls?.seekFromControls(-10, true);
+  hub.playbackControls?.setLocalVolume?.(0.2);
+  expect(session.setLocalVolume).toHaveBeenCalledWith(0.2);
+  expect(session.setVolume).toHaveBeenLastCalledWith(0.3);
   expect(session.togglePause).toHaveBeenCalledTimes(1);
   expect(session.seekFromControls).toHaveBeenCalledWith(-10, true);
   airplay('urlStop');
@@ -586,6 +593,8 @@ test('HLS usa o player adaptativo no Vega 1.x e os comandos de URL não controla
   expect(hub.playbackControls).toBeUndefined();
   expect(hub.getDownloadUrl()).toBe('');
   stale?.seekFromControls(12);
+  stale?.setLocalVolume?.(0);
+  expect(session.setLocalVolume).not.toHaveBeenCalled();
   stale?.setSpeed(2);
   hub.togglePause();
   airplay('urlStop');

@@ -69,6 +69,7 @@ export const localizedCopy = {
   seekHint: ['Drag to change the playback position', 'Arraste para mudar a posição do vídeo'],
   timeHint: ['Switch between total and remaining time', 'Alterna entre tempo total e restante'],
   videoControls: ['Video controls', 'Controles do vídeo'],
+  videoBrightness: ['Video brightness', 'Brilho do vídeo'],
   controlsHint: ['Show or hide video controls', 'Mostrar ou ocultar controles do vídeo'],
   videoFailed: ['Could not play the video on this device.', 'Não foi possível reproduzir o vídeo neste dispositivo.'],
   playbackTitle: ['Local playback test', 'Teste de reprodução local'],

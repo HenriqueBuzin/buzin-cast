@@ -27,7 +27,7 @@ function setup(mode: 'url' | 'mirror' | 'relay' = 'url') {
   const packets: string[] = [];
   const player = {duration: 8, playbackRate: 1, currentTime: 0, pause: jest.fn(), play: jest.fn(() => Promise.resolve())};
   const media = {load: jest.fn((_request: PlaybackRequest) => Promise.resolve()), clearSource: jest.fn(),
-    setVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
+    setVolume: jest.fn(), setLocalVolume: jest.fn(), attachSurface: jest.fn(), detachSurface: jest.fn(),
     setPlaying: jest.fn(), seek: jest.fn(), seekFromControls: jest.fn(), setSpeed: jest.fn(),
     togglePause: jest.fn(), stop: jest.fn(() => Promise.resolve())};
   let ready!: Parameters<typeof createPlaybackSession>[0];
@@ -170,11 +170,16 @@ test('o atalho de URL aceita HLS e urlStop e não mantém controles ou download 
   const controls = receiver.playbackControls;
   controls?.seekFromControls(5, true);
   expect(media.seekFromControls).toHaveBeenCalledWith(5, true);
+  controls?.setLocalVolume?.(0.6);
+  expect(media.setLocalVolume).toHaveBeenCalledWith(0.6);
+  expect(media.setVolume).not.toHaveBeenCalled();
   send('urlStop');
   player.duration = 8;
   expect(receiver.getDownloadUrl()).toBe('');
   expect(receiver.playbackControls).toBeUndefined();
   controls?.setSpeed(2);
+  controls?.setLocalVolume?.(0);
+  expect(media.setLocalVolume).toHaveBeenCalledTimes(1);
   expect(media.setSpeed).not.toHaveBeenCalled();
   expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
   receiver.stop();
