@@ -6,6 +6,7 @@ import {supportsHevcMode} from '../src/mediaCapabilities';
 import {createPlaybackSession} from '../src/playbackSession';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import {loadDlnaPhoto} from '../src/dlnaPhoto';
+import {castChannel, decodeCastMessage, defaultAppId, encodeCastMessage, receiverId} from '../src/castV2Protocol';
 
 const {URL: StandardURL} = jest.requireActual<{URL: typeof URL}>('url');
 const originalURL = globalThis.URL;
@@ -18,11 +19,13 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default
   getMirrorHevcEnabled: jest.fn(() => false),
   getAirPlayAudioState: jest.fn(() => '{"phase":"playing","musicActive":true}'),
   setAirPlayAudioForeground: jest.fn(),
-  startAirPlayCombined: jest.fn(() => 7000), stopAirPlayUrl: jest.fn(), pollAirPlayCommand: jest.fn(),
+  startAirPlayCombined: jest.fn(() => 7000), stopAirPlayUrl: jest.fn(), stopAirPlayUrlPlayback: jest.fn(),
+  pollAirPlayCommand: jest.fn(),
   updateAirPlayState: jest.fn(), pollAirPlayApproval: jest.fn(), answerAirPlayApproval: jest.fn(),
   startFCast: jest.fn(() => 46899), stopFCast: jest.fn(), pollFCastCommand: jest.fn(),
   answerFCastApproval: jest.fn(), updateFCastState: jest.fn(), isFCastClient: jest.fn(() => true),
   fcastError: jest.fn(), startCastV2: jest.fn(() => 8009), stopCastV2: jest.fn(), pollCastV2: jest.fn(),
+  sendCastV2: jest.fn(), disconnectCastV2: jest.fn(),
   startDlna: jest.fn(() => '{"name":"Receiver","port":1234,"uuid":"uuid:test"}'),
   stopDlna: jest.fn(), pollDlnaRequest: jest.fn(), respondDlna: jest.fn(), publishDlnaEvents: jest.fn(),
 }}));
@@ -390,6 +393,126 @@ test.each(['stopFCast', 'setAirPlayAudioForeground'] as const)('falha em %s ence
   expect(jest.getTimerCount()).toBe(0);
 });
 
+
+test.each(['loading', 'playing', 'paused'] as const)(
+  'parar uma URL AirPlay em %s mantém o receptor pareado e aceita outro vídeo', async phase => {
+    const {hub, connect, events, session, player, state} = setup();
+    await connect();
+    airplay('play', 0, 'https://example.invalid/first.mp4');
+    const token = events.ready.mock.calls.at(-1)![0];
+    hub.attachSurface(token, 'first');
+    state({state: phase, seconds: 2});
+    const stale = hub.playbackControls;
+    expect(hub.stopVideo(token)).toBe(true);
+    expect(Network.stopAirPlayUrlPlayback).toHaveBeenCalledTimes(1);
+    expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
+    expect(session.detachSurface).toHaveBeenCalledWith('first');
+    expect(player.pause).toHaveBeenCalled();
+    expect(events.active).toHaveBeenLastCalledWith(null);
+    expect(events.ready).toHaveBeenLastCalledWith(null);
+    expect(hub.getDownloadUrl()).toBe('');
+    expect(hub.stopVideo(token)).toBe(false);
+    airplay('rate', 1);
+    airplay('seek', 11);
+    expect(session.setPlaying).not.toHaveBeenCalled();
+    expect(session.seek).not.toHaveBeenCalled();
+    airplay('play', 0, 'https://example.invalid/second.mp4');
+    const next = events.ready.mock.calls.at(-1)![0];
+    expect(next).not.toBe(token);
+    expect(hub.stopVideo(token)).toBe(false);
+    stale?.seekFromControls(3);
+    expect(session.seekFromControls).not.toHaveBeenCalled();
+    expect(events.active).toHaveBeenLastCalledWith('airplay');
+    expect(Network.stopAirPlayUrl).not.toHaveBeenCalled();
+    expect(Network.startAirPlayCombined).toHaveBeenCalledTimes(1);
+    expect(session.stop).not.toHaveBeenCalled();
+    expect(session.load).toHaveBeenCalledTimes(2);
+    expect(hub.stopVideo(next)).toBe(true);
+    hub.stop();
+    expect(hub.stopVideo(next)).toBe(false);
+    expect(jest.getTimerCount()).toBe(0);
+  });
+
+test('uma aprovação pendente bloqueia a parada e um comando atrasado não interfere no FCast', async () => {
+  const {hub, connect, events, session} = setup();
+  await connect();
+  airplay('play');
+  const first = events.ready.mock.calls.at(-1)![0];
+  jest.mocked(Network.pollFCastCommand).mockReturnValueOnce('{"approval":{"id":19,"address":"sender"}}');
+  jest.advanceTimersByTime(50);
+  const approval = events.approval.mock.calls.at(-1)![0];
+  expect(hub.stopVideo(first)).toBe(false);
+  expect(Network.stopAirPlayUrlPlayback).not.toHaveBeenCalled();
+  hub.answerHubApproval(approval, true);
+  fcast();
+  expect(Network.stopAirPlayUrlPlayback).toHaveBeenCalledTimes(1);
+  expect(hub.stopVideo(first)).toBe(false);
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  const controls = jest.mocked(createPlaybackSession).mock.calls[0][3];
+  expect(controls?.onStop?.()).toBe(true);
+  expect(controls?.onStop?.()).toBe(false);
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  expect(JSON.parse(jest.mocked(Network.updateFCastState).mock.calls.at(-1)![0])).toMatchObject({state: 0, time: 0});
+  expect(Network.stopFCast).not.toHaveBeenCalled();
+  expect(session.stop).not.toHaveBeenCalled();
+  hub.stop();
+});
+
+test('a parada libera o vídeo DLNA e preserva o controle de fotos, música e espelhamento', async () => {
+  const {hub, connect, events} = setup();
+  await connect();
+  dlna('https://example.invalid/clip.mp4');
+  const token = events.ready.mock.calls.at(-1)![0];
+  expect(hub.stopVideo(token)).toBe(true);
+  expect(Network.stopDlna).not.toHaveBeenCalled();
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  const stop = jest.mocked(createPlaybackSession).mock.calls[0][3]!.onStop!;
+  jest.advanceTimersByTime(500);
+  dlna('https://example.invalid/photo.jpg');
+  expect(stop()).toBe(false);
+  expect(events.photo).toHaveBeenLastCalledWith(expect.objectContaining({count: 1}));
+  airplay('music', 1);
+  expect(stop()).toBe(false);
+  expect(events.music).toHaveBeenLastCalledWith(expect.any(Number));
+  airplay('mirror');
+  expect(stop()).toBe(false);
+  expect(hub.stopVideo(events.ready.mock.calls.at(-1)![0])).toBe(false);
+  expect(events.active).toHaveBeenLastCalledWith('mirror');
+  expect(Network.stopAirPlayUrlPlayback).not.toHaveBeenCalled();
+  hub.stop();
+});
+
+test('parar Cast V2 informa IDLE ao celular e permite novo LOAD sem encerrar o aplicativo Cast', async () => {
+  const {hub, connect, events, session} = setup();
+  await connect();
+  function command(namespace: string, destination: string, body: object) {
+    const frame = encodeCastMessage({source: 'sender-1', destination, namespace, text: JSON.stringify(body)});
+    jest.mocked(Network.pollCastV2).mockReturnValueOnce(JSON.stringify({client: 1, frame}));
+    jest.advanceTimersByTime(50);
+  }
+  function response() {
+    const frame = decodeCastMessage(jest.mocked(Network.sendCastV2).mock.calls.at(-1)![1]);
+    if (!('text' in frame)) {throw new Error('Expected a Cast text response');}
+    return JSON.parse(frame.text);
+  }
+  command(castChannel.receiver, receiverId, {type: 'LAUNCH', appId: defaultAppId});
+  const {transportId} = response().status.applications[0];
+  const load = {type: 'LOAD', media: {contentId: 'https://example.invalid/movie.mp4', contentType: 'video/mp4'}};
+  command(castChannel.media, transportId, load);
+  await jest.advanceTimersByTimeAsync(0);
+  const token = events.ready.mock.calls.at(-1)![0];
+  expect(hub.stopVideo(token)).toBe(true);
+  expect(response().status[0]).toMatchObject({mediaSessionId: 1, playerState: 'IDLE', currentTime: 0});
+  expect(Network.stopCastV2).not.toHaveBeenCalled();
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  jest.advanceTimersByTime(500);
+  command(castChannel.media, transportId, load);
+  await jest.advanceTimersByTimeAsync(0);
+  expect(hub.stopVideo(token)).toBe(false);
+  expect(events.active).toHaveBeenLastCalledWith('castv2');
+  expect(session.load).toHaveBeenCalledTimes(2);
+  hub.stop();
+});
 
 test('a URL AirPlay compartilha o receptor, a posição, a velocidade, o volume e os controles', async () => {
   const {hub, connect, events, session, player, state} = setup();

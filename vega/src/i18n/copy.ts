@@ -71,6 +71,8 @@ export const localizedCopy = {
   pause: ['Pause', 'Pausar'],
   resume: ['Resume', 'Retomar'],
   reconnecting: ['Reconnecting ({0}/{1})…', 'Reconectando ({0}/{1})…'],
+  stopVideo: ['Stop video', 'Parar vídeo'],
+  stopVideoHint: ['Stop this video and keep the receiver ready for another stream', 'Encerra o vídeo e mantém o receptor pronto para outra transmissão'],
   disableReceiver: ['Disable the receiver and return to the receiver list', 'Desativa o receptor e retorna à lista de receptores'],
   receiverBackHelp: ['Back turns off this receiver.', 'Voltar desativa este receptor.'],
   fcastHelp: ['Connect manually on the local network without a PIN or TLS. FCast v2 discovery uses DNS-SD. Audio, video and HLS/DASH are experimental.', 'Conexão manual pela rede local, sem PIN ou TLS. Descoberta FCast v2 por DNS-SD. Áudio, vídeo e HLS/DASH experimentais.'],

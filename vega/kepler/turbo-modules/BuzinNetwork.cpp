@@ -335,6 +335,9 @@ void BuzinNetwork::stopAirPlayUrl() {
   }
   if (wasCombined) getAirPlayAudioState();
 }
+void BuzinNetwork::stopAirPlayUrlPlayback() {
+  if (combinedMode) airplay.stopUrlPlayback();
+}
 void BuzinNetwork::updateAirPlayState(double position, double duration, double rate, bool ready) {
   airplay.updatePlayback(position, duration, rate, ready);
 }
@@ -525,7 +528,7 @@ void BuzinNetwork::recordVideoPlaybackQuality(double total, double dropped, bool
 }
 void BuzinNetwork::recordPlaybackState(std::string state, double seconds) {
   if (state != "loading" && state != "playing" && state != "paused" &&
-      state != "ended" && state != "error" && state != "released") {
+      state != "ended" && state != "error" && state != "stopped" && state != "released") {
     throw std::invalid_argument("Invalid playback state");
   }
   if (!std::isfinite(seconds) || seconds < 0) {

@@ -20,30 +20,28 @@
 +    }
 --- a/lib/http_handlers.h
 +++ b/lib/http_handlers.h
-@@ -156,0 +157,6 @@
-+    if (hub_video_enabled(raop)) {
-+        httpd_remove_connections_by_type(raop->httpd, CONNECTION_TYPE_HLS);
-+        if (hub_reverse_for(conn, conn->client_session_id))
-+            httpd_remove_connections_by_type(raop->httpd, CONNECTION_TYPE_PTTH);
-+        raop_destroy_airplay_video(raop, -1);
-+    }
-@@ -545 +551 @@
+@@ -156,0 +157 @@
++    if (hub_video_enabled(raop)) hub_release_url(raop);
+@@ -545 +546 @@
 -        assert(remove_uuid);
 +        if (!remove_uuid) goto post_action_error;
-@@ -552,0 +559,5 @@
+@@ -552,0 +554,5 @@
 +            if (hub_video_enabled(raop)) {
 +                raop->video_play_conn = NULL;
 +                httpd_remove_connections_by_type(raop->httpd, CONNECTION_TYPE_HLS);
 +                raop->callbacks.on_video_stop(raop->callbacks.cls);
 +            }
-@@ -584,0 +596 @@
+@@ -584,0 +591 @@
 +        if (hub_video_enabled(raop) && !hub_reverse_for(conn, apple_session_id)) goto post_action_error;
-@@ -615,0 +628,4 @@
+@@ -615,0 +623,4 @@
 +            goto post_action_error;
 +        }
 +        if (hub_video_enabled(raop) && !hub_expected_playlist(airplay_video, fcup_response_url)) {
 +            plist_mem_free(fcup_response_url);
-@@ -843,0 +860,20 @@
+@@ -710 +721 @@
+-                                                get_start_position_seconds(airplay_video));
++                                                get_start_position_seconds(airplay_video), raop->video_generation);
+@@ -843,0 +855,20 @@
 +    const bool combined = hub_video_enabled(raop);
 +    const bool have_uuid = playback_uuid != NULL;
 +    char private_path[34] = {0};
@@ -64,33 +62,58 @@
 +        if (!hub_video_owner(conn, apple_session_id) || !have_uuid)
 +            raop_destroy_airplay_video(raop, -1);
 +    }
-@@ -878,0 +915 @@
+@@ -878,0 +910 @@
 +        if (combined) hub_begin_url(conn);
-@@ -916 +953,2 @@
+@@ -882 +914 @@
+-                                      resume_pos > start_pos ? resume_pos : start_pos);
++                                      resume_pos > start_pos ? resume_pos : start_pos, raop->video_generation);
+@@ -916 +948,2 @@
 -    raop->airplay_video[id] = airplay_video_init(raop, raop->port, raop->lang);
 +    raop->airplay_video[id] = airplay_video_init(raop, raop->port, raop->lang, private_path);
 +    if (!raop->airplay_video[id]) {raop->current_video = -1; goto play_error;}
-@@ -948 +986,3 @@
+@@ -948 +981,3 @@
 -    if (uri_suffix) {
 +    if (combined) hub_begin_url(conn);
 +    if (uri_suffix && (!combined || hub_reverse_for(conn, apple_session_id))) {
 +        if (combined) uri_suffix = "/master.m3u8";
-@@ -1024 +1064,2 @@
+@@ -976 +1011 @@
+-                                      start_position_seconds);
++                                      start_position_seconds, raop->video_generation);
+@@ -1024 +1059,2 @@
 -    const char *url = http_request_get_url(request);    
 +    const char *url = hub_video_enabled(raop) ? hub_playlist_path(conn, request) : http_request_get_url(request);
 +    if (!url) {http_response_init(response, "HTTP/1.1", 404, "Not Found"); return;}
 --- a/lib/httpd.c
 +++ b/lib/httpd.c
-@@ -455 +455 @@
+@@ -108 +108 @@
+-        if (!connection->connected) {
++        if (!connection->connected || connection->pending_remove) {
+@@ -123 +123 @@
+-        if (!connection->connected) {
++        if (!connection->connected || connection->pending_remove) {
+@@ -141 +141 @@
+-        if (!connection->connected) {
++        if (!connection->connected || connection->pending_remove) {
+@@ -382,0 +383 @@
++        if (httpd->callbacks.poll) httpd->callbacks.poll(httpd->callbacks.opaque);
+@@ -455 +456 @@
 -            if (!connection->connected) {
 +            if (!connection->connected || connection->pending_remove) {
+--- a/lib/httpd.h
++++ b/lib/httpd.h
+@@ -37,0 +38 @@
++    void  (*poll)(void *opaque);
 --- a/lib/raop.c
 +++ b/lib/raop.c
-@@ -92,0 +93 @@
+@@ -92,0 +93,2 @@
 +    unsigned char video_peer[4];
-@@ -128,0 +130 @@
++    uint64_t video_generation;
+@@ -121,0 +124 @@
++    uint64_t video_generation;
+@@ -128,0 +132 @@
 +#include "vega_hub_video.h"
-@@ -198,0 +201,12 @@
+@@ -198,0 +203,13 @@
++    hub_apply_local_stop(raop);
 +    /* Only the local player can read the current private playlist. It
 +     * never becomes an admitted sender or enters the control dispatcher. */
 +    if (hub_playlist_path(conn, request)) {
@@ -103,7 +126,7 @@
 +        free(response_data);
 +        return;
 +    }
-@@ -317,0 +332,8 @@
+@@ -317,0 +335,8 @@
 +    if (hub_video_enabled(raop)) {
 +        int status = hub_check_request(conn, method, protocol, url, cseq, client_session_id);
 +        if (status) {
@@ -112,20 +135,26 @@
 +            goto finish;
 +        }
 +    }
-@@ -319 +341,2 @@
+@@ -319 +344,2 @@
 -        httpd_nohold(raop->httpd);
 +        (httpd_nohold(raop->httpd) || (hub_video_enabled(raop) &&
 +            !httpd_count_connection_type(raop->httpd, CONNECTION_TYPE_RAOP)));
-@@ -350 +373 @@
+@@ -350 +376 @@
 -            if (raop_conn) {
 +            if (raop_conn && !hub_video_enabled(raop)) {
-@@ -779,0 +803 @@
+@@ -762,0 +789 @@
++    httpd_cbs.poll = &hub_apply_local_stop;
+@@ -779,0 +807 @@
 +        raop_stop_httpd(raop);
-@@ -781 +804,0 @@
+@@ -781 +808,0 @@
 -        raop_stop_httpd(raop);
 --- a/lib/raop.h
 +++ b/lib/raop.h
-@@ -129 +129 @@
+@@ -109 +109,2 @@
+-    void  (*on_video_play) (void *cls, const char *location, const float start_position);
++    void  (*on_video_play) (void *cls, const char *location, const float start_position, uint64_t generation);
++    uint64_t (*on_video_local_stop)(void *cls);
+@@ -129 +130 @@
 -airplay_video_t *airplay_video_init(raop_t *raop, unsigned short port, const char *lang);
 +airplay_video_t *airplay_video_init(raop_t *raop, unsigned short port, const char *lang, const char *path);
 --- a/lib/raop_handlers.h
@@ -136,7 +165,7 @@
 +                    if (conn->raop_rtp) hub_begin_rtp(raop);
 --- /dev/null
 +++ b/lib/vega_hub_video.h
-@@ -0,0 +1,122 @@
+@@ -0,0 +1,146 @@
 +/* Part of raop.c, called on the HTTP thread. Keep the standalone listeners
 + * on their existing contracts. All sender sockets still require their own
 + * PIN verification before they can become control or reverse channels. */
@@ -158,6 +187,28 @@
 +    raop_conn_t *other = httpd_get_connection_by_type(c->raop->httpd, CONNECTION_TYPE_PTTH, 1);
 +    return other && other->client_session_id && session && !strcmp(other->client_session_id, session) &&
 +        c->remotelen == 4 && other->remotelen == 4 && !memcmp(c->remote, other->remote, 4);
++}
++
++/* Retain the paired control connection for /playback-info and the next
++ * /play. An unrelated, newly paired reverse channel must survive as well. */
++static void hub_release_url(raop_t *r) {
++    r->video_play_conn = NULL;
++    httpd_remove_connections_by_type(r->httpd, CONNECTION_TYPE_HLS);
++    raop_conn_t *reverse = httpd_get_connection_by_type(r->httpd, CONNECTION_TYPE_PTTH, 1);
++    if (reverse && hub_video_owner(reverse, reverse->client_session_id))
++        httpd_remove_connections_by_type(r->httpd, CONNECTION_TYPE_PTTH);
++    raop_destroy_airplay_video(r, -1);
++}
++
++/* Consume local stops on the HTTP thread, both while idle and before
++ * dispatching a request that arrived during select(). A replacement /play
++ * may already be fetching its reverse playlist before it reaches the UI. */
++static void hub_apply_local_stop(void *opaque) {
++    raop_t *r = opaque;
++    if (!hub_video_enabled(r) || !r->callbacks.on_video_local_stop) return;
++    uint64_t stopped = r->callbacks.on_video_local_stop(r->callbacks.cls);
++    if (stopped && stopped == r->video_generation && r->current_video >= 0)
++        hub_release_url(r);
 +}
 +
 +/* A delayed response for the previous item must not overwrite the active
@@ -235,6 +286,7 @@
 +    }
 +    if (!strcmp(url, "/playback-info") && r->current_video < 0) return 0;
 +    if (!hub_video_owner(c, session)) return 409;
++    if (c->video_generation && c->video_generation != r->video_generation) return 409;
 +    if ((!strncmp(url, "/scrub?", 7) || !strncmp(url, "/rate?", 6)) && !strchr(url, '=')) return 400;
 +    return 0;
 +}
@@ -250,6 +302,7 @@
 +        httpd_remove_connections_by_type(r->httpd, CONNECTION_TYPE_RAOP);
 +    }
 +    memcpy(r->video_peer, c->remote, 4);
++    c->video_generation = ++r->video_generation;
 +    r->video_play_conn = c;
 +}
 +

@@ -1,0 +1,6 @@
+--- a/lib/llhttp/llhttp.c
++++ b/lib/llhttp/llhttp.c
+@@ -2654 +2654,2 @@
+-        match_len = __builtin_ctzll(match_mask) >> 2;
++        /* All 16 bytes matched. Counting trailing zeros of zero is undefined. */
++        match_len = match_mask ? (__builtin_ctzll(match_mask) >> 2) : 16;

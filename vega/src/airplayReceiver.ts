@@ -239,7 +239,13 @@ export function createAirPlayReceiver(
       if (!port || closed || mode === 'relay') {return;}
       try {Network.answerAirPlayApproval(requestId, allow);} catch {fail();}
     },
-    relinquish() {endMedia(); publish();},
+    relinquish() {
+      // Release the URL controller and its reverse channel before another
+      // protocol claims the player. Keep the paired AirPlay listener open.
+      if (combined && media === 'url') {Network.stopAirPlayUrlPlayback();}
+      endMedia();
+      publish();
+    },
     stop,
   };
 }

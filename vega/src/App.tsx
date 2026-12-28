@@ -86,6 +86,8 @@ function AppNavigation() {
   const addInputListener = useAddUserInputListenerCallback();
   const currentPage = useRef(page);
   const exitVideoFullscreen = useRef<(() => void) | null>(null);
+  const hubBack = useRef<(() => void) | null>(null);
+  const pressedHubBack = useRef<(() => void) | null>(null);
   const closeMirrorValueEditor = useRef<(() => void) | null>(null);
   useLayoutEffect(() => {
     currentPage.current = page;
@@ -95,6 +97,16 @@ function AppNavigation() {
     // Share the root Back subscription across routes and calibration.
     const subscription = addInputListener(UserInputEventName.Back, ({phase}) => {
       const activePage = currentPage.current;
+      // A video can end or be replaced while Back is held. Only release
+      // the action that owned the key down, including the fullscreen editor.
+      const hubAction = activePage === 'hub' ? exitVideoFullscreen.current ?? hubBack.current : null;
+      if (phase === 'PRESSED' && !pressedHubBack.current) {pressedHubBack.current = hubAction;}
+      if (phase === 'RELEASED' && (pressedHubBack.current || hubAction)) {
+        const pressed = pressedHubBack.current;
+        pressedHubBack.current = null;
+        if (pressed && pressed === hubAction) {pressed();}
+        return true;
+      }
       if (activePage === 'home') {return false;}
       if (phase !== 'RELEASED') {return true;}
       if (exitVideoFullscreen.current) {
@@ -138,7 +150,7 @@ function AppNavigation() {
     return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="airplay" />;
   }
   if (page === 'hub') {
-    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="hub" />;
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} hubBackRef={hubBack} onBack={goReceivers} protocol="hub" />;
   }
   if (page === 'airplayVideo') {
     return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="mirror" />;

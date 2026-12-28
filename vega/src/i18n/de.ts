@@ -75,6 +75,8 @@ export const germanCopy = {
   pause: 'Pausieren',
   resume: 'Fortsetzen',
   reconnecting: 'Verbindung wird wiederhergestellt ({0}/{1})…',
+  stopVideo: 'Video stoppen',
+  stopVideoHint: 'Dieses Video stoppen und den Empfänger für die nächste Übertragung bereithalten',
   disableReceiver: 'Empfänger ausschalten und zur Empfängerliste zurückkehren',
   receiverBackHelp: 'Mit „Zurück“ schalten Sie diesen Empfänger aus.',
   fcastHelp: 'Die manuelle Verbindung im lokalen Netzwerk verwendet weder PIN noch TLS. FCast v2 nutzt DNS-SD für die Erkennung. Audio, Video und HLS/DASH sind experimentell.',

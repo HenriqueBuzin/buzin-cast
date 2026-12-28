@@ -91,6 +91,7 @@ public:
   bool sendAirPlayMediaCommand(std::string action, double session) override;
   std::string pollAirPlayNowPlaying() override;
   void stopAirPlayUrl() override;
+  void stopAirPlayUrlPlayback() override;
   std::string pollAirPlayCommand() override;
   std::string pollAirPlayApproval() override;
   void answerAirPlayApproval(double requestId, bool allow) override;

@@ -38,9 +38,12 @@ selecionados são reativados. Se o emissor encerrar a sessão enquanto o
 app estiver oculto, o receptor fecha. Sem música, **Home** fecha o
 receptor principal mesmo com a opção ligada.
 
-**Parar** ou **Voltar** fecha todos os
-serviços da sessão e devolve o foco à opção escolhida. Se o vídeo estiver em
-tela cheia, o primeiro **Voltar** sai da tela cheia.
+No receptor principal, **Parar vídeo**, **Voltar** e a tecla de mídia
+**Parar** encerram o vídeo por link e deixam a TV pronta para a próxima
+transmissão. Isso vale para AirPlay, DLNA, FCast e Cast V2. Se o seletor
+de velocidade ou a tela cheia estiver aberto, **Voltar** fecha primeiro
+essa tela. Quando a TV estiver aguardando, use **Parar** ou **Voltar**
+para desligar o receptor e retornar à opção escolhida no menu.
 
 Em **Configurações → Receber transmissão**, ative os protocolos opcionais que desejar
 usar junto com o AirPlay. DLNA, FCast e Cast V2 começam desligados.
@@ -82,9 +85,12 @@ python3 tools/test_vega_hub_url.py --serial emulator-5554 --expect-os 2.0 --vpkg
 ```
 
 O teste conjunto verifica os quatro serviços no mesmo processo, a troca
-de FCast para Cast V2, a rejeição da pausa pelo controlador anterior e o
-encerramento pelo controle. Use o pacote e o valor de `--expect-os`
-correspondentes à imagem do simulador.
+de FCast para Cast V2 e a rejeição da pausa pelo controlador anterior.
+Também verifica **Voltar** durante um vídeo Cast V2, uma pausa no FCast
+e uma reprodução DLNA. Use `--media-stop` para repetir com a tecla
+de mídia **Parar**. Uma última ação de **Voltar** na espera deve fechar
+os quatro serviços. Use o pacote e o valor de `--expect-os` correspondentes
+à imagem do simulador.
 
 O teste de música confere a exigência de PIN, a negociação ALAC, o volume,
 a troca de títulos DMAP, o retorno à espera e a conexão de áudio para
@@ -100,7 +106,11 @@ O teste de vídeo usa MP4 direto no 2.0 e HLS direto no 1.x. Confere a troca
 de vídeo e a remoção da fila. Com `--reverse-hls`, o emissor entrega as
 listas HLS pelo canal de retorno. Os dois cenários comparam a posição
 informada ao emissor com a do player e verificam a volta à música na
-mesma porta. Ainda falta validar o pareamento com iPhone e Mac reais.
+mesma porta. Acrescente `--local-stop` para parar o vídeo pelo controle,
+testar comandos atrasados e iniciar outra transmissão. No modo direto,
+o segundo vídeo também é interrompido por toque. Com `--reverse-hls`,
+um novo par de conexões autenticadas assume a reprodução. Ainda falta
+validar o pareamento com iPhone e Mac reais.
 
 Para conferir o envio de pacotes e o relógio
 do reprodutor nativo, execute `tools/test_vega_msse.py` com `--rtp` e o

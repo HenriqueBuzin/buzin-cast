@@ -9,7 +9,7 @@ jest.mock('../src/adaptivePlayback', () => ({createAdaptivePlayback: jest.fn()})
 const mockMediaServer = {setHandlerForComponent: jest.fn(), updateMediaSessionStates: jest.fn()};
 jest.mock('@amazon-devices/kepler-media-controls', () => ({
   MediaControlServerComponentAsync: {getOrMakeServer: () => mockMediaServer},
-  Action: {PLAY: 'play', PAUSE: 'pause', TOGGLE_PLAY_PAUSE: 'toggle', FAST_FORWARD: 'forward', REWIND: 'rewind', SEEK: 'seek'},
+  Action: {PLAY: 'play', PAUSE: 'pause', TOGGLE_PLAY_PAUSE: 'toggle', STOP: 'stop', FAST_FORWARD: 'forward', REWIND: 'rewind', SEEK: 'seek'},
   PlaybackStatus: {PLAYING: 'PLAYING', PAUSED: 'PAUSED', BUFFERING: 'BUFFERING'},
 }));
 
@@ -37,6 +37,7 @@ function fakePlayer() {
     play: jest.fn(() => Promise.resolve()),
     pause: jest.fn(),
     load: jest.fn(),
+    removeAttribute: jest.fn(),
     currentTime: 1.5,
     seekable: {length: 0, start: jest.fn(() => 0), end: jest.fn(() => 30)},
     error: {code: 0, message: ''},
@@ -119,6 +120,64 @@ test('a tecla do sistema pausa a fonte ativa e libera os controles ao parar', as
   expect(mockMediaServer.updateMediaSessionStates).toHaveBeenLastCalledWith([]);
   await expect(handler.handlePlay(playing.id)).rejects.toThrow('control unavailable');
   await session.stop();
+});
+
+test('a tecla Parar libera a URL, ignora o controle antigo e reutiliza o decoder', async () => {
+  jest.useFakeTimers();
+  const player = fakePlayer();
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let opened!: () => void;
+  const ready = new Promise<void>(resolve => {opened = resolve;});
+  const component = {name: 'com.buzincast.tv.main', id: 'component', type: 0};
+  const onStop = jest.fn(() => true);
+  const session = createPlaybackSession(opened, jest.fn(), null, {component, onStop});
+  await ready;
+  const request = {url: 'https://example.invalid/one.mp4', headers: {}, position: 0, speed: 1};
+  await session.load(request);
+  session.attachSurface('first');
+  player.listeners.get('playing')?.();
+  const handler: IMediaControlHandlerAsync = mockMediaServer.setHandlerForComponent.mock.calls[0][0];
+  const [first] = await handler.handleGetSessionState();
+  expect(first.capabilities?.actions).toContain('stop');
+  onStop.mockReturnValueOnce(false);
+  await expect(handler.handleStop(first.id)).rejects.toThrow('control unavailable');
+  onStop.mockImplementation(() => {session.clearSource(); return true;});
+  await handler.handleStop(first.id);
+  expect(player.removeAttribute).toHaveBeenCalledWith('src');
+  expect(player.load).toHaveBeenCalledTimes(1);
+  expect(player.deinitialize).not.toHaveBeenCalled();
+  player.listeners.get('pause')?.();
+  await jest.advanceTimersByTimeAsync(500);
+  expect(Network.recordPlaybackState).toHaveBeenLastCalledWith('stopped', 0);
+  expect(await handler.handleGetSessionState()).toEqual([]);
+  await session.load({...request, url: 'https://example.invalid/two.mp4'});
+  player.listeners.get('playing')?.();
+  await expect(handler.handleStop(first.id)).rejects.toThrow('control unavailable');
+  expect(onStop).toHaveBeenCalledTimes(2);
+  const [second] = await handler.handleGetSessionState();
+  expect(second.id).not.toEqual(first.id);
+  await handler.handleStop(second.id);
+  expect(onStop).toHaveBeenCalledTimes(3);
+  await session.stop();
+});
+
+test('o player do Vega 1.1 sem removeAttribute solta a URL e não publica a mídia antiga', async () => {
+  jest.useFakeTimers();
+  const player = {...fakePlayer(), removeAttribute: undefined};
+  jest.mocked(VideoPlayer).mockImplementation(() => player as unknown as VideoPlayer);
+  let opened!: () => void;
+  const ready = new Promise<void>(resolve => {opened = resolve;});
+  const session = createPlaybackSession(opened, jest.fn(), null, {onStop: () => true});
+  await ready;
+  await session.load({url: 'https://example.invalid/one.mp4', headers: {}, position: 0, speed: 1});
+  session.clearSource();
+  expect(player.src).toBe('');
+  expect(player.load).not.toHaveBeenCalled();
+  player.listeners.get('ended')?.();
+  await jest.advanceTimersByTimeAsync(1000);
+  expect(Network.recordPlaybackState).toHaveBeenLastCalledWith('stopped', 0);
+  await session.stop();
+  expect(Network.recordPlaybackState).toHaveBeenLastCalledWith('released', 0);
 });
 
 test('as teclas de busca respeitam o intervalo da fonte e preservam a pausa', async () => {

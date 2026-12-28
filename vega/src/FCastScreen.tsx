@@ -6,7 +6,7 @@ import TvButton from './TvButton';
 import RecordingButton from './RecordingButton';
 import RelaySenderControls from './RelaySenderControls';
 import ConnectionApprovalPrompt from './ConnectionApprovalPrompt';
-import React, {useCallback, useEffect, useRef, useState} from 'react';
+import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 import {AppState, StyleSheet, Text, View} from 'react-native';
 import {useComponentInstance} from '@amazon-devices/react-native-kepler';
 import {createCastV2Receiver} from './castV2Receiver';
@@ -26,10 +26,11 @@ import type {MirrorVideoMode} from './experienceProfiles';
 
 type Protocol = 'fcast' | 'castv2' | 'airplay' | 'mirror' | 'relay' | 'dlna';
 
-export default function FCastScreen({onBack, protocol: requested = 'fcast', exitFullscreenRef}: {
+export default function FCastScreen({onBack, protocol: requested = 'fcast', exitFullscreenRef, hubBackRef}: {
   onBack: () => void;
   protocol?: Protocol | 'hub';
   exitFullscreenRef?: React.MutableRefObject<(() => void) | null>;
+  hubBackRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const t = useText();
   const [music, setMusic] = useState<number | null>(null);
@@ -50,7 +51,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   const receiver = useRef<({playbackControls?: VideoControls} &
     Pick<ReturnType<typeof createFCastReceiver>, 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
-    Partial<Pick<ReturnType<typeof createReceiverHub>, 'answerHubApproval' | 'setMusicForeground'>> &
+    Partial<Pick<ReturnType<typeof createReceiverHub>, 'answerHubApproval' | 'setMusicForeground' | 'stopVideo'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
   const [port, setPort] = useState(46899);
   const [mirrorMode, setMirrorMode] = useState<MirrorVideoMode>();
@@ -81,6 +82,21 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
     (snapshot?.state === 'playing' || snapshot?.state === 'paused');
   const mirrorPlaying = protocol === 'mirror' && playingVideo;
   const fullscreen = playingVideo && !approval && token === fullscreenToken;
+  const urlVideo = token !== null && protocol !== 'mirror' && protocol !== 'relay';
+  const stopToken = combined && urlVideo && !approval && !fullscreen && !photo && music === null ? token : null;
+  const localBack = useRef<(() => void) | null>(null);
+  const hubBack = hubBackRef ?? localBack;
+  const handleHubBack = useCallback(function back() {
+    // A press from a removed control must never act on a replacement session.
+    if (hubBack.current !== back) {return;}
+    if (stopToken === null) {onBack();}
+    else {receiver.current?.stopVideo?.(stopToken);}
+  }, [hubBack, onBack, stopToken]);
+  useLayoutEffect(() => {
+    if (!combined) {return;}
+    hubBack.current = handleHubBack;
+    return () => {hubBack.current = null;};
+  }, [combined, handleHubBack, hubBack]);
   const pinToken = photo ? -photo.token : music ?? token;
   const airPlayMedia = protocol === 'mirror' || protocol === 'airplay';
   const showPinControl = listening && pin !== '' && !approval && (airPlayMedia
@@ -297,31 +313,25 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
         )}
         {subtitleMedia !== null && <SubtitleButton label={subtitles.label} onPress={subtitles.select} />}
         {mirrorPlaying && fullscreenButton}
-        {(token === null || protocol === 'mirror' || protocol === 'relay' ? ['back'] : ['pause', 'back']).map((id) => (
-          <TvButton
-            key={id}
-            role="button"
-            accessibilityHint={
-              id === 'back'
-                ? t('disableReceiver')
-                : t('playPause')
-            }
-            hasTVPreferredFocus={id === 'back' && !approval && !fullscreen}
-            onFocus={() => setFocus(id)}
-            onBlur={() => setFocus('')}
-            onPress={
-              id === 'back' ? onBack : () => receiver.current?.togglePause()
-            }
-            style={[styles.button, focus === id && styles.focused]}>
-            <Text style={styles.label}>
-              {id === 'back'
-                ? t(combined ? 'stopReceiver' : 'audioDisable')
-                : snapshot?.state === 'paused'
-                ? t('resume')
-                : t('pause')}
-            </Text>
+        {urlVideo && (
+          <TvButton role="button" accessibilityHint={t('playPause')}
+            onFocus={() => setFocus('pause')} onBlur={() => setFocus('')}
+            onPress={() => receiver.current?.togglePause()}
+            style={[styles.button, focus === 'pause' && styles.focused]}>
+            <Text style={styles.label}>{t(snapshot?.state === 'paused' ? 'resume' : 'pause')}</Text>
           </TvButton>
-        ))}
+        )}
+        <TvButton key={stopToken === null ? 'back' : `stop-video-${stopToken}`} role="button"
+          testID={stopToken === null ? undefined : 'hub-stop-video'}
+          accessibilityHint={t(stopToken === null ? 'disableReceiver' : 'stopVideoHint')}
+          hasTVPreferredFocus={!approval && !fullscreen}
+          onFocus={() => setFocus('back')} onBlur={() => setFocus('')}
+          onPress={combined ? handleHubBack : onBack}
+          style={[styles.button, focus === 'back' && styles.focused]}>
+          <Text style={styles.label}>
+            {t(stopToken !== null ? 'stopVideo' : combined ? 'stopReceiver' : 'audioDisable')}
+          </Text>
+        </TvButton>
         {!mirrorPlaying && fullscreenButton}
       </View>
     </View>

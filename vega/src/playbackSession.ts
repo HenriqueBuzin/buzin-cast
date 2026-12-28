@@ -39,6 +39,7 @@ type PlaybackControls = {
   component?: IComponentInstance;
   title?: string;
   onPlayingChange?: (playing: boolean) => void;
+  onStop?: () => boolean;
 };
 
 // A quick Back/reopen must wait for the previous native decoder to be released.
@@ -101,6 +102,11 @@ export function createPlaybackSession(
   const component = controls?.component;
   const mediaControls = component && createMediaControlProvider(component, {
     play: () => setPlaying(true), pause: () => setPlaying(false), toggle: togglePause,
+    stop: controls?.onStop ? id => {
+      if (closed || !hasSource || id !== mediaSessionId || !controls.onStop?.()) {
+        throw new Error('Media control unavailable');
+      }
+    } : undefined,
     fastForward: () => seekFromControls(MEDIA_SEEK_STEP_SECONDS, true),
     rewind: () => seekFromControls(-MEDIA_SEEK_STEP_SECONDS, true),
     seek: seconds => seekFromControls(seconds),
@@ -108,6 +114,7 @@ export function createPlaybackSession(
   function observe() {
     if (!timer) {
       timer = setInterval(() => {
+        if (!hasSource) {return;}
         try {
           publish();
         } catch {
@@ -267,6 +274,7 @@ export function createPlaybackSession(
         },
         capabilities: {
           actions: [Action.PLAY, Action.PAUSE, Action.TOGGLE_PLAY_PAUSE,
+            ...(controls?.onStop ? [Action.STOP] : []),
             ...(range ? [Action.FAST_FORWARD, Action.REWIND, Action.SEEK] : [])],
           speeds: [], ratings: [], forwardSkipSteps: [], backwardSkipSteps: [],
         },
@@ -498,6 +506,8 @@ export function createPlaybackSession(
     load,
     clearSource() {
       if (closed || !hasSource) {return;}
+      const hubVideo = !!controls?.onStop && !currentSource?.liveMirror;
+      const direct = hubVideo && sourceStarted && !adaptive;
       cancelRetry();
       ++sourceGeneration;
       hasSource = false;
@@ -505,10 +515,26 @@ export function createPlaybackSession(
       sourceReady = false;
       currentSource = undefined;
       position = undefined;
+      mediaSessionId = 0;
       clearMediaControls();
       adaptive?.stop().catch(() => {});
       mirror?.stop();
       mirror = undefined;
+      if (direct && player) {
+        // Disconnect progressive HTTP without deinitializing the shared player.
+        // The 1.1 runtime has only the native setter. Newer runtimes emit an
+        // error on empty src assignment and support the DOM unload sequence.
+        try {
+          if (typeof player.removeAttribute === 'function') {
+            player.removeAttribute('src');
+            player.load();
+          } else {player.src = '';}
+        } catch { /* Receiver also pauses on release. */ }
+      }
+      if (hubVideo) {
+        snapshot = {state: 'loading', seconds: 0};
+        try {Network.recordPlaybackState('stopped', 0);} catch { /* Diagnostic only. */ }
+      }
     },
     setVolume(value: number) {
       if (!Number.isFinite(value) || value < 0 || value > 1) {
@@ -534,6 +560,7 @@ export function createPlaybackSession(
       if (!closed && initialized && player && surface === handle) {
         player.clearSurfaceHandle(handle);
         surface = undefined;
+        recordQuality();
         clearMediaControls();
       }
     },

@@ -22,6 +22,7 @@ import xml.etree.ElementTree as ET
 from test_vega_airplay_url import ROOT, start_reverse_hls
 from test_vega_hub_audio import AUDIO, PORT, TOOLKIT, VIDEO, CheckFailed, rtsp, send_track, start_stream, wait_for
 from test_vega_receiver_hub import HOST, MEDIA_PORT, serve_fixture
+from test_vega_touch import center
 from vega_receiver_navigation import open_receiver
 
 PLAYER = '/data/playback-state.json'
@@ -94,7 +95,7 @@ def reverse_playlist(fetched):
     return playlist.replace('\nstream', f'\n{BASE}{MEDIA_PATH}/stream')
 
 
-def check_playback(control, unpaired, read, checks, replace=None):
+def check_playback(control, unpaired, read, checks, replace=None, *, local_stop=False):
     def info():
         return plistlib.loads(control('GET', '/playback-info'))
 
@@ -154,14 +155,41 @@ def check_playback(control, unpaired, read, checks, replace=None):
         playing(0.3)
         wait_for(lambda: read(PLAYER), lambda s: s.get('state') == 'playing', 'replacement playback')
         checks['replaced'] = True
-    control('POST', '/stop')
-    wait_for(info, lambda s: s.get('rate') == 0 and s.get('duration') == 0, 'AirPlay stop')
-    checks['stopped'] = True
+    if not local_stop:
+        control('POST', '/stop')
+        wait_for(info, lambda s: s.get('rate') == 0 and s.get('duration') == 0, 'AirPlay stop')
+        checks['stopped'] = True
 
 
 def play_direct(control, filename, prefix, start=0):
     body = f'Content-Location: {BASE}/{prefix}/{filename}\r\nStart-Position: {start}\r\n'.encode()
     control('POST', '/play', body)
+
+
+def play_reverse(reverse, session_id, playlist, control):
+    observed = start_reverse_hls(reverse.socket, session_id, 1, BASE, playlist, control)
+    if observed != ['/master.m3u8', '/variant.m3u8']:
+        raise CheckFailed('The sender did not provide both reverse playlists')
+
+
+def reject_delayed_commands(control):
+    for path in ('/scrub?position=4', '/rate?value=1', '/stop'):
+        control('POST', path, expected=(409,))
+
+
+def wait_for_replay(control, read, previous=None):
+    def info():
+        return plistlib.loads(control('GET', '/playback-info'))
+
+    started = wait_for(info, lambda s: s.get('rate', 0) > 0 and s.get('position', 0) > 1.3 and
+                       s.get('duration', 0) > 5, 'playback after local stop', timeout=20)
+    if previous:
+        reject_delayed_commands(previous)
+        previous('GET', '/playback-info', expected=(409,))
+    wait_for(info, lambda s: s.get('rate', 0) > 0 and s.get('position', 0) > started['position'] + 0.3,
+             'advancing playback after local stop')
+    wait_for(lambda: read(PLAYER), lambda s: s.get('state') == 'playing' and s.get('seconds', 0) > 1,
+             'native playback after local stop')
 
 
 def main():
@@ -172,6 +200,8 @@ def main():
     parser.add_argument('--expect-os')
     parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--reverse-hls', action='store_true', help='Pair both sockets and serve playlists over PTTH')
+    parser.add_argument('--local-stop', action='store_true',
+                        help='Stop with Back, then replay and test touch or a new reverse HLS session')
     parser.add_argument('--output', type=Path, default=Path('build/vega-hub-url'))
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-[0-9]+', args.serial) or not args.vpkg.is_file():
@@ -221,9 +251,12 @@ def main():
         with http_local.open(request, timeout=20) as response:
             return json.load(response)['value']
 
-    def texts():
+    def screen():
         tree = ET.fromstring(appium(f'/session/{session}/source'))
-        root = tree.find(f".//app[@appName='{package}']")
+        return tree.find(f".//app[@appName='{package}']")
+
+    def texts():
+        root = screen()
         return [] if root is None else [node.text or '' for node in root.iter('text')]
 
     def terminate():
@@ -234,6 +267,42 @@ def main():
         wait_for(texts, lambda labels: ready.intersection(labels), 'receiver ready screen')
         if read(PORT).get('port') != port:
             raise CheckFailed('AirPlay listener changed')
+
+    def stop_locally(control, touch=False):
+        def stop_button():
+            root = screen()
+            if root is None:
+                return None
+            button = root.find(".//*[@test_id='hub-stop-video']")
+            if button is not None and min(int(button.get(key, 0)) for key in ('width', 'height')) > 0:
+                return button.attrib
+
+        def info():
+            return plistlib.loads(control('GET', '/playback-info'))
+
+        def stopped(state):
+            return all(state.get(key) == 0 for key in ('position', 'duration', 'rate'))
+
+        def native_stopped(state):
+            return state.get('state') == 'stopped' and state.get('seconds') == 0
+
+        button = wait_for(stop_button, bool, 'the hub Stop video button', timeout=5)
+        if info().get('rate', 0) <= 0:
+            raise CheckFailed('The video was no longer playing before local stop')
+        if touch:
+            shell('inputd-cli', 'touch', *map(str, center(button)), 'short')
+        else:
+            shell('inputd-cli', 'button_press', 'KEY_BACK')
+        welcome()
+        wait_for(info, stopped, 'zero position, duration and rate after local stop')
+        wait_for(lambda: read(PLAYER), native_stopped, 'stopped native player at zero')
+        reject_delayed_commands(control)
+        time.sleep(0.4)  # Allow the receiver's next state publication.
+        if not stopped(info()) or not native_stopped(read(PLAYER)):
+            raise CheckFailed('Delayed controls changed playback after local stop')
+        welcome()
+        checks['touchStoppedVideo' if touch else 'backStoppedVideo'] = True
+        checks['delayedCommandsRejected'] = True
 
     stage = 'VVD startup'
     try:
@@ -317,9 +386,7 @@ def main():
                     pair(reverse, texts)
                     checks['pairedReverse'] = True
                     stage = 'reverse HLS exchange'
-                    observed = start_reverse_hls(reverse.socket, session_id, 1, BASE, playlist, control)
-                    if observed != ['/master.m3u8', '/variant.m3u8']:
-                        raise CheckFailed('The sender did not provide both reverse playlists')
+                    play_reverse(reverse, session_id, playlist, control)
                     checks['reversePlaylists'] = True
                 else:
                     stage = 'direct URL playback'
@@ -330,7 +397,8 @@ def main():
                     wait_for(lambda: fetched, lambda paths: f'/castv2/{filename}' in paths, 'replacement URL')
 
                 stage = 'AirPlay and native playback controls'
-                check_playback(control, unpaired, read, checks, None if args.reverse_hls else replace)
+                check_playback(control, unpaired, read, checks, None if args.reverse_hls else replace,
+                               local_stop=args.local_stop)
                 if hls and f'{MEDIA_PATH}/stream0.ts' not in fetched:
                     raise CheckFailed('No HLS segment fetched from the sender')
                 if args.reverse_hls:
@@ -339,10 +407,37 @@ def main():
                 elif f'{MEDIA_PATH}/{filename}' not in fetched:
                     raise CheckFailed('The receiver did not load the direct URL')
                 checks['fixtureFetched'] = True
+                if args.local_stop:
+                    stage = 'stop video with Back'
+                    stop_locally(control)
                 stage = 'receiver ready after URL'
                 welcome()
                 checks['readyAfterStop'] = True
-                if args.reverse_hls:
+                if args.local_stop and args.reverse_hls:
+                    # Keep both old sockets open while a freshly paired sender
+                    # takes over. A distinct segment path proves the new playlist ran.
+                    stage = 'new paired reverse HLS session after Back'
+                    next_id = str(uuid.uuid4())
+                    with Client(port) as next_peer, Client(port) as next_reverse:
+                        pair(next_peer, texts)
+                        pair(next_reverse, texts)
+                        next_control = partial(request, next_peer, session_id=next_id)
+                        play_reverse(next_reverse, next_id, playlist.replace('/fcast/', '/castv2/'), next_control)
+                        wait_for_replay(next_control, read, previous=control)
+                        if '/castv2/stream0.ts' not in fetched or any(path.endswith('.m3u8') for path in fetched):
+                            raise CheckFailed('The new reverse sender did not supply the replay')
+                        checks['reverseReplayedAfterBack'] = True
+                        checks['priorSessionRejected'] = True
+                        next_control('POST', '/stop')
+                        welcome()
+                elif args.local_stop:
+                    stage = 'replay on the same control connection after Back'
+                    play_direct(control, filename, 'fcast', 1)
+                    wait_for_replay(control, read)
+                    checks['directReplayedAfterBack'] = True
+                    stage = 'stop video by touch'
+                    stop_locally(control, touch=True)
+                elif args.reverse_hls:
                     # Leave the old client's socket open. A new sender should
                     # still be able to reserve the return channel after /stop.
                     stage = 'new reverse channel after stop'

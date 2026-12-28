@@ -96,6 +96,7 @@ public:
   virtual bool sendAirPlayMediaCommand(std::string action, double session) = 0;
   virtual std::string pollAirPlayNowPlaying() = 0;
   virtual void stopAirPlayUrl() = 0;
+  virtual void stopAirPlayUrlPlayback() = 0;
   virtual std::string pollAirPlayCommand() = 0;
   virtual std::string pollAirPlayApproval() = 0;
   virtual void answerAirPlayApproval(double requestId, bool allow) = 0;

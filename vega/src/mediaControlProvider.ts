@@ -5,7 +5,7 @@ import type {
 } from '@amazon-devices/kepler-media-controls';
 import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 
-type MediaCommand = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'fastForward' | 'rewind';
+type MediaCommand = 'play' | 'pause' | 'toggle' | 'next' | 'previous' | 'fastForward' | 'rewind' | 'stop';
 type MediaCommands = Partial<Record<MediaCommand, (session: number) => void>> & {
   seek?: (seconds: number) => void;
 };
@@ -48,7 +48,7 @@ export function createMediaControlProvider(component: IComponentInstance, comman
     handleTogglePlayPause: send('toggle'),
     handleNext: send('next'),
     handlePrevious: send('previous'),
-    handleStop: unsupported,
+    handleStop: commands.stop ? send('stop') : unsupported,
     handleStartOver: unsupported,
     handleFastForward: send('fastForward'),
     handleRewind: send('rewind'),

@@ -1,7 +1,9 @@
 import React from 'react';
 import {act, fireEvent, render} from '@testing-library/react-native';
 import {AppState, AppStateStatus} from 'react-native';
+import App from '../src/App';
 import FCastScreen from '../src/FCastScreen';
+import TvButton from '../src/TvButton';
 import Network from '../src/turbo-modules/BuzinNetwork';
 import type {PlaybackSnapshot} from '../src/playbackSession';
 import type {ConnectionApprovalRequest} from '../src/connectionApproval';
@@ -14,6 +16,14 @@ let mockSendPin: (pin: string) => void;
 let mockApproval: (request: ConnectionApprovalRequest | null) => void;
 const mockSeek = jest.fn();
 const mockDownload = jest.fn();
+type BackPhase = 'PRESSED' | 'RELEASED';
+let mockBack: (event: {phase: BackPhase}) => boolean;
+const mockListen = (name: string, handler: typeof mockBack) => {
+  if (name === 'Back') {mockBack = handler;}
+  return {remove: jest.fn()};
+};
+const backKey = (phase: BackPhase) => act(() => {expect(mockBack({phase})).toBe(true);});
+const pressBack = () => {backKey('PRESSED'); backKey('RELEASED');};
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => {
   const {useEffect} = jest.requireActual('react');
@@ -21,9 +31,10 @@ jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceVie
   return null;
 }}));
 jest.mock('@amazon-devices/react-native-kepler', () => ({
-  UserInputEventName: {Left: 'Left', Right: 'Right', Select: 'Select', Up: 'Up', Down: 'Down'},
-  useAddUserInputListenerCallback: () => () => ({remove: jest.fn()}),
+  UserInputEventName: {Left: 'Left', Right: 'Right', Select: 'Select', Up: 'Up', Down: 'Down', Back: 'Back'},
+  useAddUserInputListenerCallback: () => mockListen,
   useComponentInstance: () => undefined}));
+jest.mock('../src/mediaCapabilities', () => ({getMediaReport: jest.fn()}));
 jest.mock('../src/playbackSession', () => ({MEDIA_SEEK_STEP_SECONDS: 10, MAX_NETWORK_RETRIES: 3}));
 jest.mock('../src/fcastReceiver', () => ({createFCastReceiver: () => ({stop: jest.fn()})}));
 jest.mock('../src/castV2Receiver', () => ({createCastV2Receiver: () => ({stop: jest.fn()})}));
@@ -34,6 +45,7 @@ jest.mock('../src/airPlayMediaControls', () => ({
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({__esModule: true, default: {
   getAirPlayAudioState: jest.fn(), pollAirPlayNowPlaying: jest.fn(), sendAirPlayMediaCommand: jest.fn(() => true),
   supportsMediaSaving: jest.fn(),
+  shouldRestoreAirPlayAudio: jest.fn(() => false), getAirPlayAutoStart: jest.fn(() => false),
   getAirPlayAudioBackground: jest.fn(() => false),
   getAirPlayAutoFullscreen: jest.fn(() => true),
   getAllowNewAirPlaySender: jest.fn(() => true),
@@ -63,6 +75,7 @@ test('a URL mantém a superfície, cede a tela à aprovação e não expande o v
     mockSendToken(1);
     mockSendPlayback({state: 'paused', seconds: 3, duration: 32, seekRange: {start: 0, end: 32}});
   });
+  expect(screen.queryByTestId('hub-stop-video')).toBeNull();
   fireEvent.press(screen.getByText('Tela cheia'));
   fireEvent.press(screen.getByText('+10s'));
   expect(mockSeek).toHaveBeenCalledWith(10, true);
@@ -164,24 +177,29 @@ jest.mock('../src/receiverHub', () => ({
   createReceiverHub: jest.fn(),
 }));
 
-function renderHub(url?: string) {
+function renderHub(url?: string, inApp = false) {
   const {createReceiverHub} = jest.requireMock('../src/receiverHub') as {
     createReceiverHub: jest.MockedFunction<typeof import('../src/receiverHub').createReceiverHub>;
   };
   const stop = jest.fn();
+  const stopVideo = jest.fn((_token: number) => true);
   const answerHubApproval = jest.fn();
   const setMusicForeground = jest.fn((_foreground: boolean) => true);
   const togglePause = jest.fn();
   const getDownloadUrl = jest.fn(() => url ?? '');
   const playbackControls = url ? {seekFromControls: jest.fn(), setSpeed: jest.fn()} : undefined;
   createReceiverHub.mockClear().mockReturnValue({
-    stop, answerHubApproval, setMusicForeground, playbackControls, attachSurface: jest.fn(), detachSurface: jest.fn(),
+    stop, stopVideo, answerHubApproval, setMusicForeground, playbackControls, attachSurface: jest.fn(), detachSurface: jest.fn(),
     getDownloadUrl, togglePause, photoDisplayed: jest.fn(), navigatePhoto: jest.fn(), closePhoto: jest.fn(),
   });
   const onBack = jest.fn();
-  const screen = render(<FCastScreen onBack={onBack} protocol="hub" />);
+  const screen = render(inApp ? <App /> : <FCastScreen onBack={onBack} protocol="hub" />);
+  if (inApp) {
+    fireEvent.press(screen.getByRole('button', {name: 'Receber'}));
+    fireEvent.press(screen.getByRole('button', {name: 'Iniciar · Buzin Cast'}));
+  }
   const [events] = createReceiverHub.mock.calls[0];
-  return {screen, events, createReceiverHub, stop, onBack, answerHubApproval, setMusicForeground,
+  return {screen, events, createReceiverHub, stop, stopVideo, onBack, answerHubApproval, setMusicForeground,
     getDownloadUrl, togglePause, playbackControls};
 }
 
@@ -225,6 +243,7 @@ test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autori
     events.music(2);
   });
   expect(screen.getByText('0:01 / 0:02')).toBeTruthy();
+  expect(screen.queryByTestId('hub-stop-video')).toBeNull();
   expect(screen.queryByText('Retransmitir')).toBeNull();
   expect(screen.queryByText('Iniciar gravação')).toBeNull();
   fireEvent.press(screen.getByRole('button', {name: 'Próxima'}));
@@ -283,6 +302,7 @@ test('o vídeo por URL no receptor principal usa os controles de vídeo e não e
   expect(screen.queryByText(/legenda/i)).toBeNull();
   expect(screen.getByText('Iniciar gravação')).toBeTruthy();
   expect(screen.getByText('Retransmitir')).toBeTruthy();
+  expect(screen.queryByTestId('hub-stop-video')).toBeNull();
 });
 
 test('o vídeo AirPlay no hub respeita as restrições de salvamento e de troca de emissor', () => {
@@ -300,6 +320,123 @@ test('o vídeo AirPlay no hub respeita as restrições de salvamento e de troca 
   expect(screen.queryByText('Mostrar PIN')).toBeNull();
   expect(screen.queryByText('Baixar vídeo')).toBeNull();
   expect(getDownloadUrl).not.toHaveBeenCalled();
+});
+
+test.each(['airplay', 'fcast', 'dlna', 'castv2'] as const)(
+  'Parar vídeo por toque libera %s e restaura o foco sem encerrar o receptor', protocol => {
+    const {events, screen, stopVideo, stop, onBack} = renderHub();
+    act(() => {
+      events.status({mirror: 'ready'});
+      events.active(protocol);
+      events.ready(42);
+      events.change({state: 'loading', seconds: 0});
+    });
+    const button = () => screen.getByTestId('hub-stop-video');
+    expect(button().props.hasTVPreferredFocus).toBe(true);
+    expect(button().props.accessibilityHint).toContain('mantém o receptor pronto');
+    expect(screen.queryByText('Parar')).toBeNull();
+    act(() => events.change({state: 'paused', seconds: 3}));
+    stopVideo.mockImplementationOnce(() => {
+      events.ready(null);
+      events.active(null);
+      events.change(null);
+      return true;
+    });
+    fireEvent.press(screen.getByRole('button', {name: 'Parar vídeo'}));
+    expect(stopVideo.mock.calls).toEqual([[42]]);
+    expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+    expect(screen.getByRole('button', {name: 'Parar'}).props.hasTVPreferredFocus).toBe(true);
+    expect(onBack).not.toHaveBeenCalled();
+    expect(stop).not.toHaveBeenCalled();
+  },
+);
+
+test('Voltar fecha velocidade, tela cheia e vídeo, depois sai da espera', () => {
+  const {events, screen, stopVideo, stop} = renderHub('https://example.invalid/video.mp4', true);
+  act(() => {
+    events.status({mirror: 'ready'});
+    events.active('airplay');
+    events.ready(1);
+    events.change({state: 'playing', duration: 32, seconds: 1, seekRange: {start: 0, end: 32}});
+  });
+  fireEvent.press(screen.getByText('Tela cheia'));
+  fireEvent.press(screen.getByText('1×'));
+  expect(screen.getByText('+0.1')).toBeTruthy();
+  pressBack();
+  expect(screen.queryByText('+0.1')).toBeNull();
+  expect(screen.getByTestId('fullscreen-seek')).toBeTruthy();
+  pressBack();
+  expect(screen.getByText('Parar vídeo')).toBeTruthy();
+  expect(stopVideo).not.toHaveBeenCalled();
+  stopVideo.mockImplementationOnce(() => {
+    events.ready(null);
+    events.active(null);
+    events.change(null);
+    return true;
+  });
+  pressBack();
+  expect(stopVideo.mock.calls).toEqual([[1]]);
+  expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+  backKey('RELEASED');
+  expect(stop).not.toHaveBeenCalled();
+  pressBack();
+  expect(stop).toHaveBeenCalledTimes(1);
+  expect(screen.getByRole('button', {name: 'Iniciar · Buzin Cast'}).props.hasTVPreferredFocus).toBe(true);
+});
+
+test('toque ou Voltar atrasado não encerra o hub nem atua sobre outro vídeo', () => {
+  const {events, screen, stopVideo, stop} = renderHub(undefined, true);
+  act(() => {
+    events.status({mirror: 'ready'});
+    events.active('fcast');
+    events.ready(1);
+    events.change({state: 'loading', seconds: 0});
+  });
+  const stale = screen.UNSAFE_getAllByType(TvButton).find(item => item.props.testID === 'hub-stop-video')!.props.onPress;
+  backKey('PRESSED');
+  act(() => events.ready(2));
+  backKey('PRESSED'); // Auto-repeat still belongs to the first video.
+  backKey('RELEASED');
+  act(() => stale());
+  expect(stopVideo).not.toHaveBeenCalled();
+  stopVideo.mockReturnValueOnce(false);
+  pressBack();
+  expect(stopVideo.mock.calls).toEqual([[2]]);
+  expect(screen.getByText('Parar vídeo')).toBeTruthy();
+  backKey('PRESSED');
+  act(() => {
+    events.ready(null);
+    events.active(null);
+    events.change(null);
+  });
+  backKey('RELEASED');
+  expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+  backKey('PRESSED');
+  act(() => {
+    events.active('castv2');
+    events.ready(3);
+  });
+  backKey('RELEASED');
+  expect(stopVideo).toHaveBeenCalledTimes(1);
+  expect(stop).not.toHaveBeenCalled();
+});
+
+test('a aprovação de uma conexão e as fotos DLNA não oferecem a parada de vídeo', () => {
+  const {events, screen, stopVideo} = renderHub();
+  act(() => {
+    events.status({mirror: 'ready'});
+    events.active('dlna');
+    events.ready(1);
+    events.approval({protocol: 'dlna', peer: 'sender.invalid', id: 1});
+  });
+  expect(screen.queryByTestId('hub-stop-video')).toBeNull();
+  expect(screen.getByRole('button', {name: 'Parar'}).props.hasTVPreferredFocus).toBe(false);
+  act(() => {
+    events.approval(null);
+    events.photo({token: 1, count: 1, index: 0});
+  });
+  expect(screen.queryByTestId('hub-stop-video')).toBeNull();
+  expect(stopVideo).not.toHaveBeenCalled();
 });
 
 describe('Home no receptor', () => {

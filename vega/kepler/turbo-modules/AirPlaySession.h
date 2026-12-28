@@ -50,6 +50,8 @@ public:
   bool musicActive() const;
   bool healthy() const;
   bool advertising() const noexcept;
+  // Release the URL delivered to the combined receiver, leaving pairing active.
+  void stopUrlPlayback();
   void updatePlayback(double position, double duration, double rate, bool ready);
 private:
   struct Impl;

@@ -1,5 +1,36 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Parar o vídeo e manter o receptor disponível
+
+Em **Receber → Iniciar · Buzin Cast**, o botão **Parar vídeo** encerra
+a URL ativa e devolve a TV à espera. A tecla **Voltar** fecha primeiro
+o seletor de velocidade, depois a tela cheia e então o vídeo. Na espera,
+**Voltar** encerra os serviços. A tecla de mídia **Parar** atua diretamente
+sobre o vídeo. Os atalhos individuais mantêm a navegação anterior.
+
+O receptor verifica se a tela e o comando ainda pertencem ao mesmo
+vídeo, inclusive quando o emissor muda durante o pressionamento de
+**Voltar**. Ao parar, o app cancela novas tentativas de carregar a
+URL, libera a superfície e mantém o reprodutor disponível. A música, o
+espelhamento, as fotos e as aprovações têm controles próprios.
+
+O AirPlay libera a lista HLS e o canal reverso da sessão encerrada.
+A conexão pareada de controle ainda pode consultar a posição zerada e
+pedir outro vídeo. A limpeza é aplicada na thread HTTP somente à geração
+encerrada, preservando uma lista nova que ainda esteja sendo carregada.
+O teste nativo em ARM64 também revelou uma contagem de zeros indefinida
+em blocos completos de 16 bytes no llhttp. O patch do Vega trata esses
+blocos antes de chamar a instrução de contagem.
+
+O [guia do receptor](../vega/README.md#iniciar-o-receptor) explica como
+repetir os testes. Use `tools/test_vega_hub_url.py --local-stop` com e
+sem `--reverse-hls`. O teste exige rejeição dos comandos atrasados,
+nova reprodução e música na mesma porta. Em
+`tools/test_vega_receiver_hub.py`, o Cast V2 deve informar `IDLE`, o
+FCast deve zerar o relógio e o DLNA deve informar `NO_MEDIA_PRESENT`.
+Os testes com emissor sintético no simulador não medem a resposta de
+uma TV física a comandos do controle remoto ou de um celular.
+
 ## Espelhamento AirPlay em H.265
 
 No build 65, **Configurações → H.265 (HEVC)** fica desligado por padrão.

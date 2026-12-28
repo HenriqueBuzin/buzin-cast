@@ -102,6 +102,17 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
     release(protocol);
   }
 
+  function stopVideo(token: number): boolean {
+    // A delayed Back or touch for an old surface must never stop its replacement.
+    // Photos and music claim the hub without loading the shared video player.
+    if (closed || !foreground || pending.size || token !== generation ||
+        !source || source !== owner || (source === 'mirror' && !urlPlayback)) {
+      return false;
+    }
+    relinquish(source);
+    return true;
+  }
+
   function claim(protocol: HubProtocol, media?: 'url') {
     if (closed || !foreground || (owner === 'mirror' && !urlPlayback && protocol !== 'mirror')) {return false;}
     if (owner && owner !== protocol) {relinquish(owner);}
@@ -293,7 +304,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
         if (snapshot.state === 'error') {events.change(snapshot);}
       }
     } else if (!initialized && snapshot.state === 'error') {failStart();}
-  }, null, {component, onPlayingChange: value => {
+  }, null, {component, onStop: () => stopVideo(generation), onPlayingChange: value => {
     if (source) {channels.get(source)?.playing?.(value);}
   }});
 
@@ -325,6 +336,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
       approval(request.protocol, null);
     },
     setMusicForeground,
+    stopVideo,
     stop,
   };
 }

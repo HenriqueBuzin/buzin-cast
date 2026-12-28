@@ -1,5 +1,14 @@
 # Retomada — 28 de dezembro de 2026
 
+## Parada local do vídeo no Vega
+
+O receptor principal aceita **Parar vídeo**, **Voltar** e a tecla de mídia
+**Parar** para encerrar a URL ativa e receber outra transmissão. No VVD 2.0,
+AirPlay voltou a receber vídeo e música na mesma porta. Cast V2, FCast
+e DLNA voltaram à espera no mesmo processo. Passaram 226 testes Jest,
+TypeScript e lint sem avisos. Veja [Parar o vídeo e manter o receptor
+disponível](VEGA_HANDOFF.md#parar-o-vídeo-e-manter-o-receptor-disponível).
+
 ## H.265 no espelhamento do Vega
 
 O build 65 permite oferecer H.265 na próxima sessão quando a TV informa

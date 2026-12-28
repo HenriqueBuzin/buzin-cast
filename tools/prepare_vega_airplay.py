@@ -40,7 +40,7 @@ def prepare(destination=DESTINATION):
     patches.extend(ROOT / 'vega/patches' / name for name in (
         'uxplay-audio-session-end.patch', 'uxplay-audio-discovery.patch', 'uxplay-audio-dacp.patch',
         'uxplay-authenticated-handoff.patch', 'uxplay-hls-loopback.patch', 'uxplay-hub-video.patch',
-        'uxplay-mirror-codecs.patch',
+        'uxplay-mirror-codecs.patch', 'uxplay-llhttp-neon.patch',
     ))
     specification = {
         'upstreamCommit': REVISION,

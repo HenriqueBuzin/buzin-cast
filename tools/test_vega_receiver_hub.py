@@ -49,7 +49,7 @@ def serve_fixture(stack, hls):
             files['stream.m3u8'] = ((Path(folder) / 'stream.m3u8').read_bytes(), 'application/x-mpegURL')
     else:
         files = {'stream.mp4': (DEFAULT_MEDIA_FILE.read_bytes(), 'video/mp4')}
-    media = {f'/{protocol}/{name}': item for name, item in files.items() for protocol in ('fcast', 'castv2')}
+    media = {f'/{protocol}/{name}': item for name, item in files.items() for protocol in ('fcast', 'castv2', 'dlna')}
     fetched = set()
 
     class Media(BaseHTTPRequestHandler):
@@ -170,7 +170,25 @@ def connect_controllers(stack, ports, checks):
     return fcast, stream, cast
 
 
-def check_handoff(fcast, stream, cast, fetched, native_state, checks, hls):
+def dlna_transport(port, action, **values):
+    service = 'urn:schemas-upnp-org:service:AVTransport:1'
+    soap = 'http://schemas.xmlsoap.org/soap/envelope/'
+    root = ET.Element(f'{{{soap}}}Envelope')
+    request = ET.SubElement(ET.SubElement(root, f'{{{soap}}}Body'), f'{{{service}}}{action}')
+    ET.SubElement(request, 'InstanceID').text = '0'
+    for name, value in values.items():
+        ET.SubElement(request, name).text = value
+    with closing(http.client.HTTPConnection(HOST, port, timeout=5)) as client:
+        client.request('POST', '/ctl/avt', ET.tostring(root),
+                       {'Content-Type': 'text/xml', 'SOAPACTION': f'"{service}#{action}"'})
+        response = client.getresponse()
+        if response.status != 200:
+            raise RuntimeError(f'DLNA {action} returned {response.status}')
+        body = ET.fromstring(response.read()).find(f'{{{soap}}}Body')
+        return {node.tag: node.text for node in body[0]}
+
+
+def check_handoff(fcast, stream, cast, fetched, native_state, checks, hls, stop_video, dlna_port):
     filename, mime = ('stream.m3u8', 'application/x-mpegURL') if hls else ('stream.mp4', 'video/mp4')
 
     def verify_fetch(protocol):
@@ -212,6 +230,33 @@ def check_handoff(fcast, stream, cast, fetched, native_state, checks, hls):
     checks['castV2AfterPause'] = wait_for(cast_clock, lambda t: t > before + 0.6, 'continued Cast V2 playback')
     checks['nativeAfterPause'] = native_state('playing', before + 0.5)
 
+    # Stop only the current video. Both controller connections must remain
+    # usable, and the DLNA renderer must still be available on its original port.
+    stop_video()
+    idle = cast.command('media', transport, 'GET_STATUS')['status']
+    if not idle or idle[0]['mediaSessionId'] != session or idle[0]['playerState'] != 'IDLE':
+        raise RuntimeError('Cast V2 did not report the local stop')
+    checks['castV2Idle'] = True
+    send_fcast(fcast, 1, {'container': mime, 'url': base + '/fcast/' + filename})
+    expect_fcast(stream, 6, lambda body: body['state'] == 1 and body['time'] >= 0.5)
+    native_state('playing', 0.5)
+    send_fcast(fcast, 2)
+    native_state('paused')
+    stop_video()
+    expect_fcast(stream, 6, lambda body: body['state'] == 0 and body['time'] == 0)
+    send_fcast(fcast, 12)
+    expect_fcast(stream, 13)
+    checks['fcastStoppedFromPause'] = True
+    dlna_transport(dlna_port, 'SetAVTransportURI', CurrentURI=base + '/dlna/' + filename, CurrentURIMetaData='')
+    native_state('playing', 0.5)
+    verify_fetch('dlna')
+    if dlna_transport(dlna_port, 'GetTransportInfo')['CurrentTransportState'] != 'PLAYING':
+        raise RuntimeError('The active DLNA renderer did not report playback')
+    stop_video()
+    if dlna_transport(dlna_port, 'GetTransportInfo')['CurrentTransportState'] != 'NO_MEDIA_PRESENT':
+        raise RuntimeError('DLNA still owns the locally stopped video')
+    checks['dlnaReleased'] = True
+
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -219,6 +264,7 @@ def main():
     parser.add_argument('--vpkg', type=Path, required=True)
     parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--expect-os')
+    parser.add_argument('--media-stop', action='store_true', help='Exercise the system Stop key instead of Back during video')
     parser.add_argument('--media', choices=('auto', 'mp4', 'hls'), default='auto',
                         help='Use HLS on Vega OS 1.1/1.2 and MP4 elsewhere by default. HLS requires ffmpeg.')
     parser.add_argument('--output', type=Path, default=Path('build/vega-receiver-hub'))
@@ -273,6 +319,11 @@ def main():
                         lambda data: data.get('state') == state and data.get('seconds', 0) >= after,
                         f'native player {state} at or past {after} s')
 
+    def stop_video():
+        shell('inputd-cli', 'button_press', 'KEY_STOP' if args.media_stop else 'KEY_BACK')
+        if native_state('stopped')['seconds'] != 0:
+            raise RuntimeError('Stopped video did not clear the clock')
+
     try:
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', vega('exec', 'vda', 'devices'), re.M):
             raise RuntimeError('The requested VVD is not connected')
@@ -321,7 +372,9 @@ def main():
             check_dlna(ports['dlna'])
             checks['dlnaMediaRenderer'] = True
             controllers = connect_controllers(cleanup, ports, checks)
-            check_handoff(*controllers, fetched, native_state, checks, hls)
+            check_handoff(*controllers, fetched, native_state, checks, hls, stop_video, ports['dlna'])
+            checks['stopKey'] = 'stop' if args.media_stop else 'back'
+            check_airplay(ports['airplay'])
             if instance() != original or not expected <= listening_ports():
                 raise RuntimeError('Receiver process or listeners changed while testing the hub')
             checks['sameProcess'] = True
