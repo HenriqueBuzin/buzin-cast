@@ -260,10 +260,15 @@ Na raiz do repositório, com o VVD iniciado e o pacote compilado:
 
 ```sh
 python3 tools/test_vega.py --serial emulator-5554 \
-  --expect-os 2.0 \
+  --expect-os 2.0 --fullscreen \
   --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
   --output build/vega-media-checks
 ```
+
+Com `--fullscreen`, o teste pausa a amostra local, abre a tela cheia pelo
+controle e retrocede até o início. Depois de Voltar, exige a prévia pausada
+em zero e confere que o vídeo retoma e libera a sessão ao sair. Acrescente
+`--media-key` para pausar e retomar pela tecla de mídia do sistema.
 
 Para verificar um candidato no VVD 1.2, use o SDK 0.24 para iniciar o
 simulador e rodar o teste com `--expect-os 1.2`. Passe `--edition deat`

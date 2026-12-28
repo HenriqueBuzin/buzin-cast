@@ -16,6 +16,7 @@ def main():
     parser.add_argument("--edition", choices=("general", "deat"), default="general")
     parser.add_argument("--expect-os", help="Versão esperada do Vega OS no VVD, por exemplo 1.2")
     parser.add_argument("--media-key", action="store_true", help="Pausa e retoma a amostra com a tecla de mídia do sistema")
+    parser.add_argument("--fullscreen", action="store_true", help="Verifica tela cheia, retrocesso e Voltar com o vídeo local")
     parser.add_argument("--output", type=Path, default=Path("build/vega-checks"))
     args = parser.parse_args()
     if not re.fullmatch(r"emulator-\d+", args.serial):
@@ -163,8 +164,22 @@ def main():
         held = playback()
         if held["state"] != "paused" or abs(held["seconds"] - paused["seconds"]) > 0.25:
             raise RuntimeError(f"Pausa não manteve o relógio: {paused}, {held}")
+        resume_from = held["seconds"]
+        if args.fullscreen:
+            # The local sample lasts eight seconds. Rewind from Pause in
+            # fullscreen should clamp to the beginning and keep it paused.
+            for key in ("RIGHT", "RIGHT", "ENTER", "LEFT", "ENTER"):
+                shell("inputd-cli", "button_press", "KEY_" + key)
+            rewound = wait_playback(lambda value: value["state"] == "paused" and value["seconds"] < 0.25)
+            shell("inputd-cli", "button_press", "KEY_BACK")
+            time.sleep(0.5)
+            preview = playback()
+            if preview["state"] != "paused" or abs(preview["seconds"] - rewound["seconds"]) > 0.25:
+                raise RuntimeError(f"Voltar não preservou a prévia pausada: {preview}")
+            resume_from = preview["seconds"]
+            report["checks"]["localFullscreen"] = {"rewound": rewound, "preview": preview}
         shell("inputd-cli", "button_press", toggle)
-        resumed = wait_playback(lambda value: value["state"] == "playing" and value["seconds"] > held["seconds"] + 0.3)
+        resumed = wait_playback(lambda value: value["state"] == "playing" and value["seconds"] > resume_from + 0.3)
         shell("inputd-cli", "button_press", "KEY_BACK")
         released = wait_playback(lambda value: value["state"] == "released")
         report["checks"]["localPlayback"] = {
