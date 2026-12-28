@@ -53,6 +53,22 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertIn((BASE + "ReceiverIntegrationTest",
                     "fcastIdleListenerAcceptsAfterTimeoutAndReleasesItsPortOnShutdown"), selected)
 
+    def test_real_egl_and_device_capability_boundary_methods_stay_in_focused_profiles(self):
+        for profile in ("standard", "graphics"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "VideoPipelineContractTest")
+            _, selected = contract_selection("VideoPipelineContractTest",
+                (SOURCES / "VideoPipelineContractTest.kt").read_text(), prefix)
+            for method in ("pipelineLifecycleRealEglAllocationFailuresRetireAndPermitAPixelProducingRetry",
+                           "pipelineLifecycleClosingAnUnboundEglCorePreservesTheCurrentContext",
+                           "aFailedEglStartupCanBeRetriedWithoutKeepingAnInputSurface"):
+                self.assertIn((BASE + "VideoPipelineContractTest", method), selected)
+        for profile in ("standard", "compat"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ExperienceProfilesContractTest")
+            _, selected = contract_selection("ExperienceProfilesContractTest",
+                (SOURCES / "ExperienceProfilesContractTest.kt").read_text(), prefix)
+            self.assertIn((BASE + "ExperienceProfilesContractTest",
+                "unavailableAndNonVideoCapabilityEntriesDoNotHideARealAvcDecoder"), selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

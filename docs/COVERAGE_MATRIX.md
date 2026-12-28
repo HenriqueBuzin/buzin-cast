@@ -5143,3 +5143,88 @@ unfinished methods (314/328 selected). The Android percent is therefore
 sealed coverage certificate. The local automation suite passes 114/114;
 the edited workflow parses, and the new Android code requires hosted
 build and execution.
+
+### Confirmed API22/25/31 recovery and real EGL/capability allocation boundaries
+
+The following diagnostic artifacts from workflow 52292278035 on
+`b74ab0d9a0c0bd07d02dd56232c1424ac4c884fe` were independently downloaded,
+SHA-256 checked and verified against their selected instrumentation counts:
+
+| API | Successful / selected | Artifact and SHA-256 |
+|---|---:|---|
+| 22 compat | 60/60 | 18050655254 / `58cf44558a0a0fde59ddf49bbece66ee9777cd4ed059e0300d5d45b1d8f84f34` |
+| 25 normal | 174/174 | 18048972955 / `3b4a59953d1d5db307d50cac136513ba60ab031e109b11da83a037d475ec649f` |
+| 31 normal | 45/45 | 18050365707 / `88c8d5f4092b1436eebf3d507094309163e928aaff6adfec4b6561dadb959116` |
+
+The API22 receiver-name rebind passed, including actual IME Done focus
+transfer, and all new display, network and legacy download-publication
+methods passed. API25's seven new boundary methods passed; API31
+passed all 22 actual video methods and all 23 non-video methods.
+This validates the earlier source revision only. API32 and API37 were
+still running, and the latest foreground-window/FCast follow-up has not
+yet been measured.
+
+The API22 report is still a **partial diagnostic** (60 selected methods,
+ordinary JVM module unit tests, no native unit executable). Nevertheless
+it provides real evidence for every one of the seven missing branch
+outcomes in the latest historical compat native report (17955110088).
+The two mapped native sources have identical contents in the compared
+source revisions; these are individual LLVM execution counts at
+unchanged source coordinates, NOT a merge of different compiled builds.
+
+| Native source coordinate | Previously missed outcome(s) | API22 observed true/false |
+|---|---|---:|
+| android_dnssd_shim.c:320:29–33 | false | 15 / 10 |
+| android_dnssd_shim.c:320:37–40 | false | 10 / 5 |
+| android_dnssd_shim.c:320:61–64 | both | 5 / 5 |
+| audio_decoder.h:443:9–44 | true (pre-23 branch) | 12 / 0 |
+| audio_decoder.h:447:13–43 | both (old decoder selection) | 2 / 10 |
+
+Thus both legacy-only sides and the compressed-codec DNS-SD decisions
+have now executed on the appropriate Android runtime. The false side of
+the pre-23 branch is already in the historical full compat report
+(15 executions). Current certification must still obtain all required
+matching replays, including the regional compatibility edition; do not
+combine these partial reports into a coverage certificate.
+
+The partial API22 measurements are 21,144/89,954 JVM instructions,
+1,395/6,199 branches, 2,132/9,002 lines, 1,225/5,396 complexity points,
+665/2,494 methods, 113/327 classes; native 411/918 branches, 130/204
+functions, 131/206 instantiations, 1,017/1,754 lines, 52/171 MC/DC
+conditions and 737/1,510 regions. These are not new full-edition
+percentages. The earlier sealed run for `16e38e8` (52290263121) has
+passed APK validation and all four variant seals and is running the
+28-replay matrix; it does not include these later source changes.
+
+The production EGL initialization previously ignored several actual
+EGL failure statuses and could leave a partially initialized display or
+context behind when the constructor itself threw. The initialization
+now validates display, initialization, config selection, context,
+pbuffer and make-current results. Resources already acquired are
+retired on failure, with idempotent retirement and without unbinding
+a different current context. Two real Android contracts request three
+impossible allocation configurations in succession and verify each
+failure stage, successful retry and exact GPU green pixel; and switch
+between two real contexts, close the non-current one and require the
+remaining context to render an exact red pixel. The existing pipeline
+startup failure/retry contract now also uses an actual impossible EGL
+config rather than a synthetic constructor exception.
+
+DeviceCapabilityProbe now treats each platform codec record
+independently, including MIME/encoder inspection, capability-query errors
+and absent video capabilities. A stale entry must not hide later usable
+real AVC codecs. The new Android contract obtains a real AVC decoder,
+triggers an actual unsupported capability query, supplies a real
+non-video capability record, and verifies the next usable decoder's
+precise supported modes and latency flag. It also verifies an inventory
+with no usable video capabilities advertises no modes. The focused
+API22 cohort includes this new contract and the existing unavailable
+inventory and real AVC capability/profile tests.
+
+The focused selections are now 186 API25, 66 API22, 47 each API31/32
+and 21 API37 methods. All 115 local coverage-automation regressions
+pass, including a new check requiring the real EGL and capability
+boundary methods in their intended platform profiles. Workflow YAML
+parses; hosted compilation and actual execution of these newest
+Android contracts are still pending. The strict 48-metric and 28-replay
+gates are unchanged.

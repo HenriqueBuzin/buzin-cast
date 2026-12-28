@@ -1,6 +1,7 @@
 package io.github.jqssun.airplay
 
 import android.content.Context
+import android.media.MediaCodecInfo
 import android.media.MediaCodecList
 import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
@@ -81,6 +82,45 @@ class ExperienceProfilesContractTest {
         assertEquals(expected, DeviceCapabilityProbe.read { otherCodecs })
         assertEquals(expected, DeviceCapabilityProbe.read { emptyArray() })
         assertEquals(expected, DeviceCapabilityProbe.read { error("Codec service unavailable") })
+    }
+
+    @Test fun unavailableAndNonVideoCapabilityEntriesDoNotHideARealAvcDecoder() {
+        val inventory = MediaCodecList(MediaCodecList.ALL_CODECS).codecInfos
+        val dimensions = listOf(VideoMode(1280, 720, 30), VideoMode(1280, 720, 60),
+            VideoMode(1920, 1080, 30), VideoMode(1920, 1080, 60))
+        val decoder = inventory.first { codec ->
+            !codec.isEncoder && codec.supportedTypes.any { it.equals("video/avc", true) } &&
+                runCatching {
+                    val video = requireNotNull(codec.getCapabilitiesForType("video/avc").videoCapabilities)
+                    dimensions.any { video.areSizeAndRateSupported(it.width, it.height, it.fps.toDouble()) }
+                }.getOrDefault(false)
+        }
+        assertThrows(IllegalArgumentException::class.java) { decoder.getCapabilitiesForType("video/x-buzin-unavailable") }
+        val actual = decoder.getCapabilitiesForType("video/avc")
+        val video = requireNotNull(actual.videoCapabilities)
+        val nonVideo = inventory.asSequence()
+            .flatMap { codec -> codec.supportedTypes.asSequence().filter { it.startsWith("audio/") }.map { codec to it } }
+            .mapNotNull { (codec, mime) -> runCatching { codec.getCapabilitiesForType(mime) }.getOrNull() }
+            .first { it.videoCapabilities == null }
+        val expected = DeviceCapabilities(dimensions.filter { video.areSizeAndRateSupported(it.width, it.height, it.fps.toDouble()) }.toSet(),
+            Build.VERSION.SDK_INT >= 30 && actual.isFeatureSupported("low-latency"))
+        assertFalse(expected.modes.isEmpty())
+        val requests = mutableListOf<MediaCodecInfo>()
+        val observed = DeviceCapabilityProbe.read(
+            codecInventory = { arrayOf(decoder, decoder, decoder) },
+            readCapabilities = { codec ->
+                requests += codec
+                when (requests.size) {
+                    1 -> codec.getCapabilitiesForType("video/x-buzin-unavailable")
+                    2 -> nonVideo
+                    else -> actual
+                }
+            },
+        )
+        assertEquals("Every real inventory entry must be inspected independently", 3, requests.size)
+        assertEquals(expected, observed)
+        assertEquals(DeviceCapabilities(emptySet(), false), DeviceCapabilityProbe.read(
+            codecInventory = { arrayOf(decoder) }, readCapabilities = { nonVideo }))
     }
 
     @Test fun implicitProfileUsesTheAvcModesAdvertisedByAndroid() {

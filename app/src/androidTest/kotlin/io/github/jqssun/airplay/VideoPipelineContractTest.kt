@@ -71,11 +71,71 @@ class VideoPipelineContractTest {
         }
     }
 
+    @Test fun pipelineLifecycleRealEglAllocationFailuresRetireAndPermitAPixelProducingRetry() {
+        // Use the platform EGL allocator and deliberately impossible requests
+        // at three successive allocation stages. No synthetic EGL handles.
+        val requests = listOf(
+            EglCore.Request(redSize = Int.MAX_VALUE) to "EGL config",
+            EglCore.Request(contextVersion = 99) to "EGL context",
+            EglCore.Request(pbufferWidth = -1) to "EGL pbuffer",
+        )
+        for ((request, stage) in requests) {
+            assertEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
+            val failure = assertThrows(IllegalStateException::class.java) { EglCore(request).use {} }
+            assertTrue("Wrong allocation stage: ${failure.message}", failure.message.orEmpty().startsWith(stage))
+            assertEquals("Failed EGL construction retained a current context", EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
+            assertEquals(EGL14.EGL_NO_SURFACE, EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
+
+            val recovered = EglCore()
+            try {
+                assertNotEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
+                assertNotEquals(EGL14.EGL_NO_SURFACE, EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
+                GLES20.glViewport(0, 0, 1, 1)
+                GLES20.glClearColor(0f, 1f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                val pixel = ByteBuffer.allocateDirect(4)
+                GLES20.glReadPixels(0, 0, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+                assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+                assertEquals(listOf(0, 255, 0), (0..2).map { pixel.get(it).toInt() and 255 })
+            } finally {
+                recovered.close()
+                recovered.close() // Retirement must be idempotent.
+            }
+            assertEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
+            assertEquals(EGL14.EGL_NO_SURFACE, EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
+        }
+    }
+
+    @Test fun pipelineLifecycleClosingAnUnboundEglCorePreservesTheCurrentContext() {
+        EglCore().use { first ->
+            val originalContext = EGL14.eglGetCurrentContext()
+            val originalSurface = EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW)
+            val second = EglCore()
+            try {
+                assertNotEquals(originalContext, EGL14.eglGetCurrentContext())
+                assertTrue(first.makeCurrent())
+                second.close()
+                assertEquals("Closing a non-current EGL core unbound a different context", originalContext, EGL14.eglGetCurrentContext())
+                assertEquals(originalSurface, EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
+                GLES20.glViewport(0, 0, 1, 1)
+                GLES20.glClearColor(1f, 0f, 0f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+                val pixel = ByteBuffer.allocateDirect(4)
+                GLES20.glReadPixels(0, 0, 1, 1, GLES20.GL_RGBA, GLES20.GL_UNSIGNED_BYTE, pixel)
+                assertEquals(GLES20.GL_NO_ERROR, GLES20.glGetError())
+                assertEquals(listOf(255, 0, 0), (0..2).map { pixel.get(it).toInt() and 255 })
+            } finally {
+                second.close()
+            }
+        }
+        assertEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
+    }
+
     @Test fun aFailedEglStartupCanBeRetriedWithoutKeepingAnInputSurface() {
         val attempts = AtomicInteger()
         val recovering = VideoPipeline {
-            check(attempts.incrementAndGet() > 1) { "Initial EGL configuration unavailable" }
-            EglCore()
+            if (attempts.incrementAndGet() == 1) EglCore(EglCore.Request(redSize = Int.MAX_VALUE))
+            else EglCore()
         }
         try {
             recovering.start()

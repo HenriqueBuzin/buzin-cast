@@ -7,32 +7,59 @@ import android.opengl.EGLDisplay
 import android.opengl.EGLSurface
 import android.view.Surface
 
-class EglCore : AutoCloseable {
+class EglCore internal constructor(request: Request) : AutoCloseable {
+
+    // A request is internal so the failure contracts can exercise the actual
+    // platform EGL allocator instead of substituting a fake context.
+    internal class Request(
+        val redSize: Int = 8,
+        val contextVersion: Int = 2,
+        val pbufferWidth: Int = 1,
+    )
+
+    constructor() : this(Request())
 
     private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val config: EGLConfig
-    private val context: EGLContext
-    private val pbuffer: EGLSurface
+    private var context: EGLContext = EGL14.EGL_NO_CONTEXT
+    private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
+    private var initialized = false
 
     init {
-        EGL14.eglInitialize(display, IntArray(2), 0, IntArray(2), 1)
-        val attribs = intArrayOf(
-            EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
-            EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
-            EGL14.EGL_RED_SIZE, 8, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
-            EGL14.EGL_NONE
-        )
-        val configs = arrayOfNulls<EGLConfig>(1)
-        EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, IntArray(1), 0)
-        config = configs[0] ?: error("no egl config")
-        context = EGL14.eglCreateContext(
-            display, config, EGL14.EGL_NO_CONTEXT,
-            intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0
-        )
-        pbuffer = EGL14.eglCreatePbufferSurface(
-            display, config, intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
-        )
-        makeCurrent()
+        try {
+            check(display != EGL14.EGL_NO_DISPLAY) { "EGL display: ${EGL14.eglGetError()}" }
+            check(EGL14.eglInitialize(display, IntArray(1), 0, IntArray(1), 0)) {
+                "EGL initialization: ${EGL14.eglGetError()}"
+            }
+            initialized = true
+            val attribs = intArrayOf(
+                EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
+                EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
+                EGL14.EGL_RED_SIZE, request.redSize, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+                EGL14.EGL_NONE
+            )
+            val configs = arrayOfNulls<EGLConfig>(1)
+            val count = IntArray(1)
+            check(EGL14.eglChooseConfig(display, attribs, 0, configs, 0, 1, count, 0)) {
+                "EGL config selection: ${EGL14.eglGetError()}"
+            }
+            config = configs[0] ?: error("EGL config unavailable")
+            context = EGL14.eglCreateContext(
+                display, config, EGL14.EGL_NO_CONTEXT,
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, request.contextVersion, EGL14.EGL_NONE), 0
+            )
+            check(context != EGL14.EGL_NO_CONTEXT) { "EGL context: ${EGL14.eglGetError()}" }
+            pbuffer = EGL14.eglCreatePbufferSurface(
+                display, config, intArrayOf(EGL14.EGL_WIDTH, request.pbufferWidth, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
+            )
+            check(pbuffer != EGL14.EGL_NO_SURFACE) { "EGL pbuffer: ${EGL14.eglGetError()}" }
+            check(makeCurrent()) { "EGL make current: ${EGL14.eglGetError()}" }
+        } catch (failure: Throwable) {
+            // The constructor has not returned, so no caller owns the
+            // partially initialized resources. Retire them before propagating.
+            try { close() } catch (cleanup: Throwable) { failure.addSuppressed(cleanup) }
+            throw failure
+        }
     }
 
     fun makeCurrent(surface: EGLSurface = pbuffer) = EGL14.eglMakeCurrent(display, surface, surface, context)
@@ -51,9 +78,17 @@ class EglCore : AutoCloseable {
     }
 
     override fun close() {
-        EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
-        EGL14.eglDestroySurface(display, pbuffer)
-        EGL14.eglDestroyContext(display, context)
+        if (!initialized) return
+        initialized = false
+        // If allocation failed before binding our context, do not unbind
+        // another context that already belongs to the caller's thread.
+        if (context != EGL14.EGL_NO_CONTEXT && EGL14.eglGetCurrentContext() == context) {
+            EGL14.eglMakeCurrent(display, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_SURFACE, EGL14.EGL_NO_CONTEXT)
+        }
+        if (pbuffer != EGL14.EGL_NO_SURFACE) EGL14.eglDestroySurface(display, pbuffer)
+        if (context != EGL14.EGL_NO_CONTEXT) EGL14.eglDestroyContext(display, context)
         EGL14.eglTerminate(display)
+        pbuffer = EGL14.EGL_NO_SURFACE
+        context = EGL14.EGL_NO_CONTEXT
     }
 }
