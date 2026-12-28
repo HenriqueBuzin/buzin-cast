@@ -61,8 +61,7 @@ function fcast(opcode = 1) {
   jest.advanceTimersByTime(50);
 }
 
-function airplay(kind: string, value = 0) {
-  const url = 'http://127.0.0.1:9999/' + 'a'.repeat(64) + '.mp4';
+function airplay(kind: string, value = 0, url = 'http://127.0.0.1:9999/' + 'a'.repeat(64) + '.mp4') {
   jest.mocked(Network.pollAirPlayCommand).mockReturnValueOnce(JSON.stringify({kind, value, url}));
   jest.advanceTimersByTime(50);
 }
@@ -335,7 +334,7 @@ test('voltar e sair antes da abertura das portas invalida inicializações e con
   expect(jest.getTimerCount()).toBe(0);
 });
 
-test.each(['mirror', 'music'])('encerrar a música com %s no Home interrompe a leitura da fila imediatamente', async kind => {
+test.each(['mirror', 'music', 'play'])('encerrar a música com %s no Home interrompe a leitura da fila imediatamente', async kind => {
   const {hub, connect, events, session} = setup();
   await connect();
   airplay('music', 1);
@@ -349,7 +348,7 @@ test.each(['mirror', 'music'])('encerrar a música com %s no Home interrompe a l
   expect(jest.getTimerCount()).toBe(0);
 });
 
-test.each(['mirror', 'music'])('comando %s que encerra a música em segundo plano não reocupa a tela', async kind => {
+test.each(['mirror', 'music', 'play'])('comando %s que encerra a música em segundo plano não reocupa a tela', async kind => {
   const {hub, connect, events, session} = setup();
   await connect();
   airplay('music', 1);
@@ -386,5 +385,148 @@ test.each(['stopFCast', 'setAirPlayAudioForeground'] as const)('falha em %s ence
   expect(Network.stopDlna).toHaveBeenCalledTimes(1);
   expect(Network.stopCastV2).toHaveBeenCalledTimes(1);
   expect(hub.setMusicForeground(true)).toBe(false);
+  expect(jest.getTimerCount()).toBe(0);
+});
+
+
+test('a URL AirPlay compartilha o receptor, a posição, a velocidade, o volume e os controles', async () => {
+  const {hub, connect, events, session, player, state} = setup();
+  await connect();
+  const url = 'https://example.invalid/video.mp4';
+  airplay('volume', 0.4);
+  airplay('play', 1.5, url);
+  expect(events.active).toHaveBeenLastCalledWith('airplay');
+  expect(session.load).toHaveBeenCalledWith({url, position: 1.5, speed: 1, headers: {}});
+  expect(session.setVolume).toHaveBeenLastCalledWith(0.4);
+  expect(hub.getDownloadUrl()).toBe('');
+  expect(hub.setMusicForeground(false)).toBe(false);
+  player.playbackRate = 1.25;
+  state({state: 'playing', seconds: 2});
+  expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(2, 30, 1.25, true);
+  expect(hub.getDownloadUrl()).toBe(url);
+  player.duration = Infinity;
+  expect(hub.getDownloadUrl()).toBe('');
+  player.duration = 30;
+  airplay('pin', 57);
+  expect(events.pin).toHaveBeenLastCalledWith('0057');
+  airplay('stop');
+  airplay('music', 0);
+  expect(events.active).toHaveBeenLastCalledWith('airplay');
+  expect(session.clearSource).not.toHaveBeenCalled();
+  airplay('volume', 0.3);
+  expect(session.setVolume).toHaveBeenLastCalledWith(0.3);
+  airplay('seek', 13);
+  airplay('rate', 0);
+  expect(session.seek).toHaveBeenCalledWith(13);
+  expect(session.setPlaying).toHaveBeenLastCalledWith(false);
+  state({state: 'paused', seconds: 13});
+  expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(13, 30, 0, true);
+  airplay('rate', 1.5);
+  expect(session.setSpeed).toHaveBeenLastCalledWith(1.5);
+  expect(session.setPlaying).toHaveBeenLastCalledWith(true);
+  hub.togglePause();
+  hub.playbackControls?.seekFromControls(-10, true);
+  expect(session.togglePause).toHaveBeenCalledTimes(1);
+  expect(session.seekFromControls).toHaveBeenCalledWith(-10, true);
+  airplay('urlStop');
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  expect(hub.getDownloadUrl()).toBe('');
+  expect(hub.playbackControls).toBeUndefined();
+  expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
+  expect(Network.startAirPlayCombined).toHaveBeenCalledTimes(1);
+  expect(createPlaybackSession).toHaveBeenCalledTimes(1);
+  hub.stop();
+});
+
+test('HLS usa o player adaptativo no Vega 1.x e os comandos de URL não controlam o próximo espelho', async () => {
+  jest.mocked(Network.getVegaOsVersion).mockReturnValueOnce('1.2');
+  const {hub, connect, events, state, session} = setup();
+  await connect();
+  const url = 'http://127.0.0.1:9111/media.m3u8?playlist=1';
+  airplay('mirror');
+  airplay('play', 4, url);
+  expect(session.load).toHaveBeenLastCalledWith({url, mimeType: 'application/x-mpegURL', headers: {}, position: 4, speed: 1});
+  state({state: 'playing', seconds: 4});
+  const stale = hub.playbackControls;
+  expect(stale).toBeDefined();
+  const token = events.ready.mock.calls.at(-1)![0];
+  hub.attachSurface(token, 'old');
+  airplay('mirror');
+  expect(session.load).toHaveBeenLastCalledWith(expect.objectContaining({liveMirror: true, readMirrorPlayback: expect.any(Function)}));
+  expect(session.detachSurface).toHaveBeenCalledWith('old');
+  hub.attachSurface(token, 'stale');
+  expect(session.attachSurface).toHaveBeenCalledTimes(1);
+  state({state: 'playing', seconds: 1});
+  expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
+  expect(hub.playbackControls).toBeUndefined();
+  expect(hub.getDownloadUrl()).toBe('');
+  stale?.seekFromControls(12);
+  stale?.setSpeed(2);
+  hub.togglePause();
+  airplay('urlStop');
+  airplay('seek', 5);
+  airplay('rate', 1.5);
+  expect(events.active).toHaveBeenLastCalledWith('mirror');
+  expect(session.seekFromControls).not.toHaveBeenCalled();
+  expect(session.togglePause).not.toHaveBeenCalled();
+  expect(session.seek).not.toHaveBeenCalled();
+  expect(session.setPlaying).not.toHaveBeenCalled();
+  expect(session.setSpeed).not.toHaveBeenCalled();
+  airplay('stop');
+  expect(events.active).toHaveBeenLastCalledWith(null);
+  hub.stop();
+});
+
+test('só uma URL válida assume a tela e devolve o controle a outro vídeo ou à música', async () => {
+  const {hub, connect, events, session} = setup();
+  await connect();
+  const url = 'https://example.invalid/clip.mp4';
+  fcast();
+  airplay('play', 0, 'file:///data/local.mp4');
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  expect(session.load).toHaveBeenCalledTimes(1);
+  airplay('play', 0, url);
+  expect(events.active).toHaveBeenLastCalledWith('airplay');
+  airplay('play', 0, url);
+  expect(session.load).toHaveBeenCalledTimes(2);
+  const next = 'https://example.invalid/next.mp4';
+  airplay('play', 2, next);
+  expect(session.load).toHaveBeenCalledTimes(3);
+  expect(session.load).toHaveBeenLastCalledWith(expect.objectContaining({url: next, position: 2}));
+  jest.advanceTimersByTime(500);
+  fcast();
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  expect(hub.getDownloadUrl()).toBe('');
+  airplay('urlStop');
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  airplay('play', 0, url);
+  airplay('music', 1);
+  airplay('urlStop');
+  expect(events.music).toHaveBeenLastCalledWith(expect.any(Number));
+  expect(hub.getDownloadUrl()).toBe('');
+  expect(hub.setMusicForeground(false)).toBe(true);
+  expect(hub.setMusicForeground(true)).toBe(true);
+  airplay('play', 0, url);
+  expect(events.music).toHaveBeenLastCalledWith(null);
+  expect(events.active).toHaveBeenLastCalledWith('airplay');
+  expect(hub.setMusicForeground(false)).toBe(false);
+  expect(Network.stopAirPlayUrl).not.toHaveBeenCalled();
+  hub.stop();
+});
+
+test('erro na comunicação com o emissor encerra AirPlay e preserva os outros receptores', async () => {
+  const {hub, connect, events, session} = setup();
+  await connect();
+  airplay('play', 0, 'https://example.invalid/clip.mp4');
+  jest.mocked(Network.updateAirPlayState).mockImplementationOnce(() => {throw new Error('closed');});
+  jest.advanceTimersByTime(250);
+  expect(Network.stopAirPlayUrl).toHaveBeenCalledTimes(1);
+  expect(events.status).toHaveBeenLastCalledWith(expect.objectContaining({mirror: 'failed', fcast: 'ready'}));
+  expect(hub.getDownloadUrl()).toBe('');
+  expect(hub.playbackControls).toBeUndefined();
+  fcast();
+  expect(events.active).toHaveBeenLastCalledWith('fcast');
+  expect(session.stop).not.toHaveBeenCalled();
+  hub.stop();
   expect(jest.getTimerCount()).toBe(0);
 });

@@ -348,6 +348,7 @@ std::string BuzinNetwork::pollAirPlayCommand() {
     const char* kind = nullptr;
     switch (event.kind) {
       case AirPlayEvent::Kind::PlayUrl: kind = "play"; break;
+      case AirPlayEvent::Kind::UrlStop: kind = "urlStop"; break;
       case AirPlayEvent::Kind::MirrorUrl: kind = "mirror"; break;
       case AirPlayEvent::Kind::Seek: kind = "seek"; break;
       case AirPlayEvent::Kind::Rate: kind = "rate"; break;

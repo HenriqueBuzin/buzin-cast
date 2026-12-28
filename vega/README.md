@@ -6,9 +6,14 @@ Identidade geral `com.buzincast.tv`, com logo e ícone aprovados.
 
 ## Iniciar o receptor
 
-Em **Receber → Iniciar · Buzin Cast**, a TV recebe música e espelhamento
-AirPlay com o mesmo nome, porta e PIN. No dispositivo de origem, selecione
-a TV na saída de áudio ou em **Espelhar a Tela**. Durante a música, a TV
+Em **Receber → Iniciar · Buzin Cast**, a TV recebe música, espelhamento
+e vídeos por link via AirPlay com o mesmo nome, porta e PIN. Selecione
+a TV na saída de áudio, no player de vídeo ou em **Espelhar a Tela**.
+O vídeo por link oferece pausa, busca e velocidade de reprodução. Quando
+há legendas compatíveis, você pode selecioná-las na TV. Ao parar o
+vídeo pelo emissor, a TV volta a aguardar uma transmissão.
+
+Durante a música, a TV
 mostra a faixa, a capa e o progresso quando o emissor envia esses dados.
 O progresso acompanha o relógio da reprodução entre as atualizações do emissor.
 **Volume do app** ajusta só a música no Buzin Cast. Se o aparelho de origem
@@ -36,7 +41,7 @@ A seleção fica salva neste dispositivo e vale a partir da próxima sessão.
 Se a inicialização automática estiver ligada, abrir o app inicia também os
 protocolos selecionados. A retomada de áudio em segundo plano tem prioridade.
 
-O PIN do AirPlay protege a música e o espelhamento nessa tela. DLNA, FCast
+O PIN do AirPlay protege a música, o vídeo por link e o espelhamento nessa tela. DLNA, FCast
 e Cast V2 têm controles de acesso próprios. Use uma rede de confiança
 e habilite a aprovação de conexões para decidir quais emissores podem
 conectar. O app identifica cada pedido pelo protocolo e pelo emissor.
@@ -48,21 +53,25 @@ Música e espelhamento AirPlay em andamento têm prioridade. A consulta de um
 dispositivo à TV e a exibição do PIN não interrompem um vídeo.
 
 Os atalhos individuais continuam disponíveis. Para aguardar uma conexão
-de áudio em segundo plano, usar AirPlay por URL ou receber uma Retransmissão Buzin, use o atalho
+de áudio em segundo plano ou receber uma Retransmissão Buzin, use o atalho
 correspondente em **Receber**. A edição DE/AT não oferece gravação.
+O atalho **AirPlay por URL** aceita conexão manual sem PIN e sem anúncio
+na rede. Use o receptor principal para exigir pareamento.
 
 Para conferir a sessão conjunta em um VVD isolado, execute os comandos
-na raiz do projeto. Os dois últimos testes usam Appium com o driver Kepler.
+na raiz do projeto. A partir do teste de toque, use Appium com o driver Kepler.
 Inclua a pasta de `vda` no PATH do servidor e desative o registro das respostas
-para manter o PIN em memória. O último teste requer o pacote Python
-`cryptography`. Para a edição DE/AT, passe o pacote regional e acrescente
-`--edition deat` aos três comandos.
+para manter o PIN em memória. Os testes com pareamento requerem o pacote Python
+`cryptography`. Instale FFmpeg para os testes de HLS. Para a edição DE/AT,
+passe o pacote regional e acrescente `--edition deat` aos comandos.
 
 ```sh
 VPKG=vega/build/aarch64-release/buzincast_aarch64.vpkg
 python3 tools/test_vega_receiver_hub.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
 python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --receivers
 python3 tools/test_vega_hub_audio.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
+python3 tools/test_vega_hub_url.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
+python3 tools/test_vega_hub_url.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --reverse-hls --output build/vega-hub-reverse
 ```
 
 O teste conjunto verifica os quatro serviços no mesmo processo, a troca
@@ -79,6 +88,12 @@ Com o mesmo emissor de teste, acrescente `--volume` para verificar arrasto,
 foco nas setas, ajustes sucessivos com confirmação, recusa e recuperação.
 Use `--background` para conferir a pausa dos protocolos opcionais, a
 tecla Reproduzir/Pausar fora do app e a retomada da mesma sessão na volta.
+
+O teste de vídeo usa MP4 direto no 2.0 e HLS direto no 1.x. Confere a troca
+de vídeo e a remoção da fila. Com `--reverse-hls`, o emissor entrega as
+listas HLS pelo canal de retorno. Os dois cenários comparam a posição
+informada ao emissor com a do player e verificam a volta à música na
+mesma porta. Ainda falta validar o pareamento com iPhone e Mac reais.
 
 Para conferir o envio de pacotes e o relógio
 do reprodutor nativo, execute `tools/test_vega_msse.py` com `--rtp` e o
@@ -134,7 +149,7 @@ FCast e Cast V2 quando a rede volta. A escolha é salva para a próxima
 vez que o app abrir.
 
 AirPlay por URL passou no VVD ARM64 com MP4 HTTP, posição inicial, relógio
-avançando, pausa, busca, retomada, Stop e liberação ao Voltar. É ativado em
+avançando, pausa, busca, retomada, Stop e liberação ao Voltar. O atalho individual fica em
 **Receber → AirPlay por URL**, por conexão manual em porta dinâmica,
 sem descoberta ou PIN. O modo também reproduz HLS sob demanda quando o
 emissor entrega as playlists pelo canal reverso do AirPlay. A validação

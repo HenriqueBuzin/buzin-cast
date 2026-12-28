@@ -1,5 +1,48 @@
 # Retomada no Mac — paridade entre Vega OS e Fire OS
 
+## Vídeo AirPlay no receptor principal
+
+**Receber → Iniciar · Buzin Cast** anuncia vídeo por URL na mesma porta de
+música e espelhamento. O PIN vale para as três formas de transmissão. Cada
+conexão de controle e de retorno passa pelo pareamento. As listas HLS
+entregues pelo canal reverso ficam acessíveis ao player local por um
+caminho aleatório que muda a cada lista. Os comandos de um vídeo anterior
+não controlam a música nem o espelho. A opção **Permitir nova conexão**
+continua valendo na troca de remetente.
+
+O receptor usa o player compartilhado e mostra os controles de vídeo,
+incluindo legendas. A edição geral também pode baixar um vídeo sob demanda.
+A gravação de espelhamento fica fora desse modo. O atalho individual
+**AirPlay por URL** continua manual, sem PIN ou descoberta.
+
+Para repetir no simulador, siga os [testes do receptor](../vega/README.md#iniciar-o-receptor).
+O teste `tools/test_vega_hub_url.py` reproduz o MP4 de demonstração no 2.0.
+Nos sistemas 1.x, o FFmpeg empacota a mesma amostra em HLS. O teste
+troca a URL sem trocar a sessão, para o vídeo e remove outro da fila.
+Com `--reverse-hls`, o emissor envia as listas principal e de variante
+pelo canal de retorno. Após a parada, outra conexão pareada consegue
+assumir o canal mesmo que o cliente anterior ainda mantenha o socket.
+O teste compara pausa, busca e retomada no player e no emissor,
+verifica a rejeição de comandos sem PIN e de outra sessão e negocia
+música na mesma porta antes de sair com Voltar.
+
+No build 63, os 12 cenários passaram em simuladores ARM64. As duas edições
+executaram os dois testes em cada uma das versões 1.1, 1.2 e 2.0. No
+simulador 2.0, a edição geral passou também em
+`tools/test_vega_hub_audio.py --volume --background` com o emissor DACP de
+teste e em `tools/test_vega_receiver_hub.py` com os quatro serviços.
+Houve falhas intermitentes ao iniciar, pausar e buscar na DE/AT do 2.0
+e ao iniciar ou retomar o HLS pelo atalho individual na edição geral.
+Após reiniciar o simulador, o atalho passou nos builds 60 e 63. O MP4 e o
+HLS da DE/AT passaram após reinicializações separadas. O teste do receptor
+principal agora registra as posições da pausa se o relógio avançar.
+Uma tentativa inicial de pareamento no build 61 também falhou e passou
+na repetição. Não foi possível confirmar a causa dessas oscilações.
+
+O emissor automatizado é sintético. Ainda é preciso verificar descoberta,
+pareamento de cada canal, sincronismo, retomada após perda de rede e
+sessões longas com dispositivos Apple e uma Fire TV Vega física.
+
 ## Música em segundo plano no receptor principal
 
 A opção **Áudio AirPlay em segundo plano** vem desligada. Quando ligada,

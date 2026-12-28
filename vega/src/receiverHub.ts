@@ -11,10 +11,12 @@ import Network from './turbo-modules/BuzinNetwork';
 
 export const protocolNames = {mirror: 'AirPlay', dlna: 'DLNA', fcast: 'FCast', castv2: 'Cast V2'} as const;
 export type HubProtocol = keyof typeof protocolNames;
+// One AirPlay listener serves mirroring, music and remote video URLs.
+export type HubMedia = HubProtocol | 'airplay';
 export type HubStatus = Partial<Record<HubProtocol, 'ready' | 'failed'>>;
 export type HubApproval = ConnectionApprovalRequest & {protocol: HubProtocol};
 export type ReceiverSlot = {
-  claim: () => boolean;
+  claim: (media?: 'url') => boolean;
   createSession: typeof createPlaybackSession;
 };
 type Receiver = ReturnType<typeof createAirPlayReceiver | typeof createCastV2Receiver |
@@ -22,7 +24,7 @@ type Receiver = ReturnType<typeof createAirPlayReceiver | typeof createCastV2Rec
 
 type HubEvents = {
   status: (value: HubStatus) => void;
-  active: (protocol: HubProtocol | null) => void;
+  active: (media: HubMedia | null) => void;
   ready: (token: number | null) => void;
   change: (snapshot: PlaybackSnapshot | null) => void;
   photo: (value: DlnaPhotoView | null) => void;
@@ -41,6 +43,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
   let initialized = false;
   let foreground = true;
   let music = false;
+  let urlPlayback = false;
   let optionalGeneration = 0;
   let startOptional: (() => void) | undefined;
   let generation = 0;
@@ -62,6 +65,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
     if (owner !== protocol) {return;}
     owner = undefined;
     music = false;
+    urlPlayback = false;
     source = undefined;
     ++generation;
     session.clearSource();
@@ -98,12 +102,13 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
     release(protocol);
   }
 
-  function claim(protocol: HubProtocol) {
-    if (closed || !foreground || (owner === 'mirror' && protocol !== 'mirror')) {return false;}
+  function claim(protocol: HubProtocol, media?: 'url') {
+    if (closed || !foreground || (owner === 'mirror' && !urlPlayback && protocol !== 'mirror')) {return false;}
     if (owner && owner !== protocol) {relinquish(owner);}
     owner = protocol;
+    urlPlayback = protocol === 'mirror' && media === 'url';
     events.change(null);
-    events.active(protocol);
+    events.active(urlPlayback ? 'airplay' : protocol);
     return true;
   }
 
@@ -211,7 +216,7 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
       };
       let volume = 1;
       const slot: ReceiverSlot = {
-        claim: () => live() && claim(protocol),
+        claim: media => live() && claim(protocol, media),
         createSession(onReady, state, _request, controls) {
           const channel = {state, playing: controls?.onPlayingChange};
           if (live()) {channels.set(protocol, channel);}
@@ -294,6 +299,10 @@ export function createReceiverHub(events: HubEvents, component?: IComponentInsta
 
   return {
     get playbackControls() {return owner ? listeners.get(owner)?.playbackControls : undefined;},
+    getDownloadUrl() {
+      const receiver = urlPlayback && listeners.get('mirror');
+      return receiver && 'getDownloadUrl' in receiver ? receiver.getDownloadUrl() : '';
+    },
     attachSurface(token: number, handle: string) {
       if (!closed && owner && token === generation) {
         surface = handle;

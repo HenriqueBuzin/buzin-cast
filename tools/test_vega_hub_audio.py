@@ -85,7 +85,7 @@ def check_discovery(peer):
         response = rtsp(peer, 'GET', {'qualifier': [key]}, path='/info')
         records[key] = txt_fields(plistlib.loads(response)[key])
     audio, video = records['txtRAOP'], records['txtAirPlay']
-    required = sum(1 << bit for bit in (7, 9, 15, 16, 17, 19, 20, 21))
+    required = sum(1 << bit for bit in (0, 4, 7, 9, 15, 16, 17, 19, 20, 21))
     if (audio.get('md') != '0,1,2' or audio.get('cn') != '1,2,3' or
             audio.get('pw') != 'true' or video.get('pw') != 'true' or
             not audio.get('pk') or audio['pk'] != video.get('pk') or

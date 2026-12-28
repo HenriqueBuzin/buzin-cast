@@ -1,5 +1,5 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system video surface. */
-import {createReceiverHub, HubApproval, HubProtocol, HubStatus, protocolNames} from './receiverHub';
+import {createReceiverHub, HubApproval, HubMedia, HubStatus, protocolNames} from './receiverHub';
 import AirPlayHubMusic from './AirPlayHubMusic';
 import ReceiverWelcome from './ReceiverWelcome';
 import TvButton from './TvButton';
@@ -15,7 +15,7 @@ import {createAirPlayReceiver, RelayView} from './airplayReceiver';
 import {createDlnaReceiver, DlnaPhotoView} from './dlnaReceiver';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 import {SubtitleButton, SubtitleNotice, usePlaybackSubtitles} from './PlaybackSubtitles';
-import type {PlaybackSnapshot} from './playbackSession';
+import type {PlaybackSnapshot, VideoControls} from './playbackSession';
 import VideoPlayerView from './VideoPlayerView';
 import {MAX_NETWORK_RETRIES} from './playbackSession';
 import DlnaPhotoViewer from './DlnaPhotoViewer';
@@ -33,7 +33,7 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
 }) {
   const t = useText();
   const [music, setMusic] = useState<number | null>(null);
-  const [active, setActive] = useState<HubProtocol | null>(null);
+  const [active, setActive] = useState<HubMedia | null>(null);
   const [status, setStatus] = useState<HubStatus>({});
   const [pending, setPending] = useState<HubApproval | null>(null);
   const combined = requested === 'hub';
@@ -47,7 +47,8 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
     relay: t('relayReceive'),
     dlna: t('experimental', 'DLNA'),
   };
-  const receiver = useRef<(Pick<ReturnType<typeof createFCastReceiver>, 'playbackControls' | 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
+  const receiver = useRef<({playbackControls?: VideoControls} &
+    Pick<ReturnType<typeof createFCastReceiver>, 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
     Partial<Pick<ReturnType<typeof createReceiverHub>, 'answerHubApproval' | 'setMusicForeground'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
@@ -81,8 +82,10 @@ export default function FCastScreen({onBack, protocol: requested = 'fcast', exit
   const mirrorPlaying = protocol === 'mirror' && playingVideo;
   const fullscreen = playingVideo && !approval && token === fullscreenToken;
   const pinToken = photo ? -photo.token : music ?? token;
-  const showPinControl = listening && pin !== '' && !approval && ((mirrorPlaying || music !== null) && allowNewSender ||
-    combined && protocol !== 'mirror' && pinToken !== null);
+  const airPlayMedia = protocol === 'mirror' || protocol === 'airplay';
+  const showPinControl = listening && pin !== '' && !approval && (airPlayMedia
+    ? (playingVideo || music !== null) && allowNewSender
+    : combined && pinToken !== null);
   const showActivePin = showPinControl && pinToken === visiblePinToken;
   const exitFullscreen = useCallback(() => setFullscreenToken(null), []);
   useEffect(() => {

@@ -1,5 +1,15 @@
 # Retomada — 28 de dezembro de 2026
 
+## Vídeo por AirPlay no receptor principal do Vega
+
+O build 63 recebe vídeo direto e listas HLS por AirPlay na mesma porta
+de música e espelhamento, com pareamento. A troca de URL, a remoção de
+um item da fila e o retorno à música têm teste no simulador. Passaram
+201 testes Jest, TypeScript, lint sem avisos, preparação isolada do
+UxPlay e cinco testes nativos de áudio e vídeo. Foram gerados e
+verificados seis pacotes ARM64 para 1.1, 1.2 e 2.0, geral e DE/AT.
+Veja os [resultados e pendências da validação](VEGA_HANDOFF.md#vídeo-airplay-no-receptor-principal).
+
 ## Música ao sair para Home no Vega
 
 O receptor principal respeita a opção **Áudio AirPlay em segundo plano**.

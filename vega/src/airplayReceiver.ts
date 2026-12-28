@@ -2,13 +2,14 @@
 import type {VideoPlayer} from '@amazon-devices/react-native-w3cmedia';
 import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
-import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
+import {createPlaybackSession, PlaybackSnapshot, VideoControls} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
 import {chooseMirrorVideoMode, isExperienceProfile, readMirrorVideoOverride} from './experienceProfiles';
 import type {MirrorVideoMode} from './experienceProfiles';
 import type {ReceiverSlot} from './receiverHub';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
+type AirPlayMedia = 'mirror' | 'url' | 'music';
 export type RelayView = {address: string; code: string; phase: string};
 
 export function createAirPlayReceiver(
@@ -30,8 +31,9 @@ export function createAirPlayReceiver(
   let port = 0;
   let closed = false;
   let legacyMirrorPlayback = false;
-  let ownsMedia = false;
-  let music = false;
+  const combined = mode === 'mirror' && !!onMusic;
+  let media: AirPlayMedia | undefined;
+  let urlControls: VideoControls | undefined;
   let downloadUrl = '';
   let snapshot: PlaybackSnapshot | null = null;
   let lastPlay = -Infinity;
@@ -41,18 +43,26 @@ export function createAirPlayReceiver(
   const deadline = setTimeout(fail, 20000);
   function endMedia() {
     ++token;
-    const hadMedia = ownsMedia;
-    music = false;
-    ownsMedia = false;
+    const hadMedia = media === 'mirror' || media === 'url';
+    media = undefined;
+    urlControls = undefined;
     downloadUrl = '';
     snapshot = null;
     if (hadMedia) {session?.clearSource();}
     try {if (hadMedia) {player?.pause();}} catch { /* native release still follows on stop */ }
     if (!closed) {onReady(null); onChange(null);}
   }
+  function startMedia(next: AirPlayMedia) {
+    const resetUrl = combined && media === 'url';
+    endMedia();
+    if (closed || (slot && !slot.claim(next === 'url' ? 'url' : undefined))) {return false;}
+    media = next;
+    if (resetUrl) {publish();}
+    return true;
+  }
   function publish() {
     if (mode === 'relay') {return;}
-    const active = ownsMedia && snapshot && !['error', 'ended'].includes(snapshot.state);
+    const active = (!combined || media === 'url') && snapshot && !['error', 'ended'].includes(snapshot.state);
     const duration = active && snapshot!.state !== 'loading' && player ? player.duration : 0;
     Network.updateAirPlayState(
       active ? snapshot!.seconds : 0,
@@ -107,7 +117,7 @@ export function createAirPlayReceiver(
         const selected = Network.getExperienceProfile();
         mirrorMode = chooseMirrorVideoMode(isExperienceProfile(selected) ? selected : 'default', readMirrorVideoOverride());
         const {width, height, fps} = mirrorMode;
-        port = onMusic ? Network.startAirPlayCombined(width, height, fps)
+        port = combined ? Network.startAirPlayCombined(width, height, fps)
           : Network.startAirPlayVideo(width, height, fps);
       } else {
         port = Network.startAirPlayUrl();
@@ -119,7 +129,7 @@ export function createAirPlayReceiver(
   }, (state) => {
     if (closed) {return;}
     if (!port && state.state === 'error') {fail(); return;}
-    if (ownsMedia) {snapshot = state; onChange(state); publish();}
+    if (media === 'url' || media === 'mirror') {snapshot = state; onChange(state); publish();}
   }, null, mode === 'url' ? {component} : undefined);
   poll = setInterval(() => {
     if (!port) {return;}
@@ -140,47 +150,63 @@ export function createAirPlayReceiver(
         if (!packet) {break;}
         const event = object(JSON.parse(packet));
         if (event.kind === 'play' || event.kind === 'mirror') {
-          const url = String(event.url);
-          if (mode !== 'url') {
-            if (event.kind !== 'mirror' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[0-9a-f]{64}\.mp4$/.test(url)) {
-              throw new Error('Invalid native mirror output');
+          const isUrl = event.kind === 'play';
+          const url = event.url;
+          if (isUrl) {
+            if (!combined && mode !== 'url') {throw new Error('URL mode is disabled');}
+            if (Date.now() - lastPlay < 500) {
+              if (!combined) {throw new Error('Play rate exceeded');}
+              if (media === 'url' && url === downloadUrl) {continue;}
             }
-          } else if (event.kind !== 'play' || Date.now() - lastPlay < 500) {throw new Error('Play rate exceeded');}
-          const container = /\.m3u8(?:[?#]|$)/i.test(url) ? 'application/x-mpegURL'
-            : /\.mpd(?:[?#]|$)/i.test(url) ? 'application/dash+xml' : 'video/mp4';
-          const request = playRequest({url, container, time: number(event, 'value', 0, 31536000)});
+          } else if (mode === 'url' || typeof url !== 'string' || !/^http:\/\/127\.0\.0\.1:\d{1,5}\/[0-9a-f]{64}\.mp4$/.test(url)) {
+            throw new Error('Invalid native mirror output');
+          }
+          let request;
+          try {
+            // playRequest validates HTTP(S) and detects adaptive manifests from the URL path.
+            request = playRequest({url, container: 'video/mp4', time: number(event, 'value', 0, 31536000)});
+          } catch (error) {
+            // A bad sender URL must not take down the combined AirPlay listener.
+            if (combined && isUrl) {continue;}
+            throw error;
+          }
           if (!session || !player) {throw new Error('Player is not ready');}
-          lastPlay = Date.now();
-          endMedia();
-          if (closed || (slot && !slot.claim())) {return;}
-          ownsMedia = true;
-          if (mode === 'url') {session.load(request);}
-          else {
+          if (!startMedia(isUrl ? 'url' : 'mirror')) {return;}
+          if (isUrl) {
+            lastPlay = Date.now();
+            downloadUrl = request.url;
+            // The combined listener reuses this session for the next mirror or URL.
+            const current = token;
+            urlControls = {
+              seekFromControls(seconds, relative) {if (current === token) {session?.seekFromControls(seconds, relative);}},
+              setSpeed(speed) {if (current === token) {session?.setSpeed(speed);}},
+            };
+            session.load(request);
+          } else {
             session.load({...request, liveMirror: true, recoverNetwork: false, ...(legacyMirrorPlayback && {
-              readMirrorPlayback: () => Network.readMirrorPlayback(url, mode === 'relay'),
+              readMirrorPlayback: () => Network.readMirrorPlayback(request.url, mode === 'relay'),
             })});
           }
-          if (mode === 'url') {downloadUrl = request.url;}
           onReady(token);
         } else if (event.kind === 'music' && onMusic) {
           const started = number(event, 'value', 0, 1) === 1;
-          if (started && !music) {
-            endMedia();
-            if (closed || (slot && !slot.claim())) {return;}
-            music = true;
+          if (started && media !== 'music') {
+            if (!startMedia('music')) {return;}
             onMusic();
-          } else if (!started && music) {
+          } else if (!started && media === 'music') {
             endMedia();
           }
-        } else if (event.kind === 'stop' && !music) {
-          endMedia(); publish();
+        } else if ((event.kind === 'urlStop' && media === 'url') ||
+            (event.kind === 'stop' && media !== 'music' && (!combined || media !== 'url'))) {
+          endMedia();
+          if (!closed) {publish();}
         } else if (event.kind === 'volume') {
           session?.setVolume(number(event, 'value', 0, 1));
         } else if (event.kind === 'pin' && mode === 'mirror') {
           const pin = number(event, 'value', 0, 9999);
           if (!Number.isInteger(pin)) {throw new Error('Invalid native PIN');}
           onPin?.(String(pin).padStart(4, '0'));
-        } else if (ownsMedia && player) {
+        } else if (media === 'url') {
           if (event.kind === 'seek') {session?.seek(number(event, 'value', 0, 31536000));}
           else if (event.kind === 'rate') {
             const rate = number(event, 'value', 0, 4);
@@ -194,14 +220,15 @@ export function createAirPlayReceiver(
   tick = setInterval(() => {if (port) {try {publish();} catch {fail();}}}, 250);
   return {
     get port() {return port;},
-    get playbackControls() {return ownsMedia && mode === 'url' ? session : undefined;},
+    get playbackControls() {return urlControls;},
     getDownloadUrl() {
+      if (media !== 'url' || (snapshot?.state !== 'playing' && snapshot?.state !== 'paused')) {return '';}
       const duration = player?.duration ?? 0;
       return Number.isFinite(duration) && duration > 0 ? downloadUrl : '';
     },
-    attachSurface(current: number, handle: string) {if (current === token && ownsMedia) {session?.attachSurface(handle);}},
+    attachSurface(current: number, handle: string) {if (current === token && (media === 'url' || media === 'mirror')) {session?.attachSurface(handle);}},
     detachSurface(current: number, handle: string) {if (current === token) {session?.detachSurface(handle);}},
-    togglePause() {if (ownsMedia && mode === 'url') {session?.togglePause();}},
+    togglePause() {if (media === 'url') {session?.togglePause();}},
     answerApproval(requestId: number, allow: boolean) {
       if (!port || closed || mode === 'relay') {return;}
       try {Network.answerAirPlayApproval(requestId, allow);} catch {fail();}

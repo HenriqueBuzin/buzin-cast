@@ -89,6 +89,13 @@ test('vídeo nativo troca URLs locais sem bloquear mudanças rápidas de formato
   send('mirror', 0, url.replace('a'.repeat(64), 'b'.repeat(64)));
   receiver.attachSurface(1, 'stale'); receiver.attachSurface(2, 'next');
   expect(media.load).toHaveBeenCalledTimes(2);
+  send('urlStop');
+  send('seek', 40);
+  send('rate', 0.5);
+  expect(media.seek).not.toHaveBeenCalled();
+  expect(media.setSpeed).not.toHaveBeenCalled();
+  expect(media.setPlaying).not.toHaveBeenCalled();
+  expect(media.clearSource).toHaveBeenCalledTimes(1);
   send('volume', 0);
   expect(media.setVolume).toHaveBeenLastCalledWith(0);
   expect(media.attachSurface.mock.calls).toEqual([['first'], ['next']]);
@@ -141,4 +148,28 @@ test('retransmissão apresenta o pareamento e toca apenas o fluxo local nativo',
   receiver.stop();
   expect(Network.stopRelayReceiver).toHaveBeenCalledTimes(1);
   expect(media.stop).toHaveBeenCalledTimes(1);
+});
+
+
+test('o atalho de URL aceita HLS e urlStop e não mantém controles ou download depois de parar', () => {
+  const {receiver, send, change, player, media} = setup();
+  const url = 'https://example.invalid/stream.m3u8?source=playlist';
+  send('play', 3, url);
+  expect(media.load).toHaveBeenCalledWith({url, mimeType: 'application/x-mpegURL', position: 3, speed: 1, headers: {}});
+  change({state: 'paused', seconds: 3});
+  expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(3, 8, 0, true);
+  expect(receiver.getDownloadUrl()).toBe(url);
+  player.duration = Infinity;
+  expect(receiver.getDownloadUrl()).toBe('');
+  const controls = receiver.playbackControls;
+  controls?.seekFromControls(5, true);
+  expect(media.seekFromControls).toHaveBeenCalledWith(5, true);
+  send('urlStop');
+  player.duration = 8;
+  expect(receiver.getDownloadUrl()).toBe('');
+  expect(receiver.playbackControls).toBeUndefined();
+  controls?.setSpeed(2);
+  expect(media.setSpeed).not.toHaveBeenCalled();
+  expect(Network.updateAirPlayState).toHaveBeenLastCalledWith(0, 0, 0, false);
+  receiver.stop();
 });

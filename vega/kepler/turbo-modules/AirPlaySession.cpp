@@ -8,7 +8,9 @@
 #include "ReceiverSettings.h"
 #include <arpa/inet.h>
 #include <atomic>
+#include <chrono>
 #include <cmath>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <deque>
@@ -36,6 +38,8 @@ struct AirPlaySession::Impl {
   std::deque<AirPlayEvent> events;
   size_t queuedBytes = 0;
   playback_info_t playback{};
+  std::condition_variable playbackChanged;
+  bool urlActive = false, closing = false;
   double requestedVolumeDb = 0;
   bool volumePending = false;
   std::atomic<bool> failed{false};
@@ -48,9 +52,8 @@ struct AirPlaySession::Impl {
   MdnsDiscovery mdns;
   AirPlayRemote remote;
 
-  void push(AirPlayEvent event) noexcept {
+  void pushLocked(AirPlayEvent event) noexcept {
     try {
-      std::lock_guard lock(mutex);
       if (events.size() >= 128 || event.bytes.size() + queuedBytes > 8 * 1024 * 1024) {
         failed = true;
         return;
@@ -59,6 +62,39 @@ struct AirPlaySession::Impl {
       events.push_back(std::move(event));
       queuedBytes += bytes;
     } catch (...) {failed = true;}
+  }
+  void push(AirPlayEvent event) noexcept {
+    std::lock_guard lock(mutex);
+    pushLocked(std::move(event));
+  }
+
+  // Only the URL controller owns these commands. A handoff must not let a
+  // queued play or scrub replace the next song or the next mirror.
+  void clearUrlCommands() {
+    std::erase_if(events, [](const AirPlayEvent& item) {
+      using Kind = AirPlayEvent::Kind;
+      return item.kind == Kind::PlayUrl || item.kind == Kind::Seek || item.kind == Kind::Rate;
+    });
+  }
+  void endUrl(bool onlyIfPaused = false) {
+    std::lock_guard lock(mutex);
+    if (!urlActive || (onlyIfPaused && (!playback.ready_to_play || playback.rate > 0))) return;
+    urlActive = false;
+    clearUrlCommands();
+    playback = {};
+    AirPlayEvent event;
+    event.kind = AirPlayEvent::Kind::UrlStop;
+    pushLocked(std::move(event));
+    playbackChanged.notify_all();
+  }
+  void urlControl(AirPlayEvent::Kind kind, double value, double limit) {
+    if (!std::isfinite(value) || value < 0 || value > limit) return;
+    std::lock_guard lock(mutex);
+    if (route && !urlActive) return;
+    AirPlayEvent event;
+    event.kind = kind;
+    event.value = value;
+    pushLocked(std::move(event));
   }
   void simple(AirPlayEvent::Kind kind, double value = 0) noexcept {
     if (!std::isfinite(value)) {failed = true; return;}
@@ -122,6 +158,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     address[i] = static_cast<char>(octets[i]);
   }
   impl->failed = false;
+  impl->closing = false;
   impl->loopbackOnly = loopbackOnly;
   impl->audio = audio;
   impl->video = video;
@@ -164,8 +201,12 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   callbacks.video_report_size = [](void* cls, float*, float*, float* width, float* height) {
     if (auto* video = Impl::self(cls).video) forwardAirPlayVideoSize(*video,width,height);
   };
-  callbacks.video_pause = [](void* cls) {Impl::self(cls).simple(AirPlayEvent::Kind::Rate, 0);};
-  callbacks.video_resume = [](void* cls) {Impl::self(cls).simple(AirPlayEvent::Kind::Rate, 1);};
+  callbacks.video_pause = [](void* cls) {
+    if (auto& state = Impl::self(cls); !state.route) state.simple(AirPlayEvent::Kind::Rate, 0);
+  };
+  callbacks.video_resume = [](void* cls) {
+    if (auto& state = Impl::self(cls); !state.route) state.simple(AirPlayEvent::Kind::Rate, 1);
+  };
   callbacks.video_flush = [](void* cls) {
     auto& state = Impl::self(cls);
     // UxPlay emits this notification on every control socket close, even
@@ -175,6 +216,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   callbacks.mirror_video_running = [](void* cls, bool running) {
     auto& state = Impl::self(cls);
     if (state.route) {
+      if (running) state.endUrl();
       state.route->mirrorRunning(running);
       if (running) {
         state.remote.cancelVolume();
@@ -194,6 +236,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     if (state.audio) {
       state.resetTrack();
       if (state.route) {
+        state.endUrl();
         state.route->format(codec ? *codec : 0, spf ? *spf : 0, usingScreen && *usingScreen, isMedia && *isMedia);
       } else state.audio->format(codec ? *codec : 0, spf ? *spf : 0);
     }
@@ -247,6 +290,11 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.video_reset = [](void* cls, reset_type_t reason) {
     auto& state = Impl::self(cls);
+    if (state.route && (reason == RESET_TYPE_HLS_CONN_CLOSED || reason == RESET_TYPE_HLS_EOS ||
+                        reason == RESET_TYPE_HLS_SHUTDOWN)) {
+      state.endUrl(reason == RESET_TYPE_HLS_CONN_CLOSED);
+      return;
+    }
     if (reason == RESET_TYPE_NOHOLD) {
       if (state.audio) {
         state.remote.reset();
@@ -272,20 +320,52 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   };
   callbacks.on_video_play = [](void* cls, const char* url, float position) {
     auto& state = Impl::self(cls);
-    if (state.audio || state.video) {state.failed = true; return;}
-    if (!url || strnlen(url, 8193) > 8192 || !std::isfinite(position) || position < 0) {state.failed = true; return;}
-    try {AirPlayEvent event; event.kind = AirPlayEvent::Kind::PlayUrl;
-      event.url = url; event.value = position; state.push(std::move(event));
+    if (!state.route && (state.audio || state.video)) return;
+    if (!url || strnlen(url, 8193) > 8192 || !std::isfinite(position) || position < 0 || position > 31536000) return;
+    try {
+      AirPlayEvent event;
+      event.kind = AirPlayEvent::Kind::PlayUrl;
+      event.url = url;
+      event.value = position;
+      if (state.route) {
+        state.route->reset();
+        state.remote.reset();
+        state.resetTrack();
+      }
+      std::lock_guard lock(state.mutex);
+      if (state.closing) return;
+      if (state.route) {
+        state.clearUrlCommands();
+        state.urlActive = true;
+        state.playback = {};
+        state.playback.position = position;
+      }
+      state.pushLocked(std::move(event));
     } catch (...) {state.failed = true;}
   };
-  callbacks.on_video_scrub = [](void* cls, float position) {Impl::self(cls).simple(AirPlayEvent::Kind::Seek, position);};
-  callbacks.on_video_rate = [](void* cls, float rate) {Impl::self(cls).simple(AirPlayEvent::Kind::Rate, rate);};
+  callbacks.on_video_scrub = [](void* cls, float position) {Impl::self(cls).urlControl(AirPlayEvent::Kind::Seek, position, 31536000);};
+  callbacks.on_video_rate = [](void* cls, float rate) {Impl::self(cls).urlControl(AirPlayEvent::Kind::Rate, rate, 4);};
   callbacks.on_video_stop = [](void* cls) {
     auto& state = Impl::self(cls);
-    if (state.video) state.video->flush(); else state.simple(AirPlayEvent::Kind::Stop);
+    if (state.route) state.endUrl();
+    else if (state.video) state.video->flush();
+    else state.simple(AirPlayEvent::Kind::Stop);
   };
-  callbacks.on_video_wait_ready = [](void* cls) {Impl::self(cls).simple(AirPlayEvent::Kind::Ready);};
-  callbacks.on_video_playlist_remove = [](void*) {return 0.0f;};
+  callbacks.on_video_wait_ready = [](void* cls) {
+    auto& state = Impl::self(cls);
+    if (!state.route) {state.simple(AirPlayEvent::Kind::Ready); return;}
+    // Direct URL senders may sample the duration as soon as /play returns.
+    // Reverse HLS needs the HTTP thread to serve local playlists first.
+    std::unique_lock lock(state.mutex);
+    state.playbackChanged.wait_for(lock, std::chrono::seconds(2), [&] {
+      return state.closing || !state.urlActive || state.playback.ready_to_play;
+    });
+  };
+  callbacks.on_video_playlist_remove = [](void* cls) {
+    auto& state = Impl::self(cls);
+    std::lock_guard lock(state.mutex);
+    return static_cast<float>(state.playback.position);
+  };
   callbacks.on_video_acquire_playback_info = [](void* cls, playback_info_t* info) {
     if (info) {auto& state = Impl::self(cls); std::lock_guard lock(state.mutex); *info = state.playback;}
   };
@@ -314,6 +394,10 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
         address, sizeof(address), &error, advertiseMirror ? 1 : 0);
     if (!impl->discovery) throw std::runtime_error("Could not initialize AirPlay identity");
     for (int bit = 0; bit < 64; ++bit) dnssd_set_airplay_features(impl->discovery, bit, 0);
+    if (advertiseMirror && advertiseAudio) {
+      dnssd_set_airplay_features(impl->discovery, 0, 1);
+      dnssd_set_airplay_features(impl->discovery, 4, 1);
+    }
     if (advertiseMirror) {
       // H.264 mirroring, audio, FairPlay, and legacy pairing.
       for (int bit : {7, 9, 12, 14, 18, 19, 20, 21, 22, 27, 30})
@@ -327,7 +411,7 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
     }
     if (audio || advertiseMirror) android_dnssd_set_compressed_audio_only(impl->discovery);
     raop_set_dnssd(impl->receiver, impl->discovery);
-    raop_set_plist(impl->receiver, "hls", audio || video ? 0 : 1);
+    raop_set_plist(impl->receiver, "hls", (!audio && !video) || (advertiseMirror && advertiseAudio) ? 1 : 0);
     unsigned short port = requestedPort;
     if (dnssd_register_airplay(impl->discovery, port) != 0 ||
         dnssd_register_raop(impl->discovery, port) != 0)
@@ -361,6 +445,12 @@ uint16_t AirPlaySession::start(const std::string& keyPath, const std::string& na
   } catch (...) {stop(); throw;}
 }
 void AirPlaySession::stop() noexcept {
+  {
+    std::lock_guard lock(impl->mutex);
+    impl->closing = true;
+    impl->urlActive = false;
+    impl->playbackChanged.notify_all();
+  }
   impl->remote.stop();
   impl->approval.stop();
   impl->mdns.stop();
@@ -413,8 +503,13 @@ bool AirPlaySession::poll(AirPlayEvent& event) {
   if (impl->video) {
     AirPlayVideoCommand command;
     if (impl->video->poll(command)) {
-      event = {}; event.kind = command.kind == AirPlayVideoCommand::Kind::Play ? AirPlayEvent::Kind::MirrorUrl : AirPlayEvent::Kind::Stop;
-      event.url = std::move(command.url); return true;
+      std::lock_guard lock(impl->mutex);
+      if (!impl->urlActive) {
+        event = {};
+        event.kind = command.kind == AirPlayVideoCommand::Kind::Play ? AirPlayEvent::Kind::MirrorUrl : AirPlayEvent::Kind::Stop;
+        event.url = std::move(command.url);
+        return true;
+      }
     }
   }
   std::lock_guard lock(impl->mutex);
@@ -448,6 +543,7 @@ void AirPlaySession::updatePlayback(double position, double duration, double rat
       position < 0 || duration < 0 || rate < 0 || rate > 4)
     throw std::invalid_argument("Invalid AirPlay playback observation");
   std::lock_guard lock(impl->mutex);
+  if (impl->route && !impl->urlActive) return;
   impl->playback.position = position;
   impl->playback.duration = duration;
   impl->playback.seek_duration = duration;
@@ -455,4 +551,5 @@ void AirPlaySession::updatePlayback(double position, double duration, double rat
   impl->playback.ready_to_play = ready;
   impl->playback.playback_buffer_empty = !ready;
   impl->playback.playback_likely_to_keep_up = ready;
+  if (ready) impl->playbackChanged.notify_all();
 }

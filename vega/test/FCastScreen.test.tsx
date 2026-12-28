@@ -13,6 +13,7 @@ let mockSendPlayback: (snapshot: PlaybackSnapshot | null) => void;
 let mockSendPin: (pin: string) => void;
 let mockApproval: (request: ConnectionApprovalRequest | null) => void;
 const mockSeek = jest.fn();
+const mockDownload = jest.fn();
 
 jest.mock('@amazon-devices/react-native-w3cmedia', () => ({KeplerVideoSurfaceView: () => {
   const {useEffect} = jest.requireActual('react');
@@ -132,7 +133,8 @@ test('espelhamento mantém a prévia quando a entrada automática está desligad
   });
   expect(screen.queryByText('PIN 0123')).toBeNull();
 });
-jest.mock('../src/DownloadButton', () => () => {
+jest.mock('../src/DownloadButton', () => (props: {url?: string; blocked?: boolean}) => {
+  mockDownload(props);
   const {Text} = jest.requireActual('react-native');
   return <Text>Baixar vídeo</Text>;
 });
@@ -162,21 +164,25 @@ jest.mock('../src/receiverHub', () => ({
   createReceiverHub: jest.fn(),
 }));
 
-function renderHub() {
+function renderHub(url?: string) {
   const {createReceiverHub} = jest.requireMock('../src/receiverHub') as {
     createReceiverHub: jest.MockedFunction<typeof import('../src/receiverHub').createReceiverHub>;
   };
   const stop = jest.fn();
   const answerHubApproval = jest.fn();
   const setMusicForeground = jest.fn((_foreground: boolean) => true);
+  const togglePause = jest.fn();
+  const getDownloadUrl = jest.fn(() => url ?? '');
+  const playbackControls = url ? {seekFromControls: jest.fn(), setSpeed: jest.fn()} : undefined;
   createReceiverHub.mockClear().mockReturnValue({
-    stop, answerHubApproval, setMusicForeground, playbackControls: undefined, attachSurface: jest.fn(), detachSurface: jest.fn(),
-    togglePause: jest.fn(), photoDisplayed: jest.fn(), navigatePhoto: jest.fn(), closePhoto: jest.fn(),
+    stop, answerHubApproval, setMusicForeground, playbackControls, attachSurface: jest.fn(), detachSurface: jest.fn(),
+    getDownloadUrl, togglePause, photoDisplayed: jest.fn(), navigatePhoto: jest.fn(), closePhoto: jest.fn(),
   });
   const onBack = jest.fn();
   const screen = render(<FCastScreen onBack={onBack} protocol="hub" />);
   const [events] = createReceiverHub.mock.calls[0];
-  return {screen, events, createReceiverHub, stop, onBack, answerHubApproval, setMusicForeground};
+  return {screen, events, createReceiverHub, stop, onBack, answerHubApproval, setMusicForeground,
+    getDownloadUrl, togglePause, playbackControls};
 }
 
 test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autorização durante um vídeo', () => {
@@ -237,6 +243,63 @@ test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autori
   expect(onBack).toHaveBeenCalledTimes(1);
   screen.unmount();
   expect(stop).toHaveBeenCalledTimes(1);
+});
+
+test('o vídeo por URL no receptor principal usa os controles de vídeo e não entra em tela cheia sozinho', () => {
+  const url = 'https://example.invalid/video.mp4';
+  jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(true);
+  const {screen, events, togglePause, playbackControls} = renderHub(url);
+  act(() => {
+    events.status({mirror: 'ready'});
+    events.pin('0055');
+    events.active('airplay');
+    events.ready(4);
+    events.change({state: 'playing', seconds: 1, duration: 20, seekRange: {start: 0, end: 20}});
+  });
+  expect(screen.queryByText('Retransmitir')).toBeNull();
+  expect(screen.queryByText('Iniciar gravação')).toBeNull();
+  expect(screen.getByText('Baixar vídeo')).toBeTruthy();
+  expect(mockDownload).toHaveBeenLastCalledWith({url, blocked: false});
+  expect(screen.getByText(/legenda/i)).toBeTruthy();
+  fireEvent.press(screen.getByText('Pausar'));
+  expect(togglePause).toHaveBeenCalledTimes(1);
+  fireEvent.press(screen.getByText('Mostrar PIN'));
+  expect(screen.getByText('PIN 0055')).toBeTruthy();
+  fireEvent.press(screen.getByText('Tela cheia'));
+  expect(screen.getByTestId('fullscreen-seek')).toBeTruthy();
+  fireEvent.press(screen.getByText('+10s'));
+  expect(playbackControls?.seekFromControls).toHaveBeenCalledWith(10, true);
+  act(() => events.approval({protocol: 'mirror', id: 1, peer: 'sender.invalid'}));
+  expect(screen.queryByTestId('fullscreen-seek')).toBeNull();
+  expect(mockDownload).toHaveBeenLastCalledWith({url, blocked: true});
+  act(() => {
+    events.approval(null);
+    events.active('mirror');
+    events.ready(5);
+    events.change({state: 'paused', seconds: 0});
+  });
+  expect(screen.queryByText('PIN 0055')).toBeNull();
+  expect(screen.queryByText('Baixar vídeo')).toBeNull();
+  expect(screen.queryByText(/legenda/i)).toBeNull();
+  expect(screen.getByText('Iniciar gravação')).toBeTruthy();
+  expect(screen.getByText('Retransmitir')).toBeTruthy();
+});
+
+test('o vídeo AirPlay no hub respeita as restrições de salvamento e de troca de emissor', () => {
+  jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);
+  jest.mocked(Network.getAllowNewAirPlaySender).mockReturnValueOnce(false);
+  const {events, screen, getDownloadUrl} = renderHub('https://example.invalid/video.m3u8');
+  act(() => {
+    events.status({mirror: 'ready'});
+    events.pin('0005');
+    events.active('airplay');
+    events.ready(7);
+    events.change({state: 'paused', seconds: 5});
+  });
+  expect(screen.getByText('Retomar')).toBeTruthy();
+  expect(screen.queryByText('Mostrar PIN')).toBeNull();
+  expect(screen.queryByText('Baixar vídeo')).toBeNull();
+  expect(getDownloadUrl).not.toHaveBeenCalled();
 });
 
 describe('Home no receptor', () => {
@@ -318,13 +381,13 @@ describe('Home no receptor', () => {
     expect(stop).toHaveBeenCalledTimes(1);
   });
 
-  test.each(['aguardando', 'com vídeo'])('sai quando o receptor está %s e não há música', mode => {
+  test.each(['aguardando', 'com vídeo', 'com URL'])('sai quando o receptor está %s e não há música', mode => {
     jest.mocked(Network.getAirPlayAudioBackground).mockReturnValueOnce(true);
     const {events, setMusicForeground, onBack, stop} = renderHub();
     setMusicForeground.mockReturnValue(false);
     act(() => {
-      if (mode === 'com vídeo') {
-        events.active('mirror');
+      if (mode !== 'aguardando') {
+        events.active(mode === 'com URL' ? 'airplay' : 'mirror');
         events.ready(1);
         events.change({state: 'playing', seconds: 1});
       }
