@@ -218,20 +218,38 @@ class BrandLaunchContractTest {
                     val bitmap = shot(bounds.get())
                     var keep = false
                     try {
-                        val peak = greenPixels(bitmap).maxOrNull() ?: 0
+                        val actual = greenPixels(bitmap)
+                        val peak = actual.maxOrNull() ?: 0
+                        val black = actual.count { it == 0 }
+                        val unit = minOf(bitmap.width, bitmap.height)
+                        val centerY = (bitmap.height * 0.46f).toInt()
+                        // Reject splash/transition frames even if their peak
+                        // happens to be in the faint-ring color range. The
+                        // stopped canvas has three separate left extrema.
+                        val rings = (0..2).count { index ->
+                            val x = (bitmap.width * 0.76f - unit * (0.23f + index * 0.12f)).toInt()
+                            ((centerY - 3).coerceAtLeast(0)..(centerY + 3).coerceAtMost(bitmap.height - 1)).any { y ->
+                                ((x - 3).coerceAtLeast(0)..(x + 3).coerceAtMost(bitmap.width - 1)).any { sampleX ->
+                                    actual[y * bitmap.width + sampleX] in 6..22
+                                }
+                            }
+                        }
                         val reference = expected ?: candidate
                         val identical = reference?.sameAs(bitmap) == true
                         diagnostic = "peakGreen=$peak size=${bitmap.width}x${bitmap.height} " +
-                            "committedActive=${committedActive.get()} exactMatch=$identical"
+                            "committedActive=${committedActive.get()} exactMatch=$identical " +
+                            "blackGreenPixels=$black/${actual.size} ringExtrema=$rings/3"
                         if (reference != null) {
                             if (reference.width == bitmap.width && reference.height == bitmap.height) {
-                                val actual = greenPixels(bitmap)
                                 val original = greenPixels(reference)
                                 diagnostic += " changedGreenPixels=${actual.indices.count { actual[it] != original[it] }}" +
                                     " maxGreenDelta=${actual.indices.maxOf { abs(actual[it] - original[it]) }}"
                             } else diagnostic += " referenceSize=${reference.width}x${reference.height}"
                         }
-                        if (peak !in 6..30) {
+                        // Mint green (227) at 8% opacity over black is
+                        // approximately 18. Require actual ring geometry and
+                        // a predominately black canvas, not merely dim pixels.
+                        if (peak !in 14..22 || black < actual.size * 9 / 10 || rings != 3) {
                             candidate?.recycle()
                             candidate = null
                             return@await false
@@ -239,6 +257,7 @@ class BrandLaunchContractTest {
                         // Use two identical settled static samples for the
                         // baseline itself, not a separate unverified screenshot.
                         if (identical) {
+                            Log.i("BrandLaunchContract", "Accepted static signal: $diagnostic")
                             captured = bitmap
                             keep = true
                             return@await true

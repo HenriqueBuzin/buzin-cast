@@ -285,7 +285,7 @@ class VideoPipelineContractTest {
         val size = 64
         ImageReader.newInstance(size, size, PixelFormat.RGBA_8888, 3).use { reader ->
             for (color in listOf(Color.GREEN, Color.RED, Color.BLUE)) {
-                postColor(reader.surface, color)
+                postCanvasColor(reader.surface, color)
                 awaitCpuColors(reader, color to color) { image ->
                     pixel(image, 32, 32) to pixel(image, 1, 32)
                 }
@@ -448,11 +448,55 @@ class VideoPipelineContractTest {
         VideoPipeline::class.java.getDeclaredField(name).apply { isAccessible = true }.get(owner)
 
     private fun postColor(surface: Surface, color: Int) {
+        if (Build.VERSION.SDK_INT == 28) {
+            postEglFrame(surface, color)
+        } else {
+            postCanvasColor(surface, color)
+        }
+    }
+
+    private fun postCanvasColor(surface: Surface, color: Int) {
         val canvas = surface.lockCanvas(null)
         try {
             canvas.drawColor(color)
         } finally {
             surface.unlockCanvasAndPost(canvas)
+        }
+    }
+
+    // Android 9's ranchu gralloc can SIGSEGV in Surface.lockCanvas while a
+    // SurfaceTexture and GPU display observer are active (run 52309587929,
+    // QemuPipeStream::allocBuffer -> gralloc_lock -> nativeLockCanvas).
+    // Publish genuine frames through the platform EGL window on that API.
+    // Do not replace the independent CPU-to-CPU calibration or any consumer,
+    // timestamp, pixel, lifecycle or absence-of-frame assertion.
+    private fun postEglFrame(surface: Surface, color: Int, top: Int? = null) {
+        val egl = observerEgl ?: EglCore().also { observerEgl = it }
+        val window = egl.windowSurface(surface)
+        assertNotEquals("Input EGL window was not created", EGL14.EGL_NO_SURFACE, window)
+        try {
+            assertTrue("Input EGL window was not bound", egl.makeCurrent(window))
+            val width = egl.query(window, EGL14.EGL_WIDTH)
+            val height = egl.query(window, EGL14.EGL_HEIGHT)
+            assertTrue("Input EGL window has no pixels", width > 0 && height > 0)
+            GLES20.glViewport(0, 0, width, height)
+            fun clear(value: Int) {
+                GLES20.glClearColor(Color.red(value) / 255f, Color.green(value) / 255f, Color.blue(value) / 255f, 1f)
+                GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
+            }
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            clear(color)
+            if (top != null) {
+                GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+                GLES20.glScissor(0, height / 2, width, height - height / 2)
+                clear(top)
+                GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            }
+            assertEquals("Input EGL producer failed", GLES20.GL_NO_ERROR, GLES20.glGetError())
+            assertTrue("Input EGL producer could not publish the frame", egl.swap(window))
+        } finally {
+            egl.makeCurrent()
+            egl.destroySurface(window)
         }
     }
 
@@ -473,12 +517,7 @@ class VideoPipelineContractTest {
                 }
                 try {
                     pipeline.setDisplaySurface(first.surface)
-                    val canvas = input.lockCanvas(null)
-                    try {
-                        canvas.drawColor(Color.MAGENTA)
-                    } finally {
-                        input.unlockCanvasAndPost(canvas)
-                    }
+                    postColor(input, Color.MAGENTA)
                     awaitPixels(first, Color.MAGENTA, Color.MAGENTA)
 
                     pipeline.setDisplaySurface(second.surface)
@@ -493,12 +532,7 @@ class VideoPipelineContractTest {
                     val texture = inputTexture()
                     val previousFrame = texture.timestamp
                     pipeline.setDisplaySurface(null)
-                    val offscreen = input.lockCanvas(null)
-                    try {
-                        offscreen.drawColor(Color.CYAN)
-                    } finally {
-                        input.unlockCanvasAndPost(offscreen)
-                    }
+                    postColor(input, Color.CYAN)
                     awaitConsumedFrame(texture, previousFrame)
                     pipeline.setDisplaySurface(first.surface)
                     awaitPixels(first, Color.CYAN, Color.CYAN)
@@ -535,12 +569,7 @@ class VideoPipelineContractTest {
         val size = 64
         fun drawColor(color: Int) {
             val input = requireNotNull(pipeline.inputSurface)
-            val canvas = input.lockCanvas(null)
-            try {
-                canvas.drawColor(color)
-            } finally {
-                input.unlockCanvasAndPost(canvas)
-            }
+            postColor(input, color)
         }
         displayProbe(size, size).use { first ->
             displayProbe(size, size).use { second ->
@@ -604,12 +633,7 @@ class VideoPipelineContractTest {
                 pipeline.setDisplaySurface(reader.surface)
                 for (color in listOf(Color.RED, Color.BLUE)) {
                     val previousTimestamp = texture.timestamp
-                    val canvas = input.lockCanvas(null)
-                    try {
-                        canvas.drawColor(color)
-                    } finally {
-                        input.unlockCanvasAndPost(canvas)
-                    }
+                    postColor(input, color)
                     awaitConsumedFrame(texture, previousTimestamp)
                 }
                 assertNull(reader.acquireLatestFrame())
@@ -636,12 +660,7 @@ class VideoPipelineContractTest {
             assertFalse(invalidDisplay.isValid)
             pipeline.setDisplaySurface(invalidDisplay)
 
-            val canvas = input.lockCanvas(null)
-            try {
-                canvas.drawColor(Color.CYAN)
-            } finally {
-                input.unlockCanvasAndPost(canvas)
-            }
+            postColor(input, Color.CYAN)
             awaitFirstConsumedFrame()
         }
 
@@ -668,12 +687,7 @@ class VideoPipelineContractTest {
                         pipeline.start()
                         pipeline.setDisplaySurface(busy.surface)
                         val input = requireNotNull(pipeline.inputSurface)
-                        val canvas = input.lockCanvas(null)
-                        try {
-                            canvas.drawColor(Color.CYAN)
-                        } finally {
-                            input.unlockCanvasAndPost(canvas)
-                        }
+                        postColor(input, Color.CYAN)
                         awaitFirstConsumedFrame()
 
                         pipeline.setDisplaySurface(replacement.surface)
@@ -894,6 +908,10 @@ class VideoPipelineContractTest {
     }
 
     private fun drawOrientationPattern(input: Surface, size: Int) {
+        if (Build.VERSION.SDK_INT == 28) {
+            postEglFrame(input, Color.BLUE, top = Color.RED)
+            return
+        }
         val paint = Paint().apply { color = Color.RED }
         val canvas = input.lockCanvas(null)
         try {

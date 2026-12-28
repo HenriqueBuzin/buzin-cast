@@ -5770,3 +5770,74 @@ host automation tests pass, including the source-selection assertion.
 The local executor has no Android SDK, so the new Kotlin method's
 compilation, real Android result and measured coverage delta are
 not yet verified.
+
+### Focused runtime evidence and Android 9 graphics producer (2026-12-28)
+
+The completed focused run [52309587929](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52309587929)
+at `91b9bdc` compiled and installed all nine declared edition/API
+configurations and actually ran their tests. The terminal outcomes and
+unexecuted inventory (not code-coverage percentages) are:
+
+| Edition/API | Passed | Failed | Incomplete | Not run | Selected | Artifact ID |
+|---|---:|---:|---:|---:|---:|---:|
+| Normal/25 | 202 | 1 | 0 | 0 | 203 | 18060115381 |
+| Compat/22 | 81 | 2 | 0 | 0 | 83 | 18059800947 |
+| Compat-DEAT/22 | 81 | 2 | 0 | 0 | 83 | 18060050661 |
+| Normal/28 | 7 | 1 | 1 | 23 | 32 | 18059593321 |
+| Normal/30 | 5 | 1 | 0 | 0 | 6 | 18060281108 |
+| Normal/31 | 51 | 1 | 0 | 0 | 52 | 18059128113 |
+| Normal/32 | 51 | 1 | 0 | 0 | 52 | 18058899582 |
+| DEAT/32 | 51 | 1 | 0 | 0 | 52 | 18059448658 |
+| Normal/37 | 26 | 1 | 0 | 0 | 27 | 18060526517 |
+| Total | 555 | 11 | 1 | 23 | 590 | |
+
+The mounted speed and silence-skipping contract passed all seven
+configurations that selected it. All nine configurations exposed the
+same disabled sender-volume accessibility discrepancy: the actual
+slider was disabled, but a separate node carrying its content
+description reported enabled. The labeled node now explicitly exposes
+disabled semantics, and the disabled modifier no longer forces touch
+or D-pad focus; the existing direct touch and remote-step guards remain.
+The original gesture regression is unchanged.
+
+Both API22 compatibility editions also failed the stopped signal
+comparison. The logs show a stopped-frame peak of 18, but the initial
+reference differed in all 160,000 green pixels (maximum delta 26).
+The reference acquisition now requires a predominantly black canvas,
+the expected faint green intensity and all three ring extrema before
+accepting two identical frames. The settled image after stopping and
+restarting must still match the original bitmap exactly. This tightens
+baseline validity instead of allowing a percentage of changed pixels.
+
+The API28 pipeline instrumentation did not merely time out. It crashed
+in the native Android 9 ranchu driver while the first method,
+`restartingThePipelineDoesNotRenderUntilTheNewSessionHasAFrame`, was
+calling `Surface.lockCanvas`. Logcat records SIGSEGV in
+`QemuPipeStream::allocBuffer`, `gralloc_lock` and `nativeLockCanvas`.
+On API28 only, synthetic pipeline input now comes from a real EGL
+window on the same SurfaceTexture input, using actual solid or
+two-color scissored frames, asserted GL success and swap. All other
+APIs keep the canvas producer; the independent CPU ImageReader
+calibration still uses canvas on every API. The consumer, exact pixel
+and orientation checks, timestamp comparisons, and all lifecycle
+assertions are unchanged. No production renderer path was bypassed,
+no methods were excluded, and a successful rerun is still required.
+
+The earlier complete matrix [52290263121](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52290263121)
+at `16e38e8` finished with **12/28 sealed snapshots** included in
+four historical partial merged artifacts. Every artifact reports
+`target_met=false`. These are not the current revision's measurements:
+
+| Edition | Artifact | Accepted APIs | JVM insn | JVM branch | JVM line | JVM complexity | JVM method | JVM class | Native branch | Native function | Native instantiation | Native line | Native MC/DC | Native region |
+|---|---:|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| Normal | 18058363373 | 29, 33, 34, 35, 37 | 97.963 | 90.7752 | 99.1855 | 91.0851 | 98.025 | 100 | 99.5624 | 100 | 100 | 100 | 100 | 99.6676 |
+| DEAT | 18057169458 | 29, 33, 34, 36, 37 | 97.182 | 90.4442 | 99.0702 | 90.5021 | 97.1786 | 100 | 99.5624 | 100 | 100 | 100 | 100 | 99.6676 |
+| Compat | 18059282045 | 37 | 97.8395 | 90.3189 | 99.0963 | 90.5622 | 97.7428 | 100 | 99.2375 | 100 | 100 | 99.829 | 100 | 99.404 |
+| Compat-DEAT | 18059016310 | 37 | 97.0685 | 90.0148 | 98.9806 | 89.9944 | 96.8964 | 100 | 99.2375 | 100 | 100 | 99.829 | 100 | 99.404 |
+
+All figures are percentages from the artifacts' machine-readable
+`merged/summary.json` and APIs from `merged/merged-inputs.json`;
+18/48 counters are exactly 100% in that partial historical inventory
+(5 Normal, 5 DEAT, 4 Compat and 4 Compat-DEAT). The official
+acceptance criteria remain unchanged: all 28 same-revision sealed
+replays, all 48 exact coverage counters, and successful required CI.

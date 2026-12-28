@@ -47,6 +47,7 @@ import android.content.Context
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.disabled
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
@@ -1137,9 +1138,17 @@ internal fun VolumeSlider(
                 enabled = enabled,
                 onValueChangeFinished = onValueChangeFinished,
                 modifier = Modifier
-                    .semantics { contentDescription = label }
+                    .semantics {
+                        contentDescription = label
+                        // The labeled accessibility node must agree with the
+                        // disabled Material slider, even in the unmerged tree.
+                        if (!enabled) disabled()
+                    }
                     .focusRequester(volumeFocus)
-                    .dpadFocus()
+                    .then(
+                        if (enabled) Modifier.dpadFocus()
+                        else Modifier.heightIn(min = 48.dp).focusProperties { canFocus = false }
+                    )
                     .pointerInput(enabled, layoutDirection) {
                         if (!enabled) return@pointerInput
                         awaitEachGesture {
