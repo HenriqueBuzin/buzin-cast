@@ -499,6 +499,16 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Evidência CI de regressão
 
+Na edição DE/AT do [CI 52352625426](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52352625426)
+de `ae61674`, 26 dos 28 cenários e os 207 testes unitários passaram.
+Em `controls`, as duas APIs observaram 48% com o dedo ainda pressionado
+após o movimento até o centro. Essa medição antecede a resposta RTSP.
+Ela não determina a origem do desvio nem explica sozinha os comandos
+adicionais de execuções anteriores. O teste agora desacelera o arrasto
+com um movimento final de um pixel e inclui as coordenadas recebidas em
+caso de falha. Continua exigindo 50% em tela e a mesma quantidade de
+comandos DACP.
+
 O [CI 52310305060](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52310305060)
 de `fb7e6a5` aprovou 26 de 28 cenários da edição geral e 27 de 28 da DE/AT.
 Cada edição passou nos 205 testes unitários, sem testes ignorados.

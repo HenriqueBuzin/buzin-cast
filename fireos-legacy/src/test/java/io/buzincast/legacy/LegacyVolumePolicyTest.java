@@ -102,6 +102,20 @@ public class LegacyVolumePolicyTest {
         assertEquals(Arrays.asList(-1,1,-1),audio.steps);
         assertEquals(-15,policy.query(),.0001);assertEquals(0,audio.writes);
     }
+    @Test public void approachToMidpointDoesNotDuplicateThePendingDacpRequest() {
+        for(float approach:new float[]{.48f,.50f,.52f}) {
+            Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
+            policy.configure(false);policy.connected(true);policy.sender(-12,0);
+            policy.setClient(approach,80);
+            policy.setClient(.50f,140);
+            assertEquals(Arrays.asList(-1),audio.steps);
+            assertEquals(.60f,policy.client(),.0001);
+            policy.sender(-15,160);
+            assertEquals(.50f,policy.client(),.0001);
+            assertEquals(Arrays.asList(-1),audio.steps);
+            assertEquals(0,audio.writes);
+        }
+    }
     @Test public void offCenterDragNeedsAnotherStepAfterMidpointConfirmation() {
         Output audio=new Output();LegacyVolumePolicy policy=new LegacyVolumePolicy(audio);
         policy.configure(false);policy.connected(true);policy.sender(-12,0);
