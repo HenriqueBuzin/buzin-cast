@@ -91,8 +91,16 @@ class FocusedContractTests(unittest.TestCase):
                 prefix = next(prefix for name, prefix in suites if name == "MainScreenStateContractTest")
                 _, selected = contract_selection("MainScreenStateContractTest",
                     (SOURCES / "MainScreenStateContractTest.kt").read_text(), prefix)
-                self.assertEqual({(BASE + "MainScreenStateContractTest",
-                    "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput")}, selected)
+                expected = {(BASE + "MainScreenStateContractTest",
+                    "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput")}
+                if profile != "graphics_legacy":
+                    expected.update({
+                        (BASE + "MainScreenStateContractTest",
+                         "ordinaryMirrorControlsRoutePipAndFullscreenWithoutChangingTheReceiver"),
+                        (BASE + "MainScreenStateContractTest",
+                         "ordinaryOverviewUpdatesWhenTheReceiverStartsConnectsAndStops"),
+                    })
+                self.assertEqual(expected, selected)
 
     def test_real_main_activity_sender_volume_reaches_loopback_across_receiver_profiles(self):
         for profile in ("standard", "compat", "graphics", "latest"):

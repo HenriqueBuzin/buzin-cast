@@ -258,6 +258,7 @@ class MainScreenStateContractTest {
         allowVideo: Boolean = false,
         ordinaryScreen: Boolean = false,
         inPip: () -> Boolean = { false },
+        onPip: () -> Unit = {},
         block: (ActivityScenario<DebugTvPreviewActivity>) -> Unit,
     ) {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
@@ -272,7 +273,7 @@ class MainScreenStateContractTest {
                         ) {
                             MainScreen(model, isInPip = inPip(),
                                 onSurfaceAvailable = { surfaces.incrementAndGet() }, onSurfaceDestroyed = {},
-                                onLocalNetwork = { networkRequests.incrementAndGet() })
+                                onPip = onPip, onLocalNetwork = { networkRequests.incrementAndGet() })
                         }
                     }
                 }
@@ -770,7 +771,7 @@ class MainScreenStateContractTest {
         // The service state can reach the screen before its sender count is cleared.
         main { state("_serverState", ServerState.STOPPED) }
         await("Stopping did not replace the previous sender's playback prompt") {
-            has(stopped) && control(start) && !has(waiting) && !has(welcome)
+            has(stopped) && has(text(R.string.server_stopped)) && control(start) && !has(waiting) && !has(welcome)
         }
         main { state("_connectionCount", 0) }
         await("Clearing the sender count did not restore the welcome screen") {
@@ -873,6 +874,59 @@ class MainScreenStateContractTest {
         }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("Back did not return to the mirrored overview") { has(connected) && overviewSelected() }
+    }
+
+    @Test fun ordinaryMirrorControlsRoutePipAndFullscreenWithoutChangingTheReceiver() {
+        val pipRequests = AtomicInteger()
+        val pip = text(R.string.cd_pip)
+        val enter = text(R.string.cd_fullscreen)
+        val exit = text(R.string.cd_exit_fullscreen)
+        val overview = text(R.string.tab_overview)
+        val connected = text(R.string.connected_count, 1)
+        val waiting = text(R.string.waiting_for_playback)
+        screen(allowVideo = true, ordinaryScreen = true, onPip = { pipRequests.incrementAndGet() }) { scenario ->
+            main {
+                model.setLocalNetwork(LocalNetworkAccess.GRANTED)
+                model.set(Prefs.AUTO_FULLSCREEN, false)
+                model.set(Prefs.IDLE_PREVIEW, false)
+                state("_serverState", ServerState.RUNNING)
+                state("_connectionCount", 1)
+            }
+            await("An unstarted mirror exposed video actions") {
+                has(waiting) && control(overview, selected = true) &&
+                    !has(enter) && !has(pip) && !previewMounted(scenario)
+            }
+            main { state("_mirroringActive", true) }
+            await("The preview did not expose both ordinary-screen controls") {
+                control(enter) && control(pip) && has(connected) && previewMounted(scenario)
+            }
+            click(pip)
+            await("The overview PiP button did not forward exactly one request") { pipRequests.get() == 1 }
+            assertTrue("Requesting PiP changed the overview", control(overview, selected = true))
+
+            click(enter)
+            await("Manual fullscreen did not replace the overview controls") {
+                control(exit) && control(pip) && !has(overview) && !has(enter) && previewMounted(scenario)
+            }
+            click(pip)
+            await("The fullscreen PiP button did not forward exactly one further request") { pipRequests.get() == 2 }
+            click(exit)
+            await("The exit action did not restore the same mirrored overview") {
+                control(overview, selected = true) && has(connected) && control(enter) &&
+                    control(pip) && !has(exit) && previewMounted(scenario)
+            }
+            assertEquals(ServerState.RUNNING, model.serverState.value)
+            assertEquals(1, model.connectionCount.value)
+            assertTrue(model.mirroringActive.value)
+            assertEquals(2, pipRequests.get())
+
+            main { state("_mirroringActive", false) }
+            await("Stopping the mirror did not withdraw both video actions") {
+                has(waiting) && control(overview, selected = true) &&
+                    !has(enter) && !has(pip) && !has(exit) && !previewMounted(scenario)
+            }
+            assertEquals(2, pipRequests.get())
+        }
     }
 
     @Test fun touchingTheFullscreenMirrorRevealsItsDismissedControls() = screen(allowVideo = true, ordinaryScreen = true) { scenario ->

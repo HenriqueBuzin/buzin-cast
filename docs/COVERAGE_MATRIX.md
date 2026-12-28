@@ -5841,3 +5841,38 @@ All figures are percentages from the artifacts' machine-readable
 (5 Normal, 5 DEAT, 4 Compat and 4 Compat-DEAT). The official
 acceptance criteria remain unchanged: all 28 same-revision sealed
 replays, all 48 exact coverage counters, and successful required CI.
+
+### Manual mirror preview and fullscreen controls (2026-12-28)
+
+The work on this matrix is scoped to the four currently published
+Android editions. Vega OS and older API17 applications are independent
+workstreams, not substitutes for the current four-edition acceptance.
+
+The previous partial reports show the main screen among the largest
+remaining JVM branch and instruction gaps. Existing full-screen tests
+cover automatic entry, Back, inactivity and restoration; the ordinary
+screen's manual preview-to-fullscreen click and the two PiP callback
+routes were not exercised together. A new mounted MainScreen contract
+holds a running receiver with one sender, disables idle preview and
+automatic fullscreen, and checks the ordinary overview before a mirror
+starts. Opening the preview must expose both actual clickable controls.
+A PiP click on the preview and another in fullscreen must each forward
+exactly one request. Enter and exit use the actual visible accessibility
+actions, and the return to the overview must retain the same connection
+and active mirroring state. When mirroring ends, the preview surface and
+both actions disappear; the connected-sender prompt remains. The PiP
+callback is counted here; the separate real MainActivity PiP contracts
+continue to validate the platform behavior. The ordinary overview
+contract also now explicitly requires the stopped-message text during
+the interval in which the stopped service still reports a sender.
+
+The two ordinary overview methods are selected in standard, compat,
+touch, graphics and latest diagnostics (all four editions). The API28
+graphics legacy diagnostic remains focused on its existing crash
+investigation. The now-selected method counts are Normal/25 205,
+Compat/22 85, Compat-DEAT/22 85, Normal/28 32, Normal/30 8, Normal/31 54,
+Normal/32 54, DEAT/32 54, and Normal/37 29 (606 selected executions).
+All 136 local coverage-automation tests passed, including the explicit
+profile inventory assertion. No production code or coverage gates were
+changed. Local Android compilation and the new real runtime result
+still require the hosted SDK/emulators.
