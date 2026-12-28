@@ -129,27 +129,38 @@ A CI exclusiva dos APKs antigos usa as duas variantes de desenvolvimento,
 compila o runtime API17 com NDK r23c, executa testes unitários e lint. A [primeira matriz aprovada](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/51949415590)
 comprovou build, Sobre e controles nativos em x86/API17 para as duas edições.
 
-A matriz ampliada (a validar na CI) reutiliza o **mesmo APK** e APK de instrumentação em todos
-os cenários, sem recompilar entre emuladores:
+A matriz de prévia reutiliza o **mesmo APK** e o mesmo APK de instrumentação
+em todos os cenários de cada edição, sem recompilar entre emuladores.
+O script `tools/ci_legacy_preview.sh` executa 12 cenários em cada API
+x86 (17 e 22).
 
-| API x86 | Cenários exigidos por edição |
+| Cenários | Evidências exigidas |
 | --- | --- |
-| 17 | Sobre, Ferramentas, controles nativos, DLNA, FCast, gravação, download |
-| 22 | Sobre, Ferramentas, controles nativos, DLNA, FCast, gravação, download |
+| `about`, `tools` | Identidade da prévia, inicialização, telas Sobre e Ferramentas e disponibilidade de gravação por edição |
+| `discovery`, `controls` | Wi-Fi opcional no pacote instalado, simulação sem serviço Wi-Fi, USB exclusivo, abertura por conexão e controles de mídia |
+| `media_settings`, `orientation` | Vídeo e áudio, calibração, diagnósticos, decodificação HEVC e modos de exibição anunciados |
+| `advertisement` | Respostas DNS-SD e RTSP, codecs, PCM, atraso, overscan, oferta H.265 e recuperação em AVC quando aplicável |
+| `hevc_transport` | Relay BZCAST02 autenticado, mudança ou rejeição de codec, retomada em AVC e gravação HEVC conforme a edição e o dispositivo |
+| `dlna`, `fcast` | Descoberta, controles, mídia e encerramento dos protocolos |
+| `recording`, `download` | Gravação, reprodução, exportação, download e conversão na edição geral, bloqueio das funções na DE/AT |
 
-O teste de Ferramentas verifica preparação/parada de gravação na edição geral
-e ausência dos controles na DE/AT. A instrumentação também verifica
-gravação/exportação real com mídia sintética e download local ou o bloqueio
-regional, conforme a edição, nas duas APIs. FFprobe e FFmpeg são usados para verificar, de
-forma independente, os pacotes/codecs e os 15 artefatos de download da geral.
+O comando `tools/check_legacy_preview.py` exige 24 relatórios por edição,
+48 para o par. Cada relatório deve identificar o APK pelo SHA-256, pacote,
+API e cenário. Nos casos instrumentados, o hash do APK de testes também
+deve corresponder. O verificador confere as evidências de rede, os hashes
+das gravações e dos 15 MP4 da edição geral, a temporização AAC, os quadros B
+e o erro de conversão. A presença de artefatos de gravação ou download na
+DE/AT reprova a matriz.
 
-O comando `tools/check_legacy_preview.py` exige 14 relatórios por edição (sete em cada API),
-com SHA-256 do APK, pacote, API e resultado correspondente ao cenário. Os
-casos instrumentados também são vinculados ao SHA-256 do APK de testes.
-A gravação e os 15 MP4 da edição geral são vinculados aos respectivos
-SHA-256. O gate exige as medições AAC (início, duração, cauda, lacuna e
-repetição), hashes dos quadros B e erro de conversão, e reprova a presença
-dos arquivos de gravação/download na edição DE/AT.
-Não confundir essa evidência com o gate de release assinado acima, nem com
-a cobertura completa dos demais protocolos e funções. A matriz é isolada
-da CI dos quatro APKs publicados e não valida, por si só, o AFTM físico.
+O campo `hevc_capture_path` distingue a sessão nativa (`native_session`) da
+entrada direta no gravador (`synthetic_sink`). Na edição geral, quando o
+receptor anuncia HEVC no modo testado, a sessão nativa é obrigatória. A
+entrada direta só cobre o gravador quando há decodificação local sem oferta
+nativa naquele modo. O relatório também identifica API incompatível,
+ausência de decoder ou restrição regional. FFprobe e FFmpeg conferem os
+arquivos produzidos. O envio de quadros sintéticos pelo JNI deixa pendente
+a validação ponta a ponta com um emissor AirPlay real.
+
+Esta matriz é isolada da CI dos quatro APKs publicados. A aprovação de
+lançamento continua condicionada aos APKs assinados, à preservação dos
+dados em atualização, à validação física no AFTM e à paridade integral.
