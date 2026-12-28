@@ -1956,6 +1956,10 @@ class MainActivityLifecycleContractTest {
         original[sync.key] = if (preferences.contains(sync.key)) sync.read(preferences) else null
         set(sync, false)
         val syncState = AirPlayService::class.java.getDeclaredField("_syncClientVol").apply { isAccessible = true }
+        // The production setter is intentionally private; install the isolated
+        // loopback fixture through the same test-only seam as the other DACP
+        // lifecycle contracts, without widening the service API.
+        val controller = AirPlayService::class.java.getDeclaredField("dacpController").apply { isAccessible = true }
         await("The receiver did not switch to independent volume") { !syncState.getBoolean(service) }
 
         val audio = context.getSystemService(Context.AUDIO_SERVICE) as AudioManager
@@ -1995,7 +1999,8 @@ class MainActivityLifecycleContractTest {
             try {
                 main {
                     audio.setStreamVolume(stream, receiverVolume, 0)
-                    service.dacpController = dacp
+                    controller.set(service, dacp)
+                    assertSame(dacp, service.dacpController)
                     service.onConnectionInit()
                     service.onAudioFormat(2, 352, false)
                     service.onDacpId("volume-ui-fixture", "volume-ui-contract")
@@ -2071,7 +2076,8 @@ class MainActivityLifecycleContractTest {
             } finally {
                 main {
                     if (service.connectionCount.value > 0) service.onConnectionDestroy()
-                    service.dacpController = previous
+                    controller.set(service, previous)
+                    assertSame(previous, service.dacpController)
                     dacp.release()
                     audio.setStreamVolume(stream, previousVolume, 0)
                 }

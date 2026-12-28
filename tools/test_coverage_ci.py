@@ -1,5 +1,6 @@
 """CI coverage must use identical compiled inputs and complete API evidence."""
 import json
+import shlex
 import subprocess
 import tempfile
 import unittest
@@ -14,6 +15,29 @@ from run_android_coverage import coverage_identity, seal_compiled_snapshot, sour
 from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS
 
 RUNNER = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\n"
+
+
+class CiWorkflowCompilationGateTest(unittest.TestCase):
+    def test_primary_apk_gate_compiles_both_android_test_sources_and_retains_failure_logs(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/buzin-build.yml").read_text(encoding="utf-8")
+        apk = workflow.split("\n  apk:\n", 1)[1].split("\n  seal:\n", 1)[0]
+        seal = workflow.split("\n  seal:\n", 1)[1].split("\n  emulator:\n", 1)[0]
+        commands = [shlex.split(line.strip()) for line in apk.splitlines()
+                    if line.strip().startswith("bash ./gradlew ")]
+        self.assertEqual(2, len(commands))
+        for command, log in zip(commands, ("modern", "compat")):
+            self.assertIn(":app:compileDebugAndroidTestKotlin", command)
+            self.assertIn(f"build/ci-apk-checks/{log}.log", command)
+            self.assertIn("tee", command)
+            self.assertEqual(log == "compat", "-PbuzinLegacy=true" in command)
+        # Never let tee hide a failed compiler invocation, or seal without
+        # first passing the Android test compilation checks.
+        self.assertEqual(2, apk.count("set -o pipefail"))
+        self.assertIn("needs: apk", seal)
+        upload = apk.split("name: buzin-cast-checks", 1)[1]
+        self.assertIn("build/ci-apk-checks/*.log", upload)
+        self.assertIn("if: always()", apk)
 
 
 class CiCoverageTest(unittest.TestCase):

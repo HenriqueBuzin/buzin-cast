@@ -34,14 +34,20 @@ jobs:
         run: python3 -m unittest discover -s tools -p "test_coverage*.py"
       - name: Preserve approved launcher artwork
         run: python3 tools/verify_brand.py
-      - name: Compilar e executar lint
-        run: bash ./gradlew :receiver-core:check :receiver-core:jacocoTestReport :dlna-domain:check :dlna-domain:jacocoTestReport assembleDebug lintDebug --console=plain
+      - name: Compilar APK, fontes dos testes Android e executar lint
+        run: |
+          mkdir -p build/ci-apk-checks
+          set -o pipefail
+          bash ./gradlew :receiver-core:check :receiver-core:jacocoTestReport :dlna-domain:check :dlna-domain:jacocoTestReport assembleDebug :app:compileDebugAndroidTestKotlin lintDebug --console=plain 2>&1 | tee build/ci-apk-checks/modern.log
       - name: Compile native tests for ARM32 and ARM64
         run: |
           python3 tools/build_native_tests.py --abi armeabi-v7a --api 22 --output build/native-tests-arm32
           python3 tools/build_native_tests.py --abi arm64-v8a --api 22 --output build/native-tests-arm64
-      - name: Compile Fire OS 5 compatibility APK
-        run: bash ./gradlew -PbuzinLegacy=true :app:assembleDebug :app:lintDebug --console=plain
+      - name: Compile Fire OS 5 compatibility APK and Android test sources
+        run: |
+          mkdir -p build/ci-apk-checks
+          set -o pipefail
+          bash ./gradlew -PbuzinLegacy=true :app:assembleDebug :app:compileDebugAndroidTestKotlin :app:lintDebug --console=plain 2>&1 | tee build/ci-apk-checks/compat.log
       - uses: actions/upload-artifact@v7.0.2
         with:
           name: buzin-cast-legacy-debug
@@ -55,6 +61,7 @@ jobs:
         with:
           name: buzin-cast-checks
           path: |
+            build/ci-apk-checks/*.log
             app/build/reports/lint-results-debug.*
             app/build-legacy/reports/lint-results-debug.*
             receiver-core/build/reports/

@@ -5560,3 +5560,35 @@ Runtime artifact IDs and SHA-256:
 The same-source accepted replay count therefore reached 5/28 (Normal
 APIs 29, 33, 34, 35, 37), not whole-app coverage acceptance. All four
 variant gates and exact 100% metric thresholds remain required.
+
+### Fail early on Android test compilation (2026-12-28)
+
+The focused run 52302617604 on `5bfdf85` failed during
+`:app:compileDebugAndroidTestKotlin` on APIs 25, 28 and 31 before any
+emulator instrumentation ran. The new sender-volume UI contract assigned
+`AirPlayService.dacpController` directly on setup/cleanup, overlooking
+its intentionally private setter. The Kotlin compiler reported
+INVISIBLE_SETTER at both assignments; these are compile failures, not
+observed failed Android methods or measurements.
+
+Verified build-log-only artifacts:
+- API25 18053756701, SHA-256
+  `d30f4b9cb47328deae0b30b07d4a2aba42a98e76a567d2a4156d4c1219bbc225`.
+- API28 18052939079, SHA-256
+  `530aea2abc1db9665290b8fad2926c4de8d71c9d596ccb679d1ffce558b6fce4`.
+- API31 18053617253, SHA-256
+  `4e8a41a528c34ff36a6f24612b9759a3f0c9ed9bbd16c7f512ea2bd56431d64e`.
+
+The contract now uses the same test-only reflected field already used by
+other DACP lifecycle contracts, asserts the actual installed/restored
+controller identity through the public getter, and leaves the production
+setter private. The original touch, HTTP, feedback and DPAD assertions
+are unchanged. The primary APK CI job now compiles Android test Kotlin
+sources for both ordinary and compatibility builds in addition to the
+existing app builds and lint, before the four dependent sealed APK jobs.
+Separate build logs are uploaded even on failure, with pipefail preserving
+the compiler's exit status. A local regression checks both early Gradle
+invocations, retained logs and the seal dependency. Local automation:
+126/126 passed; YAML and diff validation passed. A complete Android SDK
+is not available in this local executor, so actual Kotlin recompilation
+and all runtime contracts remain pending in hosted CI.
