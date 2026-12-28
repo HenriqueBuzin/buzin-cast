@@ -3,10 +3,48 @@
 Port separado com SDK oficial 2.0.13986, React Native 0.83 e integrações C++23.
 As duas edições exigem Vega OS 2.0 no build padrão.
 Identidade geral `com.buzincast.tv`, com logo e ícone aprovados.
-**Receber** abre a lista de receptores para espelhamento AirPlay, áudio
-AirPlay, AirPlay por URL, DLNA, FCast, Cast V2 e Retransmissão Buzin.
-Ao voltar de uma sessão, a opção usada recebe o foco novamente. O
-**Diagnóstico** reúne os testes de rede e transporte.
+## Iniciar o receptor
+
+Em **Receber → Iniciar · Buzin Cast**, a TV mostra o nome do receptor e os
+passos para espelhar por AirPlay. **Parar** ou **Voltar** fecha todos os
+serviços da sessão e devolve o foco à opção escolhida. Se o vídeo estiver em
+tela cheia, o primeiro **Voltar** sai da tela cheia.
+
+Em **Configurações → Receber transmissão**, ative os protocolos opcionais que desejar
+usar junto com o espelhamento. DLNA, FCast e Cast V2 começam desligados.
+A seleção fica salva neste dispositivo e vale a partir da próxima sessão.
+Se a inicialização automática estiver ligada, abrir o app inicia também os
+protocolos selecionados. A retomada de áudio em segundo plano tem prioridade.
+
+O PIN do AirPlay protege somente o espelhamento. Use uma rede de confiança
+e habilite a aprovação de conexões para decidir quais emissores podem
+conectar. O app identifica cada pedido pelo protocolo e pelo emissor.
+A tela de espera informa quais serviços iniciaram e quais falharam.
+
+Os receptores compartilham um reprodutor. Ao iniciar outro vídeo ou foto
+por DLNA, FCast ou Cast V2, o controle anterior perde acesso à reprodução.
+Um espelhamento AirPlay em andamento tem prioridade. A consulta de um
+dispositivo à TV e a exibição do PIN não interrompem um vídeo.
+
+Os atalhos individuais continuam disponíveis. Para áudio AirPlay avulso,
+AirPlay por URL ou recepção de uma Retransmissão Buzin, use o atalho
+correspondente em **Receber**. A edição DE/AT não oferece gravação.
+
+Para conferir a sessão conjunta em um VVD isolado, execute os comandos
+na raiz do projeto. O segundo teste usa Appium. Para a edição DE/AT,
+passe o pacote regional e acrescente `--edition deat` aos dois comandos.
+
+```sh
+VPKG=vega/build/aarch64-release/buzincast_aarch64.vpkg
+python3 tools/test_vega_receiver_hub.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG"
+python3 tools/test_vega_touch.py --serial emulator-5554 --expect-os 2.0 --vpkg "$VPKG" --receivers
+```
+
+O teste conjunto verifica os quatro serviços no mesmo processo e o
+encerramento pelo controle. No Vega OS 2.0 também valida a troca de FCast
+para Cast V2 e a rejeição de pausa pelo controlador anterior. As imagens
+1.1 e 1.2 recusam o MP4 por HTTP local usado neste teste. O relatório
+registra essa parte como não executada nessas imagens.
 
 ## Estado verificado em 19 de novembro de 2026
 

@@ -6,6 +6,7 @@ import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
 import {chooseMirrorVideoMode, isExperienceProfile, readMirrorVideoOverride} from './experienceProfiles';
 import type {MirrorVideoMode} from './experienceProfiles';
+import type {ReceiverSlot} from './receiverHub';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
 export type RelayView = {address: string; code: string; phase: string};
@@ -20,6 +21,7 @@ export function createAirPlayReceiver(
   onApproval?: (request: ConnectionApprovalRequest | null) => void,
   onRelay?: (status: RelayView) => void,
   component?: IComponentInstance,
+  slot?: ReceiverSlot,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -48,7 +50,7 @@ export function createAirPlayReceiver(
   function publish() {
     if (mode === 'relay') {return;}
     const active = ownsMedia && snapshot && !['error', 'ended'].includes(snapshot.state);
-    const duration = active && player ? player.duration : 0;
+    const duration = active && snapshot!.state !== 'loading' && player ? player.duration : 0;
     Network.updateAirPlayState(
       active ? snapshot!.seconds : 0,
       Number.isFinite(duration) && duration >= 0 ? duration : 0,
@@ -79,7 +81,7 @@ export function createAirPlayReceiver(
     endMedia();
     try {stop();} finally {onApproval?.(null); onFailure();}
   }
-  session = createPlaybackSession((ready) => {
+  session = (slot?.createSession ?? createPlaybackSession)((ready) => {
     if (closed) {return;}
     player = ready;
     try {
@@ -144,10 +146,12 @@ export function createAirPlayReceiver(
           const request = playRequest({url, container, time: number(event, 'value', 0, 31536000)});
           if (!session || !player) {throw new Error('Player is not ready');}
           lastPlay = Date.now();
-          endMedia(); ownsMedia = true;
+          endMedia();
+          slot?.claim();
+          ownsMedia = true;
           if (mode === 'url') {session.load(request);}
           else {
-            session.load({...request, recoverNetwork: false, ...(legacyMirrorPlayback && {
+            session.load({...request, liveMirror: true, recoverNetwork: false, ...(legacyMirrorPlayback && {
               readMirrorPlayback: () => Network.readMirrorPlayback(url, mode === 'relay'),
             })});
           }
@@ -187,6 +191,7 @@ export function createAirPlayReceiver(
       if (!port || closed || mode === 'relay') {return;}
       try {Network.answerAirPlayApproval(requestId, allow);} catch {fail();}
     },
+    relinquish() {endMedia(); publish();},
     stop,
   };
 }

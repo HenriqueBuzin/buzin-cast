@@ -6,6 +6,9 @@
 std::string readReceiverName(const std::string& path);
 void writeReceiverName(const std::string& path, const std::string& name);
 void validateReceiverName(const std::string& name);
+// Optional listeners alongside AirPlay: DLNA = 1, FCast = 2, Cast V2 = 4.
+int readReceiverProtocols(const std::string& path);
+void writeReceiverProtocols(const std::string& path, double mask);
 uint16_t readReceiverPort(const std::string& path);
 void writeReceiverPort(const std::string& path, double port);
 std::string readExperienceProfile(const std::string& path);

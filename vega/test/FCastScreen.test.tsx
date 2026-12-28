@@ -147,3 +147,57 @@ test.each([
   const general = render(<FCastScreen onBack={jest.fn()} protocol={protocol} />);
   expect(general.getByText(action)).toBeTruthy();
 });
+
+jest.mock('../src/receiverHub', () => ({
+  ...jest.requireActual('../src/receiverHub'),
+  createReceiverHub: jest.fn(),
+}));
+
+test('a sessão conjunta mantém o PIN acessível e identifica quem pediu autorização durante um vídeo', () => {
+  const {createReceiverHub} = jest.requireMock('../src/receiverHub') as {
+    createReceiverHub: jest.MockedFunction<typeof import('../src/receiverHub').createReceiverHub>;
+  };
+  const stop = jest.fn();
+  const answerHubApproval = jest.fn();
+  createReceiverHub.mockReturnValue({
+    stop, answerHubApproval, playbackControls: undefined, attachSurface: jest.fn(), detachSurface: jest.fn(),
+    togglePause: jest.fn(), photoDisplayed: jest.fn(), navigatePhoto: jest.fn(), closePhoto: jest.fn(),
+  });
+  const onBack = jest.fn();
+  jest.mocked(Network.supportsMediaSaving).mockReturnValueOnce(false);
+  const screen = render(<FCastScreen onBack={onBack} protocol="hub" />);
+  const [events] = createReceiverHub.mock.calls[0];
+  act(() => {
+    events.status({mirror: 'ready', fcast: 'ready', dlna: 'failed'});
+    events.pin('0025');
+  });
+  expect(screen.getByText('Pronto para conectar')).toBeTruthy();
+  expect(screen.getByText('AirPlay  ·  FCast')).toBeTruthy();
+  expect(screen.getByText(/· DLNA/)).toBeTruthy();
+  expect(screen.queryByText('Iniciar gravação')).toBeNull();
+  act(() => {
+    events.active('fcast');
+    events.ready(1);
+    events.change({state: 'playing', seconds: 1});
+  });
+  expect(screen.queryByText(/0025/)).toBeNull();
+  fireEvent.press(screen.getByRole('button', {name: 'Mostrar PIN'}));
+  expect(screen.getByText('PIN 0025')).toBeTruthy();
+  const request = {id: 1, peer: 'sender.invalid', protocol: 'castv2'} as const;
+  act(() => events.approval(request));
+  expect(screen.getByText(/Cast V2.*sender\.invalid|sender\.invalid.*Cast V2/)).toBeTruthy();
+  expect(screen.queryByText(/0025/)).toBeNull();
+  fireEvent.press(screen.getByRole('button', {name: 'Permitir'}));
+  expect(answerHubApproval).toHaveBeenCalledWith(request, true);
+  act(() => {
+    events.approval(null);
+    events.ready(null);
+    events.active(null);
+    events.change(null);
+  });
+  expect(createReceiverHub).toHaveBeenCalledTimes(1);
+  fireEvent.press(screen.getByRole('button', {name: 'Parar'}));
+  expect(onBack).toHaveBeenCalledTimes(1);
+  screen.unmount();
+  expect(stop).toHaveBeenCalledTimes(1);
+});

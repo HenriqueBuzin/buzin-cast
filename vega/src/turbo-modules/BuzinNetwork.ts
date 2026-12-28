@@ -7,6 +7,8 @@ export interface BuzinNetwork extends KeplerTurboModule {
   readMirrorPlayback: (url: string, relay: boolean) => string;
   getReceiverName: () => string;
   setReceiverName: (name: string) => void;
+  getReceiverProtocols: () => number;
+  setReceiverProtocols: (mask: number) => void;
   getAirPlayPort: () => number;
   setAirPlayPort: (port: number) => void;
   getAirPlayAutoFullscreen: () => boolean;

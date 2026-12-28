@@ -334,7 +334,7 @@ test('rejeição atrasada do Play antigo não derruba a nova mídia', async () =
   session.load({url: 'https://example.com/new.mp4', headers: {}, position: 0, speed: 1});
   rejectPlay(new Error('previous playback cancelled'));
   await Promise.resolve();
-  expect(changed).toHaveBeenLastCalledWith({state: 'loading', seconds: 1.5});
+  expect(changed).toHaveBeenLastCalledWith({state: 'loading', seconds: 0});
   await session.stop();
 });
 
@@ -401,7 +401,7 @@ test('libera o player nativo mesmo quando a destruição do Shaka falha', async 
   await session.stop();
   expect(engine.stop).toHaveBeenCalledTimes(1);
   expect(player.deinitialize).toHaveBeenCalledTimes(1);
-  expect(Network.recordPlaybackState).toHaveBeenLastCalledWith('error', 1.5);
+  expect(Network.recordPlaybackState).toHaveBeenLastCalledWith('error', 3);
 });
 
 test('troca de fonte cancela um manifesto pendente antes de aguardar sua carga', async () => {
@@ -574,7 +574,7 @@ test('respeita a recuperação desligada sem reabrir uma URL com falha de rede',
   player.error.code = 2;
   player.listeners.get('error')?.();
   await jest.advanceTimersByTimeAsync(9000);
-  expect(changed).toHaveBeenLastCalledWith({state: 'error', seconds: 1.5});
+  expect(changed).toHaveBeenLastCalledWith({state: 'error', seconds: 0});
   expect(player.setSrcWithCustomHeaders).toHaveBeenCalledTimes(1);
   await session.stop();
 });

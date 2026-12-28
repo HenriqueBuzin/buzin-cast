@@ -20,6 +20,7 @@
 namespace BuzinNetworkTurboModule {
 namespace {
 constexpr auto ExperienceProfilePath = "/data/experience-profile";
+constexpr auto ReceiverProtocolsPath = "/data/receiver-protocols";
 constexpr auto AirPlayPortPath = "/data/airplay-port";
 constexpr auto AirPlayAutoFullscreenPath = "/data/airplay-auto-fullscreen";
 constexpr auto AllowNewAirPlaySenderPath = "/data/airplay-allow-new-sender";
@@ -69,6 +70,8 @@ std::string BuzinNetwork::readMirrorPlayback(std::string url, bool relay) {
 }
 std::string BuzinNetwork::getReceiverName() { return readReceiverName("/data/receiver-name"); }
 void BuzinNetwork::setReceiverName(std::string name) { writeReceiverName("/data/receiver-name", name); }
+double BuzinNetwork::getReceiverProtocols() {return readReceiverProtocols(ReceiverProtocolsPath);}
+void BuzinNetwork::setReceiverProtocols(double mask) {writeReceiverProtocols(ReceiverProtocolsPath, mask);}
 double BuzinNetwork::getAirPlayPort() {return readReceiverPort(AirPlayPortPath);}
 void BuzinNetwork::setAirPlayPort(double port) {writeReceiverPort(AirPlayPortPath, port);}
 bool BuzinNetwork::getAirPlayAutoFullscreen() {return readBooleanSetting(AirPlayAutoFullscreenPath, true);}

@@ -1,6 +1,7 @@
 import TvButton from './TvButton';
 import React, {useState} from 'react';
 import {ScrollView, StyleSheet, Text, TextInput, View} from 'react-native';
+import {protocolFlags, readReceiverProtocols} from './receiverProtocols';
 import Network from './turbo-modules/BuzinNetwork';
 import {useText} from './i18n/LocaleProvider';
 import type {Message} from './i18n/locale';
@@ -42,6 +43,7 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
   const [allowNewSender, setAllowNewSender] = useState<boolean | null>(() => {
     try {return Network.getAllowNewAirPlaySender();} catch {return null;}
   });
+  const [protocols, setProtocols] = useState(readReceiverProtocols);
   const [profile, setProfile] = useState<ExperienceProfile | null>(() => {
     try {
       const saved = Network.getExperienceProfile();
@@ -88,6 +90,42 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
       save: (enabled: boolean) => {Network.setAllowNewAirPlaySender(enabled); setAllowNewSender(enabled);},
     },
   ];
+
+  /* eslint-disable no-bitwise -- Each listener owns one bit in the saved mask. */
+  const protocolSwitches = [
+    {id: 'dlna', flag: protocolFlags.dlna, label: t('settingDlna'), hint: t('settingDlnaHelp')},
+    {id: 'fcast', flag: protocolFlags.fcast, label: t('settingFcast'), hint: t('settingFcastHelp')},
+    {id: 'castv2', flag: protocolFlags.castv2, label: t('settingCastV2'), hint: t('settingCastV2Help')},
+  ].map(({flag, ...item}) => ({
+    ...item,
+    value: protocols === null ? null : Boolean(protocols & flag),
+    save: (enabled: boolean) => {
+      if (protocols === null) {return;}
+      const next = enabled ? protocols | flag : protocols & ~flag;
+      Network.setReceiverProtocols(next);
+      setProtocols(next);
+    },
+  }));
+  /* eslint-enable no-bitwise */
+
+  const protocolHint = protocolSwitches.find(item => item.id === focus)?.hint;
+
+  function renderSwitch({id, label, hint, value, save}: typeof switches[number]) {
+    return (
+      <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
+        accessibilityState={{checked: value === true, disabled: value === null}}
+        disabled={value === null}
+        onFocus={() => {setFocus(id); setMessage(null);}}
+        onBlur={() => setFocus(current => current === id ? '' : current)}
+        style={[styles.button, focus === id && styles.focused]}
+        onPress={() => {
+          try {save(!value); setMessage('preferenceSaved');}
+          catch {setMessage('preferenceFailed');}
+        }}>
+        <Text style={styles.switchLabel}>{label} {`· ${t(value === null ? 'unavailable' : value ? 'on' : 'off')}`}</Text>
+      </TvButton>
+    );
+  }
 
   function saveName() {
     try {
@@ -156,22 +194,7 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
             <Text style={styles.label}>{t('saveReceiverPort')}</Text>
           </TvButton>
         </View>
-        <View style={styles.actions}>
-          {switches.map(({id, label, hint, value, save}) => (
-            <TvButton key={id} role="switch" aria-label={label} accessibilityHint={hint}
-              accessibilityState={{checked: value === true, disabled: value === null}}
-              disabled={value === null}
-              onFocus={() => setFocus(id)}
-              onBlur={() => setFocus(current => current === id ? '' : current)}
-              style={[styles.button, focus === id && styles.focused]}
-              onPress={() => {
-                try {save(!value); setMessage('preferenceSaved');}
-                catch {setMessage('preferenceFailed');}
-              }}>
-              <Text style={styles.switchLabel}>{label} {`· ${t(value === null ? 'unavailable' : value ? 'on' : 'off')}`}</Text>
-            </TvButton>
-          ))}
-        </View>
+        <View style={styles.actions}>{switches.map(renderSwitch)}</View>
         <Text style={styles.text}>{t('profiles')}</Text>
         <View style={styles.actions} aria-label={t('profiles')}>
           {(Object.entries(experienceProfiles) as [ExperienceProfile, typeof experienceProfiles[ExperienceProfile]][]).map(([key, label]) => (
@@ -193,8 +216,10 @@ export default function SettingsScreen({onBack, onCalibration, onMirrorSettings,
             </TvButton>
           ))}
         </View>
+        <Text style={styles.text}>{t('receivers')}</Text>
+        <View style={styles.actions}>{protocolSwitches.map(renderSwitch)}</View>
       </ScrollView>
-      <Text style={styles.text} aria-live="polite">{message && t(message)}</Text>
+      <Text style={styles.text} aria-live="polite">{message ? t(message) : protocolHint}</Text>
       <View style={styles.actions}>
         {actions.map(({id, label, hint, onPress}) => (
           <TvButton

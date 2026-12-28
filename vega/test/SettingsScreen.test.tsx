@@ -6,6 +6,7 @@ jest.mock('../src/mediaCapabilities', () => ({supportsH264Mode: jest.fn()}));
 jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   __esModule: true,
   default: {getReceiverName: jest.fn(() => 'Living room'), setReceiverName: jest.fn(),
+    getReceiverProtocols: jest.fn(() => 0), setReceiverProtocols: jest.fn(),
     getAirPlayPort: jest.fn(() => 0), setAirPlayPort: jest.fn(),
     getAirPlayAutoFullscreen: jest.fn(() => true), setAirPlayAutoFullscreen: jest.fn(),
     getAllowNewAirPlaySender: jest.fn(() => true), setAllowNewAirPlaySender: jest.fn(),
@@ -16,6 +17,42 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
     getExperienceProfile: jest.fn(() => 'default'), setExperienceProfile: jest.fn()},
 }));
 afterEach(() => jest.clearAllMocks());
+test('ativa cada receptor opcional sem alterar os demais e reabre com os valores salvos', () => {
+  const settings = () => render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  const screen = settings();
+  const protocols = [/DLNA/, /FCast/, /Cast V2/];
+  const option = (name: RegExp) => screen.getByRole('switch', {name});
+  for (const name of protocols) {
+    expect(option(name).props.accessibilityState.checked).toBe(false);
+    expect(option(name).props.accessibilityHint).toMatch(/PIN/);
+    fireEvent.press(option(name));
+    expect(option(name).props.accessibilityState.checked).toBe(true);
+  }
+  fireEvent.press(option(/FCast/));
+  expect(jest.mocked(Network.setReceiverProtocols).mock.calls).toEqual([[1], [3], [7], [5]]);
+  jest.mocked(Network.setReceiverProtocols).mockImplementationOnce(() => {throw new Error('disk full');});
+  fireEvent.press(option(/DLNA/));
+  expect(screen.getByText('Não foi possível salvar a preferência.')).toBeTruthy();
+  expect(option(/DLNA/).props.accessibilityState.checked).toBe(true);
+  screen.unmount();
+  jest.mocked(Network.getReceiverProtocols).mockReturnValueOnce(5);
+  const reopened = settings();
+  expect(protocols.map(name => reopened.getByRole('switch', {name}).props.accessibilityState.checked))
+    .toEqual([true, false, true]);
+});
+
+test('desabilita apenas receptores opcionais quando não consegue ler a preferência', () => {
+  jest.mocked(Network.getReceiverProtocols).mockImplementationOnce(() => {throw new Error('storage');});
+  const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
+  for (const name of [/DLNA/, /FCast/, /Cast V2/]) {
+    const option = screen.getByRole('switch', {name});
+    expect(option.props.accessibilityState.disabled).toBe(true);
+    fireEvent.press(option);
+  }
+  expect(Network.setReceiverProtocols).not.toHaveBeenCalled();
+  expect(screen.getByRole('switch', {name: 'Iniciar ao abrir o app'}).props.accessibilityState.disabled).toBe(false);
+});
+
 test('permite manter o áudio AirPlay em segundo plano', () => {
   const screen = render(<SettingsScreen onBack={jest.fn()} onCalibration={jest.fn()} />);
   const background = () => screen.getByRole('switch', {name: 'Áudio AirPlay em segundo plano'});

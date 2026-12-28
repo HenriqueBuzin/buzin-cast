@@ -26,6 +26,8 @@ def main():
     parser.add_argument('--edition', choices=('general', 'deat'), default='general')
     parser.add_argument('--expect-os', required=True)
     parser.add_argument('--vpkg', type=Path, required=True)
+    parser.add_argument('--receivers', action='store_true',
+                        help='On an isolated VVD, also start and stop the configured receivers by touch')
     parser.add_argument('--appium-port', type=int, default=4723)
     parser.add_argument('--output', type=Path, default=ROOT / 'build/vega-touch-checks')
     args = parser.parse_args()
@@ -108,7 +110,7 @@ def main():
         buttons = wait_for('home', lambda b, _: any(
             set(names) <= b.keys() and flag(b, names[0], 'focused') and flag(b, names[0], 'selected')
             for names in menus))
-        _, media, about = next(names for names in menus if set(names) <= buttons.keys())
+        receive, media, about = next(names for names in menus if set(names) <= buttons.keys())
         touch(buttons[media])
         wait_for('touch_opens_media', lambda b, _: flag(b, media, 'selected') and not flag(b, media, 'focused'))
         key('BACK')
@@ -126,7 +128,26 @@ def main():
         os_label = f'• Vega OS {report["osVersion"]} •'
         wait_for('about_reports_os_version', lambda _, app: any(os_label in (text.text or '') for text in app.iter('text')))
         key('BACK')
-        wait_for('remote_back_restores_about', lambda b, _: flag(b, about, 'selected') and flag(b, about, 'focused'))
+        buttons = wait_for('remote_back_restores_about', lambda b, _: flag(b, about, 'selected') and flag(b, about, 'focused'))
+        if args.receivers:
+            locale = next(key for key, nav in catalog.items()
+                          if (nav['receive'], nav['media'], nav['about']) == (receive, media, about))
+            words = json.loads((ROOT / 'vega/src/i18n/fireosStrings.json').read_text())[locale]
+            start = words['startReceiver'] + ' · Buzin Cast'
+            stop = words['stopReceiver']
+            touch(buttons[receive])
+            buttons = wait_for('receivers_open', lambda b, _: flag(b, start, 'focused') and flag(b, start, 'selected'))
+            touch(buttons[start])
+            buttons = wait_for('receivers_ready', lambda b, app: flag(b, stop, 'focused') and
+                               all(any(text.text == words[word] for text in app.iter('text'))
+                                   for word in ('receiverReady', 'stepWifi', 'stepMirror', 'stepChoose')))
+            touch(buttons[stop])
+            wait_for('receivers_stopped', lambda b, _: flag(b, start, 'focused') and flag(b, start, 'selected'))
+            key('DOWN')
+            wait_for('receivers_focus_keeps_selection', lambda b, _:
+                     flag(b, catalog[locale]['mirror'], 'focused') and flag(b, start, 'selected'))
+            key('BACK')
+            wait_for('receivers_return_home', lambda b, _: flag(b, receive, 'focused') and flag(b, receive, 'selected'))
         report['passed'] = True
     except Exception as error:
         report.update(passed=False, error=str(error))

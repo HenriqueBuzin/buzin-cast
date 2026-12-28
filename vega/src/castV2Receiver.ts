@@ -4,6 +4,7 @@ import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
+import type {ReceiverSlot} from './receiverHub';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 import {CastMessage, castChannel, decodeCastMessage, defaultAppId, encodeCastMessage, receiverId} from './castV2Protocol';
 
@@ -14,6 +15,7 @@ export function createCastV2Receiver(
   onListening: (port: number) => void,
   onApproval: (request: ConnectionApprovalRequest | null) => void,
   component?: IComponentInstance,
+  slot?: ReceiverSlot,
 ) {
   let client = 0;
   let sessionId = '';
@@ -93,12 +95,13 @@ export function createCastV2Receiver(
     });
   }
   function mediaStatus(destination: string, requestId?: number) {
-    const duration = player?.duration;
+    const loaded = snapshot && snapshot.state !== 'loading' ? player : undefined;
+    const duration = loaded?.duration;
     const status = media ? [{
       mediaSessionId: mediaId,
       media: {...media, duration: Number.isFinite(duration) && duration! >= 0 ? duration : 0},
       currentTime: pendingSeek ?? snapshot?.seconds ?? 0,
-      playbackRate: player?.playbackRate ?? 1,
+      playbackRate: loaded?.playbackRate ?? 1,
       playerState: snapshot?.state === 'playing' ? 'PLAYING' :
         snapshot?.state === 'paused' || !wantsPlay ? 'PAUSED' : 'BUFFERING',
       supportedMediaCommands: 15,
@@ -122,6 +125,7 @@ export function createCastV2Receiver(
       url: item.contentUrl || item.contentId, container: item.contentType, time: body.currentTime,
     });
     stopMedia();
+    if (slot && !slot.claim()) {throw new Error('Receiver busy');}
     lastLoad = Date.now();
     ++mediaId;
     const generation = token;
@@ -130,7 +134,7 @@ export function createCastV2Receiver(
       contentId: request.url, contentType: item.contentType,
       streamType: item.streamType === 'LIVE' ? 'LIVE' : 'BUFFERED',
     };
-    playback = createPlaybackSession(
+    playback = (slot?.createSession ?? createPlaybackSession)(
       ready => {
         if (!playback || generation !== token) {return;}
         player = ready;
@@ -319,6 +323,7 @@ export function createCastV2Receiver(
         try {Network.answerCastV2Approval(id, allow);} catch {fail();}
       }
     },
+    relinquish() {stopMedia(); if (mediaSender) {mediaStatus(mediaSender);}},
     stop,
   };
 }

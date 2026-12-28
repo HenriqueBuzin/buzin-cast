@@ -38,6 +38,7 @@ jest.mock('../src/turbo-modules/BuzinNetwork', () => ({
   default: {
     supportsMediaSaving: jest.fn(() => true),
     getAirPlayAutoStart: jest.fn(() => false),
+    getReceiverProtocols: jest.fn(() => 0),
     shouldRestoreAirPlayAudio: jest.fn(() => false),
     getVegaOsVersion: jest.fn(() => '1.1'),
     getMirrorVideoOverride: jest.fn(() => '{"width":0,"height":0,"fps":0}'),
@@ -133,6 +134,17 @@ test('inicia o AirPlay quando habilitado e permite encerrar o receptor com Volta
   expect(screen.getByRole('button', {name: 'Receber'})).toBeTruthy();
 });
 
+test('o início automático inclui os protocolos selecionados e ignora uma seleção inválida', () => {
+  jest.mocked(Network.getAirPlayAutoStart).mockReturnValueOnce(true).mockReturnValueOnce(true);
+  jest.mocked(Network.getReceiverProtocols).mockReturnValueOnce(2).mockReturnValueOnce(-1);
+  const screen = render(<App />);
+  expect(screen.getByText('hub')).toBeTruthy();
+  remoteKey('BACK', 'RELEASED');
+  expect(screen.getByRole('button', {name: 'Iniciar · Buzin Cast'}).props.hasTVPreferredFocus).toBe(true);
+  screen.unmount();
+  expect(render(<App />).getByText('mirror')).toBeTruthy();
+});
+
 test('abre o menu quando não consegue ler a preferência de início', () => {
   jest.mocked(Network.getAirPlayAutoStart).mockImplementationOnce(() => {throw new Error('invalid preference');});
   expect(render(<App />).getByRole('button', {name: 'Receber'})).toBeTruthy();
@@ -201,8 +213,9 @@ test('abre os receptores pelo menu principal e restaura a opção usada ao volta
   const screen = render(<App />);
   const option = (name: string) => screen.getByRole('button', {name});
   fireEvent.press(option('Receber'));
-  expect(option('Espelhamento AirPlay').props.hasTVPreferredFocus).toBe(true);
+  expect(option('Iniciar · Buzin Cast').props.hasTVPreferredFocus).toBe(true);
   for (const [name, protocol] of [
+    ['Iniciar · Buzin Cast', 'hub'],
     ['Espelhamento AirPlay', 'mirror'],
     ['Áudio AirPlay', 'audio'],
     ['AirPlay por URL', 'airplay'],

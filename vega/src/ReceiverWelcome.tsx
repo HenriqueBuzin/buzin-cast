@@ -1,0 +1,70 @@
+import React, {useState} from 'react';
+import {StyleSheet, Text, View} from 'react-native';
+import {HubProtocol, HubStatus, protocolNames} from './receiverHub';
+import {useText} from './i18n/LocaleProvider';
+import Network from './turbo-modules/BuzinNetwork';
+
+export default function ReceiverWelcome({status, pin, failed, approving}: {
+  status: HubStatus; pin: string; failed: boolean; approving: boolean;
+}) {
+  const t = useText();
+  const [name] = useState(() => {
+    try {return Network.getReceiverName();} catch {return '';}
+  });
+  const protocols = Object.keys(status) as HubProtocol[];
+  const ready = protocols.filter(id => status[id] === 'ready');
+  const unavailable = protocols.filter(id => status[id] === 'failed');
+  const available = ready.length > 0;
+  const error = failed || (!available && unavailable.length > 0);
+  return (
+    <View style={styles.content}>
+      <View style={styles.identity}>
+        <View style={styles.indicator}>
+          <View style={[styles.dot, available && styles.online, error && styles.offline]} />
+          <Text style={styles.status} aria-live="polite">
+            {error ? t('receiverStartFailed') : available ? t('receiverReady') : t('loading')}
+          </Text>
+        </View>
+        <Text style={styles.eyebrow}>{t('receiverLabel')}</Text>
+        <Text style={styles.name} numberOfLines={2} adjustsFontSizeToFit>{name}</Text>
+        {available && <Text style={styles.services}>{ready.map(id => protocolNames[id]).join('  ·  ')}</Text>}
+        {status.mirror === 'ready' && !!pin && <Text style={styles.pin}>PIN  {pin}</Text>}
+        {available && unavailable.length > 0 &&
+          <Text style={styles.warning} aria-live="polite">
+            {t('receiverStartFailed')} · {unavailable.map(id => protocolNames[id]).join(', ')}
+          </Text>}
+      </View>
+      {status.mirror === 'ready' && !approving && (
+        <View style={styles.steps}>
+          <Text style={styles.heading}>{t('connectHeading')}</Text>
+          {(['stepWifi', 'stepMirror', 'stepChoose'] as const).map((key, index) => (
+            <View key={key} style={styles.step}>
+              <Text style={styles.number}>0{index + 1}</Text>
+              <Text style={styles.instruction}>{t(key)}</Text>
+            </View>
+          ))}
+        </View>
+      )}
+    </View>
+  );
+}
+
+const styles = StyleSheet.create({
+  content: {flex: 1, width: '94%', maxWidth: 1050, flexDirection: 'row', alignItems: 'center', gap: 34},
+  identity: {flex: 1, alignItems: 'flex-start'},
+  indicator: {flexDirection: 'row', alignItems: 'center', gap: 10, marginBottom: 26},
+  dot: {height: 12, width: 12, borderRadius: 6, backgroundColor: '#B7C9DD'},
+  online: {backgroundColor: '#45DA9F'},
+  offline: {backgroundColor: '#FF906D'},
+  status: {color: '#F2F2F2', fontSize: 19, flexShrink: 1},
+  eyebrow: {fontSize: 14, color: '#B7C9DD', fontWeight: 'bold'},
+  name: {fontSize: 38, fontWeight: 'bold', color: 'white', marginVertical: 8, maxWidth: '100%'},
+  services: {fontSize: 17, color: '#98DEFB'},
+  pin: {fontSize: 34, color: 'white', fontWeight: 'bold', marginTop: 18},
+  warning: {fontSize: 16, color: '#FF906D', marginTop: 14},
+  steps: {flex: 1, borderRadius: 20, padding: 24, gap: 18, backgroundColor: '#10253D'},
+  heading: {fontWeight: 'bold', fontSize: 22, color: 'white'},
+  step: {flexDirection: 'row', gap: 14},
+  number: {fontSize: 19, fontWeight: 'bold', color: '#69D8FF'},
+  instruction: {flex: 1, color: '#DFECFA', fontSize: 17, lineHeight: 22},
+});

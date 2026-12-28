@@ -37,6 +37,8 @@ public:
   virtual std::string readMirrorPlayback(std::string url, bool relay) = 0;
   virtual std::string getReceiverName() = 0;
   virtual void setReceiverName(std::string name) = 0;
+  virtual double getReceiverProtocols() = 0;
+  virtual void setReceiverProtocols(double mask) = 0;
   virtual double getAirPlayPort() = 0;
   virtual void setAirPlayPort(double port) = 0;
   virtual bool getAirPlayAutoFullscreen() = 0;

@@ -2,6 +2,7 @@ import TvButton from './TvButton';
 import React, {useCallback, useEffect, useLayoutEffect, useRef, useState} from 'react';
 // eslint-disable-next-line @amazon-devices/kepler/sdl-package-version-check-imports -- Supported by both Vega React Native runtimes.
 import {UserInputEventName, useAddUserInputListenerCallback} from '@amazon-devices/react-native-kepler';
+import {readReceiverProtocols} from './receiverProtocols';
 import Network from './turbo-modules/BuzinNetwork';
 import {getMediaReport} from './mediaCapabilities';
 import PlaybackScreen from './PlaybackScreen';
@@ -20,6 +21,7 @@ import {
 } from 'react-native';
 
 const receiverRows = [
+  ['hub'],
   ['airplayVideo', 'airplayAudio'],
   ['airplay', 'dlna'],
   ['fcast', 'castv2'],
@@ -44,6 +46,7 @@ export default function App() {
 function AppNavigation() {
   const t = useText();
   const receiverLabels: Record<Receiver, string> = {
+    hub: t('startReceiver') + ' · Buzin Cast',
     airplayVideo: t('mirror'), airplayAudio: t('airplayAudio'), airplay: t('airplayUrl'),
     dlna: 'DLNA', fcast: 'FCast', castv2: 'Cast V2', relay: t('relay'),
   };
@@ -51,8 +54,10 @@ function AppNavigation() {
     try {
       if (Network.shouldRestoreAirPlayAudio()) {return 'airplayAudio';}
     } catch { /* Fall back to the configured startup page. */ }
-    try {return Network.getAirPlayAutoStart() ? 'airplayVideo' : 'home';}
-    catch {return 'home';}
+    try {
+      if (!Network.getAirPlayAutoStart()) {return 'home';}
+      return readReceiverProtocols() ? 'hub' : 'airplayVideo';
+    } catch {return 'home';}
   });
   const goHome = useCallback(() => setPage('home'), []);
   const goLibrary = useCallback(() => setPage('recordings'), []);
@@ -74,7 +79,7 @@ function AppNavigation() {
   const goReceivers = useCallback(() => setPage('receivers'), []);
   const [savedVideo, setSavedVideo] = useState<{title: string; url: string}>();
   const [selected, setSelected] = useState('receivers');
-  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>(page === 'airplayAudio' ? 'airplayAudio' : 'airplayVideo');
+  const [selectedReceiver, setSelectedReceiver] = useState<Receiver>(page === 'airplayAudio' || page === 'airplayVideo' ? page : 'hub');
   const [focused, setFocused] = useState('receivers');
   const [report, setReport] = useState<Record<typeof networkFields[number], boolean> | 'error' | null>(null);
   const [mediaReport, setMediaReport] = useState<Record<typeof codecFields[number][1], number> | 'error' | null>(null);
@@ -133,6 +138,9 @@ function AppNavigation() {
 
   if (page === 'airplay') {
     return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="airplay" />;
+  }
+  if (page === 'hub') {
+    return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="hub" />;
   }
   if (page === 'airplayVideo') {
     return <FCastScreen exitFullscreenRef={exitVideoFullscreen} onBack={goReceivers} protocol="mirror" />;
@@ -356,7 +364,7 @@ const styles = StyleSheet.create({
   buttonLabel: {color: '#FFFFFF', fontSize: 24},
   menuButton: {paddingHorizontal: 16},
   menuLabel: {fontSize: 20},
-  receiverGrid: {width: '90%', maxWidth: 720, gap: 10, marginTop: 28},
+  receiverGrid: {width: '90%', maxWidth: 720, gap: 8, marginTop: 16},
   receiverRow: {flexDirection: 'row', gap: 12},
   receiverButton: {flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 12, minHeight: 52},
   panel: {marginTop: 16, maxWidth: 820, alignItems: 'center', gap: 12},

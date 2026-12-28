@@ -1,4 +1,6 @@
 /* eslint-disable @amazon-devices/kepler/sdl-package-version-check-imports -- OS 2.0 system video surface. */
+import {createReceiverHub, HubApproval, HubProtocol, HubStatus, protocolNames} from './receiverHub';
+import ReceiverWelcome from './ReceiverWelcome';
 import TvButton from './TvButton';
 import RecordingButton from './RecordingButton';
 import RelaySenderControls from './RelaySenderControls';
@@ -23,12 +25,17 @@ import type {MirrorVideoMode} from './experienceProfiles';
 
 type Protocol = 'fcast' | 'castv2' | 'airplay' | 'mirror' | 'relay' | 'dlna';
 
-export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenRef}: {
+export default function FCastScreen({onBack, protocol: requested = 'fcast', exitFullscreenRef}: {
   onBack: () => void;
-  protocol?: Protocol;
+  protocol?: Protocol | 'hub';
   exitFullscreenRef?: React.MutableRefObject<(() => void) | null>;
 }) {
   const t = useText();
+  const [active, setActive] = useState<HubProtocol | null>(null);
+  const [status, setStatus] = useState<HubStatus>({});
+  const [pending, setPending] = useState<HubApproval | null>(null);
+  const combined = requested === 'hub';
+  const protocol: Protocol = requested === 'hub' ? active ?? 'mirror' : requested;
   const component = useRef(useComponentInstance()).current;
   const titles: Record<Protocol, string> = {
     fcast: t('experimental', 'FCast v2'),
@@ -40,14 +47,17 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
   };
   const receiver = useRef<(Pick<ReturnType<typeof createFCastReceiver>, 'playbackControls' | 'attachSurface' | 'detachSurface' | 'togglePause' | 'stop'> &
     Partial<Pick<ReturnType<typeof createDlnaReceiver>, 'photoDisplayed' | 'navigatePhoto' | 'closePhoto' | 'answerApproval'>> &
+    Partial<Pick<ReturnType<typeof createReceiverHub>, 'answerHubApproval'>> &
     Partial<Pick<ReturnType<typeof createAirPlayReceiver>, 'getDownloadUrl'>>) | null>(null);
   const [port, setPort] = useState(46899);
   const [mirrorMode, setMirrorMode] = useState<MirrorVideoMode>();
   const [token, setToken] = useState<number | null>(null);
   const [snapshot, setSnapshot] = useState<PlaybackSnapshot | null>(null);
   const [photo, setPhoto] = useState<DlnaPhotoView | null>(null);
-  const [approval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
-  const [listening, setListening] = useState(false);
+  const [individualApproval, setApproval] = useState<ConnectionApprovalRequest | null>(null);
+  const approval = pending ?? individualApproval;
+  const [individualListening, setListening] = useState(false);
+  const listening = combined ? status.mirror === 'ready' : individualListening;
   const [failed, setFailed] = useState(false);
   const [pin, setPin] = useState('');
   const [relay, setRelay] = useState<RelayView | null>(null);
@@ -68,8 +78,10 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
     (snapshot?.state === 'playing' || snapshot?.state === 'paused');
   const mirrorPlaying = protocol === 'mirror' && playingVideo;
   const fullscreen = playingVideo && !approval && token === fullscreenToken;
-  const showPinControl = mirrorPlaying && allowNewSender && pin !== '' && !approval;
-  const showActivePin = showPinControl && token === visiblePinToken;
+  const pinToken = photo ? -photo.token : token;
+  const showPinControl = listening && pin !== '' && !approval && (mirrorPlaying && allowNewSender ||
+    combined && protocol !== 'mirror' && pinToken !== null);
+  const showActivePin = showPinControl && pinToken === visiblePinToken;
   const exitFullscreen = useCallback(() => setFullscreenToken(null), []);
   useEffect(() => {
     if (!playingVideo || approval) {
@@ -90,13 +102,18 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
         setMirrorMode(mode);
         setListening(true);
       };
-      receiver.current = protocol === 'fcast'
+      receiver.current = requested === 'hub'
+        ? createReceiverHub({
+          status: setStatus, active: setActive, ready: setToken, change: setSnapshot,
+          photo: setPhoto, pin: setPin, approval: setPending, failure: onFailure,
+        }, component)
+        : requested === 'fcast'
         ? createFCastReceiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
-        : protocol === 'castv2'
+        : requested === 'castv2'
         ? createCastV2Receiver(setToken, setSnapshot, onFailure, onListening, setApproval, component)
-        : protocol === 'dlna'
+        : requested === 'dlna'
         ? createDlnaReceiver(setToken, setSnapshot, onFailure, onListening, setPhoto, setApproval, component)
-        : createAirPlayReceiver(setToken, setSnapshot, onFailure, onListening, protocol === 'relay' || protocol === 'mirror' ? protocol : 'url', setPin, setApproval, setRelay, component);
+        : createAirPlayReceiver(setToken, setSnapshot, onFailure, onListening, requested === 'relay' || requested === 'mirror' ? requested : 'url', setPin, setApproval, setRelay, component);
     } catch {
       setFailed(true);
     }
@@ -110,7 +127,8 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
       receiver.current?.stop();
       receiver.current = null;
     };
-  }, [component, onBack, protocol]);
+  }, [component, onBack, requested]);
+  const welcome = combined && !photo && token === null;
   const fullscreenButton = playingVideo && !approval && !fullscreen && (
     <TvButton role="button" onPress={() => setFullscreenToken(token)}
       onFocus={() => setFocus('fullscreen')} onBlur={() => setFocus('')}
@@ -120,7 +138,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
   );
   return (
     <View style={[styles.screen, fullscreen && styles.fullscreenScreen]}>
-      {!fullscreen && <Text style={styles.title}>{titles[protocol]}</Text>}
+      {!fullscreen && !welcome && <Text style={styles.title}>{titles[protocol]}</Text>}
       {photo ? (
         <DlnaPhotoViewer
           photo={photo}
@@ -131,6 +149,8 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
           onClose={() => receiver.current?.closePhoto?.()}
           onDisplayed={(current, success) => receiver.current?.photoDisplayed?.(current, success)}
         />
+      ) : welcome ? (
+        <ReceiverWelcome status={status} failed={failed} pin={pin} approving={!!approval} />
       ) : token === null ? (
         <View style={styles.waiting}>
           {(protocol !== 'relay' || !listening || failed) && (
@@ -187,7 +207,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
           } : undefined}
         />
       )}
-      {!photo && !fullscreen && <Text style={styles.details}>
+      {!photo && !fullscreen && !welcome && <Text style={styles.details}>
         {snapshot
           ? `${
               snapshot.retryAttempt
@@ -204,21 +224,24 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
             } • ${snapshot.seconds.toFixed(1)} s`
           : ''}
       </Text>}
+      {welcome && snapshot?.state === 'error' && <Text style={styles.details}>{t('playbackFailed')}</Text>}
       {approval && (
         <ConnectionApprovalPrompt
-          key={approval.id}
+          key={(pending?.protocol ?? protocol) + '-' + approval.id}
           request={approval}
-          protocol={protocol === 'fcast' ? 'FCast' : protocol === 'castv2' ? 'Cast V2' : protocol === 'dlna' ? 'DLNA' : 'AirPlay'}
-          onAnswer={(id, allow) => receiver.current?.answerApproval?.(id, allow)}
+          protocol={pending ? protocolNames[pending.protocol] : protocol === 'fcast' ? 'FCast' : protocol === 'castv2' ? 'Cast V2' : protocol === 'dlna' ? 'DLNA' : 'AirPlay'}
+          onAnswer={(id, allow) => pending
+            ? receiver.current?.answerHubApproval?.(pending, allow)
+            : receiver.current?.answerApproval?.(id, allow)}
         />
       )}
-      {protocol === 'mirror' && listening && !failed && (
+      {(protocol === 'mirror' || showPinControl) && listening && !failed && (
         <View style={fullscreen && styles.hidden}>
           {showActivePin && <Text style={styles.activePin}>PIN {pin}</Text>}
           <View style={[styles.actions, styles.mirrorActions]}>
-            <RelaySenderControls disabled={!!approval} />
+            {protocol === 'mirror' && !welcome && <RelaySenderControls disabled={!!approval} />}
             {showPinControl && (
-              <TvButton role="button" onPress={() => setVisiblePinToken(showActivePin ? null : token)}
+              <TvButton role="button" onPress={() => setVisiblePinToken(showActivePin ? null : pinToken)}
                 onFocus={() => setFocus('showPin')} onBlur={() => setFocus('')}
                 style={[styles.button, focus === 'showPin' && styles.focused]}>
                 <Text style={styles.label}>{t(showActivePin ? 'hideAirPlayPin' : 'showAirPlayPin')}</Text>
@@ -229,6 +252,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
       )}
       {!fullscreen && subtitleMedia !== null && <SubtitleNotice link={subtitles.link} message={subtitles.message} />}
       <View style={[styles.actions, fullscreen && styles.hidden]}>
+        {welcome && listening && !failed && !approval && <RelaySenderControls disabled={false} />}
         {mediaSaving && protocol === 'mirror' && listening && !failed && <RecordingButton disabled={!!approval} />}
         {mediaSaving && protocol === 'airplay' && listening && !failed && (
           <DownloadButton
@@ -256,7 +280,7 @@ export default function FCastScreen({onBack, protocol = 'fcast', exitFullscreenR
             style={[styles.button, focus === id && styles.focused]}>
             <Text style={styles.label}>
               {id === 'back'
-                ? t('audioDisable')
+                ? t(combined ? 'stopReceiver' : 'audioDisable')
                 : snapshot?.state === 'paused'
                 ? t('resume')
                 : t('pause')}

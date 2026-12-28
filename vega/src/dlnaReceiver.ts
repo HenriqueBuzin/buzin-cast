@@ -7,6 +7,7 @@ import {dlnaConnectionInfo, DlnaFault, DlnaRequest, DlnaService, formatDlnaTime,
 import {dlnaConnectionEvent, dlnaRenderingEvent, dlnaTransportEvent} from './dlnaProtocol';
 import {loadDlnaPhoto, photoSource} from './dlnaPhoto';
 import {playRequest} from './fcastProtocol';
+import type {ReceiverSlot} from './receiverHub';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
 type PhotoMedia = {kind: 'photo'; url: string; metadata: string};
@@ -22,6 +23,7 @@ export function createDlnaReceiver(
   onPhoto: (photo: DlnaPhotoView | null) => void,
   onApproval: (request: ConnectionApprovalRequest | null) => void,
   component?: IComponentInstance,
+  slot?: ReceiverSlot,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -91,6 +93,8 @@ export function createDlnaReceiver(
 
   function startMedia(request: Media) {
     if (Date.now() - lastLoad < 500) {throw new DlnaFault(705, 'Transport busy');}
+    endMedia(request.kind === 'photo');
+    if (slot && !slot.claim()) {throw new DlnaFault(705, 'Transport busy');}
     lastLoad = Date.now();
     if (request.kind === 'photo') {
       if (photoHistory.at(-1)?.url === request.url) {
@@ -105,7 +109,6 @@ export function createDlnaReceiver(
   }
 
   function loadMedia(request: Media) {
-    endMedia(request.kind === 'photo');
     uri = request;
     active = true;
     snapshot = {seconds: 0, state: 'loading'};
@@ -134,6 +137,8 @@ export function createDlnaReceiver(
   function navigatePhoto(delta: -1 | 1) {
     if (closed || !active || uri?.kind !== 'photo' || photoHistory.length < 2) {return;}
     photoIndex = (photoIndex + delta + photoHistory.length) % photoHistory.length;
+    endMedia(true);
+    slot?.claim();
     loadMedia(photoHistory[photoIndex]);
     publishEvents();
   }
@@ -174,7 +179,7 @@ export function createDlnaReceiver(
   }
 
   function duration() {
-    return formatDlnaTime(active && uri?.kind === 'player' ? player?.duration ?? 0 : 0);
+    return formatDlnaTime(active && snapshot?.state !== 'loading' && uri?.kind === 'player' ? player?.duration ?? 0 : 0);
   }
 
   function transportActions(state: string, time: string) {
@@ -296,7 +301,7 @@ export function createDlnaReceiver(
       publishEvents();
     } catch {fail();}
   }, 40);
-  session = createPlaybackSession(ready => {
+  session = (slot?.createSession ?? createPlaybackSession)(ready => {
     if (closed) {return;}
     player = ready;
     try {
@@ -335,6 +340,7 @@ export function createDlnaReceiver(
       if (!serving || closed) {return;}
       try {Network.answerDlnaApproval(id, allow);} catch {fail();}
     },
+    relinquish() {endMedia(); uri = null; publishEvents();},
     stop,
   };
 }

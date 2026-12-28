@@ -31,6 +31,24 @@ int main() {
     check(corruptRejected);
     writeReceiverName(path, "Restored");
     check(readReceiverName(path) == "Restored");
+    const auto protocols = std::string(folder) + "/receiver-protocols";
+    check(readReceiverProtocols(protocols) == 0);
+    for (int mask = 0; mask <= 7; ++mask) {
+      writeReceiverProtocols(protocols, mask);
+      check(readReceiverProtocols(protocols) == mask);
+    }
+    for (double mask : {-1.0, 8.0, 2.5, std::numeric_limits<double>::quiet_NaN(),
+                        std::numeric_limits<double>::infinity()}) {
+      bool rejected = false;
+      try {writeReceiverProtocols(protocols, mask);} catch (const std::invalid_argument&) {rejected = true;}
+      check(rejected && readReceiverProtocols(protocols) == 7);
+    }
+    for (auto invalidMask : {"", "8", "09", "-1", "1.0", "7\n", "7x"}) {
+      {std::ofstream corrupt(protocols); corrupt << invalidMask;}
+      check(readReceiverProtocols(protocols) == 0);
+    }
+    writeReceiverProtocols(protocols, 5);
+    check(readReceiverProtocols(protocols) == 5);
     const auto port = std::string(folder) + "/airplay-port";
     check(readReceiverPort(port) == 0);
     writeReceiverPort(port, 65535);

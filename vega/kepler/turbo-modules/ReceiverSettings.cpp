@@ -62,6 +62,24 @@ void writeReceiverName(const std::string& path, const std::string& name) {
   writeSetting(path, name);
 }
 
+int readReceiverProtocols(const std::string& path) {
+  errno = 0;
+  std::ifstream input(path, std::ios::binary);
+  if (!input && errno == ENOENT) return 0;
+  if (!input) throw std::runtime_error("Could not read receiver protocols");
+  char bytes[2];
+  input.read(bytes, sizeof(bytes));
+  if (input.bad()) throw std::runtime_error("Could not read receiver protocols");
+  // An absent or malformed preference must never enable a network listener.
+  return input.gcount() == 1 && bytes[0] >= '0' && bytes[0] <= '7' ? bytes[0] - '0' : 0;
+}
+
+void writeReceiverProtocols(const std::string& path, double mask) {
+  if (!(mask >= 0 && mask <= 7) || std::floor(mask) != mask)
+    throw std::invalid_argument("Invalid receiver protocol mask");
+  writeSetting(path, std::to_string(static_cast<int>(mask)));
+}
+
 uint16_t readReceiverPort(const std::string& path) {
   errno = 0;
   std::ifstream input(path, std::ios::binary);

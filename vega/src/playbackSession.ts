@@ -31,6 +31,7 @@ export type PlaybackRequest = {
   mimeType?: string;
   autoplay?: boolean;
   recoverNetwork?: boolean;
+  liveMirror?: boolean;
   readMirrorPlayback?: () => string;
 };
 
@@ -122,7 +123,7 @@ export function createPlaybackSession(
     cancelRetry();
     retryAttempt = 0;
     currentSource = source;
-    if (mediaControls) {mediaSessionId = allocateMediaControlId();}
+    mediaSessionId = mediaControls && !source.liveMirror ? allocateMediaControlId() : 0;
     position = source.position || undefined;
     speed = source.speed;
     autoplay = source.autoplay !== false;
@@ -280,13 +281,16 @@ export function createPlaybackSession(
     }
     if (recovering && state === 'loading') {
       snapshot = {state, seconds: position ?? snapshot.seconds, retryAttempt};
+    } else if (state === 'loading' && currentSource) {
+      // The decoder may still expose the previous sender's clock until metadata arrives.
+      snapshot = {state, seconds: position ?? currentSource.position};
     } else if (initialized && player && !failed) {
       const seconds = player.currentTime;
       snapshot = {
         state,
         seconds: Number.isFinite(seconds) && seconds >= 0 ? seconds : 0,
       };
-      if (controls && hasSource && sourceReady) {
+      if (controls && !currentSource?.liveMirror && hasSource && sourceReady) {
         snapshot.seekRange = seekableRange(snapshot.seconds);
         try {
           const duration = player.duration;

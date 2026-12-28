@@ -4,6 +4,7 @@ import type {IComponentInstance} from '@amazon-devices/react-native-kepler';
 import Network from './turbo-modules/BuzinNetwork';
 import {createPlaybackSession, PlaybackSnapshot} from './playbackSession';
 import {number, object, playRequest} from './fcastProtocol';
+import type {ReceiverSlot} from './receiverHub';
 import type {ConnectionApprovalRequest} from './connectionApproval';
 
 export function createFCastReceiver(
@@ -13,6 +14,7 @@ export function createFCastReceiver(
   onListening?: () => void,
   onApproval?: (request: ConnectionApprovalRequest | null) => void,
   component?: IComponentInstance,
+  slot?: ReceiverSlot,
 ) {
   let player: VideoPlayer | undefined;
   let session: ReturnType<typeof createPlaybackSession> | undefined;
@@ -49,14 +51,15 @@ export function createFCastReceiver(
       player &&
       snapshot &&
       !['ended', 'error'].includes(snapshot.state);
-    const duration = active ? player!.duration : 0;
+    const playing = active && snapshot!.state !== 'loading';
+    const duration = playing ? player!.duration : 0;
     Network.updateFCastState(
       JSON.stringify({
         generationTime: Date.now(),
         time: active ? snapshot!.seconds : 0,
         duration: Number.isFinite(duration) && duration >= 0 ? duration : 0,
         state: !active ? 0 : snapshot!.state === 'playing' ? 1 : 2,
-        speed: active ? player!.playbackRate : 1,
+        speed: playing ? player!.playbackRate : 1,
       }),
       JSON.stringify({
         generationTime: Date.now(),
@@ -121,9 +124,10 @@ export function createFCastReceiver(
       if (!player || !session) {
         throw new Error('Player is not ready');
       }
+      endMedia();
+      if (slot && !slot.claim()) {throw new Error('Receiver busy');}
       lastPlay = Date.now();
       lastClient = client;
-      endMedia();
       ownsMedia = true;
       session.load(request);
       onReady(token);
@@ -159,7 +163,7 @@ export function createFCastReceiver(
   }
   // Prepare the native player before accepting a controller, as in Fire OS.
   const deadline = setTimeout(fail, 20000);
-  session = createPlaybackSession(
+  session = (slot?.createSession ?? createPlaybackSession)(
     (ready) => {
       if (closed) {
         return;
@@ -265,6 +269,7 @@ export function createFCastReceiver(
       if (!listening || closed) {return;}
       try {Network.answerFCastApproval(id, allow);} catch {fail();}
     },
+    relinquish() {endMedia(); publish();},
     stop,
   };
 }
