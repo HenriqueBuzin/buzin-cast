@@ -49,6 +49,10 @@ def main():
              ROOT / 'vega/kepler/turbo-modules/H264Fmp4Muxer.cpp', *transcoder_sources, prefix / 'lib/libavformat.a',
              prefix / 'lib/libavcodec.a', prefix / 'lib/libavutil.a', '-lm', '-pthread', '-o', mux_test])
         run([mux_test, output / 'packet.bin'])
+        still_test = output / 'h264-still-test'
+        run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
+             ROOT / 'vega/test/H264StillCycleTest.cpp', '-o', still_test])
+        run([still_test])
         output_test = output / 'fmp4-output-test'
         run([args.compiler, '-std=c++23', '-Wall', '-Wextra', '-Werror', '-fsanitize=address,undefined',
              f'-I{prefix / "include"}', ROOT / 'vega/test/Fmp4VideoOutputTest.cpp',

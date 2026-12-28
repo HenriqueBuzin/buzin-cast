@@ -1,6 +1,7 @@
 #include "Fmp4VideoOutput.h"
 #include "AirPlayAudioFormat.h"
 #include "H264Fmp4Muxer.h"
+#include "H264StillCycle.h"
 #if BUZIN_MEDIA_SAVING
 #include "MirrorRecording.h"
 #endif
@@ -28,8 +29,32 @@ struct Fmp4VideoOutput::Impl {
     int64_t stillPts = 0, playbackOffset = 0;
     int64_t stillEnd = 0, previewStillEnd = 0, audioPts = 0;
     bool consumerConnected = false, directPlayback = false;
+    bool canRepeat = false;
+    H264StillCycle pictures;
+    H264StillCycle::Cycle cycle;
+    size_t nextPicture = 0;
+    int64_t heldEnd = 0;
     // Declared after stream: muxer is destroyed first, including on exceptions.
     std::unique_ptr<H264Fmp4Muxer> mux;
+    void extendHold(int64_t end, bool resume) {
+      if (!heldEnd || !directPlayback) return;
+      // Finish the entire frame_num cycle before forwarding a new source
+      // picture. Only the preview mux sees these copies. Bound catch-up to
+      // one cycle even after a large timestamp jump or a late source frame.
+      const auto count = resume ? cycle.size() - nextPicture : size_t{1};
+      const auto start = heldEnd;
+      const auto slots = static_cast<int64_t>(count);
+      if (resume && !nextPicture && end <= start) return;
+      const auto span = std::clamp(end - start, slots, slots * MaxFrameDurationUs);
+      if (start > std::numeric_limits<int64_t>::max() - span) throw std::invalid_argument("Invalid still timestamp");
+      for (int64_t i = 1; i <= slots; ++i) {
+        const auto next = start + span * i / slots;
+        mux->append(cycle[nextPicture], heldEnd, heldEnd, next - heldEnd);
+        nextPicture = (nextPicture + 1) % cycle.size();
+        heldEnd = next;
+      }
+      previewStillEnd = heldEnd;
+    }
     int64_t playbackTimestamp(int64_t sourceTimestamp) const {
       if (sourceTimestamp > std::numeric_limits<int64_t>::max() - playbackOffset)
         throw std::invalid_argument("Invalid playback timestamp");
@@ -79,6 +104,7 @@ std::string Fmp4VideoOutput::start(int width, int height, const std::vector<uint
                                  int audioSamplesPerFrame) {
   stop();
   auto next = std::make_shared<Impl::Run>();
+  next->canRepeat = audioSamplesPerFrame && next->pictures.configure(parameters, width, height);
   if (impl->recording || impl->relay) {
     next->width = width;
     next->height = height;
@@ -104,14 +130,29 @@ void Fmp4VideoOutput::appendAudio(const std::vector<uint8_t>& sample, int64_t pt
   run->audioPts = run->playbackTimestamp(ptsUs);
   run->mux->appendAudio(sample, run->audioPts);
   Impl::repeatOpeningStill(*run);
+  if (run->heldEnd && run->directPlayback &&
+      run->audioPts - run->heldEnd >= Impl::StillAudioLeadUs + Impl::StillBufferStepUs) {
+    run->extendHold(run->heldEnd + Impl::StillBufferStepUs, false);
+  }
 #if BUZIN_MEDIA_SAVING
   if (impl->recording) impl->recording->audio(sample, ptsUs);
 #endif
   if (impl->relay) impl->relay->audio(run->audioSamples, sample, ptsUs);
 }
 void Fmp4VideoOutput::append(const std::vector<uint8_t>& sample, int64_t pts, int64_t dts, int64_t duration) {
+  appendVideo(sample,pts,dts,duration,false);
+}
+void Fmp4VideoOutput::appendTimedOutPicture(const std::vector<uint8_t>& sample, int64_t pts) {
+  appendVideo(sample,pts,pts,1,true);
+}
+void Fmp4VideoOutput::appendVideo(const std::vector<uint8_t>& sample, int64_t pts, int64_t dts,
+                                 int64_t duration, bool timedOut) {
   const auto run = impl->active();
   const auto playbackDts = run->playbackTimestamp(dts);
+  if (run->heldEnd) {
+    run->extendHold(playbackDts, true);
+    run->heldEnd = 0;
+  }
   if (!run->openingStill.empty()) {
     // Close the range up to the incoming picture so MSE does not stall at
     // the gap between the last synthetic sample and returning video.
@@ -128,6 +169,11 @@ void Fmp4VideoOutput::append(const std::vector<uint8_t>& sample, int64_t pts, in
   const auto adjustedDuration = delay ? std::max<int64_t>(1, duration - delay) : duration;
   run->mux->append(sample, playbackPts + delay, adjustedDts, adjustedDuration);
   run->previewStillEnd = delay ? adjustedDts + adjustedDuration : 0;
+  if (run->canRepeat && run->pictures.observe(sample) && timedOut) {
+    run->cycle = run->pictures.frames();
+    run->nextPicture = 0;
+    run->heldEnd = adjustedDts + adjustedDuration;
+  }
 #if BUZIN_MEDIA_SAVING
   if (impl->recording) {
     impl->recording->video(run->width, run->height, run->parameters, run->audioSamples,
@@ -152,6 +198,7 @@ void Fmp4VideoOutput::consumerConnected() {
   const auto run = impl->active();
   run->consumerConnected = true;
   run->directPlayback = run->stream.state().direct;
+  if (!run->directPlayback) run->canRepeat = false;
   Impl::repeatOpeningStill(*run);
 }
 void Fmp4VideoOutput::finish() {

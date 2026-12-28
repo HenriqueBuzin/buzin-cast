@@ -227,8 +227,9 @@ struct AirPlayVideoWorker::Impl {
         next += outputAudioSamples;
       }
     };
-    auto writeVideo = [&](const Event& frame, int64_t pts, int64_t duration, bool openingStill = false) {
-      if (openingStill) sink->appendInitialStill(frame.bytes,pts);
+    auto writeVideo = [&](const Event& frame, int64_t pts, int64_t duration, bool timedOut = false) {
+      if (timedOut && lastPts < 0) sink->appendInitialStill(frame.bytes,pts);
+      else if (timedOut) sink->appendTimedOutPicture(frame.bytes,pts);
       else sink->append(frame.bytes,pts,pts,duration);
       lastPts = pts;
       if (firstVideoPts < 0) firstVideoPts = pts;
@@ -302,8 +303,7 @@ struct AirPlayVideoWorker::Impl {
           // delayed picture can keep its original timestamp without overlap.
           const auto duration = pendingVideo.size() >= 2
             ? std::min<int64_t>(ptsUs(pendingVideo[1])-pts,1000000) : (final ? defaultDuration : 1);
-          const bool openingStill = lastPts < 0 && !final && pendingVideo.size() == 1;
-          writeVideo(pendingVideo.front(),pts,duration,openingStill);
+          writeVideo(pendingVideo.front(),pts,duration,!final && pendingVideo.size() == 1);
           if (!startupSilence.empty()) {
             // Prime the mux immediately after the first IDR. ALAC needs
             // multiple input packets before its AAC encoder produces data.

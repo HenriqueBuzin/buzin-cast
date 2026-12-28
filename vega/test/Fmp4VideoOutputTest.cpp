@@ -1,5 +1,6 @@
 #include "../kepler/turbo-modules/Fmp4VideoOutput.h"
 #include "../kepler/turbo-modules/H264Fmp4Muxer.h"
+#include "../kepler/turbo-modules/H264StillCycle.h"
 #include "../kepler/turbo-modules/RelaySender.h"
 #include <arpa/inet.h>
 #include <sys/socket.h>
@@ -131,6 +132,63 @@ int main() {
     assert(received == expectedAv);
     output.stop();
     target.released();
+  }
+  // A timed-out P picture only gets repeated for direct playback. The
+  // network stream must keep the sender's original sample count and PTS.
+  for (bool direct : {false, true}) {
+    using Bytes = std::vector<uint8_t>;
+    const Bytes config{
+      0,0,0,1,0x67,0x42,0xc0,0x0a,0xda,0x7b,0x01,0x10,0,0,3,0,0x10,0,0,3,3,0xc0,0xf1,0x22,0x6a,
+      0,0,0,1,0x68,0xce,0x0f,0xc8};
+    const Bytes key{0,0,0,1,0x65,0x88,0x84,0x3a,0x26,0x28,0,9,2,0xe0};
+    const Bytes first{0,0,1,0x41,0x9a,0x20,0x26,0x94};
+    const Bytes next{0,0,1,0x41,0x9a,0x40,0x26,0x94};
+    const Bytes audio{0x21,0x10,0,0,0,0x1c};
+    Bytes actual, wanted;
+    H264Fmp4Muxer reference(16,16,config,[&](const uint8_t* bytes, size_t size) {
+      wanted.insert(wanted.end(),bytes,bytes+size);
+    },1024);
+    reference.append(key,0,0,66666);
+    reference.appendAudio(audio,0);
+    reference.append(first,66666,66666,1);
+    reference.appendAudio(audio,300000);
+    if (direct) {
+      H264StillCycle cycle;
+      assert(cycle.configure(config,16,16) && !cycle.observe(key) && cycle.observe(first));
+      int64_t pts = 66667;
+      for (const auto& copy : cycle.frames()) {
+        const int duration = pts == 66667 ? 120000 : 20000;
+        reference.append(copy,pts,pts,duration);
+        pts += duration;
+      }
+      assert(pts == 486667);
+    }
+    reference.append(next,486667,486667,66666);
+    reference.finish();
+    const auto url = output.start(16,16,config,1024);
+    Target target(url);
+    std::thread consumer;
+    if (direct) assert(output.read(url).status == LocalVideoRead::Status::Pending);
+    else consumer = std::thread([&] {actual = target.read();});
+    await([&] {return output.state().connected;});
+    output.consumerConnected();
+    output.append(key,0,0,66666);
+    output.appendAudio(audio,0);
+    output.appendTimedOutPicture(first,66666);
+    output.appendAudio(audio,300000);
+    output.append(next,486667,486667,66666);
+    output.finish();
+    if (direct) {
+      for (;;) {
+        auto batch = output.read(url);
+        if (batch.status == LocalVideoRead::Status::End) break;
+        assert(batch.status == LocalVideoRead::Status::Data);
+        actual.insert(actual.end(),batch.bytes.begin(),batch.bytes.end());
+      }
+    } else consumer.join();
+    output.waitFinished();
+    assert(actual == wanted);
+    output.stop();
   }
   // Media owner is deliberately blocked in the AVIO callback, with no GET.
   // Control cancellation must unblock it before the three-second queue timeout.

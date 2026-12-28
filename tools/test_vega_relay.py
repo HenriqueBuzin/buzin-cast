@@ -25,6 +25,7 @@ from test_vega_msse_video import make_fixture
 
 PREFIX = '/data/buzin-relay-probe'
 STATIC_SECONDS = 6
+MIDDLE_PAUSE_MS = 600
 VIDEO_PACKET = 1
 
 
@@ -61,8 +62,8 @@ class Sender:
         assert self.aead.decrypt(nonce, self.read(size), struct.pack('>Q', seq)) == b'ready'
 
 
-def media_packets(directory, static_first=False):
-    duration = STATIC_SECONDS + 2 if static_first else 3
+def media_packets(directory, static_first=False, static_middle=False):
+    duration = STATIC_SECONDS + 2 if static_first or static_middle else 3
     _, fixture, _ = make_fixture(directory, annex_b=True,
                                  static_until_ms=STATIC_SECONDS * 1000 if static_first else None)
     width, height, config_size = struct.unpack_from('<III', fixture)
@@ -71,14 +72,24 @@ def media_packets(directory, static_first=False):
     offset += 4
     video = []
     epoch = 3_000_000_000
+    shifted = False
     for _ in range(count):
-        pts, _, _, size = struct.unpack_from('<IIII', fixture, offset)
+        pts, _, keyframe, size = struct.unpack_from('<IIII', fixture, offset)
         offset += 16
+        if static_middle and pts >= MIDDLE_PAUSE_MS:
+            # Shift the remaining pictures together. The first resumed P-frame
+            # needs the reference pictures sent before the pause.
+            if not shifted and (len(video) < 2 or pts != MIDDLE_PAUSE_MS or keyframe):
+                raise RuntimeError('Expected a non-keyframe at 600 ms after moving video')
+            shifted = True
+            pts += STATIC_SECONDS * 1000 - MIDDLE_PAUSE_MS
         if pts < duration * 1000:
             timestamp = epoch + pts * 1_000_000
             video.append((timestamp, struct.pack('>BQII?I', VIDEO_PACKET, timestamp, width, height, False, size)
                           + fixture[offset:offset + size]))
         offset += size
+    if static_middle and not shifted:
+        raise RuntimeError('Missing inter-frame resume in the relay fixture')
     pcm = subprocess.check_output([
         'ffmpeg', '-v', 'error', '-f', 'lavfi', '-i', f'sine=frequency=997:sample_rate=44100:duration={duration}',
         '-ac', '2', '-f', 's16le', '-'], timeout=20)
@@ -99,7 +110,10 @@ def main():
     case.add_argument('--runner', type=Path)
     case.add_argument('--app-receiver', action='store_true',
                       help='Use the app relay screen and its own player via Appium on port 4723')
-    parser.add_argument('--static-first', action='store_true', help='Hold the first video frame while PCM continues')
+    still = parser.add_mutually_exclusive_group()
+    still.add_argument('--static-first', action='store_true', help='Hold the first video frame while PCM continues')
+    still.add_argument('--static-middle', action='store_true',
+                       help='Pause video at 600 ms for 5.4 s while PCM continues, then resume without a keyframe')
     parser.add_argument('--output', type=Path, default=Path('build/vega-relay-checks'))
     args = parser.parse_args()
     package_id = 'com.buzincast.tv.deat' if args.edition == 'deat' else 'com.buzincast.tv'
@@ -108,8 +122,10 @@ def main():
         parser.error('Only the Vega virtual device is allowed')
     if args.static_first and not args.app_receiver:
         parser.error('--static-first requires --app-receiver')
+    if args.static_middle and not args.app_receiver:
+        parser.error('--static-middle requires --app-receiver')
     args.output.mkdir(parents=True, exist_ok=True)
-    fixture = media_packets(args.output, args.static_first)
+    fixture = media_packets(args.output, args.static_first, args.static_middle)
 
     def vega(*command, data=None, timeout=30):
         return subprocess.run(['vega', *command], input=data, capture_output=True,
@@ -145,9 +161,26 @@ def main():
         return set(re.findall(r'^tcp\s+\d+\s+\d+\s+0\.0\.0\.0:(\d+)\s+\S+\s+LISTEN',
                               shell('netstat', '-ltn'), re.M))
 
-    def playback(state, min_seconds=0.6):
-        result = json.loads(sandbox('cat', '/data/playback-state.json'))
-        return result.get('state') == state and (state != 'playing' or result.get('seconds', 0) > min_seconds)
+    def wait_playback(state, min_seconds=0.6, before_resume=None):
+        last_state, last_clock = None, None
+
+        def reached():
+            nonlocal last_state, last_clock
+            result = json.loads(sandbox('cat', '/data/playback-state.json'))
+            last_state = result.get('state')
+            if last_state == 'playing':
+                last_clock = result.get('seconds', 0)
+            if before_resume is not None and before_resume.is_set():
+                raise RuntimeError('Video resumed before the clock advanced on the still picture')
+            return last_state == state and (state != 'playing' or last_clock > min_seconds)
+
+        try:
+            wait(reached)
+        except RuntimeError as error:
+            target = f'playing past {min_seconds} s' if state == 'playing' else state
+            clock = 'unavailable' if last_clock is None else f'{last_clock:.3f} s'
+            raise RuntimeError(f'{error}. Expected {target}, last state {last_state}, last clock {clock}') from error
+        return last_clock
 
     forwards = []
     def forward(port):
@@ -177,7 +210,8 @@ def main():
                 delay = begin + (timestamp - first) / 1e9 - time.monotonic()
                 if delay > 0:
                     time.sleep(delay)
-                if resumed is not None and packet[0] == VIDEO_PACKET and timestamp > first:
+                if (resumed is not None and packet[0] == VIDEO_PACKET
+                        and timestamp >= first + STATIC_SECONDS * 1_000_000_000):
                     resumed.set()
                 client.send(packet)
             client.send(b'\x03')
@@ -216,23 +250,25 @@ def main():
             open_receiver(shell, 'relay')
             port, code = wait(pairing)
             forward(port)
-            resumed = Event() if args.static_first else None
+            resumed = Event() if args.static_first or args.static_middle else None
+            middle = {}
             with ThreadPoolExecutor(max_workers=1) as task:
                 send = task.submit(send_media, port, code, False, resumed)
-                wait(lambda: playback('playing', 2 if resumed is not None else 0.6))
+                initial = wait_playback('playing', 2 if resumed is not None else 0.6, before_resume=resumed)
                 if resumed is not None:
-                    assert not resumed.is_set(), 'Playback did not advance on the still picture'
-                    wait(lambda: playback('playing', STATIC_SECONDS + 0.1))
+                    continued = wait_playback('playing', STATIC_SECONDS + 0.1)
                     assert resumed.is_set(), 'Producer did not send the next picture'
+                    if args.static_middle:
+                        middle = {'staticMiddle': True, 'clockDuringStill': initial, 'clockAfterResume': continued}
                 send.result(timeout=8)
             key('BACK')
-            wait(lambda: playback('released'))
+            wait_playback('released')
             wait(lambda: str(port) not in port_list())
             version = re.search(r'^OS_VERSION="?([\d.]+)"?$', shell('cat', '/etc/os-release'), re.M)
             print(json.dumps({'passed': True, 'physicalValidation': False, 'edition': args.edition,
                               'osVersion': version[1] if version else None,
                               'relayAppReceiver': True, 'vegaPlayerClock': True,
-                              'staticPictureBeforeVideoResumed': args.static_first, 'releasedOnBack': True}))
+                              'staticPictureBeforeVideoResumed': args.static_first, 'releasedOnBack': True, **middle}))
         finally:
             try:
                 if session:
@@ -287,7 +323,7 @@ def main():
                             reply = conn.getresponse()
                             assert reply.status == 200
                             reply.read()
-                            wait(lambda: playback('playing'))
+                            wait_playback('playing')
                         finally:
                             conn.close()
                     else:
@@ -307,7 +343,7 @@ def main():
             remove_forward(port)
             if use_player:
                 key('BACK')
-                wait(lambda: playback('released'))
+                wait_playback('released')
                 remove_forward(control)
         saved = args.output / 'relay.mp4'
         result = json.loads(subprocess.check_output([

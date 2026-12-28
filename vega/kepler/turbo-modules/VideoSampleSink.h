@@ -15,6 +15,7 @@ public:
   virtual void append(const std::vector<uint8_t>& sample, int64_t ptsUs, int64_t dtsUs, int64_t durationUs) = 0;
   virtual void appendAudio(const std::vector<uint8_t>& sample, int64_t ptsUs) = 0;
   virtual void appendInitialStill(const std::vector<uint8_t>& sample, int64_t ptsUs) {append(sample, ptsUs, ptsUs, 1);}
+  virtual void appendTimedOutPicture(const std::vector<uint8_t>& sample, int64_t ptsUs) {append(sample, ptsUs, ptsUs, 1);}
   virtual void consumerConnected() {}
   virtual void finish() = 0;
   virtual void waitFinished(std::chrono::milliseconds timeout = std::chrono::seconds(15)) = 0;

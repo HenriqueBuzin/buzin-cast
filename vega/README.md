@@ -107,6 +107,19 @@ reprodução com um emissor Apple em aparelho físico.
 O espelhamento também abre quando o emissor começa com uma imagem
 parada e áudio.
 
+No Vega 1.1 e 1.2, a prévia pode manter a imagem quando o emissor deixa
+de enviar vídeo durante a sessão e continua enviando áudio. Esse tratamento
+é limitado a H.264 progressivo com CAVLC, uma referência e cabeçalhos
+compatíveis. O app preserva a sequência original na gravação e no envio
+por Relay. Outros formatos seguem o caminho normal do player.
+
+Para reproduzir o teste, rode `tools/test_vega_relay.py` com
+`--app-receiver --static-middle`, Appium na porta 4723 e os argumentos
+`--serial` e `--vpkg` do simulador. O emissor sintético interrompe a imagem
+por 5,4 segundos e retoma com um quadro que depende da imagem anterior.
+O teste acompanha o relógio do player durante a pausa e depois da retomada.
+Use `--static-first` para verificar a espera pela segunda imagem.
+
 **Receber → DLNA** permite enviar mídia HTTP(S), consultar
 estado e posição, pausar, buscar, retomar, parar e ajustar volume ou mudo.
 A descoberta SSDP e os comandos passaram no VVD com um MP4. O receptor
