@@ -32,14 +32,18 @@ executável descritos no [guia do Vega](../vega/README.md#teste-no-simulador).
   Com FFmpeg e ffprobe no computador, compara os pixels dos oito arquivos,
   os tempos de apresentação e a presença de áudio estéreo.
 
-No VVD 2.0, o receptor comum ofereceu só H.264 após a consulta vazia.
-O teste nativo habilitou H.265 diretamente para exercitar a recepção. A
-decodificação no Mac preservou os 120 quadros e, na amostra com AAC,
-os 346 pacotes de áudio. O relógio do player avançou, mas o contador de
-quadros exibidos ficou em zero. A opção `--transport-only` dispensa
-essa verificação visual. Falta confirmar a negociação por um emissor
-Apple, a imagem, a latência e o sincronismo em sessões longas em TV
-física compatível.
+Nos simuladores ARM64 1.1, 1.2 e 2.0, a preferência persistiu nas duas
+edições. O receptor comum ofereceu só H.264 após a consulta vazia. Na
+edição geral, o teste nativo habilitou H.265 diretamente para exercitar
+a recepção em dois ciclos por versão. A decodificação no Mac preservou
+os 120 quadros. No 2.0, a amostra com AAC preservou os 346 pacotes de áudio.
+
+O contador de vídeo do VVD 2.0 ficou em zero mesmo com a imagem visível.
+Com `--visual-check` no lugar de `--transport-only`, a comparação com
+a amostra identificou os quadros 29 e 44 em H.265 e 34 e 49 em H.264
+na tela do reprodutor. Essa prova visual vale para a amostra no simulador.
+Falta confirmar a negociação com um emissor Apple, a imagem, a latência
+e o sincronismo em sessões longas em TV física compatível.
 
 ## Vídeo AirPlay no receptor principal
 

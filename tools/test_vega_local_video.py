@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
-"""VVD: native paced H.264 -> bounded loopback fMP4 -> real Vega surface/player."""
+"""VVD: native paced AVC/HEVC -> bounded loopback fMP4 -> real Vega surface/player."""
 import argparse
+import base64
+from contextlib import ExitStack
 import http.client
 import json
 from pathlib import Path
@@ -9,11 +11,39 @@ import re
 import shutil
 import subprocess
 import time
+from urllib.request import ProxyHandler, Request, build_opener
 from vega_receiver_navigation import open_receiver
+from vega_video_frames import fixture_grids, match_frames, screen_grid
 
 from test_vega_msse_video import append_audio_fixture, make_fixture
 
 COMPONENT = 'com.buzincast.tv.main'
+TOOLKIT = '/tmp/automation-toolkit.enable'
+
+
+def observe_screen(serial, port, cleanup):
+    local = build_opener(ProxyHandler({}))
+
+    def appium(path, body=None, method=None):
+        request = Request(f'http://127.0.0.1:{port}{path}', method=method,
+                          data=json.dumps(body).encode() if body is not None else None,
+                          headers={'Content-Type': 'application/json'})
+        with local.open(request, timeout=15) as response:
+            return json.load(response)['value']
+
+    session = appium('/session', {'capabilities': {'alwaysMatch': {
+        'platformName': 'Kepler', 'appium:automationName': 'automation-toolkit/JSON-RPC',
+        'kepler:device': f'vda://{serial}', 'kepler:appURL': COMPONENT,
+    }, 'firstMatch': [{}]}})['sessionId']
+    cleanup.callback(appium, f'/session/{session}', method='DELETE')
+
+    def capture():
+        # Never persist UI trees, images or Appium responses in the test report.
+        if 'com.buzincast.tv' not in appium(f'/session/{session}/source'):
+            raise RuntimeError('The video app is not visible on the virtual device')
+        return screen_grid(base64.b64decode(appium(f'/session/{session}/screenshot'), validate=True))
+
+    return capture
 
 
 class AirPlayResponse(http.client.HTTPResponse):
@@ -27,7 +57,10 @@ class AirPlayResponse(http.client.HTTPResponse):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--serial', required=True)
-    parser.add_argument('--transport-only', action='store_true', help='Verify progressive transport/lifecycle; does not validate rendered frames')
+    evidence = parser.add_mutually_exclusive_group()
+    evidence.add_argument('--transport-only', action='store_true', help='Verify progressive transport/lifecycle without rendered frames')
+    evidence.add_argument('--visual-check', action='store_true', help='Match two visible frames on an isolated VVD using local Appium with response logging off')
+    parser.add_argument('--appium-port', type=int, default=4723)
     modes = parser.add_mutually_exclusive_group()
     modes.add_argument('--mirror', action='store_true', help='Pass a fixture with a public test key through the native loopback TCP/AES-CTR mirror parser, without FairPlay negotiation')
     modes.add_argument('--alac-conversion', action='store_true', help='Feed ALAC and video callbacks to the production AAC-LC conversion and HTTP output')
@@ -41,6 +74,8 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r'emulator-\d+', args.serial):
         parser.error('Only VVD is allowed')
+    if args.visual_check and (args.static_mirror or not 1 <= args.appium_port <= 65535):
+        parser.error('--visual-check requires a moving fixture and a valid Appium port')
     if args.recording and not args.alac_conversion:
         parser.error('--recording requires --alac-conversion')
     if args.hevc and (not (args.mirror or args.recording) or args.profile != 'baseline'):
@@ -53,6 +88,7 @@ def main():
               'staticMirror': args.static_mirror, 'hevc': args.hevc,
               'encryptedMirrorLoopback': args.mirror, 'fairPlayNegotiation': False, 'alacConversion': with_audio}
     producer = log = client = None
+    cleanup = ExitStack()
 
     def run(*command, payload=None, timeout=30):
         completed = subprocess.run([sdk, *command], input=payload, capture_output=True, timeout=timeout)
@@ -107,8 +143,12 @@ def main():
         devices = run('exec', 'vda', 'devices')
         if not re.search(rf'^{re.escape(args.serial)}\s+device\b', devices, re.M):
             raise RuntimeError('VVD is not connected')
-        _, fixture, frame_count = make_fixture(args.output, args.profile, True,
-                                               static_until_ms=6000 if args.static_mirror else None, hevc=args.hevc)
+        media, fixture, frame_count = make_fixture(args.output, args.profile, True,
+                                                   static_until_ms=6000 if args.static_mirror else None, hevc=args.hevc)
+        if args.visual_check:
+            reference = fixture_grids(media, frame_count)
+            if shell(f'if ! test -e {TOOLKIT}; then touch {TOOLKIT} && echo created; fi').strip() == 'created':
+                cleanup.callback(shell, 'rm', '-f', TOOLKIT)
         if with_audio:
             fixture, _, audio_packets = append_audio_fixture(args.output, fixture, 'alac-aac')
             mode = '--av-transcode-record' if args.recording else '--av-transcode-serve'
@@ -124,6 +164,8 @@ def main():
         shell('-c', COMPONENT, 'cat > /data/buzin-msse-video-probe', payload=args.runner.read_bytes())
         shell('-c', COMPONENT, 'cat > /data/buzin-msse-video.bin', payload=fixture)
         shell('-c', COMPONENT, 'chmod', '700', '/data/buzin-msse-video-probe')
+        if args.visual_check:
+            capture = observe_screen(args.serial, args.appium_port, cleanup)
         for cycle in range(2):
             shell('-c', COMPONENT, 'rm', '-f', '/data/airplay-port.json', '/data/local-video-url.json', '/data/local-video-state.json', '/data/video-quality.json', '/data/local-recording-name')
             if cycle == 0:
@@ -147,7 +189,9 @@ def main():
                 playing = observe('/data/playback-state.json', lambda value: value.get('state') == 'playing' and value.get('seconds', 0) > 0.8)
                 active = read('/data/local-video-state.json')
             print(json.dumps({'observedPlayback': playing}), flush=True)
-            quality = observe('/data/video-quality.json', lambda value: value.get('attached') and (args.transport_only or (value.get('available') and value.get('total', 0) > value.get('dropped', 0))))
+            quality = observe('/data/video-quality.json', lambda value: value.get('attached') and (
+                args.transport_only or args.visual_check or
+                (value.get('available') and value.get('total', 0) > value.get('dropped', 0))))
             if active['framesFed'] >= frame_count or not active['connected']:
                 raise RuntimeError('Playback did not start while native frames were still being produced')
             if active.get('workerOwned') is not True or active.get('dropped') != 0 or not 0 <= active.get('callbackQueuedBytes', -1) <= 8 * 1024 * 1024:
@@ -159,6 +203,11 @@ def main():
                 raise RuntimeError('ALAC callback flow did not run alongside video')
             entry = {'playing': playing, 'quality': quality, 'whileProducing': active, 'positiveFrameCounters': quality.get('available') is True and quality.get('total', 0) > quality.get('dropped', 0)}
             if cycle == 0:
+                if args.visual_check:
+                    first = capture()
+                    time.sleep(0.7)
+                    result['visibleFrameIndices'] = match_frames(reference, [first, capture()])
+                    result['visualValidation'] = True
                 entry['end'] = observe('/data/playback-state.json', lambda value: value.get('seconds', 0) > 7 and value.get('state') in ['playing', 'ended'])
                 entry['stream'] = observe('/data/local-video-state.json', lambda value: value.get('complete') and value.get('released'))
                 if entry['stream']['framesFed'] != frame_count or entry['stream']['error']:
@@ -269,6 +318,7 @@ def main():
                 shell('-c', COMPONENT, 'rm', '-f', '/data/' + name)
             except Exception:
                 pass
+        cleanup.close()
         (args.output / 'result.json').write_text(json.dumps(result, indent=2) + '\n')
         (args.output / 'commands.json').write_text(json.dumps(history, indent=2) + '\n')
 

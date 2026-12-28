@@ -440,6 +440,38 @@ use o SDK e o pacote correspondentes e ajuste `--expect-os`. O teste verifica
 a seleção enquanto o foco muda, o arrasto sem ativação, a restauração do foco
 com Voltar e a versão do sistema exibida em Sobre.
 
+Acrescente `--mirror-hevc` para conferir a opção H.265, sua persistência
+ao reabrir e o anúncio dos formatos ao celular.
+
+### Conferir imagem em movimento no VVD
+
+Use um simulador isolado, o Appium local com o registro de respostas
+desligado e o FFmpeg no computador. Para testar a saída do receptor
+nativo no player do Vega 2.0, execute na raiz do repositório
+
+```sh
+python3 tools/test_vega_local_video.py --serial emulator-5554 \
+  --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
+  --runner vega/build/aarch64-release/bin/buzin-msse-video-probe \
+  --mirror --hevc --visual-check
+```
+
+Para usar a própria tela de retransmissão, execute no ambiente Python
+com `cryptography` instalado
+
+```sh
+python3 tools/test_vega_relay.py --serial emulator-5554 \
+  --vpkg vega/build/aarch64-release/buzincast_aarch64.vpkg \
+  --app-receiver --hevc --visual-check
+```
+
+Remova `--hevc` para repetir com H.264. A comparação usa duas capturas
+do VVD em memória, localiza as barras coloridas dentro da imagem e
+compara os pixels com a amostra decodificada no computador. O relatório
+registra os índices dos dois quadros e exige avanço visível. O teste
+com `--transport-only` continua disponível no primeiro comando para
+verificar apenas o transporte e o encerramento.
+
 ## Trabalho restante
 
 Recepção com emissores reais, sincronismo e sessões longas precisam de

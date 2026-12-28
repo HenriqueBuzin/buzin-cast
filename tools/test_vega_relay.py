@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Verify authenticated BZCAST02 H.264 or H.265 input with PCM and playback on VVD."""
 import argparse
+import base64
 from concurrent.futures import ThreadPoolExecutor
 import hashlib
 import http.client
@@ -22,6 +23,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 
 from test_vega_local_video import AirPlayResponse
 from test_vega_msse_video import make_fixture
+from vega_video_frames import fixture_grids, match_frames, screen_grid
 
 PREFIX = '/data/buzin-relay-probe'
 STATIC_SECONDS = 6
@@ -62,8 +64,8 @@ class Sender:
         assert self.aead.decrypt(nonce, self.read(size), struct.pack('>Q', seq)) == b'ready'
 
 
-def media_packets(directory, static_first=False, static_middle=False, hevc=False):
-    duration = STATIC_SECONDS + 2 if static_first or static_middle else 3
+def media_packets(directory, static_first=False, static_middle=False, hevc=False, visual_check=False):
+    duration = STATIC_SECONDS + 2 if static_first or static_middle or visual_check else 3
     _, fixture, _ = make_fixture(directory, annex_b=True, hevc=hevc,
                                  static_until_ms=STATIC_SECONDS * 1000 if static_first else None)
     width, height, config_size = struct.unpack_from('<III', fixture)
@@ -110,7 +112,10 @@ def main():
     case = parser.add_mutually_exclusive_group(required=True)
     case.add_argument('--runner', type=Path)
     case.add_argument('--app-receiver', action='store_true',
-                      help='Use the app relay screen and its own player via Appium on port 4723')
+                      help='Use the app relay screen and its own player via local Appium')
+    parser.add_argument('--appium-port', type=int, default=4723)
+    parser.add_argument('--visual-check', action='store_true',
+                        help='Match visible moving frames using local Appium with response logging off')
     still = parser.add_mutually_exclusive_group()
     still.add_argument('--static-first', action='store_true', help='Hold the first video frame while PCM continues')
     still.add_argument('--static-middle', action='store_true',
@@ -125,8 +130,14 @@ def main():
         parser.error('--static-first requires --app-receiver')
     if args.static_middle and not args.app_receiver:
         parser.error('--static-middle requires --app-receiver')
+    if not 1 <= args.appium_port <= 65535:
+        parser.error('Invalid Appium port')
+    if args.visual_check and (not args.app_receiver or args.static_first or args.static_middle):
+        parser.error('--visual-check requires --app-receiver with moving video')
     args.output.mkdir(parents=True, exist_ok=True)
-    fixture = media_packets(args.output, args.static_first, args.static_middle, args.hevc)
+    fixture = media_packets(args.output, args.static_first, args.static_middle, args.hevc, args.visual_check)
+    if args.visual_check:
+        reference = fixture_grids(args.output / 'sample.mp4', sum(packet[0] == VIDEO_PACKET for _, packet in fixture))
     video_codec = 'hevc' if args.hevc else 'h264'
 
     def vega(*command, data=None, timeout=30):
@@ -224,11 +235,14 @@ def main():
         created_flag = False
         session = None
         def appium(path, body=None, method=None):
-            request = Request(f'http://127.0.0.1:4723{path}',
+            request = Request(f'http://127.0.0.1:{args.appium_port}{path}',
                               data=json.dumps(body).encode() if body is not None else None,
                               headers={'Content-Type': 'application/json'}, method=method)
             with http.open(request, timeout=20) as response:
                 return json.load(response)['value']
+
+        def capture():
+            return screen_grid(base64.b64decode(appium(f'/session/{session}/screenshot'), validate=True))
 
         def pairing():
             tree = ET.fromstring(appium(f'/session/{session}/source'))
@@ -254,9 +268,15 @@ def main():
             forward(port)
             resumed = Event() if args.static_first or args.static_middle else None
             middle = {}
+            visual = {}
             with ThreadPoolExecutor(max_workers=1) as task:
                 send = task.submit(send_media, port, code, False, resumed)
                 initial = wait_playback('playing', 2 if resumed is not None else 0.6, before_resume=resumed)
+                if args.visual_check:
+                    first = capture()
+                    time.sleep(0.7)
+                    visual = {'visibleFrameIndices': match_frames(reference, [first, capture()]),
+                              'visualValidation': True}
                 if resumed is not None:
                     continued = wait_playback('playing', STATIC_SECONDS + 0.1)
                     assert resumed.is_set(), 'Producer did not send the next picture'
@@ -270,7 +290,8 @@ def main():
             print(json.dumps({'passed': True, 'physicalValidation': False, 'edition': args.edition,
                               'osVersion': version[1] if version else None,
                               'relayAppReceiver': True, 'vegaPlayerClock': True, 'videoCodec': video_codec,
-                              'staticPictureBeforeVideoResumed': args.static_first, 'releasedOnBack': True, **middle}))
+                              'staticPictureBeforeVideoResumed': args.static_first, 'releasedOnBack': True,
+                              **middle, **visual}))
         finally:
             try:
                 if session:
