@@ -103,8 +103,8 @@ class SettingsScreenStateContractTest {
     }
 
     private fun label(id: Int) = isolated.getString(id)
-    private fun await(message: String, condition: () -> Boolean) {
-        val deadline = SystemClock.elapsedRealtime() + 15000
+    private fun await(message: String, timeoutMs: Long = 15_000, condition: () -> Boolean) {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         while (SystemClock.elapsedRealtime() < deadline) {
             if (condition()) return
             Thread.sleep(30)
@@ -178,7 +178,11 @@ class SettingsScreenStateContractTest {
     @Suppress("DEPRECATION")
     private fun reveal(value: String, within: String? = null) {
         var direction = 1
-        await("Setting not reachable: ${within?.let { "$it / " }.orEmpty()}$value") {
+        // This searches a multi-viewport settings list, not a time-critical
+        // UI response. Under the shared API32 runner, a half-page scroll and
+        // complete accessibility refresh can take seconds; allow a bounded
+        // full traversal while still requiring the exact rendered setting.
+        await("Setting not reachable: ${within?.let { "$it / " }.orEmpty()}$value", timeoutMs = 30_000) {
             val visible = tree { root ->
                 settingNode(root, value, within)?.let { it.recycle(); true } == true
             } == true
@@ -191,16 +195,25 @@ class SettingsScreenStateContractTest {
     }
 
     private fun scrollForSetting(direction: Int): Int = try {
+        val started = SystemClock.elapsedRealtime()
+        var previous = 0
+        var requested = 0
         val nextDirection = runBlocking(Dispatchers.Main) {
             val position = scrollState.value
-            val step = (scrollState.viewportSize / 2).coerceAtLeast(1)
+            // Leave an overlapping quarter-page so a row at the edge of one
+            // accessibility snapshot is fully visible in the next one.
+            val step = (scrollState.viewportSize * 3 / 4).coerceAtLeast(1)
             val next = (position + direction * step).coerceIn(0, scrollState.maxValue)
+            previous = position
+            requested = next
             if (next == position) -direction else {
                 scrollState.scrollTo(next)
                 direction
             }
         }
         instrumentation.waitForIdleSync()
+        Log.i("SettingsScroll", "from=$previous requested=$requested settled=${scrollState.value}/${scrollState.maxValue} " +
+            "elapsedMs=${SystemClock.elapsedRealtime() - started} nextDirection=$nextDirection")
         nextDirection
     } catch (_: kotlinx.coroutines.CancellationException) {
         // TV focus/IME may interrupt a scroll mutation. The caller must still

@@ -55,8 +55,10 @@ import io.leancast.app.Net
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Before
+import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
+import org.junit.rules.TestName
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.IOException
@@ -137,6 +139,7 @@ class MainActivityLifecycleContractTest {
     }
 
     private var previousContractWindowFlags: Int? = null
+    @get:Rule val contractName = TestName()
 
     @Before fun bindReceiverWithoutStartingIt() {
         previousContractWindowFlags = instrumentation.uiAutomation.enableContractWindowInspection()
@@ -144,6 +147,13 @@ class MainActivityLifecycleContractTest {
                 Prefs.LAUNCH_ON_CONNECT to false, Prefs.KEEP_SCREEN_ON to true)) {
             original[pref.key] = if (preferences.contains(pref.key)) pref.read(preferences) else null
             set(pref, value)
+        }
+        if (contractName.methodName == "approvalDialogAnswersTheBoundReceiverAndTreatsBackAsDenial") {
+            // Set the restarting preference before binding the service, so a
+            // delayed preference-driven restart cannot retire a pending prompt.
+            val approval = Prefs.APPROVE_CONNECTIONS
+            original[approval.key] = if (preferences.contains(approval.key)) approval.read(preferences) else null
+            set(approval, true)
         }
         bindReceiver()
     }
@@ -1318,7 +1328,23 @@ class MainActivityLifecycleContractTest {
         start(activity)
         val executor = Executors.newSingleThreadExecutor()
         val title = context.getString(R.string.connection_approval_title)
-        val steps = listOf(null to false, R.string.connection_decline to false, R.string.btn_allow to true)
+        data class Decision(val protocol: String, val peer: String, val action: Int?, val allowed: Boolean)
+        // The same non-loopback address may be denied on one protocol and
+        // allowed on another. Use reserved documentation addresses; no packet
+        // is sent to an external host.
+        val peer = "192.0.2.1"
+        val steps = listOf(
+            Decision("AirPlay", peer, null, false),
+            Decision("DLNA", peer, R.string.btn_allow, true),
+            Decision("FCast", peer, R.string.connection_decline, false),
+            Decision("Cast V2", peer, R.string.btn_allow, true),
+            Decision("AirPlay", "192.0.2.2", R.string.btn_allow, true)
+        )
+        assertTrue(Prefs.APPROVE_CONNECTIONS.read(preferences))
+        fun authorize(decision: Decision) = executor.submit<Boolean> {
+            if (decision.protocol == "AirPlay") service.onConnectionRequest(decision.peer)
+            else service.authorizeConnection(decision.protocol, decision.peer)
+        }
 
         fun visibleControl(label: String): Rect {
             val deadline = SystemClock.elapsedRealtime() + 10_000
@@ -1330,22 +1356,50 @@ class MainActivityLifecycleContractTest {
         }
 
         try {
-            steps.forEachIndexed { index, (action, expected) ->
-                val peer = "192.0.2.${index + 1}"
-                val response = executor.submit<Boolean> { service.approval.ask("AirPlay", peer) }
+            steps.forEach { decision ->
+                val response = authorize(decision)
                 visibleControl(title)
-                visibleControl("AirPlay • $peer")
-                if (action == null) {
+                visibleControl("${decision.protocol} • ${decision.peer}")
+                main {
+                    val request = requireNotNull(service.approval.request.value)
+                    assertEquals(decision.protocol, request.protocol)
+                    assertEquals(decision.peer, request.peer)
+                    assertEquals(request, model(activity).pendingApproval.value)
+                    assertFalse("An unauthorized sender was answered before the UI decision", response.isDone)
+                }
+                if (decision.action == null) {
                     instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
                 } else {
-                    val control = visibleControl(context.getString(action))
+                    val control = visibleControl(context.getString(decision.action))
                     pointerGesture(control.exactCenterX(), control.exactCenterY(), control.exactCenterY())
                 }
-                assertEquals("Wrong approval response for decision ${index + 1}", expected,
+                assertEquals("Wrong service response for $decision", decision.allowed,
                     response.get(10, TimeUnit.SECONDS))
                 await("The receiver still exposed the answered approval request") {
                     service.approval.request.value == null && model(activity).pendingApproval.value == null
                 }
+                // Repeat the exact real service request: temporary trust or
+                // denial must be reused without another dialog.
+                assertEquals("The service did not reuse the decision for $decision", decision.allowed,
+                    authorize(decision).get(3, TimeUnit.SECONDS))
+                main {
+                    assertNull(service.approval.request.value)
+                    assertNull(model(activity).pendingApproval.value)
+                }
+            }
+
+            // Shutting the real receiver down must also retire an unanswered
+            // service-level request and release its waiting sender thread.
+            val pending = Decision("AirPlay", "192.0.2.3", null, false)
+            val outstanding = authorize(pending)
+            visibleControl(title)
+            visibleControl("${pending.protocol} • ${pending.peer}")
+            assertFalse("The unanswered request already completed", outstanding.isDone)
+            main { service.stopServer() }
+            assertFalse("Stopping the receiver granted an unanswered sender", outstanding.get(10, TimeUnit.SECONDS))
+            await("Receiver shutdown left an authorization request on screen") {
+                service.serverState.value == AirPlayService.ServerState.STOPPED &&
+                    service.approval.request.value == null && model(activity).pendingApproval.value == null
             }
         } finally {
             executor.shutdownNow()

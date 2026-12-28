@@ -5939,3 +5939,49 @@ evidence was reviewed. The previous full matrix's 12/28 replays and
 four-edition coverage certification has been established. Local host
 automation passed 136/136; the new Kotlin revision still requires
 hosted Android compilation and runtime validation.
+
+### Service-level consent, protocol isolation and settings traversal (2026-12-28)
+
+Two more checksum-verified artifacts from run 52352827495 at
+`af49e64` are now available: Normal/API32 artifact 18077305161
+(51/52), and DEAT/API32 artifact 18076575764 (50/52).
+This brings the eight completed focused jobs to 553 passing methods
+out of 563 selected, ten terminal failures and no incomplete methods.
+Both repeat the named-volume range failure corrected in the subsequent
+`39fb07c` revision, whose hosted runtime has not yet started. DEAT/API32
+also failed to reach the Developer options row after restoring the
+un-panned, hidden-IME viewport (scroll 2188/3808, viewport 1080).
+Unlike the API31 IME regression, its window bounds were already
+correct; the failing assertion was finding the actual rendered row
+within a long settings list. The accessibility search now traverses
+overlapping three-quarter viewport increments and logs the requested
+and settled scroll offsets and elapsed time. Its bounded traversal
+budget is 30 seconds; all existing 15-second behavioral assertions,
+the two-second stable Android 12 viewport requirement and real
+visible-row/action checks are preserved.
+
+The historical Normal report also identifies an uncovered branch in
+the real service authorization entry point: the activity's previous
+approval-dialog test called the approval manager directly. That
+existing test now sets the actual receiver preference before binding
+the service (and restores it during cleanup), starts the real bound
+receiver, and submits non-loopback authorization requests through
+`onConnectionRequest` for AirPlay and `authorizeConnection` for the
+other protocols. It exercises Back denial, explicit denial and allow
+through the actual UI for AirPlay, DLNA, FCast and Cast V2. The same
+reserved peer address receives different decisions across protocols;
+a repeated identical request must reuse its own temporary decision
+without an additional prompt. Before each answer the actual service
+request and bound ViewModel must agree, and the waiting thread must
+still be blocked. Finally shutdown of the real server must release an
+unanswered request with denial and clear the pending state from both
+layers. No external network packet, fake approval manager or direct
+dialog answer is used.
+
+This existing method is now explicitly selected in standard, compat,
+graphics and latest focused cohorts: Normal/API25 206, Compat/API22
+86, Compat-DEAT/API22 86, Normal/API28 32, Normal/API30 8, Normal/API31
+54, Normal/API32 54, DEAT/API32 54 and Normal/API37 30 (610 selected
+method executions). Host coverage automation passes 136/136; Android
+compilation and runtime remain pending. The complete replay and exact
+coverage gates are unchanged.
