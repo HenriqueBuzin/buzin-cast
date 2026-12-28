@@ -5282,3 +5282,44 @@ contracts, preserving the exact visible-row, focus, and persistence
 assertions. A future failure will include actual scroll offset,
 viewport extent and foreground tree evidence. Neither the old API32
 failure nor successful focused video methods count as a sealed replay.
+
+### Preference subscriptions and receiver reset
+
+The Android settings event stream now preserves Android 11+'s null-key
+`SharedPreferences.clear()` notification. A cleared store invalidates
+the complete snapshot: audio configuration and other observed values
+are reread, and the same debounced server restart path handles resets
+as well as individually changed restart-required keys. Regular
+non-restart keys are still filtered. The listener is now installed
+before the first observed snapshot, eliminating the gap in which a
+persisted setting could change before the subscriber was registered.
+Distinct snapshots and listener disposal are retained.
+
+Two Android contracts use actual SharedPreferences storage and
+production flow consumers. The subscription test writes a real value
+immediately before listener registration and requires the first
+snapshot to contain that value, followed by listener disposal. The
+reset test sets non-default audio/server preferences, observes a
+non-restart audio update and a keyed restart event, clears the real
+store on API30+ (explicit keyed removal on older Android, where
+`clear()` does not promise a notification), checks exact default
+AudioConfig and restart-event identity, and requires both collectors to
+continue after the reset. The focused standard/compat profiles include
+all seven preference contracts; the API30 and API37 profiles exercise
+the two new methods. The new focused counts are API25 195, API22 75,
+API30 5, API31/32 47 each, API37 23. All 118 local automation regression
+tests passed; YAML and diff checks passed. Hosted Android compilation
+and execution are required before accepting this revision's evidence.
+
+Additional artifacts from the older sealed run 52290263121
+(`16e38e8`) were downloaded and checked independently. Normal/API29
+runtime artifact 18051401627 has SHA-256
+`9b3db2cf6279c83bb6628e2b71dbda2aa6ff79c741e6ae0b90f21b00d8220539`,
+all 585 instrumentation methods and all 21 native unit cases passed,
+and the remaining runtime contracts passed. Normal/API32 failed
+563/585 methods (nine old GPU pixel contracts and thirteen foreground
+UI contracts), artifact 18049733563 SHA-256
+`fe0ab47c5da69297182651be78887cc1a9397860bcc1ca70c3e41039cc56e202`.
+These findings predate the later GPU observer and foreground changes;
+the normal/API29 replay cannot be merged into a different compiled
+source cohort. No metric or replay acceptance threshold changed.

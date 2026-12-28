@@ -90,6 +90,15 @@ class FocusedContractTests(unittest.TestCase):
             (BASE + "ToolsScreenStateContractTest", "relayTouchKeyboardMovesThroughFieldsAndOnlySubmitsAValidTarget"),
         }, selected)
 
+    def test_preference_reset_and_registration_contracts_cover_keyed_and_null_events(self):
+        for profile in ("standard", "compat", "touch", "latest"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "PreferenceContractTest")
+            _, selected = contract_selection("PreferenceContractTest",
+                (SOURCES / "PreferenceContractTest.kt").read_text(), prefix)
+            for method in ("observingARealWriteDuringListenerRegistrationStartsWithTheNewValue",
+                           "clearingPreferencesRestoresAudioConfigurationAndNotifiesTheServer"):
+                self.assertIn((BASE + "PreferenceContractTest", method), selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

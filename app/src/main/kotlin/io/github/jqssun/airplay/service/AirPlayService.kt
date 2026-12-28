@@ -39,7 +39,7 @@ import io.buzincast.media.MirrorPacket
 import io.buzincast.core.*
 import io.github.jqssun.airplay.Prefs
 import io.github.jqssun.airplay.R
-import io.github.jqssun.airplay.changes
+import io.github.jqssun.airplay.serverRestartChanges
 import io.github.jqssun.airplay.get
 import io.github.jqssun.airplay.hasLocalNetwork
 import io.github.jqssun.airplay.observe
@@ -72,7 +72,6 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
-import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.launch
 
 typealias VideoPlaybackInfo = PlaybackInfo
@@ -447,8 +446,7 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
             }
         }
         lifecycleScope.launch {
-            prefs.changes()
-                .filter { Prefs.all[it]?.restart == true }
+            prefs.serverRestartChanges()
                 .debounce(SERVER_RESTART_DEBOUNCE_MS)
                 .collect { _restartServer() }
         }

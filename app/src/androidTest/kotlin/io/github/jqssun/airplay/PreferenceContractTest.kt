@@ -1,11 +1,17 @@
 package io.github.jqssun.airplay
 
 import android.content.SharedPreferences
+import android.os.Build
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import kotlinx.coroutines.*
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.flow.collect
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.take
 import kotlinx.coroutines.flow.toList
+import io.github.jqssun.airplay.renderer.AudioConfig
+import io.github.jqssun.airplay.service.audioConfigFlow
 import org.junit.After
 import org.junit.Assert.*
 import org.junit.Test
@@ -93,6 +99,83 @@ class PreferenceContractTest {
         assertEquals(Prefs.SERVER_NAME.def,Prefs.SERVER_NAME.read(nullable))
     }
 
+    @Test fun observingARealWriteDuringListenerRegistrationStartsWithTheNewValue() = runBlocking {
+        val delegate = prefs
+        assertTrue(delegate.edit().putString(Prefs.SERVER_NAME.key, "Old receiver").commit())
+        val removed = CompletableDeferred<Unit>()
+        val wrapped = Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java)) { _, method, args ->
+            if (method.name == "registerOnSharedPreferenceChangeListener") {
+                // This write happens before the listener is installed, not by
+                // manually invoking a callback. The first snapshot must see it.
+                assertTrue(delegate.edit().putString(Prefs.SERVER_NAME.key, "Current receiver").commit())
+            }
+            val result = method.invoke(delegate, *(args ?: emptyArray()))
+            if (method.name == "unregisterOnSharedPreferenceChangeListener") removed.complete(Unit)
+            result
+        } as SharedPreferences
+        withTimeout(5000) {
+            assertEquals("Current receiver", wrapped.observe { this[Prefs.SERVER_NAME] }.first())
+            removed.await()
+        }
+    }
+
+    @Test fun clearingPreferencesRestoresAudioConfigurationAndNotifiesTheServer() = runBlocking {
+        val storage = prefs
+        assertTrue(storage.edit().clear().putString(Prefs.SERVER_NAME.key, "Custom receiver")
+            .putBoolean(Prefs.AUDIO_AUTO_BUFFER.key, false)
+            .putInt(Prefs.AUDIO_CUSHION_MS.key, 120)
+            .putBoolean(Prefs.FORCE_SW_ALAC.key, false)
+            .putBoolean(Prefs.LOW_LATENCY.key, true).commit())
+        val registered = CompletableDeferred<Unit>()
+        val wrapped = Proxy.newProxyInstance(SharedPreferences::class.java.classLoader,
+            arrayOf(SharedPreferences::class.java)) { _, method, args ->
+            val result = method.invoke(storage, *(args ?: emptyArray()))
+            if (method.name == "registerOnSharedPreferenceChangeListener") registered.complete(Unit)
+            result
+        } as SharedPreferences
+        val configs = Channel<AudioConfig>(Channel.UNLIMITED)
+        val restarts = Channel<String?>(Channel.UNLIMITED)
+        val audio = launch { storage.audioConfigFlow().collect { configs.send(it) } }
+        val server = launch { wrapped.serverRestartChanges().collect { restarts.send(it) } }
+        try {
+            withTimeout(8000) {
+                val custom = AudioConfig(cushionMs = 120, forceSwAlac = false, lowLatency = true)
+                assertEquals(custom, configs.receive())
+                registered.await()
+
+                // A non-restart preference must update audio without enqueuing
+                // a restart. The subsequent server-name event proves ordering.
+                assertTrue(storage.edit().putInt(Prefs.AUDIO_CUSHION_MS.key, 80).commit())
+                assertEquals(custom.copy(cushionMs = 80), configs.receive())
+                assertTrue(storage.edit().putString(Prefs.SERVER_NAME.key, "Updated receiver").commit())
+                assertEquals(Prefs.SERVER_NAME.key, restarts.receive())
+
+                val nullKeyClear = Build.VERSION.SDK_INT >= 30 && context.applicationInfo.targetSdkVersion >= 30
+                val reset = storage.edit()
+                // Older Android does not promise a clear() callback. Explicitly
+                // remove the persisted keys there, exercising the keyed path.
+                if (nullKeyClear) reset.clear() else storage.all.keys.forEach { reset.remove(it) }
+                assertTrue(reset.commit())
+                assertEquals(AudioConfig(forceSwAlac = true, lowLatency = false), configs.receive())
+                assertEquals(if (nullKeyClear) null else Prefs.SERVER_NAME.key, restarts.receive())
+                assertEquals(Prefs.SERVER_NAME.def, storage[Prefs.SERVER_NAME])
+                assertTrue(storage.all.isEmpty())
+
+                // Neither subscription is accidentally terminated by reset.
+                assertTrue(storage.edit().putInt(Prefs.SERVER_PORT.key, 7123)
+                    .putBoolean(Prefs.FORCE_SW_AAC.key, true).commit())
+                assertEquals(Prefs.SERVER_PORT.key, restarts.receive())
+                assertEquals(AudioConfig(forceSwAlac = true, forceSwAac = true, lowLatency = false), configs.receive())
+            }
+        } finally {
+            audio.cancelAndJoin()
+            server.cancelAndJoin()
+            configs.close()
+            restarts.close()
+        }
+    }
+
     @Test fun observingPreferencesEmitsInitialAndDistinctChangesAndReleasesItsListener()=runBlocking {
         val delegate=prefs
         delegate.edit().clear().commit()
@@ -112,6 +195,8 @@ class PreferenceContractTest {
         try {
             withTimeout(5000) {
                 registered.await()
+                while(values.isEmpty()) delay(10)
+                assertEquals(listOf(Prefs.SERVER_NAME.def),values)
                 Prefs.SERVER_NAME.write(wrapped,"First")
                 while(values.size<2) delay(10)
                 // Android can notify null for clear(), or notify an unchanged key.

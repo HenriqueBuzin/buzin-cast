@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.flow.onStart
+import kotlinx.coroutines.flow.filter
 
 sealed class Pref<T : Any>(val key: String, val def: T, val restart: Boolean) {
     abstract fun parse(s: String): T?
@@ -42,14 +42,24 @@ class StrPref(key: String, def: String, restart: Boolean, private val check: (St
 
 operator fun <T : Any> SharedPreferences.get(p: Pref<T>): T = p.read(this)
 
-fun SharedPreferences.changes(): Flow<String> = callbackFlow {
-    val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> if (key != null) trySend(key) }
+// Android 11+ may report clear() as a single null-key notification. It
+// invalidates the entire preference snapshot, not just one setting.
+private fun SharedPreferences.changeEvents(initial: Boolean): Flow<String?> = callbackFlow {
+    val listener = SharedPreferences.OnSharedPreferenceChangeListener { _, key -> trySend(key) }
     registerOnSharedPreferenceChangeListener(listener)
+    // Register before the initial snapshot so writes during subscription
+    // cannot fall between reading the old values and installing the listener.
+    if (initial) trySend(null)
     awaitClose { unregisterOnSharedPreferenceChangeListener(listener) }
 }
 
+fun SharedPreferences.changes(): Flow<String?> = changeEvents(initial = false)
+
+internal fun SharedPreferences.serverRestartChanges(): Flow<String?> =
+    changes().filter { it == null || Prefs.all[it]?.restart == true }
+
 fun <T> SharedPreferences.observe(read: SharedPreferences.() -> T): Flow<T> =
-    changes().map { read() }.onStart { emit(read()) }.distinctUntilChanged()
+    changeEvents(initial = true).map { read() }.distinctUntilChanged()
 
 object Prefs {
     const val NAME = "settings"

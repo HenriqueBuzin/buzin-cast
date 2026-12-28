@@ -24,6 +24,7 @@ CONTRACTS = (
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
     ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+    ("PreferenceContractTest", None),
     ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
         "fcastPendingApproval", "fcastIdleListener", "fcastWriteWatchdog", "fcastErrorBackpressure")),
     ("DlnaControlBoundaryContractTest", None),
@@ -48,6 +49,7 @@ PROFILES = {
     "compat": (
         ("NativeAlacContractTest", None),
         ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+        ("PreferenceContractTest", None),
         ("PhotoViewerContractTest", "urlLessIntentsPreserve"),
         ("NativeDnsContractTest", None),
         ("NetworkRecoveryContractTest", "realPlatformRegistration"),
@@ -64,6 +66,7 @@ PROFILES = {
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
     ),
     "touch": (
+        ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ToolsScreenStateContractTest", ("relayTouchFormRejects", "relayTouchKeyboardMoves")),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
     ),
@@ -78,6 +81,7 @@ PROFILES = {
         ("TvSidebarContractTest", None),
     ),
     "latest": (
+        ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")),
         ("GestureIndicatorContractTest", "audioMiniPlayerControlsNavigate"),
         ("SettingsScreenStateContractTest", "rebindingSettingsUpdates"),
