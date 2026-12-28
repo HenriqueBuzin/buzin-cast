@@ -4,6 +4,7 @@ import android.app.Activity;
 import android.app.Instrumentation;
 import android.content.Context;
 import android.content.ContextWrapper;
+import android.content.Intent;
 import android.content.pm.FeatureInfo;
 import android.content.pm.PackageManager;
 import io.buzincast.fireos3probe.LegacyMulticast;
@@ -20,6 +21,7 @@ import java.net.ServerSocket;
 import java.net.Socket;
 import java.net.SocketException;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import static io.buzincast.legacy.LegacyApprovalScenario.*;
 
 /** No-USB emulator: policy transitions must close actual listeners, not only hide settings. */
@@ -33,6 +35,31 @@ final class LegacyDiscoveryScenario {
             setting.performClick();
         });
     }
+    private static boolean focused(Instrumentation runner,Activity activity,LegacyReceiverService service) {
+        AtomicBoolean focus=new AtomicBoolean();
+        ui(runner,()->focus.set(!activity.isFinishing() && activity.hasWindowFocus() &&
+            activity.getWindow().getDecorView().isShown()));
+        return focus.get() && (Boolean)read(runner,activity,"foreground") && read(runner,activity,"service")==service &&
+            (Boolean)read(runner,service,"visible") && read(runner,service,"client")==read(runner,activity,"serviceOwner");
+    }
+    private static void background(Instrumentation runner,Activity activity,LegacyReceiverService service,String phase) throws Exception {
+        // A second moveTaskToBack on API17 may leave the receiver resumed.
+        // Put the launcher in front, then require onStop and actual owner detachment.
+        await(()->focused(runner,activity,service));
+        ui(runner,()->activity.startActivity(new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)));
+        long deadline=SystemClock.elapsedRealtime()+15000;
+        AtomicBoolean windowFocused=new AtomicBoolean();
+        do {
+            ui(runner,()->windowFocused.set(activity.hasWindowFocus()));
+            if(!windowFocused.get() && !(Boolean)read(runner,activity,"foreground") &&
+                    !(Boolean)read(runner,service,"visible") && read(runner,service,"client")==null)return;
+            SystemClock.sleep(25);
+        } while(SystemClock.elapsedRealtime()<deadline);
+        throw new AssertionError("Home did not detach receiver for "+phase+": windowFocus="+windowFocused.get()+
+            ", foreground="+read(runner,activity,"foreground")+", serviceVisible="+read(runner,service,"visible")+
+            ", attached="+(read(runner,service,"client")!=null));
+    }
     private static void returnToApp(Instrumentation runner,AtomicReference<Activity> current) throws Exception {
         // On API17 the activity-context CLEAR_TOP/SINGLE_TOP path can deliver
         // an intent without foregrounding the task. Use the launcher path.
@@ -45,7 +72,7 @@ final class LegacyDiscoveryScenario {
         if(newActivity!=null && newActivity!=current.get() && (Boolean)read(runner,newActivity,"foreground")) {
             current.set(newActivity);((LegacyGestureChecks)runner).activeActivity(newActivity);
         }
-        return (Boolean)read(runner,current.get(),"foreground") && read(runner,current.get(),"service")==owner;
+        return focused(runner,current.get(),owner);
     }
     static Socket options(int port) throws IOException {
         Socket socket=new Socket("127.0.0.1",port);
@@ -120,23 +147,22 @@ final class LegacyDiscoveryScenario {
             // Real RTSP connection with the app backgrounded: disabled, then enabled.
             toggle(runner,current.get(),"launch_on_connect");
             if(prefs.launchOnConnect())throw new AssertionError("Launch setting did not persist");
-            ui(runner,()->current.get().moveTaskToBack(true));
-            await(()->!(Boolean)read(runner,current.get(),"foreground"));
+            background(runner,current.get(),service,"launch disabled");
             Instrumentation.ActivityMonitor disabledMonitor=runner.addMonitor(LegacyActivity.class.getName(),null,false);
             try(Socket peer=options(port)) {
                 await(()->initial.connectionCount()>0);
                 SystemClock.sleep(800);
                 Activity shown=disabledMonitor.getLastActivity();
-                if((Boolean)read(runner,current.get(),"foreground") ||
+                if((Boolean)read(runner,service,"visible") || read(runner,service,"client")!=null ||
+                    (Boolean)read(runner,current.get(),"foreground") ||
                     shown!=null && (Boolean)read(runner,shown,"foreground"))throw new AssertionError("Disabled setting launched app");
             } finally {runner.removeMonitor(disabledMonitor);}
             await(()->initial.connectionCount()==0);
             returnToApp(runner,current);
-            await(()->read(runner,current.get(),"service")==service);
+            await(()->focused(runner,current.get(),service));
             toggle(runner,current.get(),"launch_on_connect");
             if(!prefs.launchOnConnect())throw new AssertionError("Launch setting did not persist");
-            ui(runner,()->current.get().moveTaskToBack(true));
-            await(()->!(Boolean)read(runner,current.get(),"foreground"));
+            background(runner,current.get(),service,"launch enabled");
             Instrumentation.ActivityMonitor monitor=runner.addMonitor(LegacyActivity.class.getName(),null,false);
             try(Socket peer=options(port)) {
                 await(()->foreground(runner,current,monitor,service) && initial.connectionCount()>0);

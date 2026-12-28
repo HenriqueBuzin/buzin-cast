@@ -375,6 +375,20 @@ reais nas duas versões e nos dispositivos-alvo.
 
 ### Evidência CI de regressão
 
+No CI 52295917345 a edição DE/AT aprovou 24 cenários e a geral aprovou
+23. As duas passaram nos 175 testes unitários por edição. As medições
+de API22 indicaram `automatic` e `decoded_native_main`. A edição geral
+gravou HEVC pela sessão nativa (`native_session`) e a DE/AT manteve
+`restricted_disabled`. A API17 registrou `unsupported_api`.
+A única falha foi `api17/discovery` da geral, na segunda transição para
+segundo plano, antes de enviar o RTSP com abertura automática habilitada.
+O log mostra o segundo `moveTaskToBack` e o teste expirou esperando
+`onStop`. O cenário agora usa a tela inicial do Android, verifica o foco
+e o vínculo da Activity antes da transição e exige perda do foco, parada
+da Activity e desligamento do observador antes de conectar. A abertura
+por RTSP ainda precisa recuperar o foco na mesma instância do serviço.
+A correção e os testes de Wi-Fi opcional aguardam confirmação em CI.
+
 O CI 52290263083 do commit `16e38e8` passou nas duas edições. Os artefatos
 verificados registram 22 cenários e 168 testes unitários por edição, sem
 falhas ou testes pulados. A API17 registrou `unsupported_api` e a API22
