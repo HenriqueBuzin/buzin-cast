@@ -6432,3 +6432,61 @@ The new method is also discovered by the complete sealed suite.
 The host coverage-tool suite reports **146/146 passed**. Android
 compilation and execution of the new method still require CI;
 there is no new certified coverage percentage or weakened gate.
+
+### Current runtime evidence and SSDP / settings input retirement
+
+Focused run 52584662010 (`2246f7c`) finished with **741/745**
+passing, four failures and no skipped, incomplete or not-run methods.
+The final two ZIPs were digest-verified: Normal/API37 (18177065458)
+47/47, including the real EGL allocation-failure/retry and Cast TLS
+contracts; DEAT/API32 (18176970816) 65/66, with the automatic Home
+PiP contract failing. This API32 result predates the prepared-decoder
+Home change in 36469ed; keep the strict Android PiP callback/owner
+requirement and await that newer runtime evidence.
+
+Focused run 52595399951 (`e932a04`) now has three digest-verified
+ledgers: Normal/API25 (18175364515) 219/220, Compat/API22
+(18177650901) 101/103, and Compat-DEAT/API22 (18174939833) 102/103.
+That is **422/426**, zero skipped/incomplete/not-run, on those
+completed jobs. The new fullscreen play/pause/drag/release/Back
+contract passed on all three, so the real UI transport callbacks
+have execution evidence on these platforms. The held audio-delay
+failure remains in all three; Compat also failed to locate the
+touch editor following a model rebind.
+
+The two verified Compat gesture logs show the actual delay slider
+at y=928 in the 1080px window, with a fully placed layout and
+correct window-local pointer positions but the draft stayed 250ms.
+The adaptive slider passed at y=528. Arrange the actual slider in
+the middle of the scroll viewport before starting the same held
+gesture, observe Compose's final pointer pass without consuming
+events, and preserve the exact draft, retained preference, release,
+and reset assertions. For the rebound touch editor, search for the
+live visible editable descendant through the scroll viewport rather
+than relying on an earlier label snapshot. These are targeted
+fixture changes; their efficacy must be confirmed on Android.
+
+Full sealed run 52578360110 (`d273593`) on DEAT/API29 and API31
+failed in ReceiverIntegrationTest (verified ZIPs 18175958728 /
+18175258759). Both FCast error-queue failures preceded the PONG
+admission barrier. DEAT/API29 additionally failed its exclusive
+SSDP bind after stopping a successfully restarted listener (both
+fault-start exclusive binds had passed). Require the original
+scheduler exception, verify a real M-SEARCH response from the
+recovered receiver, then verify the socket is closed and join the
+actual retired listener and scheduler before the exact exclusive
+bind. This checks real native resource retirement rather than the
+timing of a close racing a blocked receive. A leaked socket or
+thread still fails. No production networking change.
+
+DEAT/API29 also crashed in `pipelineLifecycleEglWindowPublishesSuccessiveColorsToGpuConsumer`
+(allocator stack from `EglCore.makeCurrent` in the GPU observer).
+The non-DMA emulator options added after this failed run need to
+be validated. Add a DEAT/API29 focused profile that replays the
+complete ReceiverIntegrationTest and VideoPipelineContractTest
+classes, in order, plus the common appearance and settings
+contracts. Select the SSDP fault/recovery method on both Compat
+editions as well. Current focused inventory: **918 selected method
+executions across eleven jobs**. Host automation: **148/148**.
+Full four-edition acceptance and the new Android execution remain
+pending; no coverage exclusions, certification or relaxed gates.

@@ -1042,14 +1042,52 @@ class ReceiverIntegrationTest {
             }
         }
         try {
-            assertThrows(IllegalStateException::class.java) { agent.start() }
+            val allocationFailure = assertThrows(IllegalStateException::class.java) { agent.start() }
+            assertEquals("Scheduler allocation failed", allocationFailure.message)
+            assertEquals(1, allocations.get())
             assertPortIsFree()
             assertThrows(RejectedExecutionException::class.java) { agent.start() }
+            assertEquals(2, allocations.get())
             assertPortIsFree()
             agent.start()
-            assertNotNull("The agent could not recover from scheduler failures", sessionField.get(agent))
+            val active = requireNotNull(sessionField.get(agent)) {
+                "The agent could not recover from scheduler failures"
+            }
             assertEquals(3, allocations.get())
+            fun resource(name: String) =
+                active.javaClass.getDeclaredField(name).apply { isAccessible = true }.get(active)
+            val socket = resource("socket") as MulticastSocket
+            val listener = resource("listener") as Thread
+            val scheduler = resource("scheduler") as ScheduledExecutorService
+            assertTrue(listener.isAlive)
+            assertEquals(SsdpAgent.PORT, socket.localPort)
+
+            // Prove that the recovered session actually receives and replies
+            // on the protocol port, not just that its fields were assigned.
+            DatagramSocket(0, lan).use { peer ->
+                peer.connect(lan, SsdpAgent.PORT)
+                peer.soTimeout = 5_000
+                val request = ("M-SEARCH * HTTP/1.1\r\nHOST: ${SsdpAgent.GROUP}:${SsdpAgent.PORT}\r\n" +
+                    "MAN: \"ssdp:discover\"\r\nST: ${identity.uuid}\r\nMX: 0\r\n\r\n").toByteArray()
+                peer.send(DatagramPacket(request, request.size))
+                val reply = DatagramPacket(ByteArray(2048), 2048)
+                peer.receive(reply)
+                val response = String(reply.data, 0, reply.length, Charsets.UTF_8)
+                assertTrue(response, response.startsWith("HTTP/1.1 200 OK\r\n"))
+                assertTrue(response, "USN: ${identity.uuid}\r\n" in response)
+            }
+
             agent.stop()
+            assertNull("Stopping the recovered receiver retained its session", sessionField.get(agent))
+            assertTrue("Stopping the recovered receiver retained its socket", socket.isClosed)
+            // Android may still hold the native datagram file description
+            // until the blocked receive returns, despite Java close() having
+            // completed. Join the actual retired listener before the strict
+            // exclusive bind; neither a leaked thread nor a leaked fd passes.
+            listener.join(5_000)
+            assertFalse("The recovered SSDP listener did not retire", listener.isAlive)
+            assertTrue("The recovered SSDP scheduler did not retire",
+                scheduler.awaitTermination(5, TimeUnit.SECONDS))
             assertPortIsFree()
         } finally {
             agent.stop()

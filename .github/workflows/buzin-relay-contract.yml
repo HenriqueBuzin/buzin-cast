@@ -117,6 +117,11 @@ jobs:
             legacy: false
             variant: normal
             gpu: swiftshader_indirect
+          - api: 29
+            profile: graphics_receiver_recovery
+            legacy: false
+            variant: deat
+            gpu: swiftshader_indirect
           - api: 30
             profile: touch
             legacy: false

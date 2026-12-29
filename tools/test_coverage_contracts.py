@@ -145,6 +145,27 @@ class FocusedContractTests(unittest.TestCase):
                 _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 self.assertIn((BASE + name, "fcastSocketRejectsOccupiedScreensAndRecoversRealPlayback"), selected)
 
+    def test_deat_api29_replays_complete_receiver_and_video_classes_instead_of_isolated_methods(self):
+        suites = PROFILES["graphics_receiver_recovery"]
+        names = [name for name, _ in suites]
+        self.assertLess(names.index("ReceiverIntegrationTest"), names.index("VideoPipelineContractTest"))
+        for name, method in (
+                ("ReceiverIntegrationTest", "dlnaSsdpReleasesItsSocketIfSchedulerAllocationOrInitialSchedulingFails"),
+                ("ReceiverIntegrationTest", "fcastErrorBackpressureClosesOnlyTheOverloadedClientAndDrainsItsQueue"),
+                ("VideoPipelineContractTest", "pipelineLifecycleEglWindowPublishesSuccessiveColorsToGpuConsumer")):
+            self.assertIn((name, None), suites)
+            _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+            self.assertIn((BASE + name, method), selected)
+
+    def test_real_ssdp_fault_cleanup_and_recovery_selected_on_current_variants(self):
+        name = "ReceiverIntegrationTest"
+        method = "dlnaSsdpReleasesItsSocketIfSchedulerAllocationOrInitialSchedulingFails"
+        for profile in ("standard", "compat", "graphics_receiver_recovery"):
+            with self.subTest(profile=profile):
+                prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                self.assertIn((BASE + name, method), selected)
+
     def test_api35_media_recovery_keeps_entire_service_class_including_prior_sessions(self):
         name = "ServiceAudioStateContractTest"
         self.assertIn((name, None), PROFILES["media_recovery"])

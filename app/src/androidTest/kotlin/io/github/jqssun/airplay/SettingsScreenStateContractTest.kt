@@ -32,6 +32,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
 import androidx.compose.ui.layout.boundsInWindow
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -55,6 +57,8 @@ import org.junit.runner.RunWith
 import java.io.File
 import java.util.Locale
 import java.util.concurrent.CopyOnWriteArrayList
+import kotlin.math.abs
+import kotlin.math.roundToInt
 
 /** Real touch settings, persisted through an isolated unbound MainViewModel. */
 @RunWith(AndroidJUnit4::class)
@@ -330,6 +334,36 @@ class SettingsScreenStateContractTest {
                 false
             }
         }
+        // A complete slider near the viewport edge is not necessarily an
+        // actionable hit target on older TV images. The adaptive drag passed
+        // at y=528, while the delay drag was consumed without a draft at
+        // y=928. Bring the placed control into the middle of the actual
+        // settings viewport without changing its value or simulating a commit.
+        runBlocking(Dispatchers.Main) {
+            val layout = requireNotNull(audioSliderLayouts[maximum]?.takeIf { it.isAttached })
+            val decor = requireNotNull(activity).window.decorView
+            val center = layout.localToWindow(Offset(layout.size.width / 2f, layout.size.height / 2f))
+            val offset = (center.y - decor.height / 2f).roundToInt()
+            scrollState.scrollTo((scrollState.value + offset).coerceIn(0, scrollState.maxValue))
+        }
+        instrumentation.waitForIdleSync()
+        await("Slider $initialLabel did not settle in the settings viewport") {
+            var centered = false
+            instrumentation.runOnMainSync {
+                val layout = audioSliderLayouts[maximum]?.takeIf { it.isAttached }
+                if (layout != null) {
+                    val decor = requireNotNull(activity).window.decorView
+                    val bounds = layout.boundsInWindow()
+                    val center = layout.localToWindow(Offset(layout.size.width / 2f, layout.size.height / 2f))
+                    val delta = (center.y - decor.height / 2f).roundToInt()
+                    centered = bounds.height >= layout.size.height - 1f &&
+                        bounds.width >= layout.size.width - 1f &&
+                        (abs(delta) <= 24 ||
+                            (scrollState.value + delta).coerceIn(0, scrollState.maxValue) == scrollState.value)
+                }
+            }
+            centered && withSlider(maximum, initialLabel) { true } == true
+        }
         val down = SystemClock.uptimeMillis()
         val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
         val coordinates = MotionEvent.PointerCoords().apply { pressure = 1f; size = 1f }
@@ -425,10 +459,18 @@ class SettingsScreenStateContractTest {
             // Exercise the phone-style editor via its actual pointer handler
             // even though the hosted device is a TV emulator.
             var bounds: Rect? = null
-            await("Touch editor has no visible bounds: $value") {
-                withEditor(value) { editor ->
+            var direction = -1
+            await("Touch editor has no visible bounds: $value", timeoutMs = 30_000) {
+                val found = withEditor(value) { editor ->
                     bounds = Rect().apply { editor.getBoundsInScreen(this) }
-                    !requireNotNull(bounds).isEmpty
+                    editor.isVisibleToUser && !requireNotNull(bounds).isEmpty
+                }
+                if (found) true else {
+                    // The value may have been exposed by a stale virtual row
+                    // during a model rebind. Search for the visible editable
+                    // descendant itself, not only the matching value label.
+                    direction = scrollForSetting(direction)
+                    false
                 }
             }
             tapOnSettingsWindow(requireNotNull(bounds))
@@ -645,10 +687,8 @@ class SettingsScreenStateContractTest {
                 target.setContent { CompositionLocalProvider(LocalContext provides uiContext) {
                     AirPlayTheme {
                         if (currentScroll == null) SettingsScreen(viewModel(), scrollState,
-                            audioDelayModifier = Modifier.onGloballyPositioned { audioSliderLayouts[1000f] = it },
-                            audioAdaptiveModifier = Modifier.onGloballyPositioned {
-                                audioSliderLayouts[Prefs.AUDIO_ADAPTIVE_STEP.range.last.toFloat()] = it
-                            })
+                            audioDelayModifier = sliderProbe(1000f),
+                            audioAdaptiveModifier = sliderProbe(Prefs.AUDIO_ADAPTIVE_STEP.range.last.toFloat()))
                         else SettingsWithScroll(viewModel(), currentScroll.value)
                     }
                 } }
@@ -665,6 +705,22 @@ class SettingsScreenStateContractTest {
             }
         }
     }
+
+    private fun sliderProbe(maximum: Float): Modifier = Modifier
+        .onGloballyPositioned { audioSliderLayouts[maximum] = it }
+        .pointerInput(maximum) {
+            // Observe the real gesture after the slider/scroll recognizers.
+            // Never consume, change or substitute any of the pointer events.
+            awaitPointerEventScope {
+                while (true) {
+                    val event = awaitPointerEvent(PointerEventPass.Final)
+                    Log.d("SettingsSliderInput", "max=$maximum type=${event.type} " +
+                        event.changes.joinToString { change ->
+                            "position=${change.position} pressed=${change.pressed} consumed=${change.isConsumed}"
+                        })
+                }
+            }
+        }
 
     @Composable
     private fun SettingsWithScroll(viewModel: MainViewModel, scroll: ScrollState) {

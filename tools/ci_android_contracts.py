@@ -72,7 +72,8 @@ PROFILES = {
         ("NativeAudioContractTest", None),
         ("NativeOutputContractTest", None),
         ("ReceiverIntegrationTest", ("castV2KeyManager", "castV2TlsHeartbeat",
-                                     "castV2DeclinesAnUnapprovedSocket", "castV2TlsRejectsBusyAndInvalidLoads", "fcastErrorBackpressure")),
+                                     "castV2DeclinesAnUnapprovedSocket", "castV2TlsRejectsBusyAndInvalidLoads",
+                                     "fcastErrorBackpressure", "dlnaSsdpReleasesItsSocket")),
         ("DecoderSelectorContractTest", None),
         ("ExperienceProfilesContractTest", ("unavailableAndNonVideo", "aMissingOrUnavailableAvc", "implicitProfileUses")),
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
@@ -87,6 +88,16 @@ PROFILES = {
         ("VideoPipelineContractTest", None),
         ("SettingsScreenStateContractTest", None),
         ("ToolsScreenStateContractTest", "systemMirroringLaunchError"),
+    ),
+    "graphics_receiver_recovery": (
+        # DEAT/API29 failed after running earlier real receiver and EGL
+        # methods; replay both whole classes with the non-DMA emulator path.
+        ("ReceiverIntegrationTest", None),
+        ("VideoPipelineContractTest", None),
+        ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
+                                         "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
+        ("AppearanceThemeContractTest", None),
+        ("SettingsScreenStateContractTest", ("audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
     ),
     "touch": (
         ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
