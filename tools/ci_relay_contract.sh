@@ -7,7 +7,7 @@ legacy=${CONTRACT_LEGACY:-false}
 variant=${CONTRACT_VARIANT:-normal}
 if [[ -z "${CONTRACT_VARIANT:-}" && "$legacy" == true ]]; then variant=compat; fi
 case "$api:$profile:$legacy:$variant" in
-    25:standard:false:normal|22:compat:true:compat|28:graphics_legacy:false:normal|29:graphics_receiver_recovery:false:deat|30:touch:false:normal|31:graphics:false:normal|32:graphics:false:normal|35:media_recovery:false:normal|37:latest:false:normal|37:latest:false:deat|32:graphics:false:deat|22:compat:true:compat-deat) ;;
+    25:standard:false:normal|22:compat:true:compat|28:graphics_legacy:false:normal|29:graphics_receiver_recovery:false:deat|29:legacy_player_recovery:false:normal|30:touch:false:normal|31:graphics:false:normal|32:graphics:false:normal|35:media_recovery:false:normal|37:latest:false:normal|37:latest:false:deat|32:graphics:false:deat|22:compat:true:compat-deat) ;;
     *) echo "Unsupported focused contract platform: $api/$profile/$legacy/$variant" >&2; exit 1 ;;
 esac
 # Check the matrix tuple before installing the SDK or starting an emulator.

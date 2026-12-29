@@ -6604,3 +6604,50 @@ retrying failed assertions. Inventory: **987 selected executions
 across twelve jobs**. Host coverage-tool tests: **151/151**.
 The complete 48-metric/28-replay same-revision gate is still required;
 neither focused pass rates nor planned inventory certify coverage.
+
+### Reproduce sealed API28, API29 and API30 failures on their exact platform
+
+Four additional focused ZIPs from 52603822841 (`758fff8`) were
+downloaded and SHA-256 verified: Normal/API28 (18186390527) 61/61,
+Normal/API30 (18185521570) 16/16, Normal/API31 (18186183705) 69/69,
+Normal/API32 (18187246548) 69/69. Combining these with the three
+previously verified ledgers gives **645/646 (99.85%)**, one failed
+speed selection, zero skipped, incomplete or not-run. This is
+diagnostic evidence from the previous revision, not a coverage
+certificate. The following sealed replay failures from 52603821717
+(same `758fff8`) were independently digest-verified:
+
+* Normal/API30 (18186206506): the explicit PiP roundtrip entered
+  PiP but its in-process launch did not resume the original activity;
+  Pixel Launcher remained the active window. Use the same real external
+  Android launcher invocation as the automatic PiP roundtrip, with
+  the original activity and current receiver retained; both system
+  and app PiP flags must clear, lifecycle must be RESUMED, focus must
+  return and the same connected sender and ViewModel must survive.
+  No new activity, forced exit, retry, or synthetic lifecycle callback.
+* Normal/API28 (18186177458): HTTP export cancellation had cleared
+  progress, retired its temporary file and retained the paused player
+  but the final idle download label was not found. This predates the
+  new accessible cancel label. Follow the fresh accessibility tree
+  (refresh each descendant) and wait for the same actual toolbar
+  button to settle after cancellation, requiring restored download
+  and absent cancel affordance. Also directly test the component
+  transition from determinate progress to idle and activate the
+  restored download action. The possibility of a stale virtual node
+  is a hypothesis pending Android confirmation.
+* Normal/API29 (18185478605, GitHub job 162818618761): three methods
+  of AirPlayVideoPlayerContractTest completed, then the emulator
+  disappeared during playbackCanFinishAndReleaseWithoutObservers.
+  Later shards could not connect to emulator-5554; the runner also
+  reported connection refused on port 5554. The root cause of device
+  disappearance is not established. Add an independent Normal/API29
+  cohort with the entire AirPlayVideoPlayerContractTest class on the
+  same GPU and API (no decoder substitution or test removal).
+
+Select both actual PiP roundtrips, actual download start/cancel and
+the component toolbar contract on Normal/API28, API29 and API30.
+Keep all previous cohorts. The focused inventory is **1026 selected
+executions across thirteen jobs**; **152/152 host coverage-tool tests**
+passed. The new focused and sealed workflows still need execution
+on this source revision. All 48 coverage metrics and 28 sealed
+replays remain mandatory.

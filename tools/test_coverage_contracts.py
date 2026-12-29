@@ -305,6 +305,23 @@ class FocusedContractTests(unittest.TestCase):
                     _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                     self.assertIn((BASE + name, method), selected)
 
+    def test_api28_29_30_replay_the_exact_failed_activity_and_player_contracts(self):
+        for profile in ("graphics_legacy", "legacy_player_recovery", "touch"):
+            with self.subTest(profile=profile):
+                for name, method in (
+                    ("MainActivityLifecycleContractTest", "visiblePlayerDownloadStartsAndCancelsOnlyInTheDownloadEdition"),
+                    ("MainActivityLifecycleContractTest", "pictureInPictureRoundTripKeepsTheSessionAndReturnsToTheSameActivity"),
+                    ("MainActivityLifecycleContractTest", "narrowVideoEntersPictureInPictureAndKeepsThePausedSession"),
+                    ("GestureIndicatorContractTest", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),
+                ):
+                    prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                    _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                    self.assertIn((BASE + name, method), selected)
+        self.assertIn(("AirPlayVideoPlayerContractTest", None), PROFILES["legacy_player_recovery"])
+        _, methods = contract_selection("AirPlayVideoPlayerContractTest",
+            (SOURCES / "AirPlayVideoPlayerContractTest.kt").read_text())
+        self.assertIn((BASE + "AirPlayVideoPlayerContractTest", "playbackCanFinishAndReleaseWithoutObservers"), methods)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

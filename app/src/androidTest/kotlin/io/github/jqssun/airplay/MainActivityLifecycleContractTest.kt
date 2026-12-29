@@ -1320,35 +1320,11 @@ class MainActivityLifecycleContractTest {
             assertFalse(ownedPlayer.playWhenReady)
         }
 
-        // Reopen from outside the pinned app, like the launcher. Calling
-        // Context.startActivity from the background process itself can be
-        // deferred by newer Android activity-start/transition policies.
-        // Use an actual Android launch, never a simulated lifecycle callback.
-        // No CLEAR_TASK, force-stop, or explicit exit-PiP fallback.
-        val component = "${context.packageName}/${MainActivity::class.java.name}"
-        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
-        val launch = shell("am start -W -f 0x${flags.toString(16)} -n $component " +
-            "--es lifecycle_contract_owner $activityToken")
-        android.util.Log.i("PipContract", "External reopen result: $launch")
-        try {
-            assertFalse("Android rejected the external reopen: $launch", launch.contains("Error:", ignoreCase = true))
-            await("Narrow playback did not return from PiP to the same focused activity and player") {
-                !activity.isInPip.value && !activity.isInPictureInPictureMode &&
-                    resumedActivity<MainActivity>() === activity && activity.hasWindowFocus() &&
-                    player() === ownedPlayer && service.sessionSnapshot()?.token == session &&
-                    service.videoPlaybackActive.value && !ownedPlayer.playWhenReady &&
-                    ownedPlayer.playbackState == androidx.media3.common.Player.STATE_READY &&
-                    !model(activity).videoPlaying.value
-            }
-        } catch (failure: AssertionError) {
-            runCatching {
-                val evidence = shell("dumpsys activity activities").lineSequence()
-                    .filter { it.contains(context.packageName) || it.contains("pip", ignoreCase = true) ||
-                        it.contains("pictureInPicture", ignoreCase = true) || it.contains("ResumedActivity") }
-                    .take(80).joinToString("\n")
-                android.util.Log.e("PipContract", "Task state after external reopen:\n$evidence")
-            }.onFailure { failure.addSuppressed(it) }
-            throw failure
+        reopenPinnedActivity(activity, "Narrow playback did not return from PiP to the same focused activity and player") {
+            player() === ownedPlayer && service.sessionSnapshot()?.token == session &&
+                service.videoPlaybackActive.value && !ownedPlayer.playWhenReady &&
+                ownedPlayer.playbackState == androidx.media3.common.Player.STATE_READY &&
+                !model(activity).videoPlaying.value
         }
         main {
             assertEquals(session, service.sessionSnapshot()?.token)
@@ -1357,6 +1333,38 @@ class MainActivityLifecycleContractTest {
             service.stopVideoPlayback()
         }
         finishActivities()
+    }
+
+    /**
+     * Expand the existing pinned task via an external Android activity launch.
+     * Starting an activity from the pinned/background process can be deferred
+     * by the OS. The real system transition, original activity and focus must
+     * all succeed; never substitute a lifecycle callback or recreate the task.
+     */
+    private fun reopenPinnedActivity(activity: MainActivity, message: String, retained: () -> Boolean) {
+        val component = "${context.packageName}/${MainActivity::class.java.name}"
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        val result = shell("am start -W -f 0x${flags.toString(16)} -n $component " +
+            "--es lifecycle_contract_owner $activityToken")
+        android.util.Log.i("PipContract", "External reopen result: $result")
+        try {
+            assertFalse("Android rejected the external reopen: $result", result.contains("Error:", ignoreCase = true))
+            await(message) {
+                !activity.isInPip.value && !activity.isInPictureInPictureMode &&
+                    resumedActivity<MainActivity>() === activity && activity.hasWindowFocus() &&
+                    activity.lifecycle.currentState == Lifecycle.State.RESUMED && retained()
+            }
+        } catch (failure: AssertionError) {
+            runCatching {
+                val evidence = shell("dumpsys activity activities").lineSequence()
+                    .filter { it.contains(context.packageName) || it.contains("pip", ignoreCase = true) ||
+                        it.contains("pictureInPicture", ignoreCase = true) || it.contains("ResumedActivity") }
+                    .take(80).joinToString("\n")
+                android.util.Log.e("PipContract", "Task state after external reopen:\n$evidence")
+                saveContractScreenshot("pip-reopen-failure.png")
+            }.onFailure { failure.addSuppressed(it) }
+            throw failure
+        }
     }
 
     @Test fun pictureInPictureRoundTripKeepsTheSessionAndReturnsToTheSameActivity() {
@@ -1380,13 +1388,15 @@ class MainActivityLifecycleContractTest {
             else activity.enterPip()
         }
         await("Android did not enter PiP") { activity.isInPip.value && activity.isInPictureInPictureMode }
-        main { assertEquals(AirPlayService.ServerState.RUNNING, service.serverState.value) }
-        // A lifecycle resume request alone does not expand Android's pinned
-        // task. Reopen the existing activity, as a launcher action does.
-        main { context.startActivity(Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
-        await("PiP did not return to the same resumed activity") {
-            !activity.isInPip.value && !activity.isInPictureInPictureMode && resumedActivity<MainActivity>() === activity
+        main {
+            assertEquals(AirPlayService.ServerState.RUNNING, service.serverState.value)
+            assertEquals("PiP interrupted the connected sender", 1, service.connectionCount.value)
+        }
+        lateinit var originalModel: MainViewModel
+        main { originalModel = model(activity) }
+        reopenPinnedActivity(activity, "PiP did not return to the same resumed activity") {
+            service.serverState.value == AirPlayService.ServerState.RUNNING &&
+                service.connectionCount.value == 1 && model(activity) === originalModel
         }
         main { assertEquals(Lifecycle.State.RESUMED, activity.lifecycle.currentState) }
         main { service.onConnectionDestroy() }
@@ -1649,6 +1659,7 @@ class MainActivityLifecycleContractTest {
     private fun nodeBounds(label: String): Rect? {
         val root = instrumentation.uiAutomation.foregroundContractRoot(context.packageName) ?: return null
         fun visit(node: AccessibilityNodeInfo): Rect? {
+            if (!node.refresh()) return null
             if (node.isVisibleToUser && (node.text?.toString() == label ||
                     node.contentDescription?.toString() == label)) {
                 return Rect().also(node::getBoundsInScreen).takeUnless(Rect::isEmpty)
@@ -2322,7 +2333,9 @@ class MainActivityLifecycleContractTest {
                                 player() === firstPlayer && service.sessionSnapshot()?.token == token &&
                                 service.videoPlaybackActive.value && !firstPlayer.playWhenReady
                         }
-                        awaitVisiblePlayerLabel(download)
+                        val restored = settledPlayerControlBounds(download)
+                        assertTrue("The restored download action moved away from its original toolbar button",
+                            button.contains(restored.centerX(), restored.centerY()))
                         assertNull("The completed cancel left an active download action", nodeBounds(cancelDownload))
                     }
                 } finally {

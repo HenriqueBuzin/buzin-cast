@@ -504,6 +504,12 @@ class GestureIndicatorContractTest {
         }
         activateControl(cancelLabel)
         assertEquals("Determinate export could not be cancelled through the toolbar", 3, download.get())
+        instrumentation.runOnMainSync { progress.value = null }
+        await("Completed cancel did not restore the idle download action") {
+            hasControl(downloadLabel) && !hasControl(cancelLabel) && !hasProgress()
+        }
+        activateControl(downloadLabel)
+        assertEquals("The restored download action could not be activated", 4, download.get())
         instrumentation.runOnMainSync { showDownload.value = false }
         await("Hidden download still exposed progress") {
             hasControl(copyLabel) && !hasProgress() && !hasControl(cancelLabel) && !hasControl(downloadLabel)

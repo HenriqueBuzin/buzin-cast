@@ -84,6 +84,8 @@ PROFILES = {
     "graphics_legacy": (
         ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
         ("AppearanceThemeContractTest", None),
+        ("MainActivityLifecycleContractTest", ("visiblePlayerDownload", "pictureInPictureRoundTrip", "narrowVideoEntersPictureInPicture")),
+        ("GestureIndicatorContractTest", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),
         ("BrandLaunchContractTest", None),
         ("VideoPipelineContractTest", None),
         ("SettingsScreenStateContractTest", None),
@@ -99,10 +101,23 @@ PROFILES = {
         ("AppearanceThemeContractTest", None),
         ("SettingsScreenStateContractTest", ("audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
     ),
+    "legacy_player_recovery": (
+        # Normal/API29 lost the whole emulator during this class in a sealed
+        # run. Reproduce its entire player lifetime on the same API/GPU.
+        ("AirPlayVideoPlayerContractTest", None),
+        ("MainActivityLifecycleContractTest", ("visiblePlayerDownload", "pictureInPictureRoundTrip", "narrowVideoEntersPictureInPicture")),
+        ("GestureIndicatorContractTest", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),
+        ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
+                                        "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
+        ("AppearanceThemeContractTest", None),
+        ("SettingsScreenStateContractTest", ("audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
+    ),
     "touch": (
         ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
                                     "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
         ("AppearanceThemeContractTest", None),
+        ("MainActivityLifecycleContractTest", ("visiblePlayerDownload", "pictureInPictureRoundTrip", "narrowVideoEntersPictureInPicture")),
+        ("GestureIndicatorContractTest", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
         ("ToolsScreenStateContractTest", ("relayTouchFormRejects", "relayTouchKeyboardMoves")),
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),

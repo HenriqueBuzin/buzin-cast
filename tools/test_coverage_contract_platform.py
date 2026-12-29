@@ -18,6 +18,7 @@ REQUIRED = {
     ("25", "standard", "false", "normal"),
     ("28", "graphics_legacy", "false", "normal"),
     ("29", "graphics_receiver_recovery", "false", "deat"),
+    ("29", "legacy_player_recovery", "false", "normal"),
     ("30", "touch", "false", "normal"),
     ("31", "graphics", "false", "normal"),
     ("32", "graphics", "false", "normal"),
