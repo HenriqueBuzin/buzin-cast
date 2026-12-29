@@ -1958,6 +1958,148 @@ class MainActivityLifecycleContractTest {
         }
     }
 
+    @Test fun visiblePlayerTransportControlsTogglePlaybackSeekAndCloseTheOwnedSession() {
+        val activity = launch()
+        val file = File.createTempFile("visible-transport-", ".mp4", context.cacheDir).also { videoFixture = it }
+        instrumentation.context.assets.open("playback/remote-seek.mp4").use { input ->
+            file.outputStream().use(input::copyTo)
+        }
+        val playerField = AirPlayVideoPlayer::class.java.getDeclaredField("player").apply { isAccessible = true }
+        fun player() = playerField.get(service.airPlayVideoPlayer) as? ExoPlayer
+        val state = model(activity)
+        val viewport = Rect()
+        val playPause = context.getString(R.string.cd_play_pause)
+        val back = context.getString(R.string.cd_back)
+
+        fun button(label: String): Rect {
+            awaitVisiblePlayerLabel(label)
+            return requireNotNull(nodeBounds(label)) { "Player control disappeared: $label" }
+        }
+        fun tap(bounds: Rect) {
+            pointerGesture(bounds.exactCenterX(), bounds.exactCenterY(), bounds.exactCenterY())
+        }
+        fun revealControls() {
+            if (nodeBounds("CC") == null) {
+                pointerGesture(viewport.left + viewport.width() * .25f,
+                    viewport.exactCenterY(), viewport.exactCenterY())
+            }
+            awaitVisiblePlayerLabel("CC")
+        }
+
+        try {
+            main {
+                service.playLocalVideo(android.net.Uri.fromFile(file).toString())
+                service.setVideoPlaying(false)
+            }
+            await("The visible transport's paused fixture was not ready") {
+                val actual = player()
+                val snapshot = service.videoPlaybackInfo.value
+                val decor = activity.window.decorView
+                state.videoPlaybackActive.value && state.videoDurationMs.value == 40_000L &&
+                    actual != null && actual.duration == 40_000L &&
+                    actual.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    !actual.playWhenReady && !snapshot.playing && !snapshot.buffering &&
+                    activity.hasWindowFocus() && decor.width > decor.height
+            }
+            lateinit var firstPlayer: ExoPlayer
+            var initialPosition = 0L
+            main {
+                firstPlayer = requireNotNull(player())
+                initialPosition = firstPlayer.currentPosition
+                val decor = activity.window.decorView
+                val origin = IntArray(2).also(decor::getLocationOnScreen)
+                viewport.set(origin[0], origin[1], origin[0] + decor.width, origin[1] + decor.height)
+            }
+            val token = requireNotNull(service.sessionSnapshot()).token
+            assertFalse(viewport.isEmpty)
+
+            revealControls()
+            // The very same fullscreen toolbar has an edition-dependent download
+            // button; this assertion does not initiate an export.
+            assertEquals(BuildConfig.VIDEO_DOWNLOAD_ENABLED,
+                nodeBounds(context.getString(R.string.cd_download)) != null)
+            tap(button(playPause))
+            await("The visible Play button did not start real playback") {
+                player() === firstPlayer && service.sessionSnapshot()?.token == token &&
+                    firstPlayer.isPlaying && firstPlayer.currentPosition >= initialPosition + 200 &&
+                    service.videoPlaybackInfo.value.playing && state.videoPlaying.value
+            }
+            revealControls()
+            tap(button(playPause))
+            await("The visible Pause button did not pause the same ready player") {
+                player() === firstPlayer && service.sessionSnapshot()?.token == token &&
+                    firstPlayer.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    !firstPlayer.playWhenReady && !firstPlayer.isPlaying &&
+                    !service.videoPlaybackInfo.value.playing && !state.videoPlaying.value
+            }
+
+            // Locate the real fullscreen slider, then keep the touchscreen
+            // pointer down across the live seek assertion. The compat UI can
+            // report a collapsed accessibility range on older Android versions.
+            revealControls()
+            val slider = Rect()
+            awaitAudioNode("fullscreen video seekbar", null) { node ->
+                if (!node.isVisibleToUser || !node.isEnabled ||
+                    node.className?.toString() != "android.widget.SeekBar") false
+                else {
+                    val range = node.rangeInfo
+                    if (range?.max != 40_000f &&
+                        !(Build.VERSION.SDK_INT < 24 && (range == null || range.min == range.max))) false
+                    else {
+                        node.getBoundsInScreen(slider)
+                        !slider.isEmpty && viewport.contains(slider)
+                    }
+                }
+            }
+            val startX = slider.left + slider.width() * .25f
+            val targetX = slider.exactCenterX()
+            val y = slider.exactCenterY()
+            val downTime = SystemClock.uptimeMillis()
+            fun send(action: Int, x: Float) {
+                val event = fingerEvent(downTime, action, x, y)
+                try { sendTouch(event) } finally { event.recycle() }
+            }
+            send(MotionEvent.ACTION_DOWN, startX)
+            var released = false
+            try {
+                for (step in 1..5) {
+                    Thread.sleep(16)
+                    send(MotionEvent.ACTION_MOVE, startX + (targetX - startX) * step / 5)
+                }
+                await("Dragging the visible seekbar did not scrub the current player near 20s") {
+                    player() === firstPlayer && service.sessionSnapshot()?.token == token &&
+                        firstPlayer.isScrubbingModeEnabled &&
+                        state.videoScrubPositionMs.value?.let { it in 19_500L..20_500L } == true
+                }
+                send(MotionEvent.ACTION_UP, targetX)
+                released = true
+            } finally {
+                if (!released) send(MotionEvent.ACTION_CANCEL, targetX)
+            }
+            await("Releasing the seekbar did not settle the same paused player near 20s") {
+                val snapshot = service.videoPlaybackInfo.value
+                player() === firstPlayer && service.sessionSnapshot()?.token == token &&
+                    !firstPlayer.isScrubbingModeEnabled && !firstPlayer.playWhenReady &&
+                    firstPlayer.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    firstPlayer.currentPosition in 19_500L..20_500L &&
+                    snapshot.positionMs in 19_500L..20_500L && !snapshot.buffering && !snapshot.playing &&
+                    state.videoScrubPositionMs.value == null
+            }
+
+            revealControls()
+            tap(button(back))
+            await("The toolbar Back button did not retire the owned video and restore the receiver") {
+                !service.videoPlaybackActive.value && !state.videoPlaybackActive.value &&
+                    !state.videoSessionPending.value && service.sessionSnapshot() == null &&
+                    player() == null && activityMonitor.getLifecycleStageOf(activity) == Stage.RESUMED
+            }
+            awaitVisiblePlayerLabel(context.getString(R.string.tab_overview))
+        } finally {
+            main { service.stopVideoPlayback() }
+            finishActivities()
+        }
+    }
+
     @Test fun rotatingThePlayerPreservesThePausedPlaybackSession() {
         val activity = launch()
         val file = File.createTempFile("player-rotation-", ".mp4", context.cacheDir).also { videoFixture = it }

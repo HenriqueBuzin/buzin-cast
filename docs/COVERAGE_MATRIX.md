@@ -6399,3 +6399,36 @@ focused count **808 selected executions across ten jobs** (745
 previously selected plus 63 on API35). Host automation 145/145.
 Android compile and execution of the proposed fixes remain pending;
 the four-edition strict coverage gate is unchanged.
+
+### Fullscreen transport UI regression (next current-APK revision)
+
+Four more digest-verified ledgers from focused 52584662010
+(`2246f7c`) are complete: Normal/API28 (18176305574),
+Normal/API30 (18174839102), Normal/API31 (18175892839) and
+Normal/API32 (18175719112). All selected methods in these four
+jobs passed. They supplement the three prior API22/25 ledgers
+with one held-delay assertion failing per job. These are focused
+results on the intermediate revision, not accepted full seals.
+
+The previous merged Normal coverage report (52290263121,
+artifact 18058363373) showed the callbacks for the fullscreen
+Play/Pause, toolbar Back and seekbar drag/release were not
+executed. Add a real MainActivity transport contract:
+* start a local 40-second fixture and observe a ready, paused
+  ExoPlayer; require the download button to match the edition flag;
+* touch Play, verify real position advancement, then touch Pause
+  and verify the same session is paused;
+* physically drag the actual seekbar, require scrubbing mode and
+  the draft near the 20-second midpoint while the pointer is down,
+  then release, check the settled player and published position,
+  and require scrubbing mode and draft to clear;
+* touch the toolbar Back button, require service/model inactivity,
+  the player and session to retire, and Overview to reappear in
+  the same activity.
+
+Select the new method in standard, compat, graphics and latest
+profiles, now **815 selected executions across ten jobs**.
+The new method is also discovered by the complete sealed suite.
+The host coverage-tool suite reports **146/146 passed**. Android
+compilation and execution of the new method still require CI;
+there is no new certified coverage percentage or weakened gate.

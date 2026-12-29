@@ -119,6 +119,15 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertIn((BASE + "MainActivityLifecycleContractTest",
                     "approvalDialogAnswersTheBoundReceiverAndTreatsBackAsDenial"), selected)
 
+    def test_real_visible_transport_controls_are_checked_on_all_receiver_editions(self):
+        name = "MainActivityLifecycleContractTest"
+        method = "visiblePlayerTransportControlsTogglePlaybackSeekAndCloseTheOwnedSession"
+        for profile in ("standard", "compat", "graphics", "latest"):
+            with self.subTest(profile=profile):
+                prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                self.assertIn((BASE + name, method), selected)
+
     def test_tls_cast_media_recovery_runs_on_both_android_receiver_profiles(self):
         name = "ReceiverIntegrationTest"
         method = "castV2TlsRejectsBusyAndInvalidLoadsThenRecoversOnTheSameTransport"
