@@ -743,8 +743,9 @@ class MirrorRelayContractTest {
 
                 val failure = MirrorRelay.State(message = context.getString(R.string.relay_slow_network))
                 await("The sender did not stop on a full queue") { sender.state.value == failure }
+                assertTrue("Queue overflow did not close the actual outbound socket", outbound.isClosed)
                 worker.join(5_000)
-                assertFalse("The blocked sender worker still owns its socket", worker.isAlive)
+                assertFalse("The blocked sender worker still owns its socket; stack=${worker.stackTrace.toList()}", worker.isAlive)
                 assertEquals("The old worker overwrote the slow-network message", failure, sender.state.value)
             }
         }

@@ -294,12 +294,62 @@ class SettingsScreenStateContractTest {
         instrumentation.sendKeyDownUpSync(key)
     }
 
-    private fun tapSliderMidpoint(maximum: Float, displayedValue: String) {
-        reveal(displayedValue)
-        val slider = requireNotNull(withSlider(maximum, displayedValue) { node ->
-            Rect().apply { node.getBoundsInScreen(this) }
-        })
-        tapOnSettingsWindow(slider)
+    private fun dragSliderToMidpoint(
+        maximum: Float, initialLabel: String, midpoint: Int, midpointLabel: String,
+        stillInitial: () -> Boolean,
+    ) {
+        reveal(initialLabel)
+        var direction = 1
+        var bounds: Rect? = null
+        await("Slider $initialLabel did not become fully visible", timeoutMs = 30_000) {
+            val candidate = withSlider(maximum, initialLabel) { Rect().also(it::getBoundsInScreen) }
+            val viewport = settingsViewport()?.bounds
+            if (candidate != null && viewport != null && !candidate.isEmpty &&
+                candidate.top > viewport.top && candidate.bottom < viewport.bottom) {
+                bounds = candidate
+                true
+            } else {
+                direction = scrollForSetting(direction)
+                false
+            }
+        }
+        val slider = requireNotNull(bounds)
+        val down = SystemClock.uptimeMillis()
+        val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
+        val coordinates = MotionEvent.PointerCoords().apply { pressure = 1f; size = 1f }
+        fun dispatch(action: Int, fraction: Float) {
+            instrumentation.runOnMainSync {
+                val decor = requireNotNull(activity).window.decorView
+                val origin = IntArray(2).also(decor::getLocationOnScreen)
+                coordinates.x = slider.left + slider.width() * fraction - origin[0]
+                coordinates.y = slider.exactCenterY() - origin[1]
+                assertTrue("Range drag is outside its own window", coordinates.x in 0f..decor.width.toFloat() &&
+                    coordinates.y in 0f..decor.height.toFloat())
+                val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1,
+                    arrayOf(finger), arrayOf(coordinates), 0, 0, 1f, 1f, 0, 0, InputDevice.SOURCE_TOUCHSCREEN, 0)
+                try { assertTrue("Settings window did not consume range gesture $action", decor.dispatchTouchEvent(event)) }
+                finally { event.recycle() }
+            }
+        }
+        // A zero-duration tap on older TV images can be consumed by focus
+        // change without the slider updating. Exercise a genuine horizontal
+        // finger drag instead, and verify the draft before releasing it.
+        dispatch(MotionEvent.ACTION_DOWN, 0.25f)
+        try {
+            for (index in 1..5) {
+                SystemClock.sleep(30)
+                dispatch(MotionEvent.ACTION_MOVE, 0.25f + 0.25f * index / 5f)
+            }
+            await("The held slider did not render $midpointLabel before release") {
+                val labelVisible = tree { root ->
+                    settingNode(root, midpointLabel, null)?.let { it.recycle(); true } == true
+                } == true
+                labelVisible && sliderShows(maximum, midpoint, midpointLabel)
+            }
+            assertTrue("Dragging the slider committed its draft before release", stillInitial())
+        } finally {
+            dispatch(MotionEvent.ACTION_UP, 0.5f)
+        }
     }
 
     // The hosted activity can be under a system input consumer while its
@@ -837,7 +887,9 @@ class SettingsScreenStateContractTest {
         assertTrue(Prefs.AUDIO_LATENCY_MS.write(prefs, 250))
         fun delayLabel(value: Int) = isolated.getString(R.string.audio_delay_value, value)
         screen {
-            tapSliderMidpoint(1000f, delayLabel(250))
+            dragSliderToMidpoint(1000f, delayLabel(250), 500, delayLabel(500)) {
+                Prefs.AUDIO_LATENCY_MS.read(prefs) == 250
+            }
             await("Releasing the slider did not save the midpoint") {
                 Prefs.AUDIO_LATENCY_MS.read(prefs) == 500 && sliderShows(1000f, 500, delayLabel(500))
             }
@@ -868,7 +920,9 @@ class SettingsScreenStateContractTest {
             isolated.resources.getStringArray(R.array.audio_adaptive_step_names)[step],
         )
         screen {
-            tapSliderMidpoint(range.last.toFloat(), adaptiveLabel(initial))
+            dragSliderToMidpoint(range.last.toFloat(), adaptiveLabel(initial), midpoint, adaptiveLabel(midpoint)) {
+                Prefs.AUDIO_ADAPTIVE_STEP.read(prefs) == initial
+            }
             await("Releasing the adaptive slider did not save the midpoint") {
                 Prefs.AUDIO_ADAPTIVE_STEP.read(prefs) == midpoint
             }

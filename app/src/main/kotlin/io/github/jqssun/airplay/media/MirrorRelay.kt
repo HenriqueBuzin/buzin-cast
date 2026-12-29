@@ -189,7 +189,16 @@ class MirrorRelay @JvmOverloads constructor(
     private fun stopCurrent(message: String) {
         generation++; alive.set(false)
         val receiving = mutable.value.receiving
-        runCatching { socket?.close() }; runCatching { server?.close() }
+        // A blocked native read/write may still hold the socket descriptor
+        // on older Android kernels even after close() retires the Java owner.
+        // Shut down both directions explicitly before closing so a peer
+        // which stops reading cannot retain the sender worker indefinitely.
+        socket?.let { peer ->
+            runCatching { peer.shutdownOutput() }
+            runCatching { peer.shutdownInput() }
+            runCatching { peer.close() }
+        }
+        runCatching { server?.close() }
         socket = null; server = null; queue.clear(); mutable.value = State(message = message)
         changed(); if (receiving) ended()
     }

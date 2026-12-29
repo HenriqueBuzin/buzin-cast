@@ -262,6 +262,11 @@ class ReceiverIntegrationTest {
             Socket(ip, port).use { socket ->
                 socket.soTimeout = 5_000
                 frame(socket, 11)
+                // The version frame precedes publication of readyClient.
+                // PONG is sent only from the real admitted command loop, so
+                // this barrier must precede gating the real error executor.
+                FCastFrame(12).writeTo(socket.getOutputStream())
+                assertEquals(13, frame(socket, 13).opcode)
                 val ownedSocket = requireNotNull(client.get(receiver) as? Socket)
                 withPausedFcastTicker(receiver) {
                     // The producer runs on Android main, as a playback
@@ -283,6 +288,8 @@ class ReceiverIntegrationTest {
             Socket(ip, port).use { next ->
                 next.soTimeout = 5_000
                 frame(next, 11)
+                FCastFrame(12).writeTo(next.getOutputStream())
+                assertEquals(13, frame(next, 13).opcode)
                 receiver.playbackError("New client failure")
                 assertEquals("New client failure", JSONObject(frame(next, 9).body).getString("message"))
                 FCastFrame(12).writeTo(next.getOutputStream())

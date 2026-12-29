@@ -6155,3 +6155,67 @@ Normal/30 15, Normal/31 63, Normal/32 63, DEAT/32 63, Normal/37 42).
 The host automation suite passes 140/140. All four editions, 28
 mandatory same-revision replays, 48 exact metrics and 100% thresholds
 remain intact.
+
+### Remaining full-replay transport, Tools and touch contracts (2026-12-29)
+
+While the `d273593` compile and diagnostic jobs are executing
+([52578360110](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52578360110),
+[52578360208](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52578360208)),
+address the other terminal failures found in the 28-artifact audit of
+`2208b15` without changing the full replay inventory:
+
+* DEAT/API36 (artifact 18095219652): the real FCast error queue
+  reported 0 rather than 16. The connection's version frame precedes
+  publication of the error recipient. Require a genuine PONG before
+  gating the real executor, and again before the replacement client
+  receives an actual playback error. The 16-entry limit, overflow
+  disconnection, queue drain and independent new client checks remain.
+* Compat/API25 (18096961676): the relay published its slow-network
+  failure, yet the real blocked sender thread remained alive after
+  socket close, with the peer still not reading. Explicitly shut down
+  both I/O directions before closing the currently owned socket, then
+  keep the existing five-second worker termination and message
+  ownership assertion. Also assert the actual socket is closed and
+  include its worker stack on failure. The authenticated real peer and
+  bounded 120-packet queue are unchanged.
+* Tools: Normal/API28 (18091213659) could not reach the Miracast error
+  and Compat-DEAT/API22 (18096644439) failed an immediate absence
+  assertion. Give the production scrolling body an optional
+  ScrollState, defaulting to the same remembered state as before.
+  The targeted fixture traverses that actual body in overlapping
+  viewports. For absence, require the Miracast button and the next
+  section heading (or the end of the restricted-edition body) in the
+  same current viewport; for presence, require both button and exact
+  error message. Require all three actual intent dispatches in order.
+  Android 9 descendant and action-owner refreshes avoid treating a
+  stale tree as visible. The independent remote diagnostic-dialog
+  scroll test still exercises actual accessibility actions.
+* Compat/API37 (18096552822): the narrow-video test did not enter real
+  PiP after Home. Wait until the same resumed activity owns Android
+  input-window focus with the same active session before sending Home.
+  If the actual system PiP transition still fails, preserve relevant
+  task-manager evidence in logcat. No explicit-PiP fallback and no
+  relaxation of the paused-session, aspect-ratio or real-PiP checks.
+* Normal/DEAT/API25 and Compat-DEAT/API22: the settings latency tap
+  left the value at 250 ms. The previous two identical-coordinate
+  events could be consumed for focus without creating an actual
+  slider gesture. Both latency and adaptive buffer tests now locate
+  the fully visible real range, dispatch a multi-event touchscreen
+  horizontal finger drag to its midpoint, require the exact rendered
+  midpoint while held and verify the preference remains unchanged
+  until ACTION_UP. The existing exact persisted midpoint and
+  subsequent reset/render checks remain.
+
+These are targeted fixes and strengthened contracts, not new hosted
+passing results. Both API22 editions now also select the stalled-peer
+relay test and real FCast error-queue test; API37 selects the error
+queue and narrow-video Home/PiP test; the graphics profiles select the
+narrow-video test as well. All nine profiles select both preference
+slider release contracts. New focused inventory: Normal/25 217,
+Compat/22 100, Compat-DEAT/22 100, Normal/28 61, Normal/30 16,
+Normal/31 65, Normal/32 65, DEAT/32 65, Normal/37 45
+(**734 selected executions**). The host automation suite passes
+142/142. No Android compilation or execution of these new changes
+has been verified locally. The 48 coverage metrics, exact 100%
+thresholds, 28 same-revision sealed replays and full test selection
+remain unchanged.

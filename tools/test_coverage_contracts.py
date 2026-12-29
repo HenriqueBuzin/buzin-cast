@@ -47,7 +47,7 @@ class FocusedContractTests(unittest.TestCase):
         self.assertEqual(CONTRACTS, PROFILES["standard"])
         self.assertIn(("VideoPipelineContractTest", None), PROFILES["graphics"])
         self.assertIn(("NativeAlacContractTest", None), PROFILES["compat"])
-        self.assertIn(("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener")), PROFILES["latest"])
+        self.assertIn(("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener", "fcastErrorBackpressure")), PROFILES["latest"])
         for profile in ("standard", "latest"):
             with self.subTest(profile=profile):
                 receiver_prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ReceiverIntegrationTest")
@@ -188,6 +188,35 @@ class FocusedContractTests(unittest.TestCase):
                 (SOURCES / "ServiceAudioStateContractTest.kt").read_text(), prefix)
             self.assertIn((BASE + "ServiceAudioStateContractTest",
                            "playbackErrorsOnlyReachTheCurrentFCastOwner"), selected)
+
+    def test_real_preference_slider_drafts_and_release_run_in_all_profiles(self):
+        for profile, suites in PROFILES.items():
+            prefix = next(prefix for name, prefix in suites if name == "SettingsScreenStateContractTest")
+            _, selected = contract_selection("SettingsScreenStateContractTest",
+                (SOURCES / "SettingsScreenStateContractTest.kt").read_text(), prefix)
+            for method in ("audioDelayTouchSavesTheReleasedValueAndDisablingClearsIt",
+                           "adaptiveAudioBufferTouchPersistsTheSelectedStep"):
+                self.assertIn((BASE + "SettingsScreenStateContractTest", method), selected)
+
+    def test_stalled_peer_and_real_home_pip_regressions_are_focused(self):
+        for profile in ("standard", "compat", "latest"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ReceiverIntegrationTest")
+            _, selected = contract_selection("ReceiverIntegrationTest",
+                (SOURCES / "ReceiverIntegrationTest.kt").read_text(), prefix)
+            self.assertIn((BASE + "ReceiverIntegrationTest",
+                           "fcastErrorBackpressureClosesOnlyTheOverloadedClientAndDrainsItsQueue"), selected)
+        for profile in ("standard", "compat"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "MirrorRelayContractTest")
+            _, selected = contract_selection("MirrorRelayContractTest",
+                (SOURCES / "MirrorRelayContractTest.kt").read_text(), prefix)
+            self.assertIn((BASE + "MirrorRelayContractTest",
+                           "senderStopsAndReportsBackpressureWhenThePeerStopsReading"), selected)
+        for profile in ("graphics", "latest"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "MainActivityLifecycleContractTest")
+            _, selected = contract_selection("MainActivityLifecycleContractTest",
+                (SOURCES / "MainActivityLifecycleContractTest.kt").read_text(), prefix)
+            self.assertIn((BASE + "MainActivityLifecycleContractTest",
+                           "narrowVideoEntersPictureInPictureAndKeepsThePausedSession"), selected)
 
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),

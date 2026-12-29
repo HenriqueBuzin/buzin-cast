@@ -25,6 +25,8 @@ import android.view.inputmethod.EditorInfo
 import android.view.inspector.WindowInspector
 import androidx.activity.compose.setContent
 import androidx.core.content.FileProvider
+import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -44,6 +46,8 @@ import io.github.jqssun.airplay.media.MirrorRelay
 import io.github.jqssun.airplay.media.MirrorCapture
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
 import io.github.jqssun.airplay.viewmodel.MainViewModel
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.flow.MutableStateFlow
 import org.junit.After
 import org.junit.Assert.*
@@ -131,6 +135,7 @@ class ToolsScreenStateContractTest {
         try {
             val result = mutableListOf<Node>()
             fun visit(node: AccessibilityNodeInfo) {
+                if (Build.VERSION.SDK_INT == 28 && !node.refresh()) return
                 if (node.isVisibleToUser) {
                     val bounds = Rect(); node.getBoundsInScreen(bounds)
                     result += Node(node.text?.toString().orEmpty(), node.contentDescription?.toString().orEmpty(),
@@ -158,12 +163,14 @@ class ToolsScreenStateContractTest {
     @Suppress("DEPRECATION")
     private fun controlInWindow(tree: AccessibilityNodeInfo, label: String, selected: Boolean, action: Int?): Boolean {
         fun visit(node: AccessibilityNodeInfo): Boolean {
+            if (Build.VERSION.SDK_INT == 28 && !node.refresh()) return false
             if (node.isVisibleToUser && (node.text?.toString() == label || node.contentDescription?.toString() == label)) {
                 var parent: AccessibilityNodeInfo? = AccessibilityNodeInfo.obtain(node)
                 try {
                     var depth = 0
                     while (parent != null && parent.packageName?.toString() == context.packageName) {
                         check(depth++ < 64) { "Accessibility parent chain exceeded its bound for $label" }
+                        if (Build.VERSION.SDK_INT == 28 && !parent.refresh()) return false
                         // A selected tab may expose its selection on an ancestor.
                         if (selected && parent.isSelected) return true
                         if (!selected && parent.isClickable) {
@@ -210,6 +217,7 @@ class ToolsScreenStateContractTest {
     private fun screen(
         fontScale: Float? = null,
         wrapContext: (Context) -> Context = { it },
+        scrollState: ScrollState? = null,
         block: () -> Unit,
     ) {
         ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java).putExtra("screen", "contract_host")
@@ -224,7 +232,7 @@ class ToolsScreenStateContractTest {
                             LocalContext provides screenContext,
                             LocalDensity provides Density(density.density, fontScale ?: density.fontScale),
                         ) {
-                            ToolsScreen(model)
+                            ToolsScreen(model, scrollState ?: rememberScrollState())
                         }
                     }
                 }
@@ -916,8 +924,49 @@ class ToolsScreenStateContractTest {
         val sink = ComponentName("com.amazon.cast.sink", "com.amazon.cast.sink.DisplayMirroringSinkActivity")
         val open = text(R.string.tools_native_open)
         val unavailable = text(R.string.tools_native_unavailable)
+        val recordings = text(R.string.tools_recordings)
+        val bodyScroll = ScrollState(0)
 
-        screen(wrapContext = { target ->
+        // For absence, require the complete Miracast region to be visible:
+        // the button and the next section (or the end of the DEAT body).
+        // A fresh tree containing only the top of Tools cannot prove that
+        // the warning was cleared. Traverse the actual composed scroll state
+        // in overlapping viewports, independently of stale scroll actions.
+        fun revealMirroringArea(expectError: Boolean) {
+            var direction = 1
+            await("Miracast region did not render error=$expectError") {
+                val nodes = snapshot()
+                if (nodes != null) {
+                    val buttonVisible = nodes.any { it.text == open }
+                    val errorVisible = nodes.any { it.text == unavailable }
+                    val regionEndVisible = if (BuildConfig.RECORDING_ENABLED)
+                        nodes.any { it.text == recordings }
+                    else bodyScroll.viewportSize > 0 && bodyScroll.value == bodyScroll.maxValue
+                    if (buttonVisible && (if (expectError) errorVisible else regionEndVisible && !errorVisible))
+                        return@await true
+                }
+                try {
+                    direction = runBlocking(Dispatchers.Main) {
+                        if (bodyScroll.viewportSize <= 0 || bodyScroll.maxValue == Int.MAX_VALUE)
+                            return@runBlocking direction
+                        val from = bodyScroll.value
+                        val step = (bodyScroll.viewportSize * 3 / 4).coerceAtLeast(1)
+                        val next = (from + direction * step).coerceIn(0, bodyScroll.maxValue)
+                        if (next == from) -direction else {
+                            bodyScroll.scrollTo(next)
+                            direction
+                        }
+                    }
+                    instrumentation.waitForIdleSync()
+                } catch (_: kotlinx.coroutines.CancellationException) {
+                    // A focus scroll may interrupt the mutation. Require a
+                    // fresh, complete region within the original deadline.
+                }
+                false
+            }
+        }
+
+        screen(scrollState = bodyScroll, wrapContext = { target ->
             object : ContextWrapper(target) {
                 override fun startActivity(intent: Intent) {
                     requests += requireNotNull(intent.component)
@@ -925,21 +974,22 @@ class ToolsScreenStateContractTest {
                 }
             }
         }) {
-            revealToolsItem(open)
-            assertTrue(absent(unavailable))
+            revealMirroringArea(expectError = false)
             click(open)
             await("Tools did not open the Fire TV mirroring activity") { requests.size == 1 }
             assertEquals(sink, requests.single())
-            assertTrue(absent(unavailable))
+            revealMirroringArea(expectError = false)
 
             missing.set(true)
             click(open)
-            revealToolsItem(unavailable)
+            await("The missing activity launch was not attempted") { requests.size == 2 }
+            revealMirroringArea(expectError = true)
             assertEquals(listOf(sink, sink), requests.toList())
 
             missing.set(false)
             click(open)
-            await("Successful retry did not clear the mirroring error") { requests.size == 3 && absent(unavailable) }
+            await("The successful retry was not attempted") { requests.size == 3 }
+            revealMirroringArea(expectError = false)
             assertEquals(listOf(sink, sink, sink), requests.toList())
         }
     }

@@ -2,6 +2,7 @@ package io.github.jqssun.airplay.ui
 
 import android.content.ComponentName
 import android.content.Intent
+import androidx.compose.foundation.ScrollState
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
@@ -30,7 +31,7 @@ import io.github.jqssun.airplay.R
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 
 @Composable
-fun ToolsScreen(viewModel: MainViewModel) {
+fun ToolsScreen(viewModel: MainViewModel, scrollState: ScrollState = rememberScrollState()) {
     val capture by viewModel.captureState.collectAsState()
     val relay by viewModel.relayState.collectAsState()
     val recordings by viewModel.recordings.collectAsState()
@@ -67,7 +68,7 @@ fun ToolsScreen(viewModel: MainViewModel) {
     val busy by viewModel.connectionCount.collectAsState()
     val video by viewModel.videoPlaybackActive.collectAsState()
     LaunchedEffect(capture.armed) { viewModel.refreshRecordings() }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+    Column(Modifier.fillMaxSize().verticalScroll(scrollState).padding(24.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
         Text(stringResource(R.string.tab_tools), style = MaterialTheme.typography.headlineSmall)
         Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
             OutlinedButton(onClick = { context.startActivity(Intent(context,io.github.jqssun.airplay.media.CalibrationActivity::class.java)) }, modifier = Modifier.dpadFocus()) { Text(stringResource(R.string.tools_calibrate)) }

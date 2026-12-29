@@ -1242,6 +1242,15 @@ class MainActivityLifecycleContractTest {
                 kotlin.math.abs(model(activity).videoPlaybackAspect.value - .25f) < .001f
         }
         val session = requireNotNull(service.sessionSnapshot()).token
+        // RESUMED alone can precede delivery of real input-window focus,
+        // especially when a preceding contract expanded a pinned task.
+        // Send Home only while this actual video activity is foreground.
+        await("The narrow video activity did not own the focused window before Home") {
+            resumedActivity<MainActivity>() === activity &&
+                activity.window.decorView.hasWindowFocus() &&
+                !activity.isInPictureInPictureMode &&
+                service.sessionSnapshot()?.token == session
+        }
         instrumentation.waitForIdleSync()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             val params = MainActivity::class.java.getDeclaredMethod("_pipParams").apply { isAccessible = true }
@@ -1266,8 +1275,22 @@ class MainActivityLifecycleContractTest {
             assertTrue("Android did not accept the Home action",
                 instrumentation.uiAutomation.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME))
         }
-        await("Android did not pin the narrow playback activity") {
-            activity.isInPip.value && activity.isInPictureInPictureMode
+        try {
+            await("Android did not pin the narrow playback activity") {
+                activity.isInPip.value && activity.isInPictureInPictureMode
+            }
+        } catch (failure: AssertionError) {
+            // Keep the strict system PiP requirement and retain task-manager
+            // evidence rather than silently substituting an explicit entry
+            // when automatic entry fails on a particular Android release.
+            runCatching {
+                val evidence = shell("dumpsys activity activities").lineSequence()
+                    .filter { it.contains(context.packageName) || it.contains("pip", ignoreCase = true) ||
+                        it.contains("pictureInPicture", ignoreCase = true) || it.contains("ResumedActivity") }
+                    .take(80).joinToString("\n")
+                android.util.Log.e("PipContract", "Task state after real Home:\n$evidence")
+            }.onFailure { failure.addSuppressed(it) }
+            throw failure
         }
         main {
             assertEquals(session, service.sessionSnapshot()?.token)
