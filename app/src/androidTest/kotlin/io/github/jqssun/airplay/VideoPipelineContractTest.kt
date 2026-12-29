@@ -194,9 +194,16 @@ class VideoPipelineContractTest {
 
     @Test fun pipelineLifecycleRecoversAfterFrameConsumptionFails() {
         val consumed = AtomicInteger()
+        val producerFinished = CountDownLatch(1)
         val recovering = VideoPipeline(::EglCore, { Surface(it) }, { texture ->
             texture.updateTexImage()
-            if (consumed.incrementAndGet() == 1) error("Frame consumption failed")
+            if (consumed.incrementAndGet() == 1) {
+                // API28 can invoke the consumer while eglSwapBuffers is
+                // still unwinding. Retire the failed input only after the
+                // actual producer has completed its publish and EGL cleanup.
+                check(producerFinished.await(10, TimeUnit.SECONDS)) { "Producer did not finish publishing" }
+                error("Frame consumption failed")
+            }
         })
         displayProbe(64, 64).use { reader ->
             try {
@@ -205,7 +212,11 @@ class VideoPipelineContractTest {
                 recovering.setDisplaySurface(reader.surface)
                 val retired = requireNotNull(recovering.inputSurface)
                 val worker = pipelineField(recovering, "thread") as Thread
-                postColor(retired, Color.MAGENTA)
+                try {
+                    postColor(retired, Color.MAGENTA)
+                } finally {
+                    producerFinished.countDown()
+                }
                 worker.join(10_000)
                 assertFalse("Failed GL worker did not exit", worker.isAlive)
                 assertEquals(1, consumed.get())

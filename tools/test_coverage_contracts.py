@@ -136,6 +136,14 @@ class FocusedContractTests(unittest.TestCase):
                 _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 self.assertIn((BASE + name, "fcastSocketRejectsOccupiedScreensAndRecoversRealPlayback"), selected)
 
+    def test_api35_media_recovery_keeps_entire_service_class_including_prior_sessions(self):
+        name = "ServiceAudioStateContractTest"
+        self.assertIn((name, None), PROFILES["media_recovery"])
+        _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        self.assertIn((BASE + name, "mediaSessionRoutesAudioAndVideoToTheirCurrentOwners"), selected)
+        self.assertIn((BASE + name, "fcastSocketRejectsOccupiedScreensAndRecoversRealPlayback"), selected)
+        self.assertIn((BASE + name, "boundServiceAppliesLiveAudioAndVideoPreferencesAndRestoresThem"), selected)
+
     def test_bound_service_live_preference_contract_runs_on_all_current_editions(self):
         name = "ServiceAudioStateContractTest"
         method = "boundServiceAppliesLiveAudioAndVideoPreferencesAndRestoresThem"

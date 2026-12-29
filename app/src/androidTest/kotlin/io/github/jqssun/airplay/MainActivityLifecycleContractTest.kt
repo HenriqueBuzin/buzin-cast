@@ -1233,15 +1233,26 @@ class MainActivityLifecycleContractTest {
         instrumentation.context.assets.open("playback/tall-pip.mp4").use { input ->
             file.outputStream().use(input::copyTo)
         }
-        main {
-            service.playLocalVideo(android.net.Uri.fromFile(file).toString())
-            service.setVideoPlaying(false)
-        }
-        await("The decoder did not report the video's 1:4 aspect ratio") {
+        main { service.playLocalVideo(android.net.Uri.fromFile(file).toString()) }
+        // VideoSize can arrive before the SurfaceView has a decoded frame.
+        // Android 12's shell waited in PiP transition state 3 with a pinned
+        // task but no activity callback when Home followed that partial state.
+        // First require a running, non-buffering decoder with real progress,
+        // then pause on the same prepared session before sending Home.
+        await("The narrow video did not become ready and advance") {
             model(activity).videoPlaybackActive.value &&
-                kotlin.math.abs(model(activity).videoPlaybackAspect.value - .25f) < .001f
+                kotlin.math.abs(model(activity).videoPlaybackAspect.value - .25f) < .001f &&
+                service.videoPlaybackInfo.value.let {
+                    it.playing && !it.buffering && it.durationMs > 0 && it.positionMs >= 250L
+                }
         }
         val session = requireNotNull(service.sessionSnapshot()).token
+        main { service.setVideoPlaying(false) }
+        await("The prepared narrow video did not pause before Home") {
+            service.sessionSnapshot()?.token == session && service.videoPlaybackActive.value &&
+                !model(activity).videoPlaying.value &&
+                service.videoPlaybackInfo.value.let { !it.playing && !it.buffering && it.durationMs > 0 }
+        }
         // RESUMED alone can precede delivery of real input-window focus,
         // especially when a preceding contract expanded a pinned task.
         // Send Home only while this actual video activity is foreground.

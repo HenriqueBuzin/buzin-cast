@@ -30,6 +30,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.State
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.core.view.ViewCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.lifecycle.ViewModelStore
@@ -64,6 +69,9 @@ class SettingsScreenStateContractTest {
     private lateinit var store: ViewModelStore
     private lateinit var logs: AsyncLogStore
     private lateinit var scrollState: ScrollState
+    // Access exclusively on the host activity's main thread. Layout
+    // coordinates follow actual Compose placement, including scroll changes.
+    private val audioSliderLayouts = mutableMapOf<Float, LayoutCoordinates>()
     private var activity: DebugTvPreviewActivity? = null
     private var previousAccessibilityFlags: Int? = null
     private class TestApplication(base: Context) : Application() { init { attachBaseContext(base) } }
@@ -300,29 +308,42 @@ class SettingsScreenStateContractTest {
     ) {
         reveal(initialLabel)
         var direction = 1
-        var bounds: Rect? = null
         await("Slider $initialLabel did not become fully visible", timeoutMs = 30_000) {
-            val candidate = withSlider(maximum, initialLabel) { Rect().also(it::getBoundsInScreen) }
-            val viewport = settingsViewport()?.bounds
-            if (candidate != null && viewport != null && !candidate.isEmpty &&
-                candidate.top > viewport.top && candidate.bottom < viewport.bottom) {
-                bounds = candidate
-                true
-            } else {
+            var placed = false
+            instrumentation.runOnMainSync {
+                val layout = audioSliderLayouts[maximum]?.takeIf { it.isAttached }
+                if (layout != null) {
+                    val bounds = layout.boundsInWindow()
+                    val decor = requireNotNull(activity).window.decorView
+                    // A virtual accessibility node can expose clipped/stale
+                    // bounds on older images. Confirm the *actual* slider
+                    // layout has its entire gesture area in this window.
+                    placed = layout.size.width > 0 && layout.size.height > 0 &&
+                        bounds.width >= layout.size.width - 1f &&
+                        bounds.height >= layout.size.height - 1f &&
+                        bounds.top >= 0f && bounds.bottom <= decor.height
+                }
+            }
+            val reachable = withSlider(maximum, initialLabel) { true } == true
+            if (placed && reachable) true else {
                 direction = scrollForSetting(direction)
                 false
             }
         }
-        val slider = requireNotNull(bounds)
         val down = SystemClock.uptimeMillis()
         val finger = MotionEvent.PointerProperties().apply { id = 0; toolType = MotionEvent.TOOL_TYPE_FINGER }
         val coordinates = MotionEvent.PointerCoords().apply { pressure = 1f; size = 1f }
         fun dispatch(action: Int, fraction: Float) {
             instrumentation.runOnMainSync {
                 val decor = requireNotNull(activity).window.decorView
-                val origin = IntArray(2).also(decor::getLocationOnScreen)
-                coordinates.x = slider.left + slider.width() * fraction - origin[0]
-                coordinates.y = slider.exactCenterY() - origin[1]
+                val layout = requireNotNull(audioSliderLayouts[maximum]?.takeIf { it.isAttached }) {
+                    "Slider layout detached during the touch gesture"
+                }
+                val point = layout.localToWindow(Offset(layout.size.width * fraction, layout.size.height / 2f))
+                coordinates.x = point.x
+                coordinates.y = point.y
+                Log.d("SettingsSliderTouch", "max=$maximum action=$action fraction=$fraction " +
+                    "point=$point layout=${layout.boundsInWindow()} size=${layout.size}")
                 assertTrue("Range drag is outside its own window", coordinates.x in 0f..decor.width.toFloat() &&
                     coordinates.y in 0f..decor.height.toFloat())
                 val event = MotionEvent.obtain(down, SystemClock.uptimeMillis(), action, 1,
@@ -608,6 +629,7 @@ class SettingsScreenStateContractTest {
             .putExtra("screen", "contract_host").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
             scenario.onActivity { target ->
                 activity = target
+                audioSliderLayouts.clear()
                 scrollState = ScrollState(0)
                 val original = requireNotNull(target.window.callback)
                 target.window.callback = object : Window.Callback by original {
@@ -622,7 +644,11 @@ class SettingsScreenStateContractTest {
                 }
                 target.setContent { CompositionLocalProvider(LocalContext provides uiContext) {
                     AirPlayTheme {
-                        if (currentScroll == null) SettingsScreen(viewModel(), scrollState)
+                        if (currentScroll == null) SettingsScreen(viewModel(), scrollState,
+                            audioDelayModifier = Modifier.onGloballyPositioned { audioSliderLayouts[1000f] = it },
+                            audioAdaptiveModifier = Modifier.onGloballyPositioned {
+                                audioSliderLayouts[Prefs.AUDIO_ADAPTIVE_STEP.range.last.toFloat()] = it
+                            })
                         else SettingsWithScroll(viewModel(), currentScroll.value)
                     }
                 } }
@@ -631,7 +657,10 @@ class SettingsScreenStateContractTest {
                 await("Settings screen not rendered") { texts()?.any { it.contains(label(R.string.setting_server_name)) } == true }
                 block()
             } finally {
-                scenario.onActivity { it.window.callback = it }
+                scenario.onActivity {
+                    it.window.callback = it
+                    audioSliderLayouts.clear()
+                }
                 activity = null
             }
         }

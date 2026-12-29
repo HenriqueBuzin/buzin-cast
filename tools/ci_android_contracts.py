@@ -111,6 +111,15 @@ PROFILES = {
         ("TvSidebarContractTest", None),
         ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
     ),
+    "media_recovery": (
+        # Reproduce the full service-class lifetime: API35's decoder
+        # allocations started stalling after earlier player retirements.
+        ("ServiceAudioStateContractTest", None),
+        ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip",
+                                      "ordinaryOverviewUpdates", "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
+        ("AppearanceThemeContractTest", None),
+        ("SettingsScreenStateContractTest", ("audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
+    ),
     "latest": (
         ("VideoPipelineContractTest", ("pipelineLifecycleRealEglAllocationFailures",
                                       "pipelineLifecycleClosingAnUnboundEglCore", "aFailedEglStartup")),

@@ -137,6 +137,11 @@ jobs:
             legacy: false
             variant: deat
             gpu: swiftshader
+          - api: 35
+            profile: media_recovery
+            legacy: false
+            variant: normal
+            gpu: swiftshader_indirect
           - api: 37
             profile: latest
             legacy: false
@@ -190,10 +195,11 @@ jobs:
           target: ${{ matrix.api == 37 && 'default' || 'google_apis' }}
           profile: tv_1080p
           disable-animations: false
-          # API28 ranchu can advertise DMA without a valid backing region;
-          # use the non-DMA color-buffer transfer path, keeping the real
-          # Canvas, GLES, MediaCodec and pixel assertions unchanged.
-          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || matrix.api == 28 && '-feature -GLDMA,-GLDMA2,-GLDirectMem' || matrix.api == 37 && '-feature -HardwareDecoder' || '' }}
+          # API28/29 ranchu can expose invalid native color-buffer handles.
+          # Use the non-DMA transfer path; actual rendering/recording stays.
+          # API35/37 goldfish decoder allocation/input can stall or fail;
+          # exercise the Android platform software decoder on these images.
+          emulator-options: -no-window -gpu ${{ matrix.gpu }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || (matrix.api == 28 || matrix.api == 29) && '-feature -GLDMA,-GLDMA2,-GLDirectMem' || (matrix.api == 35 || matrix.api == 37) && '-feature -HardwareDecoder' || '' }}
           script: bash tools/ci_relay_contract.sh
       - name: Measure successful compat groups (diagnostic only)
         if: always() && matrix.profile == 'compat' && steps.compile.outcome == 'success'

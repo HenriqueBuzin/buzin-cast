@@ -20,14 +20,14 @@ RUNNER = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 
 class CiWorkflowCompilationGateTest(unittest.TestCase):
     def test_legacy_graphics_transport_is_identical_for_diagnostic_and_sealed_replay(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        flags = "matrix.api == 28 && '-feature -GLDMA,-GLDMA2,-GLDirectMem'"
+        flags = "(matrix.api == 28 || matrix.api == 29) && '-feature -GLDMA,-GLDMA2,-GLDirectMem'"
         for workflow in ("buzin-build.yml", "buzin-relay-contract.yml"):
             with self.subTest(workflow=workflow):
                 options, = [line for line in (root / workflow).read_text().splitlines()
                             if line.strip().startswith("emulator-options:")]
                 self.assertIn(flags, options)
                 self.assertIn("(matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan'", options)
-                self.assertIn("matrix.api == 37 && '-feature -HardwareDecoder'", options)
+                self.assertIn("(matrix.api == 35 || matrix.api == 37) && '-feature -HardwareDecoder'", options)
                 self.assertEqual(1, options.count("-GLDMA,-GLDMA2,-GLDirectMem"))
                 self.assertIn("-no-window -gpu", options)
 

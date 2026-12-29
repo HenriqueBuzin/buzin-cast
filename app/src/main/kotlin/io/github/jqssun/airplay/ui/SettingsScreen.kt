@@ -49,7 +49,12 @@ import kotlinx.coroutines.launch
 
 @Composable
 @OptIn(ExperimentalLayoutApi::class)
-fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = rememberScrollState()) {
+fun SettingsScreen(
+    viewModel: MainViewModel,
+    scrollState: ScrollState = rememberScrollState(),
+    audioDelayModifier: Modifier = Modifier,
+    audioAdaptiveModifier: Modifier = Modifier,
+) {
     val selectedProfile by viewModel.pref(Prefs.EXPERIENCE_PROFILE).collectAsState()
     val appearanceTheme by viewModel.pref(Prefs.APPEARANCE_THEME).collectAsState()
     val dlnaEnabled by viewModel.pref(Prefs.DLNA_ENABLED).collectAsState()
@@ -469,7 +474,7 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                             onValueChangeFinished = { viewModel.set(Prefs.AUDIO_LATENCY_MS, sliderVal.roundToInt()) },
                             valueRange = 0f..1000f,
                             steps = 19,
-                            modifier = Modifier.dpadFocus().dpadAdjust(
+                            modifier = audioDelayModifier.dpadFocus().dpadAdjust(
                                 onLeft = { viewModel.set(Prefs.AUDIO_LATENCY_MS, (audioLatencyMs - 50).coerceIn(0, 1000)) },
                                 onRight = { viewModel.set(Prefs.AUDIO_LATENCY_MS, (audioLatencyMs + 50).coerceIn(0, 1000)) }
                             )
@@ -497,7 +502,7 @@ fun SettingsScreen(viewModel: MainViewModel, scrollState: ScrollState = remember
                             onValueChangeFinished = { viewModel.set(Prefs.AUDIO_ADAPTIVE_STEP, stepVal.roundToInt()) },
                             valueRange = 0f..maxStep.toFloat(),
                             steps = maxStep - 1,
-                            modifier = Modifier.dpadFocus().dpadAdjust(
+                            modifier = audioAdaptiveModifier.dpadFocus().dpadAdjust(
                                 onLeft = { viewModel.set(Prefs.AUDIO_ADAPTIVE_STEP, (audioAdaptiveStep - 1).coerceIn(0, maxStep)) },
                                 onRight = { viewModel.set(Prefs.AUDIO_ADAPTIVE_STEP, (audioAdaptiveStep + 1).coerceIn(0, maxStep)) }
                             )

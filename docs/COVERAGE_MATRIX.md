@@ -6318,3 +6318,84 @@ Normal/30 16, Normal/31 66, Normal/32 66, DEAT/32 66, Normal/37 47
 144/144. Android build and runtime confirmation of both changes
 remains pending. The exact four-edition coverage criteria and 28
 same-revision sealed replays are unchanged.
+
+### Focused run 52583615846 and current sealed replay triage
+
+All nine focused jobs on `1a9f2b0` completed. All nine ZIP artifacts
+were downloaded and checked against their published SHA-256 digests:
+
+| Edition/API | Passed / selected | Artifact | Remaining result |
+|---|---:|---:|---|
+| Normal/25 | 217/218 | 18173096077 | audio delay draft |
+| Compat/22 | 100/101 | 18172876097 | audio delay draft |
+| Compat-DEAT/22 | 100/101 | 18172138295 | audio delay draft |
+| Normal/28 | 60/61 | 18173596892 | EGL producer/consumer race |
+| Normal/30 | 16/16 | 18172332176 | Pass |
+| Normal/31 | 65/65 | 18173850535 | Pass |
+| Normal/32 | 65/65 | 18172968263 | Pass |
+| DEAT/32 | 64/65 | 18173082764 | Home/PiP transition |
+| Normal/37 | 45/46 | 18171189998 | native EGL driver crash (already addressed by 2246f7c) |
+
+**732/738 (99.19%)** selected methods passed, five failed, one was
+incomplete, zero skipped and zero not run. Miracast and the new
+real Cast V2 TLS contract passed. On `2246f7c`, the first three
+focused artifacts (Normal/25 18174498609, Compat/22 18174222714,
+Compat-DEAT/22 18174147434) are also digest-verified: 218/219,
+101/102 and 101/102 respectively. The bound-service preference
+contract passed in all three; the sole failure in each remains the
+held audio-delay draft. Remaining jobs were still executing.
+
+The ongoing complete sealed matrix 52578360110 (`d273593`) has
+successful Normal API28/30/31/32/33 emulator jobs; the remaining
+APIs are not accepted yet. Verify and repair the following failures:
+
+* Normal/25 and DEAT/25 (artifacts 18173080054 and 18174592234)
+  failed the audio-delay release. The focused method on later
+  revisions still saw 250ms throughout the drag. In the actual
+  Compose settings screen expose optional modifier parameters with
+  unchanged default modifiers for the two audio sliders. The Android
+  fixture observes the actual placed LayoutCoordinates, requires the
+  whole layout area in the window, and dispatches the multi-event
+  drag to its current local-to-window coordinates instead of virtual
+  accessibility rectangle centers. Keep exact 500ms/adaptive draft
+  text, range, unchanged preference while held, ACTION_UP
+  persistence and disable/reset assertions. Log the actual layout
+  and event positions to help investigate if the failure persists.
+* Normal/API28 artifact 18173596892 shows the intentionally failed
+  consumer retired SurfaceTexture while the real producer was still
+  executing eglSwapBuffers (EGL_BAD_SURFACE). The fixture now blocks
+  the first failed consumer until the actual producer finishes
+  publishing and destroying its EGL window. Both actual pixel
+ -producing retry and all retired-resource assertions remain.
+* DEAT/API32 artifact 18173082764 records the real task as pinned,
+  but mLastReportedPictureInPictureMode=false and PipTaskOrganizer
+  deferring task info in state 3. The fixture had paused playback
+  before waiting for decoder readiness. Require actual non-buffering
+  progress, the 1:4 aspect ratio, then readiness and pause of that
+  same session before Home. Whether this resolves the shell transition
+  still requires Android evidence; no explicit PiP fallback or
+  weakened platform/state assertion.
+* Normal/API29 artifact 18172728621 passed the entire instrumentation
+  inventory but crashed in the native recording smoke, in
+  GoldfishGralloc::getHostHandle inside eglCreateWindowSurface.
+  Try the existing non-DMA color-buffer configuration also on API29
+  in both CI gates. This is an emulator driver workaround to validate,
+  not an APK change or exemption from the real recording smoke.
+* Normal/API35 artifact 18175655473 has two service playback
+  readiness failures, following repeated MediaCodec::reclaim logs
+  for the same c2.goldfish.h264.decoder. Try the platform software
+  decoder emulator option already used for API37. Add a focused
+  API35 job with the entire service contract class, preceded by no
+  other class in that profile, plus all common UI contracts, so
+  earlier player retirements and subsequent local/FCast media
+  readiness are tested together. The complete sealed matrix still
+  runs every test on all required APIs.
+* Normal/API36 (18175485875) failed the FCast error-queue test before
+  the PONG admission barrier added by 72862ab. The updated focused
+  standard/compat tests have passed that method.
+
+All listed failed replay ZIPs have been SHA-256 verified. New
+focused count **808 selected executions across ten jobs** (745
+previously selected plus 63 on API35). Host automation 145/145.
+Android compile and execution of the proposed fixes remain pending;
+the four-edition strict coverage gate is unchanged.
