@@ -1249,9 +1249,17 @@ class MainActivityLifecycleContractTest {
                 }
         }
         val session = requireNotNull(service.sessionSnapshot()).token
-        main { service.setVideoPlaying(false) }
+        val playerField = AirPlayVideoPlayer::class.java.getDeclaredField("player").apply { isAccessible = true }
+        fun player() = playerField.get(service.airPlayVideoPlayer) as? ExoPlayer
+        lateinit var ownedPlayer: ExoPlayer
+        main {
+            ownedPlayer = requireNotNull(player())
+            service.setVideoPlaying(false)
+        }
         await("The prepared narrow video did not pause before Home") {
             service.sessionSnapshot()?.token == session && service.videoPlaybackActive.value &&
+                player() === ownedPlayer && !ownedPlayer.playWhenReady &&
+                ownedPlayer.playbackState == androidx.media3.common.Player.STATE_READY &&
                 !model(activity).videoPlaying.value &&
                 service.videoPlaybackInfo.value.let { !it.playing && !it.buffering && it.durationMs > 0 }
         }
@@ -1308,15 +1316,43 @@ class MainActivityLifecycleContractTest {
         main {
             assertEquals(session, service.sessionSnapshot()?.token)
             assertTrue(service.videoPlaybackActive.value)
+            assertSame("Entering PiP replaced the real player", ownedPlayer, player())
+            assertFalse(ownedPlayer.playWhenReady)
         }
 
-        main { context.startActivity(Intent(context, MainActivity::class.java)
-            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT)) }
-        await("Narrow playback did not return from PiP") {
-            !activity.isInPip.value && resumedActivity<MainActivity>() === activity
+        // Reopen from outside the pinned app, like the launcher. Calling
+        // Context.startActivity from the background process itself can be
+        // deferred by newer Android activity-start/transition policies.
+        // Use an actual Android launch, never a simulated lifecycle callback.
+        // No CLEAR_TASK, force-stop, or explicit exit-PiP fallback.
+        val component = "${context.packageName}/${MainActivity::class.java.name}"
+        val flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT
+        val launch = shell("am start -W -f 0x${flags.toString(16)} -n $component " +
+            "--es lifecycle_contract_owner $activityToken")
+        android.util.Log.i("PipContract", "External reopen result: $launch")
+        try {
+            assertFalse("Android rejected the external reopen: $launch", launch.contains("Error:", ignoreCase = true))
+            await("Narrow playback did not return from PiP to the same focused activity and player") {
+                !activity.isInPip.value && !activity.isInPictureInPictureMode &&
+                    resumedActivity<MainActivity>() === activity && activity.hasWindowFocus() &&
+                    player() === ownedPlayer && service.sessionSnapshot()?.token == session &&
+                    service.videoPlaybackActive.value && !ownedPlayer.playWhenReady &&
+                    ownedPlayer.playbackState == androidx.media3.common.Player.STATE_READY &&
+                    !model(activity).videoPlaying.value
+            }
+        } catch (failure: AssertionError) {
+            runCatching {
+                val evidence = shell("dumpsys activity activities").lineSequence()
+                    .filter { it.contains(context.packageName) || it.contains("pip", ignoreCase = true) ||
+                        it.contains("pictureInPicture", ignoreCase = true) || it.contains("ResumedActivity") }
+                    .take(80).joinToString("\n")
+                android.util.Log.e("PipContract", "Task state after external reopen:\n$evidence")
+            }.onFailure { failure.addSuppressed(it) }
+            throw failure
         }
         main {
             assertEquals(session, service.sessionSnapshot()?.token)
+            assertSame(ownedPlayer, player())
             assertFalse(model(activity).videoPlaying.value)
             service.stopVideoPlayback()
         }

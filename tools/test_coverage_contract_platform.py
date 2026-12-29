@@ -24,6 +24,7 @@ REQUIRED = {
     ("32", "graphics", "false", "deat"),
     ("35", "media_recovery", "false", "normal"),
     ("37", "latest", "false", "normal"),
+    ("37", "latest", "false", "deat"),
 }
 
 

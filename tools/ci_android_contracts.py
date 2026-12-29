@@ -117,7 +117,7 @@ PROFILES = {
         ("LogsScreenContractTest", None),
         ("MainActivityLifecycleContractTest", ("tappingVideo", "verticalVideoGestures",
             "approvalDialogAnswers", "remoteSeekAccumulates", "pendingVideoKeeps", "senderVolumeInterfaceSendsDacp",
-            "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "narrowVideoEntersPictureInPicture")),
+            "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "narrowVideoEntersPictureInPicture", "pictureInPictureRoundTrip")),
         ("ToolsScreenStateContractTest", None),
         ("TvSidebarContractTest", None),
         ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
@@ -134,7 +134,7 @@ PROFILES = {
     "latest": (
         ("VideoPipelineContractTest", ("pipelineLifecycleRealEglAllocationFailures",
                                       "pipelineLifecycleClosingAnUnboundEglCore", "aFailedEglStartup")),
-        ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "approvalDialogAnswers", "narrowVideoEntersPictureInPicture")),
+        ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "approvalDialogAnswers", "narrowVideoEntersPictureInPicture", "pictureInPictureRoundTrip")),
         ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
                                     "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
         ("AppearanceThemeContractTest", None),

@@ -6519,3 +6519,51 @@ Host coverage-tool tests: **149/149**. The additional Android method
 has not been compiled or executed locally. Prior complete and
 diagnostic workflows were still processing; no new coverage metric
 is certified yet. The strict 28-replay, 48-counter gate is unchanged.
+
+### Verified focus completion and external restoration of the PiP task
+
+The remaining seven focused ledgers from 52595399951 (`e932a04`)
+were downloaded and SHA-256 verified: Normal/API28 (18177668953)
+61/61, Normal/API30 (18177274084) 16/16, Normal/API31 (18177881935)
+67/67, Normal/API32 (18179230499) 67/67, DEAT/API32 (18177354315)
+67/67, Normal/API35 (18178743166) 63/63 and Normal/API37 (18180035736)
+48/48. Combining those 389/389 runs with the three previously
+verified ledgers yields **811/815 (99.51%)**, four failing methods
+and zero skipped, incomplete or not-run methods. The automatic Home
+PiP contract passed on the three graphics jobs and Normal/API37; the
+complete API35 service class passed with the software decoder option.
+The audio delay and rebinding failures on API22/25 still require
+the newer fixture fixes to execute.
+
+Two newly reviewed sealed replay failure ZIPs from 52578360110
+(`d273593`) were also digest-verified:
+* Compat/API22 (18179566345): the audio-delay release did not
+  persist its midpoint. This run predates the later real layout,
+  centering and pointer diagnostics.
+* DEAT/API37 (18178193359): the FCast error queue and the native
+  EGL allocation-failure crash both have subsequent candidate
+  repairs already passing focused Normal/API37. Separately, the
+  narrow video **entered** PiP but did not return to the existing
+  resumed MainActivity after the test initiated an in-process
+  activity start, leaving the launcher as the active root.
+
+On the narrow-video path, use a real external Android activity
+launch through the shell (matching the flags of the previous
+reopen, not a forced stop/relaunch or a synthetic lifecycle
+callback). Capture launch output and task-manager evidence on
+failure. A background-process activity start/transition is a
+plausible cause, not yet proven; the explicit PiP roundtrip keeps
+its existing in-process launch. Strengthen the automatic path:
+require the original prepared, paused ExoPlayer before Home,
+during PiP and after return, both actual Android and Compose PiP
+flags cleared, same resumed focused activity, same session owner
+and ready paused playback. No relaxed assertion or fallback.
+
+Add DEAT/API37 to the latest diagnostics and select both real
+PiP roundtrips on graphics/latest. The exact failing edition now
+has focused coverage of the EGL, FCast and PiP regressions.
+Inventory: **979 selected executions across twelve jobs**.
+Host coverage-tool tests: **150/150**. The latest active Android
+run 52599150081 (`4f33f41`) has not published results yet. Neither
+the new PiP fixture nor the entire four-edition coverage gate has
+been certified on this revision.

@@ -152,6 +152,11 @@ jobs:
             legacy: false
             variant: normal
             gpu: swiftshader_indirect
+          - api: 37
+            profile: latest
+            legacy: false
+            variant: deat
+            gpu: swiftshader_indirect
     env:
       CONTRACT_API: ${{ matrix.api }}
       CONTRACT_PROFILE: ${{ matrix.profile }}

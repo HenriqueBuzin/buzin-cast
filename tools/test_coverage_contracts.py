@@ -283,6 +283,15 @@ class FocusedContractTests(unittest.TestCase):
             self.assertIn((BASE + "MainActivityLifecycleContractTest",
                            "narrowVideoEntersPictureInPictureAndKeepsThePausedSession"), selected)
 
+    def test_real_explicit_and_automatic_pip_roundtrips_are_selected_on_graphics_and_latest(self):
+        name = "MainActivityLifecycleContractTest"
+        for profile in ("graphics", "latest"):
+            with self.subTest(profile=profile):
+                prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                self.assertIn((BASE + name, "narrowVideoEntersPictureInPictureAndKeepsThePausedSession"), selected)
+                self.assertIn((BASE + name, "pictureInPictureRoundTripKeepsTheSessionAndReturnsToTheSameActivity"), selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:
