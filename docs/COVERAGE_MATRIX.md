@@ -6490,3 +6490,32 @@ editions as well. Current focused inventory: **918 selected method
 executions across eleven jobs**. Host automation: **148/148**.
 Full four-edition acceptance and the new Android execution remain
 pending; no coverage exclusions, certification or relaxed gates.
+
+### Fullscreen download start and cancellation through the actual activity
+
+The historical merged Normal report (52290263121 / 18058363373)
+showed a missed fullscreen download callback in MainScreen, despite
+isolated toolbar and service download contracts. Extend the real
+MainActivity transport tests: serve the 40-second fixture from a
+loopback HTTP socket, wait for the actual paused ExoPlayer to buffer
+the entire video, and preserve the exact player and session token.
+Only after that, hold subsequent exporter requests without sending
+a media body. On download-enabled editions require a physical touch
+of the visible download action, an actual new HTTP request, the
+indeterminate progress state in both service and ViewModel and a
+real temporary export. Find its visible progress indicator inside
+the original toolbar button, touch it, and require invocation of the
+bound model action and cleared progress while HTTP is still held.
+After releasing the blocked read (without any playable bytes),
+require the exact temporary export to be deleted, the original
+paused playback to survive and the download icon to return. On the
+DEAT editions assert the control, progress, temporary export and
+export request are all absent. Existing publication and direct
+service contracts remain unchanged.
+
+Select the new contract in standard, compat, graphics and latest
+profiles: **925 selected executions across eleven diagnostic jobs**.
+Host coverage-tool tests: **149/149**. The additional Android method
+has not been compiled or executed locally. Prior complete and
+diagnostic workflows were still processing; no new coverage metric
+is certified yet. The strict 28-replay, 48-counter gate is unchanged.

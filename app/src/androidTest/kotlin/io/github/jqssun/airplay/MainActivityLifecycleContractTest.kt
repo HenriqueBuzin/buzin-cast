@@ -67,11 +67,13 @@ import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.ServerSocket
 import java.net.Socket
+import java.net.SocketException
 import java.nio.ByteBuffer
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+import java.util.concurrent.atomic.AtomicBoolean
 
 /** Android-driven lifecycle transitions with the real bound receiver and ViewModel. */
 @RunWith(AndroidJUnit4::class)
@@ -2097,6 +2099,163 @@ class MainActivityLifecycleContractTest {
         } finally {
             main { service.stopVideoPlayback() }
             finishActivities()
+        }
+    }
+
+    @Test fun visiblePlayerDownloadStartsAndCancelsOnlyInTheDownloadEdition() {
+        val activity = launch()
+        val state = model(activity)
+        val video = instrumentation.context.assets.open("playback/remote-seek.mp4").use { it.readBytes() }
+        val playerField = AirPlayVideoPlayer::class.java.getDeclaredField("player").apply { isAccessible = true }
+        fun player() = playerField.get(service.airPlayVideoPlayer) as? ExoPlayer
+        val downloader = service.videoDownloader
+        val activeFile = downloader.javaClass.getDeclaredField("activeFile").apply { isAccessible = true }
+        val download = context.getString(R.string.cd_download)
+        val holdExports = AtomicBoolean(false)
+        val exportRequested = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val executor = Executors.newSingleThreadExecutor()
+        try {
+            ServerSocket(0, 4, InetAddress.getByName("127.0.0.1")).use { server ->
+                val response = executor.submit {
+                    try {
+                        while (!server.isClosed) server.accept().use { peer ->
+                            peer.soTimeout = 5_000
+                            val request = peer.getInputStream().bufferedReader(Charsets.US_ASCII)
+                            check(request.readLine()?.startsWith("GET /transport.mp4 ") == true)
+                            val range = generateSequence { request.readLine()?.takeIf(String::isNotEmpty) }
+                                .toList().firstOrNull { it.startsWith("Range: bytes=", ignoreCase = true) }
+                                ?.substringAfter('=')?.substringBefore('-')?.toInt()
+                            if (holdExports.get()) {
+                                // The fully buffered player already has its media.
+                                // Never send the exporter a body or publish a file.
+                                exportRequested.countDown()
+                                check(release.await(30, TimeUnit.SECONDS))
+                            } else {
+                                val start = range ?: 0
+                                check(start in video.indices)
+                                val headers = buildString {
+                                    append(if (range == null) "HTTP/1.1 200 OK\r\n" else "HTTP/1.1 206 Partial Content\r\n")
+                                    append("Content-Type: video/mp4\r\nAccept-Ranges: bytes\r\n")
+                                    if (range != null) append("Content-Range: bytes $start-${video.lastIndex}/${video.size}\r\n")
+                                    append("Content-Length: ${video.size - start}\r\nConnection: close\r\n\r\n")
+                                }
+                                peer.getOutputStream().apply {
+                                    write(headers.toByteArray(Charsets.US_ASCII))
+                                    write(video, start, video.size - start)
+                                    flush()
+                                }
+                            }
+                        }
+                    } catch (failure: SocketException) {
+                        if (!server.isClosed) throw failure
+                    }
+                }
+                try {
+                    main {
+                        service.playLocalVideo("http://127.0.0.1:${server.localPort}/transport.mp4")
+                        service.setVideoPlaying(false)
+                    }
+                    await("The real HTTP player did not fully buffer its video before export") {
+                        val current = player()
+                        state.videoPlaybackActive.value && state.videoDurationMs.value == 40_000L &&
+                            current != null && current.playbackState == androidx.media3.common.Player.STATE_READY &&
+                            current.duration == 40_000L && current.bufferedPosition >= current.duration &&
+                            !current.isLoading && !current.playWhenReady &&
+                            !service.videoPlaybackInfo.value.buffering && activity.hasWindowFocus() &&
+                            activity.window.decorView.width > activity.window.decorView.height
+                    }
+                    lateinit var firstPlayer: ExoPlayer
+                    val viewport = Rect()
+                    main {
+                        firstPlayer = requireNotNull(player())
+                        val decor = activity.window.decorView
+                        val origin = IntArray(2).also(decor::getLocationOnScreen)
+                        viewport.set(origin[0], origin[1], origin[0] + decor.width, origin[1] + decor.height)
+                        assertNull(downloader.progress.value)
+                        assertNull(activeFile.get(downloader))
+                    }
+                    val token = requireNotNull(service.sessionSnapshot()).token
+                    holdExports.set(true)
+                    if (nodeBounds("CC") == null) {
+                        pointerGesture(viewport.left + viewport.width() * .25f,
+                            viewport.exactCenterY(), viewport.exactCenterY())
+                    }
+                    awaitVisiblePlayerLabel("CC")
+                    if (!BuildConfig.VIDEO_DOWNLOAD_ENABLED) {
+                        assertNull("The no-download edition exposed the export action", nodeBounds(download))
+                        main {
+                            assertNull(downloader.progress.value)
+                            assertNull(activeFile.get(downloader))
+                            assertEquals(token, service.sessionSnapshot()?.token)
+                            assertSame(firstPlayer, player())
+                        }
+                        assertEquals("The no-download edition unexpectedly requested the export", 1L, exportRequested.count)
+                    } else {
+                        awaitVisiblePlayerLabel(download)
+                        val button = requireNotNull(nodeBounds(download))
+                        pointerGesture(button.exactCenterX(), button.exactCenterY(), button.exactCenterY())
+                        assertTrue("The visible download button never requested the actual HTTP export",
+                            exportRequested.await(10, TimeUnit.SECONDS))
+                        lateinit var export: File
+                        await("The visible download action did not start an indeterminate export") {
+                            val file = activeFile.get(downloader) as? File
+                            if (file == null || !file.isFile) false else {
+                                export = file
+                                downloader.progress.value == -1 && state.videoDownloadProgress.value == -1 &&
+                                    player() === firstPlayer && service.sessionSnapshot()?.token == token
+                            }
+                        }
+                        // Await the visible spinner replacing the download icon
+                        // in the exact same toolbar button. Tap that actual
+                        // progress surface rather than calling the ViewModel.
+                        val busy = Rect()
+                        awaitAudioNode("active download progress in fullscreen toolbar", null) { node ->
+                            if (!node.isVisibleToUser || node.className?.toString() != "android.widget.ProgressBar") false
+                            else {
+                                node.getBoundsInScreen(busy)
+                                !busy.isEmpty && button.contains(busy.centerX(), busy.centerY())
+                            }
+                        }
+                        assertNull("The idle download icon remained visible during export", nodeBounds(download))
+                        assertEquals(-1, downloader.progress.value)
+                        assertEquals(-1, state.videoDownloadProgress.value)
+                        val beforeCancel = state.videoOverlayTick.value
+                        pointerGesture(busy.exactCenterX(), busy.exactCenterY(), busy.exactCenterY())
+                        // Do not let a closed HTTP response or an export
+                        // error imitate a successful cancel. The click must
+                        // run the bound model action and clear progress while
+                        // the server is still withholding its response.
+                        val cancelDeadline = SystemClock.elapsedRealtime() + 3_000
+                        while (downloader.progress.value != null && SystemClock.elapsedRealtime() < cancelDeadline) {
+                            Thread.sleep(20)
+                        }
+                        assertEquals("The active progress button did not invoke the download action",
+                            beforeCancel + 1, state.videoOverlayTick.value)
+                        assertNull("The download did not cancel while the server was still waiting",
+                            downloader.progress.value)
+                        // Release any blocked network read without sending
+                        // playable bytes, then require actual file retirement.
+                        release.countDown()
+                        await("Tapping the active download did not cancel and delete its temporary export") {
+                            downloader.progress.value == null && state.videoDownloadProgress.value == null &&
+                                activeFile.get(downloader) == null && !export.exists() &&
+                                player() === firstPlayer && service.sessionSnapshot()?.token == token &&
+                                service.videoPlaybackActive.value && !firstPlayer.playWhenReady
+                        }
+                        awaitVisiblePlayerLabel(download)
+                    }
+                } finally {
+                    release.countDown()
+                    server.close()
+                    downloader.cancel()
+                    main { service.stopVideoPlayback() }
+                    try { finishActivities() } finally { response.get(10, TimeUnit.SECONDS) }
+                }
+            }
+        } finally {
+            executor.shutdownNow()
+            assertTrue("The local HTTP fixture survived cleanup", executor.awaitTermination(10, TimeUnit.SECONDS))
         }
     }
 
