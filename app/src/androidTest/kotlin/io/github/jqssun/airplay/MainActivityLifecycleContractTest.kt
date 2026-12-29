@@ -1663,6 +1663,53 @@ class MainActivityLifecycleContractTest {
             finally { root.recycle() }
     }
 
+    @Suppress("DEPRECATION")
+    private fun settledPlayerControlBounds(label: String, scroll: Boolean = false): Rect {
+        fun matches(node: AccessibilityNodeInfo) = node.isVisibleToUser && node.isEnabled &&
+            (node.text?.toString()?.lines()?.contains(label) == true || node.contentDescription?.toString() == label)
+        if (scroll) {
+            awaitAudioNode(label, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD, ::matches)
+        }
+        var previous: Rect? = null
+        var previousLeaf: Rect? = null
+        var stableSince = 0L
+        val result = Rect()
+        awaitAudioNode("settled player control $label", null) { node ->
+            if (!matches(node)) return@awaitAudioNode false
+            val leaf = Rect().also(node::getBoundsInScreen)
+            if (leaf.isEmpty) return@awaitAudioNode false
+            var chosen = Rect(leaf)
+            var owner = AccessibilityNodeInfo.obtain(node)
+            try {
+                for (depth in 0 until 5) {
+                    if (!owner.refresh()) break
+                    if (owner.isVisibleToUser && owner.isEnabled && owner.isClickable) {
+                        val bounds = Rect().also(owner::getBoundsInScreen)
+                        if (!bounds.isEmpty && bounds.contains(leaf.centerX(), leaf.centerY())) {
+                            chosen = bounds
+                        }
+                        break
+                    }
+                    val parent = owner.parent ?: break
+                    owner.recycle()
+                    owner = parent
+                }
+            } finally { owner.recycle() }
+            val now = SystemClock.elapsedRealtime()
+            if (previous != chosen || previousLeaf != leaf) {
+                previous = Rect(chosen)
+                previousLeaf = Rect(leaf)
+                stableSince = now
+                return@awaitAudioNode false
+            }
+            if (now - stableSince < 350L) return@awaitAudioNode false
+            result.set(chosen)
+            true
+        }
+        android.util.Log.d("PlayerControlTouch", "label=$label settled=$result leaf=$previousLeaf")
+        return result
+    }
+
     @Test fun verticalVideoGesturesAdjustOnlyTheirOwnSide() {
         val activity = launch()
         val file = File.createTempFile("vertical-gestures-", ".mp4", context.cacheDir).also { videoFixture = it }
@@ -1897,24 +1944,31 @@ class MainActivityLifecycleContractTest {
         }
 
         fun tap(label: String, scroll: Boolean = false) {
-            if (scroll) {
-                // Small TV viewports may place the switch below the visible
-                // presets. Reveal the actual row through its scroll owner.
-                awaitAudioNode(label, AccessibilityNodeInfo.ACTION_SCROLL_FORWARD) { node ->
-                    node.isVisibleToUser && node.isEnabled &&
-                        (node.text?.toString() == label || node.contentDescription?.toString() == label)
+            // A preset can become accessible while the end-aligned panel is
+            // still sliding into place. Wait for the actual refreshed control
+            // and its touch bounds to settle, then dispatch exactly one tap.
+            val bounds = settledPlayerControlBounds(label, scroll)
+            pointerGesture(bounds.exactCenterX(), bounds.exactCenterY(), bounds.exactCenterY())
+        }
+
+        fun awaitSelection(message: String, speed: Float, skipSilence: Boolean) {
+            try {
+                await(message) { matchesSelection(speed, skipSilence) }
+            } catch (failure: AssertionError) {
+                var evidence = ""
+                main {
+                    val actual = player()
+                    val state = model(activity)
+                    evidence = "playerSpeed=${actual?.playbackParameters?.speed} " +
+                        "playerSkip=${actual?.skipSilenceEnabled} playerState=${actual?.playbackState} " +
+                        "playerDuration=${actual?.duration} playerPlaying=${actual?.playWhenReady} " +
+                        "snapshot=${service.videoPlaybackInfo.value} " +
+                        "modelSpeed=${state.videoSpeed.value} modelSkip=${state.videoSkipSilence.value} " +
+                        "modelPlaying=${state.videoPlaying.value} owner=${service.sessionSnapshot()?.token}"
                 }
+                saveContractScreenshot("speed-selector-failure.png")
+                throw AssertionError("$message; $evidence", failure)
             }
-            val deadline = SystemClock.elapsedRealtime() + 15_000
-            while (SystemClock.elapsedRealtime() < deadline) {
-                val bounds = nodeBounds(label)
-                if (bounds != null) {
-                    pointerGesture(bounds.exactCenterX(), bounds.exactCenterY(), bounds.exactCenterY())
-                    return
-                }
-                Thread.sleep(25)
-            }
-            fail("The speed selector did not expose $label; ${instrumentation.uiAutomation.failureWindowEvidence()}")
         }
 
         try {
@@ -1941,21 +1995,13 @@ class MainActivityLifecycleContractTest {
             }
             tap(speedLabel)
             tap("1.5")
-            await("The actual speed preset did not reach both player and published snapshot") {
-                matchesSelection(1.5f, false)
-            }
+            awaitSelection("The actual speed preset did not reach both player and published snapshot", 1.5f, false)
             tap(silenceLabel, scroll = true)
-            await("The visible silence switch did not enable silence skipping on the real player") {
-                matchesSelection(1.5f, true)
-            }
+            awaitSelection("The visible silence switch did not enable silence skipping on the real player", 1.5f, true)
             tap(silenceLabel, scroll = true)
-            await("The visible silence switch did not disable silence skipping") {
-                matchesSelection(1.5f, false)
-            }
+            awaitSelection("The visible silence switch did not disable silence skipping", 1.5f, false)
             tap(silenceLabel, scroll = true)
-            await("The switch could not enable silence skipping a second time") {
-                matchesSelection(1.5f, true)
-            }
+            awaitSelection("The switch could not enable silence skipping a second time", 1.5f, true)
 
             // A single physical Back must dismiss the panel, not the paused
             // video underneath. Neither the service owner nor player may change.
@@ -2147,6 +2193,7 @@ class MainActivityLifecycleContractTest {
         val downloader = service.videoDownloader
         val activeFile = downloader.javaClass.getDeclaredField("activeFile").apply { isAccessible = true }
         val download = context.getString(R.string.cd_download)
+        val cancelDownload = context.getString(R.string.cd_cancel_download)
         val holdExports = AtomicBoolean(false)
         val exportRequested = CountDownLatch(1)
         val release = CountDownLatch(1)
@@ -2220,6 +2267,7 @@ class MainActivityLifecycleContractTest {
                     awaitVisiblePlayerLabel("CC")
                     if (!BuildConfig.VIDEO_DOWNLOAD_ENABLED) {
                         assertNull("The no-download edition exposed the export action", nodeBounds(download))
+                        assertNull("The no-download edition exposed a cancel action", nodeBounds(cancelDownload))
                         main {
                             assertNull(downloader.progress.value)
                             assertNull(activeFile.get(downloader))
@@ -2228,8 +2276,7 @@ class MainActivityLifecycleContractTest {
                         }
                         assertEquals("The no-download edition unexpectedly requested the export", 1L, exportRequested.count)
                     } else {
-                        awaitVisiblePlayerLabel(download)
-                        val button = requireNotNull(nodeBounds(download))
+                        val button = settledPlayerControlBounds(download)
                         pointerGesture(button.exactCenterX(), button.exactCenterY(), button.exactCenterY())
                         assertTrue("The visible download button never requested the actual HTTP export",
                             exportRequested.await(10, TimeUnit.SECONDS))
@@ -2242,17 +2289,13 @@ class MainActivityLifecycleContractTest {
                                     player() === firstPlayer && service.sessionSnapshot()?.token == token
                             }
                         }
-                        // Await the visible spinner replacing the download icon
-                        // in the exact same toolbar button. Tap that actual
-                        // progress surface rather than calling the ViewModel.
-                        val busy = Rect()
-                        awaitAudioNode("active download progress in fullscreen toolbar", null) { node ->
-                            if (!node.isVisibleToUser || node.className?.toString() != "android.widget.ProgressBar") false
-                            else {
-                                node.getBoundsInScreen(busy)
-                                !busy.isEmpty && button.contains(busy.centerX(), busy.centerY())
-                            }
-                        }
+                        // The active progress surface is now explicitly
+                        // labelled Cancel download, rather than depending
+                        // on a virtual ProgressBar class on older Android.
+                        // Touch the very same visible toolbar button.
+                        val busy = settledPlayerControlBounds(cancelDownload)
+                        assertTrue("Cancel download was not in the original toolbar button",
+                            button.contains(busy.centerX(), busy.centerY()))
                         assertNull("The idle download icon remained visible during export", nodeBounds(download))
                         assertEquals(-1, downloader.progress.value)
                         assertEquals(-1, state.videoDownloadProgress.value)
@@ -2280,6 +2323,7 @@ class MainActivityLifecycleContractTest {
                                 service.videoPlaybackActive.value && !firstPlayer.playWhenReady
                         }
                         awaitVisiblePlayerLabel(download)
+                        assertNull("The completed cancel left an active download action", nodeBounds(cancelDownload))
                     }
                 } finally {
                     release.countDown()

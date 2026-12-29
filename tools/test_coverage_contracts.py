@@ -192,7 +192,7 @@ class FocusedContractTests(unittest.TestCase):
                 _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 self.assertIn((BASE + name, method), selected)
 
-    def test_real_audio_progress_and_transport_contracts_run_on_receiver_profiles(self):
+    def test_real_audio_progress_transport_and_toolbar_contracts_run_on_receiver_profiles(self):
         for profile in ("standard", "compat", "graphics", "latest"):
             with self.subTest(profile=profile):
                 name = "GestureIndicatorContractTest"
@@ -201,6 +201,7 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertEqual({
                     (BASE + name, "audioProgressUpdatesThePlayerOnlyWhenThereIsSeekableMedia"),
                     (BASE + name, "audioMiniPlayerControlsNavigateTheRealPlaylistWithoutOpeningTheRow"),
+                    (BASE + name, "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),
                 }, selected)
 
     def test_android_30_focused_profile_keeps_the_real_form_and_keyboard_contracts(self):
@@ -291,6 +292,18 @@ class FocusedContractTests(unittest.TestCase):
                 _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 self.assertIn((BASE + name, "narrowVideoEntersPictureInPictureAndKeepsThePausedSession"), selected)
                 self.assertIn((BASE + name, "pictureInPictureRoundTripKeepsTheSessionAndReturnsToTheSameActivity"), selected)
+
+    def test_accessible_download_toolbar_and_real_activity_run_in_current_profiles(self):
+        for profile in ("standard", "compat", "graphics", "latest"):
+            with self.subTest(profile=profile):
+                for name, method in (
+                    ("GestureIndicatorContractTest", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),
+                    ("MainActivityLifecycleContractTest", "visiblePlayerDownloadStartsAndCancelsOnlyInTheDownloadEdition"),
+                    ("MainActivityLifecycleContractTest", "videoSpeedSelectorControlsTheRealPlayerAndDoesNotLeakIntoItsReplacement"),
+                ):
+                    prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                    _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                    self.assertIn((BASE + name, method), selected)
 
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),

@@ -86,6 +86,8 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -204,6 +206,12 @@ fun VideoControlsTop(
                 }
             }
             if (showDownload) {
+                val cancelLabel = stringResource(R.string.cd_cancel_download)
+                // The same button cancels an active export. Keep its action
+                // discoverable to accessibility and remote users while the
+                // icon is replaced by either kind of progress indicator.
+                val cancelProgressModifier = Modifier.size(24.dp)
+                    .semantics { contentDescription = cancelLabel }
                 PlayerButton(onClick = onDownloadClick) {
                     when {
                         downloadProgress == null -> Icon(
@@ -213,14 +221,14 @@ fun VideoControlsTop(
                         downloadProgress < 0 -> CircularProgressIndicator(
                             color = Color.White,
                             strokeWidth = 3.dp,
-                            modifier = Modifier.size(24.dp)
+                            modifier = cancelProgressModifier
                         )
                         else -> CircularProgressIndicator(
                             progress = { downloadProgress / 100f },
                             color = Color.White,
                             trackColor = Color.White.copy(alpha = 0.3f),
                             strokeWidth = 3.dp,
-                            modifier = Modifier.size(24.dp)
+                            modifier = cancelProgressModifier
                         )
                     }
                 }

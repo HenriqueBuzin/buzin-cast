@@ -6567,3 +6567,40 @@ Host coverage-tool tests: **150/150**. The latest active Android
 run 52599150081 (`4f33f41`) has not published results yet. Neither
 the new PiP fixture nor the entire four-edition coverage gate has
 been certified on this revision.
+
+### Accessible export cancellation and settled player controls
+
+The focused run 52599150081 (`4f33f41`) published 11 digest-verified
+ledgers: **898/925 passed**, one failed, one incomplete and 25 not
+run. The DEAT/API29 job was cancelled partway through its real AVC
+frame contract (75/101: all 66 receiver tests and nine video tests
+passed); the missing executions are not successes. Normal/API25
+failed to find the active download spinner after the HTTP export
+had actually started. The newer focused run 52603822841 (`758fff8`)
+subsequently passed that download contract and all three of the
+previously failing audio-delay/rebinding checks: Compat/API22
+(18185885475) 105/105, Compat-DEAT/API22 (18185765623) 105/105,
+Normal/API25 (18184429759) 220/221. These three digest-verified
+ledgers account for **430/431 (99.77%)**; the sole failing method
+was the actual playback speed preset. Further jobs remain pending.
+
+Expose the existing localized Cancel download label on both active
+progress indicators, preserving their layout and progress semantics.
+The component contract now tests both active cancel actions and
+absence of unavailable controls; the real activity contract still
+requires the actual HTTP export, exact temporary file and original
+player/session ownership, then cancels by physically touching the
+same toolbar control. DEAT must expose neither action. Select the
+component contract on standard, compat, graphics and latest profiles.
+
+For speed selection, wait for the refreshed accessible leaf and its
+clickable owner's on-screen geometry to remain stable for 350 ms
+before injecting a single real touch. A sliding panel may expose a
+preset before it reaches the final touch coordinates; this hypothesis
+requires Android confirmation. Preserve all actual player, service,
+model, ownership, speed and silence assertions, with additional state
+and screenshot evidence upon failure. No synthetic callbacks or
+retrying failed assertions. Inventory: **987 selected executions
+across twelve jobs**. Host coverage-tool tests: **151/151**.
+The complete 48-metric/28-replay same-revision gate is still required;
+neither focused pass rates nor planned inventory certify coverage.

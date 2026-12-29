@@ -459,6 +459,7 @@ class GestureIndicatorContractTest {
         val title = "Playback toolbar"
         val copyLabel = context.getString(R.string.cd_copy_url)
         val downloadLabel = context.getString(R.string.cd_download)
+        val cancelLabel = context.getString(R.string.cd_cancel_download)
         fun hasControl(label: String) = withNode({ controlLabel(it, label) }) { true } == true
         fun hasProgress() = withNode({ it.className == "android.widget.ProgressBar" }) { true } == true
         scenario.onActivity { target -> target.setContent {
@@ -471,7 +472,9 @@ class GestureIndicatorContractTest {
                 }
             }
         } }
-        await("Toolbar exposed unavailable actions") { textVisible(title) && !hasControl(copyLabel) && !hasControl(downloadLabel) }
+        await("Toolbar exposed unavailable actions") {
+            textVisible(title) && !hasControl(copyLabel) && !hasControl(downloadLabel) && !hasControl(cancelLabel)
+        }
         activateControl(context.getString(R.string.cd_back))
         activateControl(context.getString(R.string.select_playback_speed))
         activateControl("CC")
@@ -487,15 +490,24 @@ class GestureIndicatorContractTest {
         assertEquals(mediaUrl, copied.get()?.text)
         assertEquals(1, download.get())
         instrumentation.runOnMainSync { progress.value = -1 }
-        await("Indeterminate download progress was not shown") { hasProgress() && !hasControl(downloadLabel) }
+        await("Indeterminate download progress was not shown") {
+            hasProgress() && !hasControl(downloadLabel) && hasControl(cancelLabel)
+        }
+        activateControl(cancelLabel)
+        assertEquals("Indeterminate export could not be cancelled through the toolbar", 2, download.get())
         instrumentation.runOnMainSync { progress.value = 60 }
         await("Determinate download progress was not shown") {
-            withNode({ it.className == "android.widget.ProgressBar" }) { node ->
-                android.os.Build.VERSION.SDK_INT == 22 || node.rangeInfo?.current == 0.6f
-            } == true
+            hasControl(cancelLabel) && !hasControl(downloadLabel) &&
+                withNode({ it.className == "android.widget.ProgressBar" }) { node ->
+                    android.os.Build.VERSION.SDK_INT == 22 || node.rangeInfo?.current == 0.6f
+                } == true
         }
+        activateControl(cancelLabel)
+        assertEquals("Determinate export could not be cancelled through the toolbar", 3, download.get())
         instrumentation.runOnMainSync { showDownload.value = false }
-        await("Hidden download still exposed progress") { hasControl(copyLabel) && !hasProgress() }
+        await("Hidden download still exposed progress") {
+            hasControl(copyLabel) && !hasProgress() && !hasControl(cancelLabel) && !hasControl(downloadLabel)
+        }
     }
 
     @Test fun speedSelectorAppliesPresetsAndDismissesInBothOrientations() = activity { scenario ->
