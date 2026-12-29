@@ -714,6 +714,34 @@ class MainScreenStateContractTest {
         }
     }
 
+    // The revised About dialog has a real bounded scrolling body and a
+    // pinned Close button. Discover its exact visible labels via the platform
+    // scroll action, not by accepting offscreen nodes or assuming one layout.
+    @Suppress("DEPRECATION")
+    private fun revealAboutLabel(label: String) {
+        var direction = AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+        fun scroll(node: AccessibilityNodeInfo): Boolean {
+            if (!readCurrent(node)) return false
+            if (node.isVisibleToUser && node.isScrollable && node.performAction(direction)) return true
+            repeat(node.childCount) { index ->
+                val child = node.getChild(index) ?: return@repeat
+                try { if (scroll(child)) return true } finally { child.recycle() }
+            }
+            return false
+        }
+        await("About did not expose $label in its scrollable content") {
+            if (has(label)) return@await true
+            val root = appRoot() ?: return@await false
+            try {
+                if (scroll(root)) SystemClock.sleep(250)
+                else direction = if (direction == AccessibilityNodeInfo.ACTION_SCROLL_FORWARD)
+                    AccessibilityNodeInfo.ACTION_SCROLL_BACKWARD else AccessibilityNodeInfo.ACTION_SCROLL_FORWARD
+                false
+            } finally { root.recycle() }
+        }
+        assertTrue("About label was not actually visible: $label", has(label))
+    }
+
     @Test fun aboutOpensLocalLicensesAndKeepsTheDialogWhenNoBrowserIsInstalled() {
         val shown = mutableStateOf(true)
         val dismissals = AtomicInteger()
@@ -742,24 +770,27 @@ class MainScreenStateContractTest {
             val version = context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
             val aboutVersion = text(R.string.buzin_version, version)
             await("The About dialog did not show the installed version") { has(aboutVersion) }
-            assertTrue(has("© ${Calendar.getInstance().get(Calendar.YEAR)} Buzin Solutions LTDA"))
+            revealAboutLabel("© ${Calendar.getInstance().get(Calendar.YEAR)} Buzin Solutions LTDA")
 
+            revealAboutLabel(text(R.string.buzin_website))
             click(text(R.string.buzin_website))
             await("The website intent was not requested") { links.size == 1 }
+            revealAboutLabel(text(R.string.buzin_source))
             click(text(R.string.buzin_source))
             await("The source intent was not requested") { links.size == 2 }
             assertEquals(listOf(Intent.ACTION_VIEW, Intent.ACTION_VIEW), links.map { it.action })
             assertEquals(listOf("https://buzin.solutions", "https://github.com/HenriqueBuzin/buzin-cast"),
                 links.map { it.dataString })
-            await("About was not visible after the missing-browser message") { has(aboutVersion) }
+            revealAboutLabel(aboutVersion)
             assertEquals("A missing browser dismissed About", 0, dismissals.get())
 
             repeat(2) { index ->
+                revealAboutLabel(text(R.string.buzin_licenses))
                 click(text(R.string.buzin_licenses))
                 await("The license dialog did not open") { has(text(R.string.buzin_back_about)) }
                 if (index == 0) click(text(R.string.buzin_back_about))
                 else instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
-                await("Leaving the license dialog did not restore About") { has(aboutVersion) }
+                revealAboutLabel(aboutVersion)
             }
             click(text(R.string.buzin_close))
             await("Close did not dismiss About") { dismissals.get() == 1 }

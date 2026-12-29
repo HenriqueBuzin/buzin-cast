@@ -74,15 +74,17 @@ class VideoPipelineContractTest {
     @Test fun pipelineLifecycleRealEglAllocationFailuresRetireAndPermitAPixelProducingRetry() {
         // Use the platform EGL allocator and deliberately impossible requests
         // at three successive allocation stages. No synthetic EGL handles.
+        // The invalid attribute enum must be rejected, unlike a huge minimum
+        // channel size which some recent Goldfish drivers silently accept.
         val requests = listOf(
-            EglCore.Request(redSize = Int.MAX_VALUE) to "EGL config",
+            EglCore.Request(redSizeAttribute = 0x7ffffffe) to "EGL config",
             EglCore.Request(contextVersion = 99) to "EGL context",
             EglCore.Request(pbufferWidth = -1) to "EGL pbuffer",
         )
         for ((request, stage) in requests) {
             assertEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
             val failure = assertThrows(IllegalStateException::class.java) { EglCore(request).use {} }
-            assertTrue("Wrong allocation stage: ${failure.message}", failure.message.orEmpty().startsWith(stage))
+            assertTrue("Expected allocation stage $stage, got: ${failure.message}", failure.message.orEmpty().startsWith(stage))
             assertEquals("Failed EGL construction retained a current context", EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
             assertEquals(EGL14.EGL_NO_SURFACE, EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
 
@@ -134,7 +136,7 @@ class VideoPipelineContractTest {
     @Test fun aFailedEglStartupCanBeRetriedWithoutKeepingAnInputSurface() {
         val attempts = AtomicInteger()
         val recovering = VideoPipeline {
-            if (attempts.incrementAndGet() == 1) EglCore(EglCore.Request(redSize = Int.MAX_VALUE))
+            if (attempts.incrementAndGet() == 1) EglCore(EglCore.Request(redSizeAttribute = 0x7ffffffe))
             else EglCore()
         }
         try {

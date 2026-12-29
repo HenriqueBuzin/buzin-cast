@@ -15,6 +15,7 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
         val redSize: Int = 8,
         val contextVersion: Int = 2,
         val pbufferWidth: Int = 1,
+        val redSizeAttribute: Int = EGL14.EGL_RED_SIZE,
     )
 
     constructor() : this(Request())
@@ -35,7 +36,7 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
             val attribs = intArrayOf(
                 EGL14.EGL_RENDERABLE_TYPE, EGL14.EGL_OPENGL_ES2_BIT,
                 EGL14.EGL_SURFACE_TYPE, EGL14.EGL_WINDOW_BIT or EGL14.EGL_PBUFFER_BIT,
-                EGL14.EGL_RED_SIZE, request.redSize, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
+                request.redSizeAttribute, request.redSize, EGL14.EGL_GREEN_SIZE, 8, EGL14.EGL_BLUE_SIZE, 8,
                 EGL14.EGL_NONE
             )
             val configs = arrayOfNulls<EGLConfig>(1)

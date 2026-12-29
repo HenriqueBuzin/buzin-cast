@@ -6070,3 +6070,88 @@ This is a targeted emulator configuration hypothesis, not yet a
 verified fix. API28 must rerun with genuine matching CPU and AVC/GPU
 pixels and the complete same-revision replay gate must still pass.
 The earlier 604/606 diagnostic is not an exact coverage result.
+
+### Full sealed replay audit after appearance integration (2026-12-29)
+
+The API28 transport adjustment was verified by the next focused run
+[52363137548](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52363137548):
+all nine jobs green, including all 32 API28 methods (artifact
+18080388636, SHA-256
+07ad78771be7a0d84116c56336785384b376be543136ed4586dea44c332bee7d).
+All 24 VideoPipeline and seven brand methods passed. The later
+focused run [52380154783](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52380154783)
+at `2208b15` also finished with nine green jobs.
+
+However, the **complete** same-commit run
+[52380154935](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52380154935)
+failed all 28 required replays despite successful compilation and all
+four sealed-input jobs. Downloaded all 28 emulator ZIPs and verified
+their GitHub SHA-256 digests. The strict diagnostic ledger, using the
+actual 611 discovered method identities per replay, classified every
+selected execution with no duplicate or unexpected method identities:
+
+| Edition | Required replays | Passed methods | Selected methods | Failed | Incomplete | Not run |
+|---|---:|---:|---:|---:|---:|---:|
+| Normal | 11 | 6683 | 6721 | 38 | 0 | 0 |
+| DEAT | 11 | 6684 | 6721 | 37 | 0 | 0 |
+| Compat | 3 | 1827 | 1833 | 6 | 0 | 0 |
+| Compat-DEAT | 3 | 1812 | 1833 | 7 | 1 | 13 |
+| **Total** | **28** | **17006** | **17108** | **88** | **1** | **13** |
+
+Zero skips, 99.40% of selected method executions passed. This is **not**
+a coverage percentage. All four SHA-256-verified report artifacts
+(18097891042 Normal, 18098255645 DEAT, 18097416848 Compat and
+18095814466 Compat-DEAT) contain empty completed-API arrays and
+`target_met=false`. No exact current-revision metrics can be certified;
+none of the 28 sealed replays is accepted. Partial method outcomes
+cannot be merged as a passing replay.
+
+The failure ledger exposed five high-frequency issues:
+
+* About (20 failures): the revised UI scrolls its body; the old
+  assertion required the copyright footer immediately after the
+  version appeared. The contract now traverses the **actual** scroll
+  accessibility action and requires each exact visible copyright,
+  version and link label, clicks both external links, verifies their
+  intents and missing-browser behavior, enters and exits the local
+  licenses twice, and dismisses with Close. No text assertion removed.
+* EGL (12 allocation-stage and 8 failed-startup failures): recent
+  Goldfish drivers accepted the huge red-channel minimum that the
+  previous config-allocation contract presumed impossible, while
+  some reported a later failure stage. Both contracts now pass a
+  deliberately invalid EGL config attribute enum to the real
+  eglChooseConfig API. The distinct context and pbuffer failure stages,
+  real successful pixel-producing retry, and resource-retirement
+  assertions remain required. Normal EglCore requests are unchanged.
+* DNS-SD (2 failures on API22): an empty TXT key was admitted by the
+  older NsdServiceInfo implementation. The production registration
+  boundary explicitly rejects that invalid key while registering the
+  subsequent valid service. Existing exact TXT assertions remain.
+* FCast (4 failures): receiving the version frame alone does not
+  establish that readyClient has been published (the receiver assigns
+  it immediately after the frame). The test now requires an actual
+  ping/pong before invoking the player error callbacks, still requiring
+  the first error to match the current FCast owner and the subsequent
+  connection heartbeat.
+* Settings (33 failures on API28, plus four isolated touch
+  failures): trees reported descendants from different scroll positions
+  despite the measured scroll offset. The traversal now refreshes
+  each Android 9 node and clickable/checkable ancestor before making
+  decisions. The real visible/action/focus/preference assertions and
+  time bounds are preserved.
+
+Remaining distinct failures include the Tools Miracast error
+visibility, FCast queue-pressure measurement, narrow-video PiP and
+relay blocked-sender shutdown, plus settings touch/focus cases;
+these need further targeted evidence. The new fixes have not yet been
+compiled or run on Android. The focused selection now explicitly
+includes both About contracts and all four appearance contracts on
+all nine profiles; all 22 settings methods and the Miracast retry
+on API28; the failed EGL allocation stages on API37; the DNS-SD
+regression on both API22 editions; and FCast ownership errors on the
+receiver profiles. The nine profiles select 717 method executions
+(Normal/25 216, Compat/22 97, Compat-DEAT/22 97, Normal/28 61,
+Normal/30 15, Normal/31 63, Normal/32 63, DEAT/32 63, Normal/37 42).
+The host automation suite passes 140/140. All four editions, 28
+mandatory same-revision replays, 48 exact metrics and 100% thresholds
+remain intact.

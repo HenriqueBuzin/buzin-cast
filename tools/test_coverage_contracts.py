@@ -59,7 +59,7 @@ class FocusedContractTests(unittest.TestCase):
                     "fcastIdleListenerAcceptsAfterTimeoutAndReleasesItsPortOnShutdown"), selected)
 
     def test_real_egl_and_device_capability_boundary_methods_stay_in_focused_profiles(self):
-        for profile in ("standard", "graphics"):
+        for profile in ("standard", "graphics", "graphics_legacy", "latest"):
             prefix = next(prefix for name, prefix in PROFILES[profile] if name == "VideoPipelineContractTest")
             _, selected = contract_selection("VideoPipelineContractTest",
                 (SOURCES / "VideoPipelineContractTest.kt").read_text(), prefix)
@@ -92,7 +92,10 @@ class FocusedContractTests(unittest.TestCase):
                 _, selected = contract_selection("MainScreenStateContractTest",
                     (SOURCES / "MainScreenStateContractTest.kt").read_text(), prefix)
                 expected = {(BASE + "MainScreenStateContractTest",
-                    "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput")}
+                    method) for method in (
+                    "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput",
+                    "aboutOpensLocalLicensesAndKeepsTheDialogWhenNoBrowserIsInstalled",
+                    "aboutOnAnOrdinaryScreenShowsTheBuildVersionAndDismissesWithBack")}
                 if profile != "graphics_legacy":
                     expected.update({
                         (BASE + "MainScreenStateContractTest",
@@ -172,6 +175,19 @@ class FocusedContractTests(unittest.TestCase):
             _, selected = contract_selection("BrandLaunchContractTest",
                 (SOURCES / "BrandLaunchContractTest.kt").read_text(), prefix)
             self.assertIn((BASE + "BrandLaunchContractTest", "signalKeepsItsRingsWhenTheReceiverStops"), selected)
+
+    def test_current_appearance_and_full_matrix_regressions_remain_in_diagnostics(self):
+        for profile, suites in PROFILES.items():
+            with self.subTest(profile=profile):
+                self.assertIn(("AppearanceThemeContractTest", None), suites)
+        self.assertIn(("SettingsScreenStateContractTest", None), PROFILES["graphics_legacy"])
+        self.assertIn(("NsdServiceManagerContractTest", "failedRegistrationDoesNotPrevent"), PROFILES["compat"])
+        for profile in ("standard", "compat", "graphics", "latest"):
+            prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ServiceAudioStateContractTest")
+            _, selected = contract_selection("ServiceAudioStateContractTest",
+                (SOURCES / "ServiceAudioStateContractTest.kt").read_text(), prefix)
+            self.assertIn((BASE + "ServiceAudioStateContractTest",
+                           "playbackErrorsOnlyReachTheCurrentFCastOwner"), selected)
 
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),

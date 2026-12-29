@@ -76,7 +76,12 @@ class NsdServiceManager internal constructor(private val backend: Backend) {
             serviceName = s.name
             serviceType = s.type
             port = s.port
-            s.txt.forEach { (k, v) -> setAttribute(k, v) }
+            s.txt.forEach { (k, v) ->
+                // API22's NsdServiceInfo accepts empty TXT keys, while newer
+                // releases reject them. Keep the DNS-SD boundary consistent.
+                require(k.isNotEmpty()) { "DNS-SD TXT key must not be empty" }
+                setAttribute(k, v)
+            }
         }
         val listener = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(info: NsdServiceInfo) {

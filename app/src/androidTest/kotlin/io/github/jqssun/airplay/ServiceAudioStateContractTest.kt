@@ -1363,6 +1363,12 @@ class ServiceAudioStateContractTest {
                 socket.soTimeout = 5_000
                 val input = socket.getInputStream()
                 assertEquals(11, FCastFrame.readFrom(input)?.opcode)
+                // Version is sent immediately before readyClient is published.
+                // A real ping/pong proves the receiver has entered its command
+                // loop before triggering playback callbacks from Android main.
+                FCastFrame(12).writeTo(socket.getOutputStream())
+                assertTrue("FCast did not become ready for playback errors",
+                    generateSequence { FCastFrame.readFrom(input) }.take(12).any { it.opcode == 13 })
                 withLocalVideoFixture { location ->
                     try {
                         main {

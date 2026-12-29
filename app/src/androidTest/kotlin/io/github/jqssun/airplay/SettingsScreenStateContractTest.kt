@@ -136,8 +136,14 @@ class SettingsScreenStateContractTest {
         node.text?.toString()?.lines()?.contains(value) == true || node.contentDescription?.toString() == value ||
             (Build.VERSION.SDK_INT >= 26 && node.hintText?.toString() == value)
 
+    // On Android 9 a freshly queried root can retain descendants from the
+    // preceding scroll position (even when ScrollState is back at zero).
+    private fun readCurrent(node: AccessibilityNodeInfo): Boolean =
+        Build.VERSION.SDK_INT != 28 || node.refresh()
+
     @Suppress("DEPRECATION")
     private fun find(root: AccessibilityNodeInfo, predicate: (AccessibilityNodeInfo) -> Boolean): AccessibilityNodeInfo? {
+        if (!readCurrent(root)) return null
         if (predicate(root)) return AccessibilityNodeInfo.obtain(root)
         repeat(root.childCount) { index -> root.getChild(index)?.let { child ->
             try { find(child, predicate)?.let { return it } } finally { child.recycle() }
@@ -149,6 +155,7 @@ class SettingsScreenStateContractTest {
     private fun texts(): List<String>? = tree { root ->
         val result = mutableListOf<String>()
         fun visit(node: AccessibilityNodeInfo) {
+            if (!readCurrent(node)) return
             if (node.isVisibleToUser) {
                 val range = node.rangeInfo?.let { " range=${it.current}/${it.min}..${it.max}" }.orEmpty()
                 val focused = if (node.isFocused) " focused" else ""
@@ -226,6 +233,7 @@ class SettingsScreenStateContractTest {
         var node = find(root) { it.isVisibleToUser && matches(it, value) } ?: return@tree null
         try {
             repeat(8) {
+                if (!readCurrent(node)) return@tree null
                 if (node.isCheckable) return@tree node.isChecked
                 val parent = node.parent ?: return@tree null
                 node.recycle(); node = parent
@@ -428,6 +436,7 @@ class SettingsScreenStateContractTest {
                 }
                 try {
                     repeat(8) {
+                        if (!readCurrent(node)) return@tree false
                         if (node.isClickable && node.isEnabled) return@tree node.performAction(AccessibilityNodeInfo.ACTION_CLICK)
                         val parent = node.parent ?: return@tree false
                         node.recycle(); node = parent
