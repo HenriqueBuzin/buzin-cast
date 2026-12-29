@@ -72,7 +72,7 @@ PROFILES = {
         ("NativeAudioContractTest", None),
         ("NativeOutputContractTest", None),
         ("ReceiverIntegrationTest", ("castV2KeyManager", "castV2TlsHeartbeat",
-                                     "castV2DeclinesAnUnapprovedSocket", "fcastErrorBackpressure")),
+                                     "castV2DeclinesAnUnapprovedSocket", "castV2TlsRejectsBusyAndInvalidLoads", "fcastErrorBackpressure")),
         ("DecoderSelectorContractTest", None),
         ("ExperienceProfilesContractTest", ("unavailableAndNonVideo", "aMissingOrUnavailableAvc", "implicitProfileUses")),
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),

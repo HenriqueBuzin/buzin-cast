@@ -119,6 +119,15 @@ class FocusedContractTests(unittest.TestCase):
                 self.assertIn((BASE + "MainActivityLifecycleContractTest",
                     "approvalDialogAnswersTheBoundReceiverAndTreatsBackAsDenial"), selected)
 
+    def test_tls_cast_media_recovery_runs_on_both_android_receiver_profiles(self):
+        name = "ReceiverIntegrationTest"
+        method = "castV2TlsRejectsBusyAndInvalidLoadsThenRecoversOnTheSameTransport"
+        for profile in ("standard", "compat", "latest"):
+            with self.subTest(profile=profile):
+                prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                self.assertIn((BASE + name, method), selected)
+
     def test_real_fcast_socket_and_service_ownership_contract_runs_on_all_editions(self):
         name = "ServiceAudioStateContractTest"
         for profile in ("standard", "compat", "graphics", "latest"):

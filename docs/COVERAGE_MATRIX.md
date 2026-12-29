@@ -6219,3 +6219,49 @@ Normal/31 65, Normal/32 65, DEAT/32 65, Normal/37 45
 has been verified locally. The 48 coverage metrics, exact 100%
 thresholds, 28 same-revision sealed replays and full test selection
 remain unchanged.
+
+### Cast V2 TLS recovery and intermediate diagnostic evidence
+
+Diagnostic run [52578360208](https://github.com/HenriqueBuzin/buzin-cast/actions/runs/52578360208)
+on `d273593` has six SHA-256-verified completed artifacts at this
+checkpoint:
+
+| Edition/API | Passed / selected | Artifact | Remaining failure |
+|---|---:|---:|---|
+| Normal/25 | 215/216 | 18169961354 | audio delay slider |
+| Compat/22 | 96/97 | 18169986518 | audio delay slider |
+| Compat-DEAT/22 | 96/97 | 18169279906 | audio delay slider |
+| Normal/28 | 60/61 | 18170951310 | Miracast retry error |
+| Normal/30 | 15/15 | 18169884336 | None |
+| Normal/31 | 63/63 | 18171290805 | None |
+
+These six jobs account for 545/549 (99.27%) focused executions, not
+coverage acceptance; the other three diagnostic jobs were still running.
+All 22 Settings and 24 VideoPipeline methods passed on Normal/API28.
+The remaining four failures correspond to the slider and Miracast
+contracts strengthened in `72862ab`, which still require hosted
+confirmation.
+
+Add a real Cast V2 TLS integration contract that rejects LOAD while
+AirPlay or relay owns the screen, rejects the wrong destination,
+invalid preferred URL (even with a valid alternative content ID),
+embedded credentials, an oversized URL, DRM and unsupported MIME,
+and checks that the recording playback port receives no load or
+control side effect. Reuse the same TLS socket for a valid HTTP
+audio LOAD with a preferred content URL, paused autoplay and explicit
+start time; verify exact request and status metadata. Reject a stale
+media-session STOP, accept SEEK with resume and STOP for the current
+session, require terminal IDLE with zero supported commands, and
+verify a final heartbeat. The Android listener, TLS handshake, framing,
+request processing and reply serialization are real; the playback port
+is a recording fixture, not a media decoder.
+
+Include the test in standard, compatibility and latest focused
+profiles, including both API22 variants. New focused inventory:
+Normal/25 218, Compat/22 101, Compat-DEAT/22 101, Normal/28 61,
+Normal/30 16, Normal/31 65, Normal/32 65, DEAT/32 65, Normal/37 46
+(**738 selected executions**). The host suite passes 143/143.
+Android compilation and execution of this new method still require CI.
+No coverage threshold, exclusion, replay requirement, or release APK
+was changed. The previous partial report is not a substitute for the
+48 exact metrics and 28 accepted same-revision sealed replays.

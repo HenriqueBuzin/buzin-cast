@@ -1728,6 +1728,101 @@ class ReceiverIntegrationTest {
         assertEquals(events + "gain:1.0", playback.events.toList())
     }
 
+    @Test fun castV2TlsRejectsBusyAndInvalidLoadsThenRecoversOnTheSameTransport() = withCastV2 { playback, socket ->
+        val launch = castExchange(socket, "receiver", """{"type":"LAUNCH","requestId":1,"appId":"CC1AD845"}""")
+        val transport = launch.getJSONObject("status").getJSONArray("applications").getJSONObject(0).getString("transportId")
+        val url = "http://example.test/audio.mp3"
+        var requestId = 1
+        fun exchange(type: String, destination: String = transport, configure: JSONObject.() -> Unit = {}): JSONObject {
+            val id = ++requestId
+            val body = JSONObject().put("type", type).put("requestId", id).apply(configure)
+            return castExchange(socket, "media", body.toString(), destination).also {
+                assertEquals(id, it.getInt("requestId"))
+            }
+        }
+        fun media() = JSONObject().put("contentId", "opaque-sender-id").put("contentUrl", url)
+            .put("contentType", "audio/mpeg").put("streamType", "LIVE")
+        fun load(item: JSONObject = media(), destination: String = transport) =
+            exchange("LOAD", destination) {
+                put("media", item)
+                put("currentTime", 12.5)
+                put("autoplay", false)
+            }
+        val initialEvents = playback.events.toList()
+        fun reject(reply: JSONObject) {
+            assertEquals("INVALID_REQUEST", reply.getString("type"))
+            assertEquals("Unsupported command or invalid media", reply.getString("reason"))
+            assertEquals(initialEvents, playback.events.toList())
+            assertTrue("A rejected Cast LOAD reached the playback port", playback.requests.isEmpty())
+        }
+
+        playback.activeConnections = 1
+        playback.mediaOwner = Protocol.AIRPLAY
+        playback.mediaActive = true
+        reject(load())
+        assertEquals(Protocol.AIRPLAY, playback.mediaOwner)
+        assertTrue(playback.mediaActive)
+        assertEquals(0, exchange("GET_STATUS").getJSONArray("status").length())
+
+        playback.activeConnections = 0
+        playback.relayReceiving = true
+        playback.mediaOwner = Protocol.RELAY
+        reject(load())
+        assertEquals(Protocol.RELAY, playback.mediaOwner)
+        assertTrue(playback.mediaActive)
+
+        playback.relayReceiving = false
+        playback.mediaOwner = null
+        playback.mediaActive = false
+        reject(load(destination = "receiver-0"))
+        // An invalid preferred contentUrl must not fall back to a valid
+        // contentId; malformed URLs/DRM are rejected before touching playback.
+        for (invalid in listOf("file:///audio.mp3", "https:///audio.mp3",
+            "https://user:secret@example.test/audio.mp3", "https://example.test/" + "x".repeat(8192))) {
+            reject(load(media().put("contentId", url).put("contentUrl", invalid)))
+        }
+        reject(load(media().put("drm", JSONObject())))
+        reject(load(media().put("contentType", "text/html")))
+        assertEquals(0, exchange("GET_STATUS").getJSONArray("status").length())
+
+        // The identical valid command must now succeed without reconnecting,
+        // and its public status must describe the chosen URL, not opaque ID.
+        playback.playbackInfo = PlaybackInfo(positionMs = 12_500, durationMs = 60_000, playing = false)
+        val accepted = load().getJSONArray("status").getJSONObject(0)
+        val session = accepted.getInt("mediaSessionId")
+        assertEquals(1, session)
+        assertEquals("PAUSED", accepted.getString("playerState"))
+        assertEquals(12.5, accepted.getDouble("currentTime"), 0.001)
+        val description = accepted.getJSONObject("media")
+        assertEquals(url, description.getString("contentId"))
+        assertEquals("audio/mpeg", description.getString("contentType"))
+        assertEquals("LIVE", description.getString("streamType"))
+        assertEquals(60.0, description.getDouble("duration"), 0.001)
+        assertEquals(listOf(MediaRequest(url, Protocol.CAST_V2, 12.5f, "audio/mpeg")), playback.requests.toList())
+        assertEquals(initialEvents + listOf("gain:1.0", "playing:false"), playback.events.toList())
+
+        val acceptedEvents = playback.events.toList()
+        val wrongSession = exchange("STOP") { put("mediaSessionId", session + 1) }
+        assertEquals("INVALID_REQUEST", wrongSession.getString("type"))
+        assertEquals(acceptedEvents, playback.events.toList())
+        assertTrue(playback.mediaActive)
+        assertEquals(session, exchange("GET_STATUS").getJSONArray("status").getJSONObject(0).getInt("mediaSessionId"))
+        exchange("SEEK") {
+            put("mediaSessionId", session)
+            put("currentTime", 24.0)
+            put("resumeState", "PLAYBACK_START")
+        }
+        assertEquals(acceptedEvents + listOf("seek:24.0", "playing:true"), playback.events.toList())
+        val stopped = exchange("STOP") { put("mediaSessionId", session) }.getJSONArray("status").getJSONObject(0)
+        assertEquals(session, stopped.getInt("mediaSessionId"))
+        assertEquals("IDLE", stopped.getString("playerState"))
+        assertEquals(0, stopped.getInt("supportedMediaCommands"))
+        assertFalse(playback.mediaActive)
+        assertEquals(1, playback.requests.size)
+        assertEquals("stop:CAST_V2", playback.events.last())
+        assertEquals("PONG", castExchange(socket, "tp.heartbeat", """{"type":"PING"}""").getString("type"))
+    }
+
     @Test fun castV2DeclinesAnUnapprovedSocketBeforeItsHandshake() {
         val playback = Playback().apply { allowed = false }
         CastV2Receiver(context, playback, "Buzin denied Cast approval test", {}).use { receiver ->
