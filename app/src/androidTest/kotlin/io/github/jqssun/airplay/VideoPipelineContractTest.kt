@@ -72,19 +72,21 @@ class VideoPipelineContractTest {
     }
 
     @Test fun pipelineLifecycleRealEglAllocationFailuresRetireAndPermitAPixelProducingRetry() {
-        // Use the platform EGL allocator and deliberately impossible requests
-        // at three successive allocation stages. No synthetic EGL handles.
-        // The invalid attribute enum must be rejected, unlike a huge minimum
-        // channel size which some recent Goldfish drivers silently accept.
+        // Three actual platform allocation failures, with valid resources
+        // from the preceding stages. A bad config attribute is rejected by
+        // EGL; the standard EGL_NO_DISPLAY sentinel makes context/pbuffer
+        // allocation fail with EGL_BAD_DISPLAY. Do not pass out-of-range
+        // versions to GFXSTREAM: API37 crashes natively while logging 99.
         val requests = listOf(
-            EglCore.Request(redSizeAttribute = 0x7ffffffe) to "EGL config",
-            EglCore.Request(contextVersion = 99) to "EGL context",
-            EglCore.Request(pbufferWidth = -1) to "EGL pbuffer",
+            Triple(EglCore.Request(redSizeAttribute = 0x7ffffffe), "EGL config", null),
+            Triple(EglCore.Request(contextDisplay = EGL14.EGL_NO_DISPLAY), "EGL context", EGL14.EGL_BAD_DISPLAY),
+            Triple(EglCore.Request(pbufferDisplay = EGL14.EGL_NO_DISPLAY), "EGL pbuffer", EGL14.EGL_BAD_DISPLAY),
         )
-        for ((request, stage) in requests) {
+        for ((request, stage, expectedError) in requests) {
             assertEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
             val failure = assertThrows(IllegalStateException::class.java) { EglCore(request).use {} }
             assertTrue("Expected allocation stage $stage, got: ${failure.message}", failure.message.orEmpty().startsWith(stage))
+            if (expectedError != null) assertEquals("$stage: $expectedError", failure.message)
             assertEquals("Failed EGL construction retained a current context", EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())
             assertEquals(EGL14.EGL_NO_SURFACE, EGL14.eglGetCurrentSurface(EGL14.EGL_DRAW))
 

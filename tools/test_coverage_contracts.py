@@ -136,6 +136,15 @@ class FocusedContractTests(unittest.TestCase):
                 _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 self.assertIn((BASE + name, "fcastSocketRejectsOccupiedScreensAndRecoversRealPlayback"), selected)
 
+    def test_bound_service_live_preference_contract_runs_on_all_current_editions(self):
+        name = "ServiceAudioStateContractTest"
+        method = "boundServiceAppliesLiveAudioAndVideoPreferencesAndRestoresThem"
+        for profile in ("standard", "compat", "graphics", "latest"):
+            with self.subTest(profile=profile):
+                prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                self.assertIn((BASE + name, method), selected)
+
     def test_real_audio_progress_and_transport_contracts_run_on_receiver_profiles(self):
         for profile in ("standard", "compat", "graphics", "latest"):
             with self.subTest(profile=profile):

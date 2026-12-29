@@ -54,6 +54,7 @@ import io.github.jqssun.airplay.media.MirrorCapture
 import io.github.jqssun.airplay.media.MirrorRelay
 import io.github.jqssun.airplay.media.PhotoActivity
 import io.github.jqssun.airplay.renderer.AudioRenderer
+import io.github.jqssun.airplay.renderer.AudioConfig
 import io.github.jqssun.airplay.renderer.PlaybackSnapshot
 import io.github.jqssun.airplay.viewmodel.MainViewModel
 import io.leancast.app.Net
@@ -2570,6 +2571,89 @@ class ServiceAudioStateContractTest {
                 instrumentation.waitForIdleSync()
                 main { audio.setStreamVolume(stream, originalIndex, 0) }
             }
+        }
+    }
+
+    @Test fun boundServiceAppliesLiveAudioAndVideoPreferencesAndRestoresThem() {
+        val prefs = context.getSharedPreferences(Prefs.NAME, Context.MODE_PRIVATE)
+        val keys = listOf(Prefs.AUDIO_AUTO_BUFFER, Prefs.AUDIO_CUSHION_MS, Prefs.AUDIO_ADAPTIVE_STEP,
+            Prefs.OBOE_BUFFER_FRAMES, Prefs.FORCE_SW_ALAC, Prefs.FORCE_SW_AAC, Prefs.KEY_PRIORITY,
+            Prefs.LOW_LATENCY, Prefs.BENCHMARK_LOG, Prefs.TV_MARGIN).map { it.key }.toSet()
+        val saved = prefs.all.filterKeys { it in keys }
+        val originalAudio = io.github.jqssun.airplay.service.readAudioConfig(prefs)
+        val originalMargin = Prefs.TV_MARGIN.read(prefs)
+        val renderer = service.videoRenderer
+        val pipeline = requireNotNull(renderer.javaClass.getDeclaredField("pipeline")
+            .apply { isAccessible = true }.get(renderer))
+        val marginField = pipeline.javaClass.getDeclaredField("marginPercent").apply { isAccessible = true }
+
+        fun expect(audio: AudioConfig, margin: Int) {
+            // Observe the actual bound renderers, not a second preference
+            // flow or direct invocations of their configuration methods.
+            await("Live renderer settings did not converge: expected $audio, margin=$margin") {
+                service.audioRenderer.config == audio && marginField.getInt(pipeline) == margin
+            }
+            assertEquals(audio, service.audioRenderer.config)
+            assertEquals(margin, marginField.getInt(pipeline))
+            main {
+                assertSame(renderer, service.videoRenderer)
+                assertEquals(AirPlayService.ServerState.STOPPED, service.serverState.value)
+                assertEquals(0, service.connectionCount.value)
+                assertNull(service.sessionSnapshot())
+            }
+        }
+
+        try {
+            main {
+                assertTrue(prefs.edit()
+                    .putBoolean(Prefs.AUDIO_AUTO_BUFFER.key, false)
+                    .putInt(Prefs.AUDIO_CUSHION_MS.key, 123)
+                    .putInt(Prefs.AUDIO_ADAPTIVE_STEP.key, 0)
+                    .putInt(Prefs.OBOE_BUFFER_FRAMES.key, 256)
+                    .putBoolean(Prefs.FORCE_SW_ALAC.key, false)
+                    .putBoolean(Prefs.FORCE_SW_AAC.key, true)
+                    .putBoolean(Prefs.KEY_PRIORITY.key, false)
+                    .putBoolean(Prefs.LOW_LATENCY.key, true)
+                    .putBoolean(Prefs.BENCHMARK_LOG.key, true)
+                    .putInt(Prefs.TV_MARGIN.key, 7).commit())
+            }
+            expect(AudioConfig(cushionMs = 123, percentilePct = 80, oboeBufferFrames = 256,
+                forceSwAlac = false, forceSwAac = true, realtimePriority = false,
+                lowLatency = true, benchmarkLog = true), 7)
+
+            main {
+                assertTrue(prefs.edit()
+                    .putBoolean(Prefs.AUDIO_AUTO_BUFFER.key, true)
+                    .putInt(Prefs.AUDIO_ADAPTIVE_STEP.key, 4)
+                    .putInt(Prefs.OBOE_BUFFER_FRAMES.key, 0)
+                    .putBoolean(Prefs.FORCE_SW_ALAC.key, true)
+                    .putBoolean(Prefs.FORCE_SW_AAC.key, false)
+                    .putBoolean(Prefs.KEY_PRIORITY.key, true)
+                    .putBoolean(Prefs.LOW_LATENCY.key, false)
+                    .putBoolean(Prefs.BENCHMARK_LOG.key, false)
+                    .putInt(Prefs.TV_MARGIN.key, 0).commit())
+            }
+            // Adaptive mode retains the stored manual value but configures
+            // the real audio renderer with a zero (adaptive) cushion.
+            assertEquals(123, Prefs.AUDIO_CUSHION_MS.read(prefs))
+            expect(AudioConfig(cushionMs = 0, percentilePct = 99, oboeBufferFrames = 0,
+                forceSwAlac = true, forceSwAac = false, realtimePriority = true,
+                lowLatency = false, benchmarkLog = false), 0)
+        } finally {
+            main {
+                val restore = prefs.edit()
+                for (key in keys) {
+                    when (val value = saved[key]) {
+                        null -> restore.remove(key)
+                        is Int -> restore.putInt(key, value)
+                        is Boolean -> restore.putBoolean(key, value)
+                        else -> error("Unexpected original preference type for $key")
+                    }
+                }
+                assertTrue(restore.commit())
+            }
+            assertEquals(saved, prefs.all.filterKeys { it in keys })
+            expect(originalAudio, originalMargin)
         }
     }
 

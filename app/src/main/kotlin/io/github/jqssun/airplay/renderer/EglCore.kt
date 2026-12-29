@@ -13,9 +13,12 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
     // platform EGL allocator instead of substituting a fake context.
     internal class Request(
         val redSize: Int = 8,
-        val contextVersion: Int = 2,
-        val pbufferWidth: Int = 1,
         val redSizeAttribute: Int = EGL14.EGL_RED_SIZE,
+        // An explicit EGL_NO_DISPLAY exercises the platform's real
+        // EGL_BAD_DISPLAY return at the requested allocation stage without
+        // sending a malformed version or dimension into a vendor driver.
+        val contextDisplay: EGLDisplay? = null,
+        val pbufferDisplay: EGLDisplay? = null,
     )
 
     constructor() : this(Request())
@@ -46,12 +49,13 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
             }
             config = configs[0] ?: error("EGL config unavailable")
             context = EGL14.eglCreateContext(
-                display, config, EGL14.EGL_NO_CONTEXT,
-                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, request.contextVersion, EGL14.EGL_NONE), 0
+                request.contextDisplay ?: display, config, EGL14.EGL_NO_CONTEXT,
+                intArrayOf(EGL14.EGL_CONTEXT_CLIENT_VERSION, 2, EGL14.EGL_NONE), 0
             )
             check(context != EGL14.EGL_NO_CONTEXT) { "EGL context: ${EGL14.eglGetError()}" }
             pbuffer = EGL14.eglCreatePbufferSurface(
-                display, config, intArrayOf(EGL14.EGL_WIDTH, request.pbufferWidth, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
+                request.pbufferDisplay ?: display, config,
+                intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
             )
             check(pbuffer != EGL14.EGL_NO_SURFACE) { "EGL pbuffer: ${EGL14.eglGetError()}" }
             check(makeCurrent()) { "EGL make current: ${EGL14.eglGetError()}" }

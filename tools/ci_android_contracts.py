@@ -44,7 +44,7 @@ CONTRACTS = (
     ("NsdServiceManagerContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
                                       "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers",
-                                      "fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner")),
+                                      "fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
 )
 
 
@@ -78,7 +78,7 @@ PROFILES = {
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
         ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated", "recordingPolicyMatchesEdition", "systemMirroringLaunchError")),
-        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner")),
+        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
     ),
     "graphics_legacy": (
         ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
@@ -109,7 +109,7 @@ PROFILES = {
             "videoSpeedSelectorControlsTheRealPlayer", "narrowVideoEntersPictureInPicture")),
         ("ToolsScreenStateContractTest", None),
         ("TvSidebarContractTest", None),
-        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner")),
+        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
     ),
     "latest": (
         ("VideoPipelineContractTest", ("pipelineLifecycleRealEglAllocationFailures",
@@ -122,7 +122,7 @@ PROFILES = {
         ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener", "fcastErrorBackpressure")),
         ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates")),
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
-        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner")),
+        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
     ),
 }
 

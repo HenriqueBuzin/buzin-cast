@@ -6265,3 +6265,56 @@ Android compilation and execution of this new method still require CI.
 No coverage threshold, exclusion, replay requirement, or release APK
 was changed. The previous partial report is not a substitute for the
 48 exact metrics and 28 accepted same-revision sealed replays.
+
+### Completed focused diagnostic and API37 EGL driver crash repair
+
+All nine jobs of diagnostic run 52578360208 (`d273593`) now
+finished. The three additional artifacts were downloaded and their
+published SHA-256 digests verified:
+
+| Edition/API | Passed / selected | Artifact | Result |
+|---|---:|---:|---|
+| Normal/32 | 63/63 | 18170424562 | Pass |
+| DEAT/32 | 63/63 | 18171066893 | Pass |
+| Normal/37 | 41/42 | 18169829914 | EGL allocation method incomplete |
+
+The full focused inventory for that source is **712/717 (99.30%)**:
+four failed methods (three slider and one Miracast), one incomplete
+method, zero skipped and zero not run. Both API32 editions, API31
+and API30 passed their entire selected cohorts. This is not the
+48-metric acceptance report.
+
+Normal/API37 artifact 18169829914 (SHA-256
+`53235d1e9479528e60fd49160030f38c09ee2392c88717b6f2662b53b5658879`)
+shows a native SIGSEGV at address 0x63 (decimal 99) in
+`libEGL_emulation.so!GfxstreamLog` inside `eglCreateContext`, after
+successful completion of both other focused EGL methods. The
+invalid-context-version fixture caused the emulator driver to crash
+while formatting its diagnostic; instrumentation never finished
+that method. Replace it with the standardized EGL_NO_DISPLAY
+sentinel passed to the actual context allocator, and also use that
+sentinel for the pbuffer allocator to avoid malformed driver sizes.
+The real initialized display remains owned by EglCore for cleanup,
+and at the pbuffer failure stage an actual ES2 context has already
+been allocated. Require the exact EGL_BAD_DISPLAY error at both
+stages; preserve the invalid config stage, no-current-context and
+no-current-surface assertions, green pixel readback after every
+failure, and idempotent closure. The ordinary constructor still
+requests ES2 and a 1-by-1 pbuffer. No fake allocation, skipped stage,
+or selected-test reduction.
+
+Also add a real bound-service test that commits two distinct
+preference configurations, waits for the actual audio renderer and
+video pipeline to observe them, verifies all audio configuration
+fields and the exact video margin, checks the stopped service is
+not restarted or given a session, and restores the original persisted
+keys (including absent keys) and live renderer settings. This is
+configuration propagation evidence, not native audio output or a
+pixel viewport test. Select the new method on standard, compatibility,
+graphics and latest receiver profiles. Focused inventory:
+Normal/25 219, Compat/22 102, Compat-DEAT/22 102, Normal/28 61,
+Normal/30 16, Normal/31 66, Normal/32 66, DEAT/32 66, Normal/37 47
+(**745 selected executions**). The host automation suite passes
+144/144. Android build and runtime confirmation of both changes
+remains pending. The exact four-edition coverage criteria and 28
+same-revision sealed replays are unchanged.
