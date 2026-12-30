@@ -6651,3 +6651,91 @@ executions across thirteen jobs**; **152/152 host coverage-tool tests**
 passed. The new focused and sealed workflows still need execution
 on this source revision. All 48 coverage metrics and 28 sealed
 replays remain mandatory.
+
+### 2026-12-30: full same-revision measurements, API29 decoder and calibration recovery
+
+The complete sealed workflow 52620978016 on `736345d` published all
+four coverage report ZIPs (SHA-256 checked against the GitHub artifact
+metadata). **22/28** mandatory sealed API replays were accepted and
+**25/48** metric counters reached exact 100%; no edition passed
+its entire coverage gate. The reported percentages are unions of
+successful, identical-build replays, not extrapolations and not
+certification of the missing APIs.
+
+| Edition | Artifact | APIs accepted | JVM instruction | JVM branch | JVM line | JVM complexity | JVM method | JVM class | Native exact metrics | All exact metrics |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| normal | 18208200762 | 8/11 | 98.1844% | 90.9534% | 99.4155% | 91.3924% | 98.4682% | 100% | 6/6 | 7/12 |
+| deat | 18208375331 | 9/11 | 97.4094% | 90.6662% | 99.2828% | 90.8280% | 97.5648% | 100% | 6/6 | 7/12 |
+| compat | 18208225759 | 2/3 | 98.0812% | 90.5892% | 99.3506% | 91.1557% | 98.5075% | 100% | 3/6 | 4/12 |
+| compat-deat | 18207103448 | 3/3 | 97.4066% | 90.4406% | 99.3372% | 90.8082% | 97.7219% | 100% | 6/6 | 7/12 |
+
+Compat native misses: branches 915/918, lines 1751/1754, regions
+1506/1510; functions, instantiations and MC/DC are exact. The largest
+JVM branch deficits across editions are SettingsScreen, MainScreen and
+AirPlayService. Importantly, SettingsScreen's Android 12-specific
+late-IME dismissal code (lines 779–786 in the measured revision)
+cannot execute on the previous Compat API22/25/37 plan. Make API31
+mandatory for both Compat editions, using the same sealed APK inputs.
+This strengthens the gate to **30 sealed replays**, preserves all 48
+exact metric checks and all previously mandatory APIs, and is verified
+by the host matrix-versus-acceptance-plan test.
+
+All thirteen focused ledgers from 52620977987 (`736345d`) were
+downloaded and digest-verified: **921/1026 passed**, zero failed
+assertions, zero skipped, two incomplete and 103 not run. Ten jobs
+passed completely: Normal/API25 222/222, Normal/API28 65/65,
+Normal/API30 20/20, Normal/API31 70/70, Normal/API32 70/70,
+DEAT/API32 70/70, Normal/API35 63/63, Normal/API37 51/51,
+Compat/API22 106/106, Compat-DEAT/API22 106/106. Both API28
+download recovery and API30 PiP passed their sealed replays as
+well. DEAT/API37 focused job 162854502704 had 51 not run due
+to SDK package Android Emulator download Premature EOF before
+boot. This does not indicate an app assertion failure; its sealed
+API37 replay passed.
+
+Six digest-verified failed sealed replay artifacts:
+
+- Normal/API25 (18199197466), DEAT/API25 (18201452158): full Android
+  instrumentation passed, but the separate real remote calibration
+  scenario failed waiting for saved margin 4. Expose the actual
+  Canvas preview's localized draft margin to accessibility, wait
+  for the current draft after each physical key, require Tools
+  window return and exact persisted value. Preserve cancel and
+  both saturation bounds. Add a real activity accessibility
+  contract for both bounds and save, without changing its artwork.
+  Focused standard/compat also select the entire calibration class.
+- Normal/API29 (18199805199), DEAT/API29 (18203441012): both lost the
+  emulator at the exact fourth AirPlayVideoPlayerContractTest
+  method, playbackCanFinishAndReleaseWithoutObservers. Focused
+  Normal/API29 (18194665680) independently reproduced this at the
+  same method (3 passed, 1 incomplete, 27 not run); focused
+  DEAT/API29 (18193863159) lost the emulator during
+  avcFramesReachTheDisplayWithScheduledAndImmediateRelease
+  (75 passed, 1 incomplete, 25 not run). The recurring AVC path
+  implicates the emulator decoder, not a proven app failure.
+  Disable the host hardware decoder on API29 only, retaining the
+  non-DMA GLES options and real Android software MediaCodec,
+  rendering/pixel assertions, both whole diagnostic classes, and
+  every sealed test. Candidate configuration requires CI replay.
+- Normal/API35 (18201011427): ToolsScreenStateContractTest recorded
+  OK (12 tests), but an ADB offline error prevented checkpoint
+  collection. Later shards passed. Bound retries to reading the
+  same coverage file on an explicit offline transport error;
+  persistent offline, missing or empty bytes still fail. Never
+  repeat instrumentation to fill an absent checkpoint.
+- Compat/API22 (18205303737): seventeen lifecycle methods passed,
+  then launchOnConnectBringsBackTheActivityOnlyForTheFirstSender
+  first failed during service teardown; subsequent tests inherited
+  it and the class timed out. Use regular activity finish rather
+  than task removal for the reordered Android 5.1 activity, still
+  requiring every observed activity destroyed and service lifecycle
+  DESTROYED. Capture service bindings and task state on failure.
+  Root cause is a candidate, not verified. Replay the entire
+  lifecycle class for both focused API22 editions.
+
+New diagnostic inventory: **1101 planned executions / 13 cohorts**.
+Local coverage-tool regression suite: **157/157**. No Android SDK
+runtime is available in this local executor; new Kotlin compilation,
+emulator configuration, and all revised replay/coverage outcomes must
+be verified by GitHub. No changes to the historical APK or Vega OS
+projects, no published APK release, and no coverage exclusions.

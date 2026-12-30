@@ -322,6 +322,18 @@ class FocusedContractTests(unittest.TestCase):
             (SOURCES / "AirPlayVideoPlayerContractTest.kt").read_text())
         self.assertIn((BASE + "AirPlayVideoPlayerContractTest", "playbackCanFinishAndReleaseWithoutObservers"), methods)
 
+    def test_compat_replays_whole_lifecycle_class_and_calibration_is_focused(self):
+        name = "MainActivityLifecycleContractTest"
+        self.assertIn((name, None), PROFILES["compat"])
+        _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text())
+        self.assertIn((BASE + name, "launchOnConnectBringsBackTheActivityOnlyForTheFirstSender"), selected)
+        for profile in ("standard", "compat"):
+            self.assertIn(("CalibrationActivityContractTest", None), PROFILES[profile])
+            _, selected = contract_selection("CalibrationActivityContractTest",
+                (SOURCES / "CalibrationActivityContractTest.kt").read_text())
+            self.assertIn((BASE + "CalibrationActivityContractTest",
+                           "accessibleDraftChangesAtBothBoundsWithoutPersistingUntilCenter"), selected)
+
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),
                                ("@Test fun same() {}\n@Test fun same() {}", None)]:

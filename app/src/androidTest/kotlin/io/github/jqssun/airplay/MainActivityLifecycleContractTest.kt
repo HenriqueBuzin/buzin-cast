@@ -232,7 +232,7 @@ class MainActivityLifecycleContractTest {
         cover = null
     }
 
-    private fun finishActivities() {
+    private fun finishActivities(removeTask: Boolean = true) {
         val observed = mutableSetOf<Activity>()
         await("The lifecycle test's activities were not destroyed") {
             // The receiver may relaunch MainActivity without the test's intent extra.
@@ -243,7 +243,7 @@ class MainActivityLifecycleContractTest {
             // Android 5.1 can keep the last activity in a finishing task bound to
             // the receiver while the launcher is visible. Remove owned task roots.
             open.filterNot(Activity::isFinishing).forEach { activity ->
-                if (activity.isTaskRoot) activity.finishAndRemoveTask() else activity.finish()
+                if (removeTask && activity.isTaskRoot) activity.finishAndRemoveTask() else activity.finish()
             }
             observed.all(Activity::isDestroyed)
         }
@@ -324,7 +324,11 @@ class MainActivityLifecycleContractTest {
             }
         } finally {
             main { repeat(service.connectionCount.value) { service.onConnectionDestroy() } }
-            finishActivities()
+            // Close the reordered activity normally, rather than removing its
+            // task under Android 5.1. The sealed API22 run first retained a
+            // service binding at precisely this relaunch's teardown.
+            // Both paths still require every observed activity to be destroyed.
+            finishActivities(removeTask = Build.VERSION.SDK_INT >= 23)
         }
     }
 
@@ -647,8 +651,22 @@ class MainActivityLifecycleContractTest {
                     context.unbindService(connection)
                     context.stopService(Intent(context, AirPlayService::class.java))
                     bound = false
-                    await("Receiver service did not reach DESTROYED") {
-                        service.lifecycle.currentState == Lifecycle.State.DESTROYED
+                    try {
+                        await("Receiver service did not reach DESTROYED") {
+                            service.lifecycle.currentState == Lifecycle.State.DESTROYED
+                        }
+                    } catch (failure: AssertionError) {
+                        runCatching {
+                            val tasks = shell("dumpsys activity activities").lineSequence()
+                                .filter { it.contains(context.packageName) || it.contains("ResumedActivity") }
+                                .take(60).joinToString("\n")
+                            val bindings = shell("dumpsys activity services ${context.packageName}")
+                                .take(18_000)
+                            android.util.Log.e("LifecycleContract",
+                                "Teardown failed in ${contractName.methodName}; lifecycle=${service.lifecycle.currentState}" +
+                                    "\nTasks:\n$tasks\nServices:\n$bindings")
+                        }.onFailure { failure.addSuppressed(it) }
+                        throw failure
                     }
                 }
             } finally {

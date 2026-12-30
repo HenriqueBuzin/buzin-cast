@@ -172,11 +172,15 @@ jobs:
           - variant: compat
             api: 25
           - variant: compat
+            api: 31
+          - variant: compat
             api: 37
           - variant: compat-deat
             api: 22
           - variant: compat-deat
             api: 25
+          - variant: compat-deat
+            api: 31
           - variant: compat-deat
             api: 37
 
@@ -208,9 +212,10 @@ jobs:
           # SwiftShader GLES path without Vulkan; exact pixel checks remain.
           # API28/29 ranchu can expose invalid native color-buffer handles.
           # Use the non-DMA transfer path; actual rendering/recording stays.
-          # API35/37 goldfish decoder allocation/input can stall or fail;
+          # API29 repeatedly loses the emulator while decoding AVC; API35/37
+          # goldfish decoder allocation/input can stall or fail;
           # exercise the Android platform software decoder on these images.
-          emulator-options: -no-window -gpu ${{ (matrix.api == 31 || matrix.api == 32) && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || (matrix.api == 28 || matrix.api == 29) && '-feature -GLDMA,-GLDMA2,-GLDirectMem' || (matrix.api == 35 || matrix.api == 37) && '-feature -HardwareDecoder' || '' }}
+          emulator-options: -no-window -gpu ${{ (matrix.api == 31 || matrix.api == 32) && 'swiftshader' || 'swiftshader_indirect' }} -noaudio -no-boot-anim -camera-back none ${{ (matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan' || matrix.api == 29 && '-feature -GLDMA,-GLDMA2,-GLDirectMem,-HardwareDecoder' || matrix.api == 28 && '-feature -GLDMA,-GLDMA2,-GLDirectMem' || (matrix.api == 35 || matrix.api == 37) && '-feature -HardwareDecoder' || '' }}
           script: bash tools/ci_replay_android.sh
       - name: Export verified runtime evidence (without duplicate compiled inputs)
         run: python3 tools/ci_coverage.py export --replay build/ci-replay --variant "$VARIANT" --api "$API" --output build/ci-runtime

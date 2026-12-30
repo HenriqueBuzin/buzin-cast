@@ -15,6 +15,7 @@ SOURCES = ROOT / "app/src/androidTest/kotlin/io/github/jqssun/airplay"
 # Full contract classes plus selected real SSDP and Cast V2 regressions from
 # the larger receiver class. The four-edition sealed matrix still runs every test.
 CONTRACTS = (
+    ("CalibrationActivityContractTest", None),
     ("MirrorRelayContractTest", None),
     ("MirrorCaptureContractTest", None),
     ("RelayPlaybackContractTest", None),
@@ -53,8 +54,11 @@ CONTRACTS = (
 PROFILES = {
     "standard": CONTRACTS,
     "compat": (
+        ("CalibrationActivityContractTest", None),
         ("MirrorRelayContractTest", "senderStopsAndReportsBackpressure"),
-        ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "approvalDialogAnswers")),
+        # Replay the entire class: the API22 service binding leak was first
+        # observed after its seventeenth successful method, not in isolation.
+        ("MainActivityLifecycleContractTest", None),
         ("NativeAlacContractTest", None),
         ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
         ("MainScreenStateContractTest", ("senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",

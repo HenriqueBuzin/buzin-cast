@@ -18,7 +18,9 @@ from run_android_coverage import VARIANTS
 from test_emulator import validate_instrumentation_output
 
 MODERN_APIS = (25, 28, 29, 30, 31, 32, 33, 34, 35, 36, 37)
-COMPAT_APIS = (22, 25, 37)
+# API31 exercises the Android 12-specific IME recovery branch also present
+# in the compatibility APKs; 22/25/37 alone cannot cover its true path.
+COMPAT_APIS = (22, 25, 31, 37)
 IDENTITY_FIELDS = (*IDENTITY_KEYS, "source_files_sha256", "compiled_auxiliary_sha256")
 
 

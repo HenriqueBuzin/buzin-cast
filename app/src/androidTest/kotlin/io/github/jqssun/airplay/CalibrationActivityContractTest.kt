@@ -41,15 +41,18 @@ class CalibrationActivityContractTest {
             launch().use { scenario ->
                 scenario.onActivity { activity ->
                     assertTrue("4%" in drawTextWidths(activity, 960))
+                    assertAccessibleMargin(activity, 4)
                     assertFalse(press(activity, KeyEvent.KEYCODE_F1))
                     repeat(3) { assertTrue(press(activity, KeyEvent.KEYCODE_DPAD_RIGHT)) }
                     assertTrue(press(activity, KeyEvent.KEYCODE_DPAD_LEFT))
+                    assertAccessibleMargin(activity, 6)
                 }
                 assertEquals(4, Prefs.TV_MARGIN.read(preferences))
                 scenario.recreate()
                 val destroyed = CountDownLatch(1)
                 scenario.onActivity { activity ->
                     assertTrue("6%" in drawTextWidths(activity, 960))
+                    assertAccessibleMargin(activity, 6)
                     assertEquals(4, Prefs.TV_MARGIN.read(preferences))
                     activity.lifecycle.addObserver(object : DefaultLifecycleObserver {
                         override fun onDestroy(owner: LifecycleOwner) = destroyed.countDown()
@@ -83,6 +86,41 @@ class CalibrationActivityContractTest {
                 }
             }
         }
+    }
+
+    @Test fun accessibleDraftChangesAtBothBoundsWithoutPersistingUntilCenter() {
+        val key = Prefs.TV_MARGIN.key
+        val original = preferences.all[key] as Int?
+        assertTrue(preferences.edit().putInt(key, 2).commit())
+        try {
+            launch().use { scenario ->
+                scenario.onActivity { activity ->
+                    assertAccessibleMargin(activity, 2)
+                    repeat(4) { assertTrue(press(activity, KeyEvent.KEYCODE_DPAD_LEFT)) }
+                    assertAccessibleMargin(activity, 0)
+                    assertEquals(2, Prefs.TV_MARGIN.read(preferences))
+                    repeat(12) { assertTrue(press(activity, KeyEvent.KEYCODE_DPAD_RIGHT)) }
+                    assertAccessibleMargin(activity, 10)
+                    assertEquals(2, Prefs.TV_MARGIN.read(preferences))
+                    assertTrue(press(activity, KeyEvent.KEYCODE_DPAD_CENTER))
+                }
+                assertEquals(10, Prefs.TV_MARGIN.read(preferences))
+            }
+        } finally {
+            val restore = preferences.edit()
+            if (original == null) restore.remove(key) else restore.putInt(key, original)
+            assertTrue(restore.commit())
+        }
+    }
+
+    private fun assertAccessibleMargin(activity: CalibrationActivity, expected: Int) {
+        val preview = activity.findViewById<ViewGroup>(android.R.id.content).getChildAt(0)
+        assertEquals(View.IMPORTANT_FOR_ACCESSIBILITY_YES, preview.importantForAccessibility)
+        val node = preview.createAccessibilityNodeInfo()
+        try {
+            assertEquals("${activity.getString(R.string.setting_tv_margin)}: $expected%",
+                node.contentDescription?.toString())
+        } finally { node.recycle() }
     }
 
     private fun launch(): ActivityScenario<CalibrationActivity> =

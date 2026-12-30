@@ -130,14 +130,14 @@ class CoverageDiagnosticTest(unittest.TestCase):
     def fixture(self, root, *, complete=False):
         merged = root / "merged"
         merged.mkdir()
-        apis = [22, 25, 37] if complete else [22, 37]
+        apis = [22, 25, 31, 37] if complete else [22, 37]
         source = {"source_run_id": 42, "source_sha": "a" * 40, "variant": "compat",
                   "available_apis_at_selection": [22, 37]}
         counters = {"covered": 4, "total": 4}
         summary = {"android_and_jvm": {metric: dict(counters) for metric in JVM},
                    "native": {metric: dict(counters) for metric in NATIVE}, "target_met": True}
-        acceptance = {"variant": "compat", "required_apis": [22, 25, 37], "completed_apis": apis,
-                      "missing_apis": [] if complete else [25], "target_met": complete,
+        acceptance = {"variant": "compat", "required_apis": [22, 25, 31, 37], "completed_apis": apis,
+                      "missing_apis": [] if complete else [25, 31], "target_met": complete,
                       "coverage_gate_exit": 0, "metric_target_met": True}
         provenance = {"variant": "compat", "emulator_apis": apis, "snapshot_count": len(apis)}
         (root / "acceptance.json").write_text(json.dumps(acceptance))
@@ -157,8 +157,8 @@ class CoverageDiagnosticTest(unittest.TestCase):
             source = self.fixture(root)
             result = validate_diagnostic(source, root, 1)
             self.assertIn("Not certified", result)
-            self.assertIn("Verified APIs: 2/3", result)
-            self.assertIn("Missing APIs: 25", result)
+            self.assertIn("Verified APIs: 2/4", result)
+            self.assertIn("Missing APIs: 25, 31", result)
             with self.assertRaisesRegex(ValueError, "strict acceptance exit"):
                 validate_diagnostic(source, root, 0)
 
@@ -166,7 +166,7 @@ class CoverageDiagnosticTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = self.fixture(root, complete=True)
-            self.assertIn("Verified APIs: 3/3", validate_diagnostic(source, root, 0))
+            self.assertIn("Verified APIs: 4/4", validate_diagnostic(source, root, 0))
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             source = self.fixture(root)

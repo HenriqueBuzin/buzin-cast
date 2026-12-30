@@ -1,5 +1,6 @@
 """CI coverage must use identical compiled inputs and complete API evidence."""
 import json
+import re
 import shlex
 import subprocess
 import tempfile
@@ -8,7 +9,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 from ci_coverage import (coverage_job_summary, export_runtime, indexed_snapshot, merge_runtime,
-                         normalize_runtime_evidence, restore_runtime)
+                         normalize_runtime_evidence, restore_runtime, expected_apis)
 from merge_android_coverage import validate_snapshots
 from replay_android_coverage import copy_compiled_snapshot
 from run_android_coverage import coverage_identity, seal_compiled_snapshot, source_identity
@@ -20,7 +21,7 @@ RUNNER = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 
 class CiWorkflowCompilationGateTest(unittest.TestCase):
     def test_legacy_graphics_transport_is_identical_for_diagnostic_and_sealed_replay(self):
         root = Path(__file__).resolve().parents[1] / ".github/workflows"
-        flags = "(matrix.api == 28 || matrix.api == 29) && '-feature -GLDMA,-GLDMA2,-GLDirectMem'"
+        flags = "matrix.api == 28 && '-feature -GLDMA,-GLDMA2,-GLDirectMem'"
         for workflow in ("buzin-build.yml", "buzin-relay-contract.yml"):
             with self.subTest(workflow=workflow):
                 options, = [line for line in (root / workflow).read_text().splitlines()
@@ -28,8 +29,21 @@ class CiWorkflowCompilationGateTest(unittest.TestCase):
                 self.assertIn(flags, options)
                 self.assertIn("(matrix.api == 31 || matrix.api == 32) && '-feature -Vulkan'", options)
                 self.assertIn("(matrix.api == 35 || matrix.api == 37) && '-feature -HardwareDecoder'", options)
-                self.assertEqual(1, options.count("-GLDMA,-GLDMA2,-GLDirectMem"))
+                self.assertIn("matrix.api == 29 && '-feature -GLDMA,-GLDMA2,-GLDirectMem,-HardwareDecoder'", options)
+                self.assertEqual(2, options.count("-GLDMA,-GLDMA2,-GLDirectMem"))
                 self.assertIn("-no-window -gpu", options)
+
+    def test_sealed_workflow_matches_every_required_api_including_compat_android12(self):
+        workflow = (Path(__file__).resolve().parents[1] /
+                    ".github/workflows/buzin-build.yml").read_text()
+        matrix = workflow.split("\n  emulator:\n", 1)[1].split("\n    env:\n", 1)[0]
+        rows = re.findall(r"^          - variant: ([\w-]+)\n            api: (\d+)$", matrix, re.M)
+        required = {(variant, str(api)) for variant in ("normal", "deat", "compat", "compat-deat")
+                    for api in expected_apis(variant)}
+        self.assertEqual(required, set(rows))
+        self.assertEqual(len(required), len(rows))
+        self.assertIn(31, expected_apis("compat"))
+        self.assertIn(31, expected_apis("compat-deat"))
 
     def test_primary_apk_gate_compiles_both_android_test_sources_and_retains_failure_logs(self):
         workflow = (Path(__file__).resolve().parents[1] /
@@ -149,7 +163,7 @@ class CiCoverageTest(unittest.TestCase):
             self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
         status = json.loads((output / "acceptance.json").read_text())
         self.assertEqual([25], status["completed_apis"])
-        self.assertEqual([22, 37], status["missing_apis"])
+        self.assertEqual([22, 31, 37], status["missing_apis"])
         self.assertTrue(status["metric_target_met"])
         self.assertFalse(status["target_met"])
         self.assertEqual(original, {file.name: file.read_bytes() for file in dest.iterdir()})
@@ -197,26 +211,26 @@ class CiCoverageTest(unittest.TestCase):
         with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):
             self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
         status = json.loads((output / "acceptance.json").read_text())
-        self.assertEqual([25, 37], status["missing_apis"])
+        self.assertEqual([25, 31, 37], status["missing_apis"])
         self.assertTrue(status["metric_target_met"])
         self.assertFalse(status["target_met"])
 
     def test_every_api_and_metric_is_mandatory(self):
-        for api in (22, 25, 37):
+        for api in (22, 25, 31, 37):
             self.export(api)
         for result in (0, 1):
             output = self.root / f"report-{result}"
             with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(result)) as run:
                 self.assertEqual(result == 0, merge_runtime(self.sealed, self.evidence, output, "compat"))
             self.assertIn("--require-100", run.call_args.args[0])
-            self.assertEqual(3, run.call_args.args[0].count("--snapshot"))
+            self.assertEqual(4, run.call_args.args[0].count("--snapshot"))
 
     def test_no_report_never_passes(self):
         output = self.root / "report"
         with patch("ci_coverage.subprocess.run") as run:
             self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
             run.assert_not_called()
-        self.assertEqual([22, 25, 37], json.loads((output / "acceptance.json").read_text())["missing_apis"])
+        self.assertEqual([22, 25, 31, 37], json.loads((output / "acceptance.json").read_text())["missing_apis"])
 
     def test_job_summary_does_not_certify_a_partial_perfect_report(self):
         self.export(22)
@@ -225,12 +239,12 @@ class CiCoverageTest(unittest.TestCase):
             self.assertFalse(merge_runtime(self.sealed, self.evidence, output, "compat"))
         result = coverage_job_summary(output, "compat")
         self.assertIn("Not certified", result)
-        self.assertIn("Verified APIs: 1/3 (22)", result)
-        self.assertIn("Missing APIs: 25, 37", result)
+        self.assertIn("Verified APIs: 1/4 (22)", result)
+        self.assertIn("Missing APIs: 25, 31, 37", result)
         self.assertIn("| JVM | BRANCH | 1/1 | 100.0000% |", result)
 
     def test_job_summary_certifies_only_exact_complete_evidence(self):
-        for api in (22, 25, 37):
+        for api in (22, 25, 31, 37):
             self.export(api)
         output = self.root / "report"
         with patch("ci_coverage.subprocess.run", side_effect=self.fake_merge(0)):

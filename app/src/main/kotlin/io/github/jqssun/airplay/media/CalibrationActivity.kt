@@ -55,12 +55,20 @@ class CalibrationActivity : ComponentActivity() {
                 drawHint(context.getString(R.string.calibration_save_hint), 70)
             }
         }
+        preview.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_YES
+        updatePreview()
         setContentView(preview)
+    }
+    // The picture is drawn on a Canvas, so expose its current draft to
+    // TalkBack and other accessibility clients without changing the drawing.
+    private fun updatePreview() {
+        preview.contentDescription = "${getString(R.string.setting_tv_margin)}: $margin%"
+        preview.invalidate()
     }
     override fun onSaveInstanceState(outState: Bundle) { outState.putInt("margin",margin); super.onSaveInstanceState(outState) }
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean = when(keyCode) {
-        KeyEvent.KEYCODE_DPAD_LEFT -> { margin = (margin-1).coerceAtLeast(0); preview.invalidate(); true }
-        KeyEvent.KEYCODE_DPAD_RIGHT -> { margin = (margin+1).coerceAtMost(10); preview.invalidate(); true }
+        KeyEvent.KEYCODE_DPAD_LEFT -> { margin = (margin-1).coerceAtLeast(0); updatePreview(); true }
+        KeyEvent.KEYCODE_DPAD_RIGHT -> { margin = (margin+1).coerceAtMost(10); updatePreview(); true }
         KeyEvent.KEYCODE_DPAD_CENTER, KeyEvent.KEYCODE_ENTER -> { Prefs.TV_MARGIN.write(prefs,margin); finish(); true }
         else -> super.onKeyDown(keyCode,event)
     }

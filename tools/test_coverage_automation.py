@@ -1078,6 +1078,54 @@ class CoverageAutomationTest(unittest.TestCase):
         suite.debug.assert_called_once_with()
         self.assertEqual(call("tv_margin", 3), suite.setting.call_args)
 
+    def test_calibration_keys_wait_for_draft_and_restore_original_setting(self):
+        suite = Suite.__new__(Suite)
+        suite.package = "com.buzincast.tv"
+        for operation in ("start", "activate", "key", "shot", "setting"):
+            setattr(suite, operation, Mock())
+        suite.debug = Mock(return_value={"margin": 3})
+        suite.adb = Mock()
+        observed = []
+        suite.wait = Mock(side_effect=lambda predicate, message, *args, **kwargs: observed.append(message))
+        suite.calibration()
+        drafts = [message for message in observed if "draft margin" in message]
+        expected = [2, 3, 4, 4, 3, 4] + [max(0, 4-i) for i in range(1, 16)] + [0] + [min(10, i) for i in range(1, 16)]
+        self.assertEqual([f"Calibration preview did not show draft margin {value}%" for value in expected], drafts)
+        self.assertEqual(4, observed.count("Calibration did not return to Tools"))
+        self.assertEqual([call("tv_margin", "2"), call("tv_margin", 3)], suite.setting.call_args_list)
+
+    @patch("test_emulator.time.sleep")
+    def test_instrumentation_checkpoint_retries_only_reading_same_bytes_after_offline(self, sleep):
+        with TemporaryDirectory() as directory:
+            suite = Suite.__new__(Suite)
+            suite.package = "com.buzincast.tv"
+            suite.out = Path(directory)
+            suite.checkpoint = 4
+            suite.adb = Mock(side_effect=[b"android-five", RuntimeError("ADB failed: error: device offline\n"), b"native-five"])
+            suite.instrumentation_checkpoint()
+            self.assertEqual(5, suite.checkpoint)
+            self.assertEqual(b"android-five", (suite.out / "coverage/5-android.ec").read_bytes())
+            self.assertEqual(b"native-five", (suite.out / "coverage/5-native.profraw").read_bytes())
+            self.assertEqual(suite.adb.call_args_list[1], suite.adb.call_args_list[2])
+            self.assertTrue(all(c.args[:4] == ("exec-out", "run-as", suite.package, "cat")
+                                for c in suite.adb.call_args_list))
+            sleep.assert_called_once_with(2)
+
+    @patch("test_emulator.time.sleep")
+    def test_instrumentation_checkpoint_fails_if_offline_persists_or_data_is_missing(self, sleep):
+        for failure, calls in [(RuntimeError("ADB failed: error: device offline"), 5),
+                               (RuntimeError("ADB failed: file not found"), 1), (b"", 1)]:
+            with self.subTest(failure=failure), TemporaryDirectory() as directory:
+                suite = Suite.__new__(Suite)
+                suite.package = "com.buzincast.tv"
+                suite.out = Path(directory)
+                suite.checkpoint = 0
+                suite.adb = Mock(side_effect=[failure] * calls)
+                with self.assertRaises((RuntimeError, AssertionError)):
+                    suite.instrumentation_checkpoint()
+                self.assertEqual(calls, suite.adb.call_count)
+                self.assertFalse((suite.out / "coverage/1-android.ec").exists())
+
     def test_archived_source_changes_cannot_keep_a_valid_compilation_fingerprint(self):
         with TemporaryDirectory(prefix="coverage-source-fingerprint-") as directory:
             snapshot = Path(directory)/"original"

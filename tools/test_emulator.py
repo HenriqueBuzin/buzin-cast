@@ -660,20 +660,36 @@ class Suite:
     def calibration(self):
         self.start("tools")
         original=self.debug()["margin"]
-        def open_preview():
+        def draft(value):
+            # Window focus can precede the first drawn calibration frame on
+            # API25. Read the public accessibility state, not a debug override
+            # or the persisted preference, before sending the next real key.
+            suffix = f": {value}%"
+            self.wait(lambda: any(n.get("package") == self.package and
+                                  n.get("content-desc", "").endswith(suffix)
+                                  for n in self.ui().iter()),
+                      f"Calibration preview did not show draft margin {value}%")
+        def open_preview(value):
             self.activate("Calibrate picture", "Calibrar imagem", "Bild kalibrieren")
-            self.wait(lambda: re.search(r"mCurrentFocus=.*CalibrationActivity",self.adb("shell","dumpsys","window")),"Calibration did not open")
+            self.wait(lambda: re.search(r"mCurrentFocus=.*CalibrationActivity",
+                                       self.adb("shell","dumpsys","window")), "Calibration did not open")
+            draft(value)
+        def adjust(key, value):
+            self.key(key)
+            draft(value)
         def saved(value):
+            self.wait(lambda: re.search(r"mCurrentFocus=.*DebugTvPreviewActivity",
+                                       self.adb("shell","dumpsys","window")), "Calibration did not return to Tools")
             self.wait(lambda:self.debug().get("margin")==value,"Calibration did not save margin: "+str(value))
         try:
             self.setting("tv_margin","2")
-            open_preview(); self.key(22); self.key(22); self.key(23); saved(4)
-            open_preview(); self.key(21); self.key(4); saved(4)
-            open_preview()
-            for _ in range(15): self.key(21)
+            open_preview(2); adjust(22, 3); adjust(22, 4); self.key(23); saved(4)
+            open_preview(4); adjust(21, 3); self.key(4); saved(4)
+            open_preview(4)
+            for i in range(1, 16): adjust(21, max(0, 4-i))
             self.key(23); saved(0)
-            open_preview()
-            for _ in range(15): self.key(22)
+            open_preview(0)
+            for i in range(1, 16): adjust(22, min(10, i))
             self.shot("calibration-upper-bound")
             self.key(23); saved(10)
         finally:
@@ -945,7 +961,21 @@ class Suite:
         for filename in ("android.ec", "native.profraw"):
             target=self.out/"coverage"/f"{self.checkpoint}-{filename}"
             target.parent.mkdir(parents=True,exist_ok=True)
-            target.write_bytes(self.adb("exec-out","run-as",self.package,"cat","files/coverage/"+filename,binary=True))
+            # A complete runner transcript can precede a brief ADB outage
+            # (API35). Retry only reading the exact immutable checkpoint;
+            # never re-run the class or regenerate a coverage file.
+            for attempt in range(5):
+                try:
+                    data = self.adb("exec-out", "run-as", self.package, "cat",
+                                    "files/coverage/"+filename, binary=True)
+                    break
+                except RuntimeError as failure:
+                    if attempt == 4 or not re.fullmatch(
+                            r"ADB failed: (?:error: |adb: )?device offline\s*", str(failure)):
+                        raise
+                    time.sleep(2)
+            assert data, f"Empty instrumentation checkpoint: {filename}"
+            target.write_bytes(data)
 
     def instrumentation(self, api=None):
         self.install_apk(self.args.test_apk)
