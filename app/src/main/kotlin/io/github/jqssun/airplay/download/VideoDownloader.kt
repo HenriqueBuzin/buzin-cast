@@ -29,9 +29,10 @@ import kotlinx.coroutines.flow.asStateFlow
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class VideoDownloader internal constructor(
     private val context: Context,
+    private val cancelTransformer: (Transformer) -> Unit = { it.cancel() },
     private val newTransformerBuilder: () -> Transformer.Builder,
 ) {
-    constructor(context: Context) : this(context, { Transformer.Builder(context) })
+    constructor(context: Context) : this(context, newTransformerBuilder = { Transformer.Builder(context) })
 
     private val mainHandler = Handler(Looper.getMainLooper())
     private var transformer: Transformer? = null
@@ -95,7 +96,7 @@ class VideoDownloader internal constructor(
         val t = transformer
         _reset()
         try {
-            t?.cancel()
+            if (t != null) cancelTransformer(t)
         } catch (failure: Exception) {
             Log.w(TAG, "export cancellation failed", failure)
         } finally {

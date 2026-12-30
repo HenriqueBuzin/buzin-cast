@@ -305,6 +305,123 @@ class DlnaControlBoundaryContractTest {
         }
     }
 
+    @Test fun controlListenerRetiresItsRealPortWhenAcceptorAllocationOrStartFails() {
+        for (failAllocation in listOf(true, false)) {
+            val listener = ServerSocket()
+            val events = SubscriptionRegistry()
+            val failure = IllegalStateException(if (failAllocation) "Thread allocation rejected" else "Thread start rejected")
+            val factoryCalls = AtomicInteger()
+            var boundPort = 0
+            val server = ControlServer(
+                port = 0, descriptionProvider = ::description,
+                router = SoapRouter(CastSession(TestPlayer())), events = events,
+                eventBody = { "" }, serverToken = "BuzinCast-Test", authorize = { true },
+                serverFactory = { listener },
+                acceptThreadFactory = { action ->
+                    factoryCalls.incrementAndGet()
+                    assertTrue("The real socket must be bound before creating its acceptor", listener.isBound)
+                    boundPort = listener.localPort
+                    if (failAllocation) throw failure
+                    object : Thread(action, "rejected-control-acceptor") {
+                        override fun start() { throw failure }
+                    }
+                },
+            )
+            try {
+                assertSame("Acceptor failure must propagate to the owner", failure,
+                    assertThrows(IllegalStateException::class.java) { server.start() })
+                assertTrue(boundPort > 0)
+                assertTrue("The failed acceptor leaked its real listener", listener.isClosed)
+                assertEquals(0, server.boundPort)
+                ServerSocket().use { successor ->
+                    successor.reuseAddress = true
+                    successor.bind(InetSocketAddress(boundPort))
+                    assertEquals(boundPort, successor.localPort)
+                }
+                // The retired worker pool is single-use. A healthy new server,
+                // not an attempted resurrection, can serve real HTTP.
+                server.start()
+                assertEquals(1, factoryCalls.get())
+                assertEquals(0, server.boundPort)
+                withServer { replacement, _ -> assertDescriptionAvailable(replacement) }
+            } finally {
+                server.stop()
+                listener.close()
+                events.shutdown()
+            }
+        }
+    }
+
+    @Test fun stopIsBoundedAndPreservesCallerInterruptWhileARealAcceptedPeerIsStillRetiring() {
+        for (interruptCaller in listOf(false, true)) {
+            val accepted = CountDownLatch(1)
+            val releaseAccept = CountDownLatch(1)
+            val stopperReturned = CountDownLatch(1)
+            val returnedInterrupted = AtomicReference<Boolean>()
+            val stopperFailure = AtomicReference<Throwable?>()
+            val requests = AtomicInteger()
+            val listener = object : ServerSocket() {
+                override fun accept(): Socket {
+                    val peer = super.accept()
+                    try {
+                        accepted.countDown()
+                        check(releaseAccept.await(10, TimeUnit.SECONDS))
+                        return peer
+                    } catch (failure: Throwable) {
+                        peer.close()
+                        throw failure
+                    }
+                }
+            }
+            val events = SubscriptionRegistry()
+            lateinit var acceptor: Thread
+            val server = ControlServer(0, { requests.incrementAndGet(); description() },
+                SoapRouter(CastSession(TestPlayer())), events, { "" }, "BuzinCast-Test", { true },
+                { listener }, { task -> Thread(task, "held-control-acceptor").also { acceptor = it } })
+            val stopper = Thread {
+                try {
+                    if (interruptCaller) Thread.currentThread().interrupt()
+                    server.stop()
+                    returnedInterrupted.set(Thread.currentThread().isInterrupted)
+                } catch (failure: Throwable) {
+                    stopperFailure.set(failure)
+                } finally {
+                    stopperReturned.countDown()
+                }
+            }
+            try {
+                server.start()
+                Socket("127.0.0.1", server.boundPort).use { peer ->
+                    peer.soTimeout = 5_000
+                    assertTrue(accepted.await(5, TimeUnit.SECONDS))
+                    stopper.start()
+                    // Hold the real accept() result while stop attempts the
+                    // bounded join, ensuring both the timeout and interruption
+                    // paths are exercised without fabricating HTTP results.
+                    assertTrue("Stop did not return while the acceptor was held",
+                        stopperReturned.await(5, TimeUnit.SECONDS))
+                    assertNull(stopperFailure.get())
+                    assertEquals(interruptCaller, returnedInterrupted.get())
+                    assertTrue(listener.isClosed)
+                    assertEquals(0, server.boundPort)
+                    assertTrue("The fixture did not hold the actual acceptor", acceptor.isAlive)
+                    releaseAccept.countDown()
+                    acceptor.join(5_000)
+                    assertFalse("The accepted peer survived release", acceptor.isAlive)
+                    try { assertEquals(-1, peer.getInputStream().read()) }
+                    catch (_: SocketException) { /* OS reset also confirms the connection retired. */ }
+                    assertEquals(0, requests.get())
+                }
+            } finally {
+                releaseAccept.countDown()
+                stopper.join(5_000)
+                server.stop()
+                listener.close()
+                events.shutdown()
+            }
+        }
+    }
+
     @Test fun stopRacingAnAcceptedSocketClosesItBeforeAnyRequestCanRun() {
         val accepted = CountDownLatch(1)
         val releaseAccept = CountDownLatch(1)

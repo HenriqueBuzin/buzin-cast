@@ -39,6 +39,9 @@ class ControlServer internal constructor(
     private val serverToken: String,
     private val authorize: (String) -> Boolean,
     private val serverFactory: () -> ServerSocket,
+    private val acceptThreadFactory: (Runnable) -> Thread = { action ->
+        Thread(action, "leancast-http").apply { isDaemon = true }
+    },
 ) {
     constructor(
         port: Int,
@@ -76,7 +79,7 @@ class ControlServer internal constructor(
         boundPort = bound.localPort
         running = true
         try {
-            val thread = Thread({ acceptLoop(bound) }, "leancast-http").apply { isDaemon = true }
+            val thread = acceptThreadFactory(Runnable { acceptLoop(bound) })
             acceptThread = thread
             thread.start()
         } catch (failure: Throwable) {

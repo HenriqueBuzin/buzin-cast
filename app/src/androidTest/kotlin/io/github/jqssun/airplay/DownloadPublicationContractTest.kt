@@ -437,6 +437,48 @@ class DownloadPublicationContractTest {
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun failedCancellationStillDeletesTheActualExportAndAllowsANewHttpRequest() {
+        val cancelled = AtomicInteger()
+        val fixture = fixture(createDownloader = { wrapped ->
+            VideoDownloader(wrapped, cancelTransformer = { transformer ->
+                // Retire the actual Media3 exporter before injecting an
+                // exception at its cancellation boundary, so the test never
+                // leaves a live media worker behind.
+                transformer.cancel()
+                if (cancelled.incrementAndGet() == 1) throw IllegalStateException("Cancellation boundary failed")
+            }) { Transformer.Builder(wrapped) }
+        })
+        val download = fixture.downloader
+        for (attempt in 1..2) {
+            ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { server ->
+                server.soTimeout = 10_000
+                download.start("http://127.0.0.1:${server.localPort}/cancel-$attempt.mp4")
+                try {
+                    server.accept().use { source ->
+                        source.soTimeout = 10_000
+                        val request = source.getInputStream().bufferedReader(Charsets.US_ASCII).readLine()
+                        assertTrue("Expected the real export request for attempt $attempt",
+                            request.startsWith("GET /cancel-$attempt.mp4 "))
+                        val export = temporaryExports(fixture).single()
+                        assertTrue(export.isFile)
+                        assertEquals(-1, download.progress.value)
+                        download.cancel()
+                        instrumentation.waitForIdleSync()
+                        assertEquals(attempt, cancelled.get())
+                        assertNull("Cancellation did not reset progress", download.progress.value)
+                        assertFalse("Cancellation left the original export", export.exists())
+                        assertTrue(temporaryExports(fixture).isEmpty())
+                        assertTrue("Cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+                    }
+                } finally {
+                    download.cancel()
+                    instrumentation.waitForIdleSync()
+                }
+            }
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
     @Test fun measurableExportProgressUpdatesTheDownloaderUntilCancellation() {
         val started = CountDownLatch(1)
         val released = CountDownLatch(1)

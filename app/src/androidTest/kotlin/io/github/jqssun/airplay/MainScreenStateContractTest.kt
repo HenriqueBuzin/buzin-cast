@@ -33,7 +33,10 @@ import androidx.activity.result.ActivityResultRegistryOwner
 import androidx.activity.result.contract.ActivityResultContract
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.width
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -42,6 +45,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityOptionsCompat
 import androidx.core.content.FileProvider
 import androidx.lifecycle.ViewModelStore
@@ -55,6 +59,7 @@ import io.github.jqssun.airplay.service.AirPlayService.ServerState
 import io.github.jqssun.airplay.ui.MainScreen
 import io.github.jqssun.airplay.ui.VolumeSlider
 import io.github.jqssun.airplay.ui.BuzinAbout
+import io.github.jqssun.airplay.ui.BuzinWelcome
 import io.github.jqssun.airplay.ui.formatVideoTime
 import io.github.jqssun.airplay.ui.isTvDevice
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
@@ -868,6 +873,59 @@ class MainScreenStateContractTest {
         }
     }
 
+    @Test fun compactWelcomeHeaderStacksThenRealignsWithTheRunningReceiver() = withBoundReceiver { receiver ->
+        val width = mutableStateOf(360.dp)
+        val brand = text(R.string.app_name)
+        val stopped = text(R.string.stopped_label)
+        val ready = text(R.string.buzin_ready)
+        fun headerBounds(status: String, compact: Boolean): Boolean {
+            val nodes = snapshot() ?: return false
+            val identity = nodes.firstOrNull { it.text == brand }?.bounds ?: return false
+            val indicator = nodes.firstOrNull { it.text == status }?.bounds ?: return false
+            if (identity.isEmpty || indicator.isEmpty || Rect.intersects(identity, indicator)) return false
+            return if (compact) indicator.top >= identity.bottom
+                else identity.right <= indicator.left && kotlin.math.abs(identity.centerY() - indicator.centerY()) <=
+                    maxOf(identity.height(), indicator.height()) / 2
+        }
+        assertEquals(ServerState.STOPPED, receiver.serverState.value)
+        try {
+            ActivityScenario.launch<DebugTvPreviewActivity>(Intent(context, DebugTvPreviewActivity::class.java)
+                .putExtra("screen", "contract_host").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)).use { scenario ->
+                scenario.onActivity { activity ->
+                    activity.setContent {
+                        AirPlayTheme {
+                            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
+                                Box(Modifier.width(width.value).fillMaxHeight()) {
+                                    val running = receiver.serverState.collectAsState().value == ServerState.RUNNING
+                                    BuzinWelcome("Compact contract receiver", running)
+                                }
+                            }
+                        }
+                    }
+                }
+                await("Compact stopped welcome did not stack its brand above the status") {
+                    headerBounds(stopped, compact = true) && !has(ready)
+                }
+                main { receiver.startServer() }
+                await("The compact welcome did not reflect the real running receiver") {
+                    receiver.serverState.value == ServerState.RUNNING &&
+                        headerBounds(ready, compact = true) && !has(stopped)
+                }
+                main { width.value = 720.dp }
+                await("Wide welcome did not realign the running status next to the brand") {
+                    headerBounds(ready, compact = false)
+                }
+                main { receiver.stopServer() }
+                await("Wide welcome did not show the stopped receiver") {
+                    receiver.serverState.value == ServerState.STOPPED &&
+                        headerBounds(stopped, compact = false) && !has(ready)
+                }
+            }
+        } finally {
+            main { if (receiver.serverState.value != ServerState.STOPPED) receiver.stopServer() }
+        }
+    }
+
     @Test fun televisionWelcomeStartsAndStopsTheBoundReceiver() = withBoundReceiver { receiver ->
         val start = text(R.string.btn_start)
         val stop = text(R.string.btn_stop)
@@ -1078,6 +1136,42 @@ class MainScreenStateContractTest {
         }
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("Back did not restore the overview") { control(overview, selected = true) }
+    }
+
+    @Test fun fullscreenMirrorShowsLiveDebugMeasurementsOnlyWhileEnabled() = screen(allowVideo = true) {
+        val codec = "H264 fullscreen contract"
+        val resolution = "640x360"
+        val video = text(R.string.debug_video, codec, resolution)
+        val clients = text(R.string.debug_clients, 1)
+        val overview = text(R.string.tab_overview)
+        main {
+            model.set(Prefs.AUTO_FULLSCREEN, true)
+            model.set(Prefs.DEBUG_ENABLED, true)
+            state("_serverState", ServerState.RUNNING)
+            state("_connectionCount", 1)
+            state("_videoResolution", resolution)
+            state("_debugInfo", DebugInfo(videoCodec = codec, videoRes = resolution,
+                videoFps = 30, videoBitrate = 1_500_000, connections = 1))
+            state("_mirroringActive", true)
+        }
+        await("Mirroring fullscreen did not expose the current debug measurements") {
+            surfaces.get() > 0 && !has(overview) && has(video) && has(clients)
+        }
+        main { state("_debugInfo", DebugInfo(videoCodec = codec, videoRes = resolution,
+            videoFps = 24, videoBitrate = 750_000, connections = 2)) }
+        val updated = text(R.string.debug_fps_bitrate, 24, "750 Kbps")
+        await("Fullscreen debug overlay did not observe new receiver statistics") {
+            has(updated) && has(text(R.string.debug_clients, 2)) && !has(clients)
+        }
+        main { model.set(Prefs.DEBUG_ENABLED, false) }
+        await("Disabling diagnostics did not remove fullscreen measurements") {
+            val nodes = snapshot(requireText = false) ?: return@await false
+            nodes.none { it.text == video || it.text == updated ||
+                it.text == text(R.string.debug_clients, 2) || it.text == overview }
+        }
+        assertTrue("Removing diagnostics removed the real video surface", surfaces.get() > 0)
+        instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
+        await("Back did not restore the overview after disabling debug") { control(overview, selected = true) }
     }
 
     @Test fun remoteCenterRevealsHiddenLockedControlsBeforeUnlocking() = screen(allowVideo = true) {

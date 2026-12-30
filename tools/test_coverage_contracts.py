@@ -93,6 +93,8 @@ class FocusedContractTests(unittest.TestCase):
                     (SOURCES / "MainScreenStateContractTest.kt").read_text(), prefix)
                 expected = {(BASE + "MainScreenStateContractTest",
                     method) for method in (
+                    "compactWelcomeHeaderStacksThenRealignsWithTheRunningReceiver",
+                    "fullscreenMirrorShowsLiveDebugMeasurementsOnlyWhileEnabled",
                     "senderVolumeFinishesCancelledGestureAndRejectsDisabledInput",
                     "aboutOpensLocalLicensesAndKeepsTheDialogWhenNoBrowserIsInstalled",
                     "aboutOnAnOrdinaryScreenShowsTheBuildVersionAndDismissesWithBack")}
@@ -333,6 +335,20 @@ class FocusedContractTests(unittest.TestCase):
                 (SOURCES / "CalibrationActivityContractTest.kt").read_text())
             self.assertIn((BASE + "CalibrationActivityContractTest",
                            "accessibleDraftChangesAtBothBoundsWithoutPersistingUntilCenter"), selected)
+
+    def test_real_missing_lines_from_all_four_editions_are_selected(self):
+        for profile in ("standard", "compat", "graphics", "latest"):
+            for name, method in (
+                ("DlnaControlBoundaryContractTest", "controlListenerRetiresItsRealPortWhenAcceptorAllocationOrStartFails"),
+                ("DlnaControlBoundaryContractTest", "stopIsBoundedAndPreservesCallerInterruptWhileARealAcceptedPeerIsStillRetiring"),
+                ("DownloadPublicationContractTest", "failedCancellationStillDeletesTheActualExportAndAllowsANewHttpRequest"),
+                ("MainScreenStateContractTest", "compactWelcomeHeaderStacksThenRealignsWithTheRunningReceiver"),
+                ("MainScreenStateContractTest", "fullscreenMirrorShowsLiveDebugMeasurementsOnlyWhileEnabled"),
+            ):
+                with self.subTest(profile=profile, method=method):
+                    prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
+                    _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                    self.assertIn((BASE + name, method), selected)
 
     def test_selection_rejects_empty_or_duplicate_source(self):
         for source, prefix in [("", None), ("@Test fun other() {}", "dlnaSsdp"),

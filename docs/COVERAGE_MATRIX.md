@@ -6739,3 +6739,54 @@ runtime is available in this local executor; new Kotlin compilation,
 emulator configuration, and all revised replay/coverage outcomes must
 be verified by GitHub. No changes to the historical APK or Vega OS
 projects, no published APK release, and no coverage exclusions.
+
+### Target uncovered source lines shared by every published APK
+
+The latest available exact counters remain those measured on
+`736345d` (52620978016, 25/48 exact metrics). Workflow 52825611415
+and focused workflow 52825611569 for `8cc223c` have not yet published
+new artifacts. Do not carry forward a passing percentage for a newer
+revision without its own verified artifacts.
+
+To move beyond infrastructure and fixture recovery, compare the
+JaCoCo XML line records from all four digest-verified reports
+(18208200762, 18208375331, 18208225759, 18207103448). The intersection
+of completely uncovered source lines identifies actual common
+deficits, not just the largest percentages:
+
+* BuzinWelcome.kt lines 146–149: the compact header never rendered
+  in any edition. Render the actual welcome at a 360dp constraint,
+  verify real visible non-overlapping vertically stacked brand/status
+  bounds, start the bound receiver and require the running status,
+  expand to 720dp and require horizontal alignment, then stop the
+  same receiver. No accessibility-only replacement UI.
+* MainScreen.kt line 928: toggle the real fullscreen mirroring debug
+  overlay, check exact displayed codec/resolution, updated FPS,
+  bitrate and client count, remove diagnostics and preserve the
+  video surface, then use Back to return to the overview.
+* ControlServer.kt lines 82–84 and 109–110: exercise real socket
+  ownership when acceptor creation or Thread.start fails, require
+  exception propagation, closure, independent same-port rebind,
+  single-use worker retirement and a new successful HTTP server.
+  In a second contract hold a real accepted TCP peer across stop,
+  exercise bounded join expiry and caller interruption separately,
+  verify preservation of the interrupt flag and real peer closure.
+  The injectable thread factory defaults to the existing production
+  daemon Thread; no listener or HTTP success is fabricated.
+* VideoDownloader.kt lines 99–100: hold an actual HTTP export,
+  invoke real Media3 cancellation and inject a post-cancel exception
+  at that dependency boundary. Require exact temporary-file deletion,
+  reset progress, no publication, then another independent actual HTTP
+  export and clean cancellation. The production cancellation function
+  is the existing Transformer.cancel call; no extra catch suppression
+  or acceptance of failed export is added.
+
+These five new Android contract methods remain part of the complete
+sealed suite. Select all of them in standard, compat, graphics and
+latest (including both DEAT editions), and select the two visual
+contracts in the other cohorts. Diagnostic inventory:
+**1151 planned executions / 13 cohorts**. The host coverage automation
+suite passes **158/158**. Android compilation and runtime evidence
+are pending: this executor has no local Android SDK. Nothing here
+changes the coverage scope, limits, exact counter definitions, or
+the 30 mandatory sealed replays. No APK release.
