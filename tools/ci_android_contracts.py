@@ -12,6 +12,14 @@ from run_android_coverage import VARIANTS, coverage_subprocess_environment, regi
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCES = ROOT / "app/src/androidTest/kotlin/io/github/jqssun/airplay"
+# Keep the same real receiver, gesture and playback edge cases in both
+# application families. Whole-class profiles already include these methods.
+SERVICE_EDGES = ("boundMedia3PlayerConfirms", "rejectedActivityLaunchKeeps",
+                 "missingMediaAdaptersKeep", "notificationTracksPinAudio")
+GESTURE_EDGES = (
+    ("GestureDetectorContractTest", "anchoredPinchConsumesOnly"),
+    ("GestureStateContractTest", ("systemVolumeBroadcastUpdates", "windowBrightnessAcceptsBoth")),
+)
 # Full contract classes plus selected real SSDP and Cast V2 regressions from
 # the larger receiver class. The four-edition sealed matrix still runs every test.
 CONTRACTS = (
@@ -23,7 +31,7 @@ CONTRACTS = (
     ("UsbMdnsResponderContractTest", None),
     ("PhotoTransferContractTest", None),
     ("PhotoViewerContractTest", None),
-    ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+    *GESTURE_EDGES,
     ("MainScreenStateContractTest", ("compactWelcomeHeaderStacks", "fullscreenMirrorShowsLiveDebug", "senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
                                     "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
     ("AppearanceThemeContractTest", None),
@@ -31,12 +39,12 @@ CONTRACTS = (
     ("BrandLaunchContractTest", "signalKeepsItsRings"),
     ("PreferenceContractTest", None),
     ("ReceiverIntegrationTest", ("dlnaSsdp", "dlnaControl", "dlnaClosesAbandoned", "castV2",
-        "fcastPendingApproval", "fcastIdleListener", "fcastWriteWatchdog", "fcastErrorBackpressure")),
+        "fcastPendingApproval", "fcastPlaybackControlsEnforce", "fcastIdleListener", "fcastWriteWatchdog", "fcastErrorBackpressure")),
     ("DlnaControlBoundaryContractTest", None),
     ("DownloadPublicationContractTest", "failedCancellationStillDeletesTheActualExport"),
     ("CastCommandContractTest", None),
     ("VideoPipelineContractTest", ("pipelineLifecycle", "aFailedEglStartup", "aFrameReceivedBeforeVideoSize", "aKnownWidthDoesNotRender")),
-    ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
+    ("GestureIndicatorContractTest", ("constrainedDoubleTapIndicator", "audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
     ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
     ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated", "recordingPolicyMatchesEdition", "systemMirroringLaunchError")),
     ("DecoderSelectorContractTest", None),
@@ -46,7 +54,7 @@ CONTRACTS = (
     ("NsdServiceManagerContractTest", None),
     ("ServiceAudioStateContractTest", ("queuedAirPlay", "relaySession", "authenticatedRelay",
                                       "relayTeardown", "localPlaybackClosesRelay", "relayRejectsPeers",
-                                      "fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
+                                      "fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences", *SERVICE_EDGES)),
 )
 
 
@@ -61,7 +69,7 @@ PROFILES = {
         # observed after its seventeenth successful method, not in isolation.
         ("MainActivityLifecycleContractTest", None),
         ("NativeAlacContractTest", None),
-        ("GestureStateContractTest", "systemVolumeBroadcastUpdates"),
+        *GESTURE_EDGES,
         ("MainScreenStateContractTest", ("compactWelcomeHeaderStacks", "fullscreenMirrorShowsLiveDebug", "senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
                                     "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
         ("AppearanceThemeContractTest", None),
@@ -77,15 +85,16 @@ PROFILES = {
                                               "missingAndUnwritableDestinations", "sourceRemovedDuringPublication")),
         ("NativeAudioContractTest", None),
         ("NativeOutputContractTest", None),
-        ("ReceiverIntegrationTest", ("castV2KeyManager", "castV2TlsHeartbeat",
+        ("ReceiverIntegrationTest", ("castV2KeyManager", "castV2TlsHeartbeat", "castV2CloseDuringClientRegistration",
+                                     "fcastPendingApprovalSurvives", "fcastPlaybackControlsEnforce",
                                      "castV2DeclinesAnUnapprovedSocket", "castV2TlsRejectsBusyAndInvalidLoads",
                                      "fcastErrorBackpressure", "dlnaSsdpReleasesItsSocket")),
         ("DecoderSelectorContractTest", None),
         ("ExperienceProfilesContractTest", ("unavailableAndNonVideo", "aMissingOrUnavailableAvc", "implicitProfileUses")),
-        ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
+        ("GestureIndicatorContractTest", ("constrainedDoubleTapIndicator", "audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
         ("ToolsScreenStateContractTest", ("relayTvFormKeeps", "relayTvFormRepeated", "recordingPolicyMatchesEdition", "systemMirroringLaunchError")),
-        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
+        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences", *SERVICE_EDGES)),
     ),
     "graphics_legacy": (
         ("MainScreenStateContractTest", ("compactWelcomeHeaderStacks", "fullscreenMirrorShowsLiveDebug", "senderVolumeFinishesCancelled", "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
@@ -129,13 +138,14 @@ PROFILES = {
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
     ),
     "graphics": (
+        *GESTURE_EDGES,
         ("MainScreenStateContractTest", ("compactWelcomeHeaderStacks", "fullscreenMirrorShowsLiveDebug", "senderVolumeFinishesCancelled", "ordinaryMirrorControlsRoutePip", "ordinaryOverviewUpdates",
                                     "aboutOpensLocalLicenses", "aboutOnAnOrdinaryScreen")),
         ("DlnaControlBoundaryContractTest", ("controlListenerRetiresItsRealPort", "stopIsBoundedAndPreservesCallerInterrupt")),
         ("DownloadPublicationContractTest", "failedCancellationStillDeletesTheActualExport"),
         ("AppearanceThemeContractTest", None),
         ("VideoPipelineContractTest", None),
-        ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
+        ("GestureIndicatorContractTest", ("constrainedDoubleTapIndicator", "audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
         ("LogsScreenContractTest", None),
         ("MainActivityLifecycleContractTest", ("tappingVideo", "verticalVideoGestures",
@@ -143,7 +153,7 @@ PROFILES = {
             "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "narrowVideoEntersPictureInPicture", "pictureInPictureRoundTrip")),
         ("ToolsScreenStateContractTest", None),
         ("TvSidebarContractTest", None),
-        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
+        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences", *SERVICE_EDGES)),
     ),
     "media_recovery": (
         # Reproduce the full service-class lifetime: API35's decoder
@@ -155,6 +165,7 @@ PROFILES = {
         ("SettingsScreenStateContractTest", ("audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
     ),
     "latest": (
+        *GESTURE_EDGES,
         ("VideoPipelineContractTest", ("pipelineLifecycleRealEglAllocationFailures",
                                       "pipelineLifecycleClosingAnUnboundEglCore", "aFailedEglStartup")),
         ("MainActivityLifecycleContractTest", ("senderVolumeInterfaceSendsDacp", "videoSpeedSelectorControlsTheRealPlayer", "visiblePlayerTransportControls", "visiblePlayerDownload", "approvalDialogAnswers", "narrowVideoEntersPictureInPicture", "pictureInPictureRoundTrip")),
@@ -164,10 +175,10 @@ PROFILES = {
         ("DownloadPublicationContractTest", "failedCancellationStillDeletesTheActualExport"),
         ("AppearanceThemeContractTest", None),
         ("PreferenceContractTest", ("observingARealWrite", "clearingPreferences")),
-        ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener", "fcastErrorBackpressure")),
-        ("GestureIndicatorContractTest", ("audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
+        ("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastPlaybackControlsEnforce", "fcastIdleListener", "fcastErrorBackpressure")),
+        ("GestureIndicatorContractTest", ("constrainedDoubleTapIndicator", "audioMiniPlayerControlsNavigate", "audioProgressUpdates", "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable")),
         ("SettingsScreenStateContractTest", ("rebindingSettingsUpdates", "audioDelayTouchSavesTheReleasedValue", "adaptiveAudioBufferTouchPersists")),
-        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences")),
+        ("ServiceAudioStateContractTest", ("fcastSocketRejectsOccupiedScreens", "playbackErrorsOnlyReachTheCurrentFCastOwner", "boundServiceAppliesLiveAudioAndVideoPreferences", *SERVICE_EDGES)),
     ),
 }
 

@@ -358,6 +358,7 @@ class DlnaControlBoundaryContractTest {
             val releaseAccept = CountDownLatch(1)
             val stopperReturned = CountDownLatch(1)
             val returnedInterrupted = AtomicReference<Boolean>()
+            var stopDurationMs = 0L
             val stopperFailure = AtomicReference<Throwable?>()
             val requests = AtomicInteger()
             val listener = object : ServerSocket() {
@@ -381,7 +382,9 @@ class DlnaControlBoundaryContractTest {
             val stopper = Thread {
                 try {
                     if (interruptCaller) Thread.currentThread().interrupt()
+                    val before = SystemClock.elapsedRealtime()
                     server.stop()
+                    stopDurationMs = SystemClock.elapsedRealtime() - before
                     returnedInterrupted.set(Thread.currentThread().isInterrupted)
                 } catch (failure: Throwable) {
                     stopperFailure.set(failure)
@@ -402,6 +405,9 @@ class DlnaControlBoundaryContractTest {
                         stopperReturned.await(5, TimeUnit.SECONDS))
                     assertNull(stopperFailure.get())
                     assertEquals(interruptCaller, returnedInterrupted.get())
+                    if (!interruptCaller) {
+                        assertTrue("Stop skipped the acceptor join: ${stopDurationMs}ms", stopDurationMs >= 900)
+                    }
                     assertTrue(listener.isClosed)
                     assertEquals(0, server.boundPort)
                     assertTrue("The fixture did not hold the actual acceptor", acceptor.isAlive)

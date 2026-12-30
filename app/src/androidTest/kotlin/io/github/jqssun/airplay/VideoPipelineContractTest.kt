@@ -72,15 +72,17 @@ class VideoPipelineContractTest {
     }
 
     @Test fun pipelineLifecycleRealEglAllocationFailuresRetireAndPermitAPixelProducingRetry() {
-        // Three actual platform allocation failures, with valid resources
-        // from the preceding stages. A bad config attribute is rejected by
-        // EGL; the standard EGL_NO_DISPLAY sentinel makes context/pbuffer
-        // allocation fail with EGL_BAD_DISPLAY. Do not pass out-of-range
+        // Reject an unavailable display, then send EGL_NO_DISPLAY to one
+        // platform operation at a time with valid preceding resources.
+        // A bad config attribute tests selection. Do not pass out-of-range
         // versions to GFXSTREAM: API37 crashes natively while logging 99.
         val requests = listOf(
+            Triple(EglCore.Request(display = EGL14.EGL_NO_DISPLAY), "EGL display", null),
+            Triple(EglCore.Request(initializationDisplay = EGL14.EGL_NO_DISPLAY), "EGL initialization", EGL14.EGL_BAD_DISPLAY),
             Triple(EglCore.Request(redSizeAttribute = 0x7ffffffe), "EGL config", null),
             Triple(EglCore.Request(contextDisplay = EGL14.EGL_NO_DISPLAY), "EGL context", EGL14.EGL_BAD_DISPLAY),
             Triple(EglCore.Request(pbufferDisplay = EGL14.EGL_NO_DISPLAY), "EGL pbuffer", EGL14.EGL_BAD_DISPLAY),
+            Triple(EglCore.Request(bindingDisplay = EGL14.EGL_NO_DISPLAY), "EGL make current", EGL14.EGL_BAD_DISPLAY),
         )
         for ((request, stage, expectedError) in requests) {
             assertEquals(EGL14.EGL_NO_CONTEXT, EGL14.eglGetCurrentContext())

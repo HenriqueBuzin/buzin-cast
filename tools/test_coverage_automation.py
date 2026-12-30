@@ -15,7 +15,7 @@ from unittest.mock import Mock, call, patch
 from zipfile import ZipFile
 
 from test_emulator import (
-    COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, RELAY_CONTRACT, Suite, UiUnavailable,
+    COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, NOTIFICATION_CHECK, NOTIFICATION_PERMISSION, RELAY_CONTRACT, Suite, UiUnavailable,
     instrumentation_cases, plan_instrumentation_shards, validate_full_instrumentation, validate_instrumentation_output,
 )
 from run_android_coverage import (
@@ -954,6 +954,56 @@ class CoverageAutomationTest(unittest.TestCase):
                          suite.activate.call_args_list)
         self.assertEqual(4, suite.ui.call_count)
 
+    def test_notification_prompt_denial_requires_android_button_live_receiver_and_restored_grant(self):
+        for outcome in ("success", "no dialog", "still granted", "receiver stopped", "restore failed"):
+            with self.subTest(outcome=outcome):
+                suite = Suite.__new__(Suite)
+                suite.package = "com.buzincast.tv.deat"
+                suite.setting = Mock()
+                suite.debug = Mock(return_value={"serverState": "STOPPED" if outcome == "receiver stopped" else "RUNNING"})
+                controller = "com.android.permissioncontroller"
+                prompt = ET.fromstring(f'<hierarchy><node package="{suite.package}" enabled="true" '
+                    'resource-id="app:id/permission_deny_button" bounds="[1,1][5,5]"/>'
+                    f'<node package="{controller}" resource-id="{controller}:id/permission_deny_button" '
+                    'enabled="true" bounds="[40,60][60,80]"/></hierarchy>')
+                home = ET.fromstring(f'<hierarchy><node package="{suite.package}"/></hierarchy>')
+                suite.ui = Mock(side_effect=[home if outcome == "no dialog" else prompt, home])
+                def wait(predicate, message, timeout=25):
+                    result = predicate()
+                    if not result:
+                        raise AssertionError(message)
+                    return result
+                suite.wait = wait
+                granted = True
+                def adb(*args):
+                    nonlocal granted
+                    if args[:3] == ("shell", "pm", "grant"):
+                        granted = outcome != "restore failed"
+                    if args[:3] == ("shell", "pm", "revoke"):
+                        granted = False
+                    if args[:3] == ("shell", "am", "start"):
+                        return "Status: ok"
+                    if args[:3] == ("shell", "input", "tap"):
+                        granted = outcome == "still granted"
+                    if args[:3] == ("shell", "dumpsys", "package"):
+                        return f"{NOTIFICATION_PERMISSION}: granted={str(granted).lower()}"
+                    return ""
+                suite.adb = Mock(side_effect=adb)
+                if outcome == "success":
+                    suite.notification_permission_dialog()
+                else:
+                    with self.assertRaisesRegex(AssertionError, {
+                        "no dialog": "Missing Android notification prompt",
+                        "still granted": "instead of denied",
+                        "receiver stopped": "prevented receiver startup",
+                        "restore failed": "was not restored",
+                    }[outcome]):
+                        suite.notification_permission_dialog()
+                suite.adb.assert_any_call("shell", "pm", "grant", suite.package, NOTIFICATION_PERMISSION)
+                self.assertEqual(outcome != "restore failed", granted)
+                taps = [entry for entry in suite.adb.call_args_list if entry.args[:3] == ("shell", "input", "tap")]
+                self.assertEqual([] if outcome == "no dialog" else [call("shell", "input", "tap", 50, 70)], taps)
+
     def test_local_network_case_restores_permission_after_a_failed_precondition(self):
         suite = Suite.__new__(Suite)
         suite.package = "com.buzincast.tv.deat"
@@ -1241,9 +1291,15 @@ class CoverageAutomationTest(unittest.TestCase):
             self.assertEqual([22,28],apis)
             manifest_file = snapshots[1] / "manifest.json"
             base_manifest = json.loads(manifest_file.read_text(encoding="utf-8"))
-            manifest_file.write_text(json.dumps({**base_manifest, "emulator_api": 37}), encoding="utf-8")
+            for api in (32, 33, 37):
+                manifest_file.write_text(json.dumps({**base_manifest, "emulator_api": api}), encoding="utf-8")
+                if api < 33:
+                    self.assertEqual([22, api], validate_snapshots(snapshots)[1])
+                else:
+                    with self.assertRaisesRegex(ValueError, "notification denial check"):
+                        validate_snapshots(snapshots)
             permission_results = [
-                {"test": name, "passed": True} for name in LOCAL_NETWORK_CHECKS
+                {"test": name, "passed": True} for name in (*LOCAL_NETWORK_CHECKS, NOTIFICATION_CHECK)
             ]
             for missing in LOCAL_NETWORK_CHECKS:
                 (snapshots[1] / "results.json").write_text(json.dumps(

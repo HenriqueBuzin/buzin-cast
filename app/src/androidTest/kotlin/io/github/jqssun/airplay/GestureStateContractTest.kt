@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.provider.Settings
 import android.view.WindowManager
 import androidx.activity.compose.setContent
 import androidx.compose.runtime.DisposableEffect
@@ -38,6 +39,7 @@ import java.io.File
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicInteger
+import java.util.concurrent.atomic.AtomicReference
 
 /** State contracts exercise production gesture logic without binding a receiver. */
 @RunWith(AndroidJUnit4::class)
@@ -283,9 +285,11 @@ class GestureStateContractTest {
             }
         }
         val unregisters = AtomicInteger()
+        val retiredReceiver = AtomicReference<BroadcastReceiver>()
         val owner = object : ContextWrapper(context) {
             override fun unregisterReceiver(receiver: BroadcastReceiver) {
                 super.unregisterReceiver(receiver)
+                retiredReceiver.set(receiver)
                 unregisters.incrementAndGet()
             }
         }
@@ -338,6 +342,11 @@ class GestureStateContractTest {
                 instrumentation.runOnMainSync {
                     assertEquals("Unmounted state still reacted to Android volume changes",
                         200 / max, volume.percentage)
+                    // The real stream and cached volume now differ. Exercise the
+                    // receiver's own guard independently of Android's intent filter.
+                    requireNotNull(retiredReceiver.get()).onReceive(owner, Intent(Intent.ACTION_TIME_CHANGED))
+                    assertEquals("An unrelated event synchronized the cached volume",
+                        200 / max, volume.percentage)
                     volume.sync()
                     assertEquals(100 / max, volume.percentage)
                 }
@@ -350,8 +359,35 @@ class GestureStateContractTest {
             }
             await("Activity destruction left the remounted volume receiver registered") { unregisters.get() == 2 }
         } finally {
-            context.unregisterReceiver(observer)
-            instrumentation.runOnMainSync { manager.setStreamVolume(stream, original, 0) }
+            try { context.unregisterReceiver(observer) }
+            finally { instrumentation.runOnMainSync { manager.setStreamVolume(stream, original, 0) } }
+        }
+    }
+
+    @Test fun windowBrightnessAcceptsBothLimitsAndFallsBackForOutOfRangeOverrides() {
+        val intent = Intent(context, DebugTvPreviewActivity::class.java)
+            .putExtra("screen", "contract_host").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        ActivityScenario.launch<DebugTvPreviewActivity>(intent).use { scenario ->
+            scenario.onActivity { activity ->
+                val window = activity.window
+                val attributes = window.attributes
+                val original = attributes.screenBrightness
+                try {
+                    // Read the live LayoutParams without submitting invalid values
+                    // to WindowManager or changing the device's brightness setting.
+                    attributes.screenBrightness = 0f
+                    assertEquals(0, BrightnessState(window).percentage)
+                    attributes.screenBrightness = 1f
+                    assertEquals(100, BrightnessState(window).percentage)
+                    for (overrideValue in listOf(WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE, 1.25f)) {
+                        attributes.screenBrightness = overrideValue
+                        val system = Settings.System.getFloat(activity.contentResolver,
+                            Settings.System.SCREEN_BRIGHTNESS, 127.5f)
+                        assertEquals("Invalid override $overrideValue replaced the system brightness",
+                            (system / 255f * 100).toInt(), BrightnessState(window).percentage)
+                    }
+                } finally { attributes.screenBrightness = original }
+            }
         }
     }
 

@@ -96,7 +96,7 @@ suspend fun PointerInputScope.detectZoomGestures(
                     event.changes.forEach { if (it.positionChanged()) it.consume() }
                 }
             }
-        } while (!canceled && event.changes.any { it.pressed })
+        } while (!canceled) // A valid zoom event already requires exactly two pressed pointers.
         if (started) onZoomEnd()
     }
 }

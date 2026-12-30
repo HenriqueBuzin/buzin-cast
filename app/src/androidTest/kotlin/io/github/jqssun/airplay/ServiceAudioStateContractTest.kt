@@ -3,6 +3,7 @@ package io.github.jqssun.airplay
 import android.app.Application
 import android.app.Notification
 import android.app.PendingIntent
+import android.content.ActivityNotFoundException
 import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
@@ -1816,7 +1817,7 @@ class ServiceAudioStateContractTest {
                 try {
                     assertFalse(service.capture.active())
                     state.value = armed
-                    recordingNotification(armed)
+                    stopCapture = recordingNotification(armed)
                     assertFalse(service.capture.active())
                 } finally {
                     state.value = original
@@ -1824,10 +1825,179 @@ class ServiceAudioStateContractTest {
                 assertEquals("Notification track", title(notification()))
             }
         }
+        // A pending action can outlive the notification that created it. On a
+        // recording-disabled edition this must leave the live audio untouched.
+        val delivered = CountDownLatch(1)
+        requireNotNull(stopCapture).send(context, 0, null,
+            { _, _, _, _, _ -> delivered.countDown() }, Handler(Looper.getMainLooper()))
+        assertTrue("The notification stop action did not complete", delivered.await(10, TimeUnit.SECONDS))
         if (BuildConfig.RECORDING_ENABLED) {
-            requireNotNull(stopCapture).send()
             await("The notification's stop action did not disarm capture") { !service.capture.state.value.armed }
-            main { assertEquals("Notification track", title(notification())) }
+        }
+        main {
+            assertFalse(service.capture.active())
+            assertFalse(service.capture.state.value.armed)
+            assertTrue(service.audioOnly.value)
+            assertEquals("Notification track", title(notification()))
+        }
+    }
+
+    @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
+    @Test fun boundMedia3PlayerConfirmsCommandsWithTheCurrentSender() = withoutAutoLaunch {
+        val field = AirPlayService::class.java.getDeclaredField("dacpController").apply { isAccessible = true }
+        val previous = service.dacpController
+        val gate = CountDownLatch(1)
+        DacpHttpContractTest.Sender(firstResponseGate = gate).use { sender ->
+            val dacp = DacpController { _, listener ->
+                listener.onServiceResolved(NsdServiceInfo().apply {
+                    host = InetAddress.getByName("127.0.0.1")
+                    port = sender.port
+                })
+            }
+            val player = service.dacpPlayer
+            try {
+                main {
+                    field.set(service, dacp)
+                    service.onConnectionInit()
+                    service.onDacpId("bound-player", "first-token")
+                    service.onAudioFormat(2, 352, false)
+                    service.onMetadata(item("mlit", text("minm", "Bound player")))
+                    service.onProgress(0, 44_100L, 44_100L * 60)
+                }
+                // Let the service's posted Media3 refresh run before sending commands.
+                main {
+                    assertEquals("Bound player", player.mediaMetadata.title.toString())
+                    assertEquals(60_000L, player.duration)
+                    assertTrue(player.isPlaying)
+                    player.pause()
+                }
+                assertTrue("The bound player did not request a pause", sender.received.await(5, TimeUnit.SECONDS))
+                assertTrue("The receiver confirmed a pause before the sender replied", service.playing.value)
+                gate.countDown()
+                await("The confirmed pause did not reach both receiver and media session") {
+                    var paused = false
+                    main {
+                        paused = !player.playWhenReady && player.currentPosition == service.positionMs.value &&
+                            !service.playing.value && publishedPlayback.get()?.state == PlaybackStateCompat.STATE_PAUSED
+                    }
+                    paused
+                }
+                main {
+                    service.onDacpId("replacement", "second-token")
+                    player.play()
+                }
+                await("The replacement sender did not confirm play") {
+                    service.playing.value && publishedPlayback.get()?.state == PlaybackStateCompat.STATE_PLAYING
+                }
+                main {
+                    assertTrue(player.isPlaying)
+                    player.seekToNextMediaItem()
+                }
+                // A final command on the same executor fences the asynchronous skip.
+                dacp.playResume().get(5, TimeUnit.SECONDS)
+                assertEquals(listOf("pause", "play", "nextitem", "playresume"),
+                    sender.requests.map { it.first().split(' ')[1].substringAfterLast('/') })
+                sender.requests.forEachIndexed { index, headers ->
+                    val token = if (index == 0) "first-token" else "second-token"
+                    assertTrue(headers.any { it.equals("Active-Remote: $token", ignoreCase = true) })
+                }
+                main { service.onConnectionDestroy() }
+                await("The disconnected sender kept its Media3 playlist") {
+                    var retired = false
+                    main { retired = !dacp.ready && player.mediaItemCount == 0 && !player.isPlaying }
+                    retired
+                }
+            } finally {
+                gate.countDown()
+                main {
+                    if (service.connectionCount.value > 0) service.onConnectionDestroy()
+                    field.set(service, previous)
+                    dacp.release()
+                }
+            }
+        }
+    }
+
+    @Test fun rejectedActivityLaunchKeepsApprovalPendingAndReportsThePhotoFailure() {
+        val attempts = LinkedBlockingQueue<Intent>()
+        val messages = LinkedBlockingQueue<String>()
+        val restricted = object : ContextWrapper(context) {
+            override fun startActivity(intent: Intent) {
+                attempts.add(Intent(intent))
+                throw ActivityNotFoundException("No activity available")
+            }
+        }
+        // Exercise the actual posted launch handlers with a private base context.
+        // No component is disabled and the framework-owned service is never reattached.
+        lateinit var receiver: AirPlayService
+        main {
+            receiver = AirPlayService()
+            ContextWrapper::class.java.getDeclaredMethod("attachBaseContext", Context::class.java)
+                .apply { isAccessible = true }.invoke(receiver, restricted)
+            receiver.logCallback = { messages.add(it) }
+        }
+        val worker = Executors.newSingleThreadExecutor()
+        try {
+            val peer = "192.0.2.9"
+            val response = worker.submit<Boolean> { receiver.approval.ask("AirPlay", peer) }
+            val launch = requireNotNull(attempts.poll(5, TimeUnit.SECONDS)) { "Approval launch missing" }
+            assertEquals(ComponentName(context, MainActivity::class.java), launch.component)
+            assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_REORDER_TO_FRONT, launch.flags)
+            val photo = "http://127.0.0.1/blocked-photo.jpg"
+            main { receiver.showDlnaPhoto(photo) }
+            val viewer = requireNotNull(attempts.poll(5, TimeUnit.SECONDS)) { "Photo launch missing" }
+            assertEquals(ComponentName(context, PhotoActivity::class.java), viewer.component)
+            assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, viewer.flags)
+            assertEquals(photo, viewer.getStringExtra("url"))
+            assertEquals("Abra o app para receber a foto: No activity available", messages.poll(5, TimeUnit.SECONDS))
+            val pending = requireNotNull(receiver.approval.request.value)
+            assertEquals(peer, pending.peer)
+            assertFalse("A rejected activity launch answered the request", response.isDone)
+            receiver.approval.answer(pending.id, false)
+            assertFalse(response.get(5, TimeUnit.SECONDS))
+            assertNull(receiver.approval.request.value)
+            assertTrue(attempts.isEmpty())
+        } finally {
+            receiver.approval.close()
+            worker.shutdownNow()
+            assertTrue(worker.awaitTermination(5, TimeUnit.SECONDS))
+            main { receiver.logCallback = null }
+        }
+    }
+
+    @Test fun missingMediaAdaptersKeepAudioStateAndConnectionCleanupWorking() = withoutAutoLaunch {
+        val field = AirPlayService::class.java.getDeclaredField("dacpController").apply { isAccessible = true }
+        val previous = service.dacpController
+        main {
+            try {
+                field.set(service, null)
+                mediaSessionField.set(service, null)
+                service.onConnectionInit()
+                service.onDacpId("offline", "unavailable")
+                service.onAudioFormat(2, 352, false)
+                service.onMetadata(item("mlit", text("minm", "Disconnected controls")))
+                service.onProgress(0, 44_100L * 5, 44_100L * 60)
+                service.onAudioTeardown()
+                assertTrue(service.audioOnly.value)
+                assertFalse(service.playing.value)
+                assertEquals("Disconnected controls", service.trackInfo.value.title)
+                assertTrue(service.currentPositionMs() in 5_000L..60_000L)
+                assertEquals(SessionKind.AUDIO, service.sessionSnapshot()?.kind)
+                service.onMirrorRunning(true)
+                assertFalse(service.audioOnly.value)
+                assertEquals("", service.trackInfo.value.title)
+                service.onMirrorRunning(false)
+                assertTrue(service.audioOnly.value)
+                service.onConnectionDestroy()
+                assertEquals(0, service.connectionCount.value)
+                assertFalse(service.audioOnly.value)
+                assertNull(service.sessionSnapshot())
+                assertFalse(mediaSession.isActive)
+            } finally {
+                field.set(service, previous)
+                mediaSessionField.set(service, mediaSession)
+                if (service.connectionCount.value > 0) service.onConnectionDestroy()
+            }
         }
     }
 

@@ -6790,3 +6790,42 @@ suite passes **158/158**. Android compilation and runtime evidence
 are pending: this executor has no local Android SDK. Nothing here
 changes the coverage scope, limits, exact counter definitions, or
 the 30 mandatory sealed replays. No APK release.
+
+### 2026-12-30 — Notification denial, real receiver shutdown and playback transitions
+
+Rechecked the SHA-256 digests and raw JaCoCo XMLs for the four reports
+from 52620978016 (`736345d`). No newer coverage artifacts were available
+when preparing this change. The 25/48 exact counters above remain a
+historical measurement. The three partial native metrics in Compat all
+point to the API < 23 decoder choice in `audio_decoder.h:443–448`. A
+complete successful Compat/API22 replay is needed to measure that path.
+
+* The emulator suite granted POST_NOTIFICATIONS before every launch.
+  On API 33+ it now also starts the actual MainActivity without that grant,
+  taps the system denial button, requires the app to return and the
+  receiver to reach RUNNING while permission remains denied, then restores
+  the suite's grant. Merging rejects API 33+ snapshots missing the new
+  scenario. Existing API 37 local-network cases remain independent.
+* Exercise the real FCast authorization and Cast V2 registration races
+  during shutdown, including interrupted callers and a bounded listener
+  timeout. Send non-finite string values over the FCast socket and check
+  that playback remains unchanged. Require the DLNA acceptor to wait for
+  the real shutdown interval when its peer is held.
+* Drive the service's own Media3 player into a local DACP HTTP sender,
+  hold the reply and change sender credentials. Cover absent adapters,
+  failed activity launches and a stale stop-recording action. Preserve
+  lifecycle cancellation and both debounce intervals with Flow.launchIn.
+* Inspect two-finger consumption, independent indicator expiry, brightness
+  overrides and unrelated volume events. The pinch loop now reuses its
+  existing exact two-pointer check. SeekTriangles had no modifier caller.
+* Add EGL display, initialization and binding failures with the platform
+  EGL_NO_DISPLAY sentinel. Each case requires a fresh pixel-producing
+  allocation. Assert a still-mounted fullscreen preview and actual absence
+  of cancelled downloads on either side of API 29. Keep Android teardown
+  diagnostics in bounded logcat records.
+
+Host checks passed (161 coverage automation and 60 brand tests, plus
+verify_brand.py). Focused inventory is **1,232 planned executions in 13
+jobs**. Android compilation and runtime remain unverified locally because
+the Gradle distribution could not be fetched and no SDK/emulator was
+installed. All 30 required replays and all 48 exact counters still apply.

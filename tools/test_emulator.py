@@ -38,6 +38,8 @@ INSTRUMENTATION_SHARD_TIMEOUT = 900
 SYSTEM_UI_ANR = re.compile(
     r"^\s*mCurrentFocus=[^\r\n]*Application Not Responding: com\.android\.systemui(?:[}\s]|$)", re.MULTILINE,
 )
+NOTIFICATION_PERMISSION = "android.permission.POST_NOTIFICATIONS"
+NOTIFICATION_CHECK = "notification denial preserves receiver startup"
 LOCAL_NETWORK_PERMISSION = "android.permission.ACCESS_LOCAL_NETWORK"
 LOCAL_NETWORK_CHECKS = (
     "local network permission and receiver recovery",
@@ -568,6 +570,56 @@ class Suite:
             return has_home_controls(tree) and "buzin.solutions" not in self.texts(tree)
 
         self.wait(about_closed,"Launcher About did not close")
+
+    def notification_permission_dialog(self):
+        """Deny only notifications in the system dialog, preserving LAN access."""
+        def granted(value):
+            state = self.adb("shell", "dumpsys", "package", self.package)
+            return f"{NOTIFICATION_PERMISSION}: granted={str(value).lower()}" in state
+
+        def clear_choice():
+            self.adb("shell", "pm", "clear-permission-flags", self.package,
+                     NOTIFICATION_PERMISSION, "user-set", "user-fixed")
+
+        def deny_button():
+            for node in self.ui().iter():
+                owner = node.get("package", "")
+                if (owner in ("com.android.permissioncontroller", "com.google.android.permissioncontroller")
+                        and node.get("resource-id", "").endswith(":id/permission_deny_button")
+                        and node.get("enabled") == "true"):
+                    return (node,)
+            return None
+
+        self.setting("auto_start", "true")
+        self.adb("shell", "am", "force-stop", self.package)
+        # The suite grants both permissions on startup. A pre-existing denial
+        # cannot prove this run actually changed Android's permission state.
+        assert granted(True), "Expected the suite's initial notification grant"
+        try:
+            self.adb("shell", "pm", "revoke", self.package, NOTIFICATION_PERMISSION)
+            clear_choice()
+            assert granted(False), "Notification permission was not revoked"
+            launch = self.adb("shell", "am", "start", "-W", "-n", f"{self.package}/{BASE}MainActivity")
+            assert "Status: ok" in launch, launch
+            button, = self.wait(deny_button, "Missing Android notification prompt", 45)
+            left, top, right, bottom = map(int, re.findall(r"-?\d+", button.get("bounds", "")))
+            assert 0 <= left < right and 0 <= top < bottom, button.get("bounds")
+            self.adb("shell", "input", "tap", (left + right) // 2, (top + bottom) // 2)
+            self.wait(lambda: any(node.get("package") == self.package for node in self.ui().iter()),
+                      "The app did not regain focus after notification denial", 45)
+            self.wait(lambda: self.debug().get("serverState") == "RUNNING",
+                      "Notification denial prevented receiver startup")
+            assert granted(False), "Notifications were granted instead of denied"
+        finally:
+            failed = sys.exc_info()[0] is not None
+            try:
+                self.adb("shell", "pm", "grant", self.package, NOTIFICATION_PERMISSION)
+                clear_choice()
+                assert granted(True), "Notification permission was not restored"
+            except (RuntimeError, subprocess.TimeoutExpired, AssertionError) as error:
+                if not failed:
+                    raise
+                print(f"Notification permission cleanup failed: {error}", file=sys.stderr, flush=True)
 
     def local_network_service_permission(self):
         permission = LOCAL_NETWORK_PERMISSION
@@ -1118,7 +1170,7 @@ class Suite:
             if self.args.apk:
                 self.install_apk(self.args.apk)
             api=int(self.adb("shell","getprop","ro.build.version.sdk").strip())
-            if api>=33: self.adb("shell","pm","grant",self.package,"android.permission.POST_NOTIFICATIONS")
+            if api>=33: self.adb("shell","pm","grant",self.package,NOTIFICATION_PERMISSION)
             if api>=37: self.adb("shell","pm","grant",self.package,LOCAL_NETWORK_PERMISSION)
             # First-run immersive hints obscure the fixture on API 35+.
             self.adb("shell","settings","put","secure","immersive_mode_confirmations","confirmed")
@@ -1150,6 +1202,8 @@ class Suite:
             extended=("media remote controls and rendered captions",self.media_controls)
             if self.args.extended or (self.args.case and any(pattern in extended[0] for pattern in self.args.case)):
                 cases.append(extended)
+            if api >= 33:
+                cases.append((NOTIFICATION_CHECK, self.notification_permission_dialog))
             if api >= 37:
                 cases.extend(zip(LOCAL_NETWORK_CHECKS, (
                     self.local_network_service_permission,

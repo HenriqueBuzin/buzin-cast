@@ -47,7 +47,7 @@ class FocusedContractTests(unittest.TestCase):
         self.assertEqual(CONTRACTS, PROFILES["standard"])
         self.assertIn(("VideoPipelineContractTest", None), PROFILES["graphics"])
         self.assertIn(("NativeAlacContractTest", None), PROFILES["compat"])
-        self.assertIn(("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastIdleListener", "fcastErrorBackpressure")), PROFILES["latest"])
+        self.assertIn(("ReceiverIntegrationTest", ("castV2", "fcastPendingApproval", "fcastPlaybackControlsEnforce", "fcastIdleListener", "fcastErrorBackpressure")), PROFILES["latest"])
         for profile in ("standard", "latest"):
             with self.subTest(profile=profile):
                 receiver_prefix = next(prefix for name, prefix in PROFILES[profile] if name == "ReceiverIntegrationTest")
@@ -57,6 +57,34 @@ class FocusedContractTests(unittest.TestCase):
                     "fcastPendingApprovalNeverReceivesStatusOrPlaybackErrorsBeforeHandshake"), selected)
                 self.assertIn((BASE + "ReceiverIntegrationTest",
                     "fcastIdleListenerAcceptsAfterTimeoutAndReleasesItsPortOnShutdown"), selected)
+
+    def test_gestures_and_service_transitions_replay_on_all_current_editions(self):
+        for profile in ("standard", "compat", "graphics", "latest"):
+            for name, methods in (
+                ("GestureDetectorContractTest", ["anchoredPinchConsumesOnlyTheFingerThatMovedAndReleasesOnce"]),
+                ("GestureStateContractTest", ["windowBrightnessAcceptsBothLimitsAndFallsBackForOutOfRangeOverrides",
+                                              "systemVolumeBroadcastUpdatesOnlyWhileTheGestureControlIsMounted"]),
+                ("ServiceAudioStateContractTest", ["boundMedia3PlayerConfirmsCommandsWithTheCurrentSender",
+                                                   "rejectedActivityLaunchKeepsApprovalPendingAndReportsThePhotoFailure",
+                                                   "missingMediaAdaptersKeepAudioStateAndConnectionCleanupWorking",
+                                                   "notificationTracksPinAudioAndRecordingWithWorkingStopAction"]),
+            ):
+                with self.subTest(profile=profile, name=name):
+                    prefix = dict(PROFILES[profile])[name]
+                    _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                    for method in methods:
+                        self.assertIn((BASE + name, method), selected)
+
+    def test_pending_registration_and_nonfinite_controls_run_on_both_receiver_families(self):
+        name = "ReceiverIntegrationTest"
+        for profile in ("standard", "compat", "graphics_receiver_recovery", "latest"):
+            with self.subTest(profile=profile):
+                prefix = dict(PROFILES[profile])[name]
+                _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
+                for method in ("castV2CloseDuringClientRegistrationHonorsBothInterruptionAndTimeout",
+                               "fcastPendingApprovalSurvivesInterruptedJoinWithoutAdmittingThePeer",
+                               "fcastPlaybackControlsEnforceTheirInclusiveNumericLimits"):
+                    self.assertIn((BASE + name, method), selected)
 
     def test_real_egl_and_device_capability_boundary_methods_stay_in_focused_profiles(self):
         for profile in ("standard", "graphics", "graphics_legacy", "latest"):
@@ -201,6 +229,7 @@ class FocusedContractTests(unittest.TestCase):
                 prefix = next(prefix for group, prefix in PROFILES[profile] if group == name)
                 _, selected = contract_selection(name, (SOURCES / f"{name}.kt").read_text(), prefix)
                 self.assertEqual({
+                    (BASE + name, "constrainedDoubleTapIndicatorLeavesDefaultGestureInfoVisibleAfterExpiry"),
                     (BASE + name, "audioProgressUpdatesThePlayerOnlyWhenThereIsSeekableMedia"),
                     (BASE + name, "audioMiniPlayerControlsNavigateTheRealPlaylistWithoutOpeningTheRow"),
                     (BASE + name, "playerToolbarShowsCopyAndDownloadOnlyWhenAvailable"),

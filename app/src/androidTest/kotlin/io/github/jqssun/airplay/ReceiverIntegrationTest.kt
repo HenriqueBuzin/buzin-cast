@@ -47,6 +47,7 @@ import java.util.UUID
 import java.util.concurrent.CopyOnWriteArrayList
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
+import java.util.concurrent.FutureTask
 import java.util.concurrent.RejectedExecutionException
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -618,7 +619,8 @@ class ReceiverIntegrationTest {
             Control(10, "speed", "speed", 0.25, 4.0),
         )
         for ((opcode, key, _, min, max) in controls) {
-            for (outside in listOf(min - 0.01, max + 0.01)) {
+            // Android JSONObject.getDouble also coerces string values.
+            for (outside in listOf<Any>(min - 0.01, max + 0.01, "NaN", "Infinity", "-Infinity")) {
                 FCastFrame(opcode, JSONObject().put(key, outside).toString()).writeTo(output)
                 assertEquals("Invalid $key", JSONObject(frame(socket, 9).body).getString("message"))
             }
@@ -756,6 +758,48 @@ class ReceiverIntegrationTest {
                 }
                 assertTrue(playback.requests.isEmpty())
                 assertNull(playback.mediaOwner)
+            }
+        }
+    }
+
+    @Test fun fcastPendingApprovalSurvivesInterruptedJoinWithoutAdmittingThePeer() {
+        val approving = CountDownLatch(1)
+        val release = CountDownLatch(1)
+        val playback = Playback {
+            approving.countDown()
+            check(release.await(15, TimeUnit.SECONDS))
+        }
+        val diagnostics = CopyOnWriteArrayList<String>()
+        FCastReceiver(context, playback, "Buzin interrupted approval", { diagnostics += it }, 0).use { receiver ->
+            receiver.start()
+            val port = receiver.listeningPort
+            assertTrue(diagnostics.toString(), port > 0)
+            Socket(ip, port).use { peer ->
+                val worker = try {
+                    assertTrue("No pending FCast authorization", approving.await(5, TimeUnit.SECONDS))
+                    val clientWorker = FCastReceiver::class.java.getDeclaredField("clientThread")
+                        .apply { isAccessible = true }.get(receiver) as Thread
+                    // A dedicated closer prevents an interrupt from escaping into JUnit.
+                    val close = FutureTask<Boolean> {
+                        Thread.currentThread().interrupt()
+                        receiver.close()
+                        Thread.currentThread().isInterrupted
+                    }
+                    Thread(close, "interrupt-fcast-closer").start()
+                    assertTrue("FCast swallowed the interrupt", close.get(5, TimeUnit.SECONDS))
+                    assertTrue("Approval returned too early", clientWorker.isAlive)
+                    assertEquals(0, receiver.listeningPort)
+                    assertFalse(diagnostics.toString(), diagnostics.any { "shutdown timed out" in it })
+                    peer.soTimeout = 5_000
+                    val input = peer.getInputStream()
+                    try { assertEquals("Unapproved peer received data", -1, input.read()) }
+                    catch (_: SocketException) { /* TCP reset also ends the stream without a handshake. */ }
+                    clientWorker
+                } finally { release.countDown() }
+                worker.join(5_000)
+                assertFalse("Authorization kept a retired worker alive", worker.isAlive)
+                assertEquals(listOf("authorize:FCast"), playback.events.toList())
+                assertTrue(playback.requests.isEmpty())
             }
         }
     }
@@ -2005,6 +2049,46 @@ class ReceiverIntegrationTest {
             assertEquals(listOf("authorize:Cast V2", "authorize:Cast V2"), playback.events.toList())
             assertTrue(playback.requests.isEmpty())
             assertFalse(playback.mediaActive)
+        }
+    }
+
+    @Test fun castV2CloseDuringClientRegistrationHonorsBothInterruptionAndTimeout() {
+        for (interrupt in listOf(false, true)) {
+            val playback = Playback()
+            val diagnostics = CopyOnWriteArrayList<String>()
+            CastV2Receiver(context, playback, "Buzin registration race", { diagnostics += it }).use { receiver ->
+                receiver.start()
+                val port = receiver.listeningPort
+                assertTrue(diagnostics.toString(), port > 0)
+                val listener = CastV2Receiver::class.java.getDeclaredField("listenerThread")
+                    .apply { isAccessible = true }.get(receiver) as Thread
+                val registration = CastV2Receiver::class.java.getDeclaredField("clientLock")
+                    .apply { isAccessible = true }.get(receiver)
+                Socket().use { peer ->
+                    val close = FutureTask<Boolean> {
+                        // Hold the real registration lock after accept, before
+                        // admission. close() re-enters that lock on this thread.
+                        synchronized(requireNotNull(registration)) {
+                            peer.connect(InetSocketAddress(ip, port), 5_000)
+                            eventually { listener.state == Thread.State.BLOCKED }
+                            if (interrupt) Thread.currentThread().interrupt()
+                            receiver.close()
+                            assertTrue("Listener escaped the registration gate", listener.isAlive)
+                            Thread.currentThread().isInterrupted
+                        }
+                    }
+                    Thread(close, "cast-registration-closer").start()
+                    assertEquals("Unexpected interrupt state", interrupt, close.get(13, TimeUnit.SECONDS))
+                    listener.join(5_000)
+                    assertFalse("Listener did not retire after releasing registration", listener.isAlive)
+                    assertEquals(0, receiver.listeningPort)
+                    assertEquals(diagnostics.toString(), if (interrupt) 0 else 1,
+                        diagnostics.count { it == "Cast V2 listener shutdown timed out" })
+                    awaitTransportDisconnect(peer)
+                    assertTrue("Retired receiver admitted a peer", playback.events.isEmpty())
+                    assertTrue(playback.requests.isEmpty())
+                }
+            }
         }
     }
 

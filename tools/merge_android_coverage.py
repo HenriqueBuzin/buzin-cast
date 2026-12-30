@@ -18,7 +18,7 @@ from run_android_coverage import (
     VARIANTS, compiled_auxiliary_hashes, coverage_identity, coverage_subprocess_environment, regional_debug_assets,
     source_identity,
 )
-from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, validate_full_instrumentation
+from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, NOTIFICATION_CHECK, validate_full_instrumentation
 
 
 IDENTITY_KEYS=("apk_sha256","test_apk_sha256","class_files_sha256","class_counts","native_library_sha256")
@@ -40,6 +40,8 @@ def validate_snapshots(snapshots):
         names = {result.get("test") for result in results}
         if not all(result.get("passed") is True for result in results) or not COVERAGE_REQUIRED_RESULTS.issubset(names):
             raise ValueError("Snapshot must contain a completed instrumented/native/extended UI run")
+        if manifest["emulator_api"] >= 33 and NOTIFICATION_CHECK not in names:
+            raise ValueError("Android API 33+ snapshots must contain the notification denial check")
         if manifest["emulator_api"] >= 37 and not names.issuperset(LOCAL_NETWORK_CHECKS):
             raise ValueError("Android API 37+ snapshots must contain all local network permission checks")
         runner=next(result for result in results if result["test"]=="Android socket integration")

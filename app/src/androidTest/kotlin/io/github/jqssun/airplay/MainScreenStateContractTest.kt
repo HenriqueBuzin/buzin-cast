@@ -1138,7 +1138,7 @@ class MainScreenStateContractTest {
         await("Back did not restore the overview") { control(overview, selected = true) }
     }
 
-    @Test fun fullscreenMirrorShowsLiveDebugMeasurementsOnlyWhileEnabled() = screen(allowVideo = true) {
+    @Test fun fullscreenMirrorShowsLiveDebugMeasurementsOnlyWhileEnabled() = screen(allowVideo = true) { scenario ->
         val codec = "H264 fullscreen contract"
         val resolution = "640x360"
         val video = text(R.string.debug_video, codec, resolution)
@@ -1154,22 +1154,27 @@ class MainScreenStateContractTest {
                 videoFps = 30, videoBitrate = 1_500_000, connections = 1))
             state("_mirroringActive", true)
         }
+        val initial = text(R.string.debug_fps_bitrate, 30, "1.5 Mbps")
         await("Mirroring fullscreen did not expose the current debug measurements") {
-            surfaces.get() > 0 && !has(overview) && has(video) && has(clients)
+            val labels = snapshot()?.map { it.text } ?: return@await false
+            surfaces.get() > 0 && previewMounted(scenario) && overview !in labels &&
+                video in labels && clients in labels && initial in labels
         }
         main { state("_debugInfo", DebugInfo(videoCodec = codec, videoRes = resolution,
             videoFps = 24, videoBitrate = 750_000, connections = 2)) }
         val updated = text(R.string.debug_fps_bitrate, 24, "750 Kbps")
+        val newClients = text(R.string.debug_clients, 2)
         await("Fullscreen debug overlay did not observe new receiver statistics") {
-            has(updated) && has(text(R.string.debug_clients, 2)) && !has(clients)
+            val labels = snapshot()?.map { it.text } ?: return@await false
+            previewMounted(scenario) && video in labels && updated in labels && newClients in labels &&
+                initial !in labels && clients !in labels && overview !in labels
         }
         main { model.set(Prefs.DEBUG_ENABLED, false) }
         await("Disabling diagnostics did not remove fullscreen measurements") {
             val nodes = snapshot(requireText = false) ?: return@await false
-            nodes.none { it.text == video || it.text == updated ||
-                it.text == text(R.string.debug_clients, 2) || it.text == overview }
+            val hidden = setOf(video, initial, updated, clients, newClients, overview)
+            previewMounted(scenario) && nodes.none { it.text in hidden || it.description in hidden }
         }
-        assertTrue("Removing diagnostics removed the real video surface", surfaces.get() > 0)
         instrumentation.sendKeyDownUpSync(KeyEvent.KEYCODE_BACK)
         await("Back did not restore the overview after disabling debug") { control(overview, selected = true) }
     }

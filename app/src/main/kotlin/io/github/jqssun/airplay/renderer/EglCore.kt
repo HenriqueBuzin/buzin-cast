@@ -17,13 +17,16 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
         // An explicit EGL_NO_DISPLAY exercises the platform's real
         // EGL_BAD_DISPLAY return at the requested allocation stage without
         // sending a malformed version or dimension into a vendor driver.
+        val display: EGLDisplay? = null,
+        val initializationDisplay: EGLDisplay? = null,
         val contextDisplay: EGLDisplay? = null,
         val pbufferDisplay: EGLDisplay? = null,
+        val bindingDisplay: EGLDisplay? = null,
     )
 
     constructor() : this(Request())
 
-    private val display: EGLDisplay = EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
+    private val display: EGLDisplay = request.display ?: EGL14.eglGetDisplay(EGL14.EGL_DEFAULT_DISPLAY)
     private val config: EGLConfig
     private var context: EGLContext = EGL14.EGL_NO_CONTEXT
     private var pbuffer: EGLSurface = EGL14.EGL_NO_SURFACE
@@ -32,7 +35,7 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
     init {
         try {
             check(display != EGL14.EGL_NO_DISPLAY) { "EGL display: ${EGL14.eglGetError()}" }
-            check(EGL14.eglInitialize(display, IntArray(1), 0, IntArray(1), 0)) {
+            check(EGL14.eglInitialize(request.initializationDisplay ?: display, IntArray(1), 0, IntArray(1), 0)) {
                 "EGL initialization: ${EGL14.eglGetError()}"
             }
             initialized = true
@@ -58,7 +61,9 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
                 intArrayOf(EGL14.EGL_WIDTH, 1, EGL14.EGL_HEIGHT, 1, EGL14.EGL_NONE), 0
             )
             check(pbuffer != EGL14.EGL_NO_SURFACE) { "EGL pbuffer: ${EGL14.eglGetError()}" }
-            check(makeCurrent()) { "EGL make current: ${EGL14.eglGetError()}" }
+            check(bind(request.bindingDisplay ?: display, pbuffer)) {
+                "EGL make current: ${EGL14.eglGetError()}"
+            }
         } catch (failure: Throwable) {
             // The constructor has not returned, so no caller owns the
             // partially initialized resources. Retire them before propagating.
@@ -67,7 +72,10 @@ class EglCore internal constructor(request: Request) : AutoCloseable {
         }
     }
 
-    fun makeCurrent(surface: EGLSurface = pbuffer) = EGL14.eglMakeCurrent(display, surface, surface, context)
+    private fun bind(target: EGLDisplay, surface: EGLSurface) =
+        EGL14.eglMakeCurrent(target, surface, surface, context)
+
+    fun makeCurrent(surface: EGLSurface = pbuffer) = bind(display, surface)
 
     fun windowSurface(surface: Surface): EGLSurface =
         EGL14.eglCreateWindowSurface(display, config, surface, intArrayOf(EGL14.EGL_NONE), 0)

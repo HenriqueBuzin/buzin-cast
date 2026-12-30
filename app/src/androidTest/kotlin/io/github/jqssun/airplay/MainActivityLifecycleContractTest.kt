@@ -657,14 +657,18 @@ class MainActivityLifecycleContractTest {
                         }
                     } catch (failure: AssertionError) {
                         runCatching {
-                            val tasks = shell("dumpsys activity activities").lineSequence()
-                                .filter { it.contains(context.packageName) || it.contains("ResumedActivity") }
-                                .take(60).joinToString("\n")
-                            val bindings = shell("dumpsys activity services ${context.packageName}")
-                                .take(18_000)
                             android.util.Log.e("LifecycleContract",
-                                "Teardown failed in ${contractName.methodName}; lifecycle=${service.lifecycle.currentState}" +
-                                    "\nTasks:\n$tasks\nServices:\n$bindings")
+                                "Teardown failed in ${contractName.methodName}; lifecycle=${service.lifecycle.currentState}")
+                            fun logDump(label: String, dump: String) {
+                                // Keep each record below logcat's per-entry byte limit.
+                                dump.chunked(900).forEachIndexed { index, part ->
+                                    android.util.Log.e("LifecycleContract", "$label[${index + 1}] $part")
+                                }
+                            }
+                            logDump("Services", shell("dumpsys activity services ${context.packageName}").take(18_000))
+                            logDump("Tasks", shell("dumpsys activity activities").lineSequence()
+                                .filter { it.contains(context.packageName) || it.contains("ResumedActivity") }
+                                .take(60).joinToString("\n"))
                         }.onFailure { failure.addSuppressed(it) }
                         throw failure
                     }

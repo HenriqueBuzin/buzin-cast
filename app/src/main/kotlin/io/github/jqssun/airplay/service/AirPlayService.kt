@@ -72,6 +72,8 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.launchIn
+import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.launch
 
 typealias VideoPlaybackInfo = PlaybackInfo
@@ -430,26 +432,24 @@ class AirPlayService : LifecycleService(), RaopCallbackHandler, LogListener {
                 )
             }
         }
-        lifecycleScope.launch {
-            prefs.audioConfigFlow()
-                .debounce(AUDIO_CONFIG_DEBOUNCE_MS)
-                .collect { audioRenderer.updateConfig(it) }
-        }
-        lifecycleScope.launch {
-            prefs.observe { this[Prefs.TV_MARGIN] }.collect { videoRenderer.setMarginPercent(it) }
-        }
-        lifecycleScope.launch {
-            prefs.observe { this[Prefs.SYNC_CLIENT_VOLUME] }.collect {
+        prefs.audioConfigFlow()
+            .debounce(AUDIO_CONFIG_DEBOUNCE_MS)
+            .onEach { audioRenderer.updateConfig(it) }
+            .launchIn(lifecycleScope)
+        prefs.observe { this[Prefs.TV_MARGIN] }
+            .onEach { videoRenderer.setMarginPercent(it) }
+            .launchIn(lifecycleScope)
+        prefs.observe { this[Prefs.SYNC_CLIENT_VOLUME] }
+            .onEach {
                 _syncClientVol = it
                 _clientVolDriveEnd()
                 _applyClientVol()
             }
-        }
-        lifecycleScope.launch {
-            prefs.serverRestartChanges()
-                .debounce(SERVER_RESTART_DEBOUNCE_MS)
-                .collect { _restartServer() }
-        }
+            .launchIn(lifecycleScope)
+        prefs.serverRestartChanges()
+            .debounce(SERVER_RESTART_DEBOUNCE_MS)
+            .onEach { _restartServer() }
+            .launchIn(lifecycleScope)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {

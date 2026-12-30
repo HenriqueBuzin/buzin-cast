@@ -21,6 +21,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.width
 import androidx.compose.material.icons.Icons
@@ -76,6 +77,7 @@ import io.github.jqssun.airplay.ui.gestures.VerticalProgressIndicator
 import io.github.jqssun.airplay.ui.gestures.VideoContentScale
 import io.github.jqssun.airplay.ui.theme.AirPlayTheme
 import io.github.jqssun.airplay.viewmodel.MainViewModel
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -901,7 +903,7 @@ class GestureIndicatorContractTest {
         (MainViewModel::class.java.getDeclaredField("_videoDurationMs").apply { isAccessible = true }.get(model) as MutableStateFlow<Long>).value = 100_000L
         (MainViewModel::class.java.getDeclaredField("_videoPlaybackActive").apply { isAccessible = true }.get(model) as MutableStateFlow<Boolean>).value = true
     }
-    @Test fun doubleTapPaintsOnlyItsDirectionAndDisappearsAfterTimeout() = activity { scenario ->
+    private fun tapState(create: (MainViewModel, CoroutineScope) -> TapGestureState): TapGestureState {
         val name = "gesture-indicator-${System.nanoTime()}"
         val directory = File(context.cacheDir, name).apply { mkdirs() }; files = directory; preferences = name
         val isolated = object : ContextWrapper(context) {
@@ -910,14 +912,62 @@ class GestureIndicatorContractTest {
             override fun getSharedPreferences(key: String, mode: Int) = super.getSharedPreferences(name, mode)
         }
         lateinit var tap: TapGestureState
-        val bounds = AtomicReference<Rect>()
         instrumentation.runOnMainSync {
             val model = MainViewModel(TestApplication(isolated))
             store = ViewModelStore().also { it.put("indicator", model) }
             playbackState(model)
             scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-            tap = TapGestureState(model, requireNotNull(scope))
+            tap = create(model, requireNotNull(scope))
         }
+        return tap
+    }
+
+    @Test fun constrainedDoubleTapIndicatorLeavesDefaultGestureInfoVisibleAfterExpiry() = activity { scenario ->
+        val expire = CompletableDeferred<Unit>()
+        val tap = tapState { model, owner -> TapGestureState(model, owner) { expire.await() } }
+        val host = AtomicReference<Rect>()
+        val indicator = AtomicReference<Rect>()
+        val info = "Zoom 125%"
+        lateinit var seconds: String
+        scenario.onActivity { target ->
+            seconds = target.getString(R.string.gesture_seek_seconds, TapGestureState.SEEK_INCREMENT_MS / 1000)
+            target.setContent {
+                AirPlayTheme {
+                    Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned {
+                        host.set(it.boundsInWindow())
+                    }, contentAlignment = Alignment.Center) {
+                        DoubleTapIndicator(tap, Modifier.fillMaxWidth(.6f).onGloballyPositioned {
+                            indicator.set(it.boundsInWindow())
+                        })
+                        Box(Modifier.align(Alignment.TopCenter)) { GestureInfoText(info) }
+                    }
+                }
+            }
+        }
+        await("Idle surface did not expose only the zoom label") {
+            host.get() != null && texts()?.let { info in it && seconds !in it } == true
+        }
+        assertNull("An inactive seek occupied part of the surface", indicator.get())
+        instrumentation.runOnMainSync {
+            tap.handleDoubleTap(Offset(900f, 100f), IntSize(1000, 1000))
+        }
+        await("The constrained seek and zoom labels were not both visible") {
+            indicator.get() != null && texts()?.let { info in it && seconds in it } == true
+        }
+        val parent = requireNotNull(host.get())
+        val child = requireNotNull(indicator.get())
+        assertEquals(parent.width * .6f, child.width, 1f)
+        assertEquals(parent.height, child.height, 1f)
+        assertEquals(parent.center.x, child.center.x, 1f)
+        expire.complete(Unit)
+        await("Expiring the seek did not leave the independent zoom label intact") {
+            texts()?.let { info in it && seconds !in it } == true
+        }
+    }
+
+    @Test fun doubleTapPaintsOnlyItsDirectionAndDisappearsAfterTimeout() = activity { scenario ->
+        val tap = tapState { model, owner -> TapGestureState(model, owner) }
+        val bounds = AtomicReference<Rect>()
         scenario.onActivity { target -> target.setContent {
             AirPlayTheme {
                 Box(Modifier.fillMaxSize().background(Color.Black).onGloballyPositioned { bounds.set(it.boundsInWindow()) }) {

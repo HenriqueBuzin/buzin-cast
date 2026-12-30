@@ -135,6 +135,17 @@ class DownloadPublicationContractTest {
     private fun temporaryExports(fixture: Fixture): List<File> =
         fixture.root.listFiles().orEmpty().filter { it.name.startsWith("video_download") }
 
+    private fun assertNoPublication(fixture: Fixture) {
+        val store = fixture.store
+        if (store == null) {
+            val files = requireNotNull(File(fixture.root, "downloads").listFiles())
+            assertTrue("Unexpected files in Downloads: ${files.toList()}", files.isEmpty())
+        } else {
+            assertTrue("Unexpected MediaStore insertion", store.inserts.isEmpty())
+            assertFalse("Unexpected MediaStore output", store.output.exists())
+        }
+    }
+
     @After fun cleanup() {
         roots.forEach { it.deleteRecursively() }
         if (runCatching { Class.forName("org.jacoco.agent.rt.RT") }.isSuccess) DebugCoverage.dump(context)
@@ -293,7 +304,7 @@ class DownloadPublicationContractTest {
         instrumentation.waitForIdleSync()
         assertNull(fixture.downloader.progress.value)
         assertEquals("Not a directory", cache.readText())
-        assertTrue(fixture.store?.inserts.orEmpty().isEmpty())
+        assertNoPublication(fixture)
 
         assertTrue(cache.delete())
         assertTrue(cache.mkdir())
@@ -312,7 +323,7 @@ class DownloadPublicationContractTest {
         instrumentation.waitForIdleSync()
         assertNull(fixture.downloader.progress.value)
         assertTrue(cache.listFiles().orEmpty().isEmpty())
-        assertTrue(fixture.store?.inserts.orEmpty().isEmpty())
+        assertNoPublication(fixture)
     }
 
     @Test fun unreadableMediaResetsProgressAndRemovesTheFailedExport() {
@@ -333,7 +344,7 @@ class DownloadPublicationContractTest {
         instrumentation.waitForIdleSync()
         assertNull("Failed export remained active", fixture.downloader.progress.value)
         assertTrue("Failed export left a temporary file", temporaryExports(fixture).isEmpty())
-        assertTrue("Failed export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+        assertNoPublication(fixture)
     }
 
     @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -374,7 +385,7 @@ class DownloadPublicationContractTest {
         }
         assertNull(download.progress.value)
         assertTrue("Retry cancellation left a temporary file", temporaryExports(fixture).isEmpty())
-        assertTrue("A failed or cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+        assertNoPublication(fixture)
     }
 
     @Test fun repeatedStartKeepsTheActiveTransformerAndCancellationCleansItsFile() {
@@ -401,7 +412,7 @@ class DownloadPublicationContractTest {
         assertNull(transformer.get(fixture.downloader))
         assertNull(fixture.downloader.progress.value)
         assertTrue("Cancelled export left its temporary file", temporaryExports(fixture).isEmpty())
-        assertTrue("Cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+        assertNoPublication(fixture)
     }
 
     @Test fun waitingForRemoteMediaKeepsProgressIndeterminateUntilCancellation() {
@@ -427,7 +438,7 @@ class DownloadPublicationContractTest {
                     instrumentation.waitForIdleSync()
                     assertNull(fixture.downloader.progress.value)
                     assertTrue("Cancellation left a temporary file", temporaryExports(fixture).isEmpty())
-                    assertTrue("Cancellation published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+                    assertNoPublication(fixture)
                 }
             } finally {
                 fixture.downloader.cancel()
@@ -468,7 +479,7 @@ class DownloadPublicationContractTest {
                         assertNull("Cancellation did not reset progress", download.progress.value)
                         assertFalse("Cancellation left the original export", export.exists())
                         assertTrue(temporaryExports(fixture).isEmpty())
-                        assertTrue("Cancelled export published a destination", fixture.store?.inserts.orEmpty().isEmpty())
+                        assertNoPublication(fixture)
                     }
                 } finally {
                     download.cancel()
@@ -529,7 +540,7 @@ class DownloadPublicationContractTest {
         assertTrue("Cancellation did not release the asset loader", released.await(10, TimeUnit.SECONDS))
         assertNull(download.progress.value)
         assertTrue("Cancellation left a temporary file", temporaryExports(fixture).isEmpty())
-        assertTrue("Cancellation published an incomplete download", fixture.store?.inserts.orEmpty().isEmpty())
+        assertNoPublication(fixture)
     }
 
     @Test fun cancellingAnotherExportPreservesTheVideoBeingPublished() {

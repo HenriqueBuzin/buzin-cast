@@ -128,7 +128,7 @@ fun DoubleTapIndicator(tapGestureState: TapGestureState, modifier: Modifier = Mo
 }
 
 @Composable
-private fun SeekTriangles(forward: Boolean, modifier: Modifier = Modifier) {
+private fun SeekTriangles(forward: Boolean) {
     val alphas = remember { List(3) { Animatable(0f) } }
     LaunchedEffect(Unit) {
         val spec = tween<Float>(150)
@@ -139,7 +139,7 @@ private fun SeekTriangles(forward: Boolean, modifier: Modifier = Modifier) {
     }
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.rotate(if (forward) 0f else 180f),
+        modifier = Modifier.rotate(if (forward) 0f else 180f),
     ) {
         alphas.forEach { alpha ->
             Icon(

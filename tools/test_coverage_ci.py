@@ -13,7 +13,7 @@ from ci_coverage import (coverage_job_summary, export_runtime, indexed_snapshot,
 from merge_android_coverage import validate_snapshots
 from replay_android_coverage import copy_compiled_snapshot
 from run_android_coverage import coverage_identity, seal_compiled_snapshot, source_identity
-from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS
+from test_emulator import COVERAGE_REQUIRED_RESULTS, LOCAL_NETWORK_CHECKS, NOTIFICATION_CHECK
 
 RUNNER = "INSTRUMENTATION_STATUS_CODE: 1\nINSTRUMENTATION_STATUS_CODE: 0\nOK (1 test)\n"
 
@@ -100,6 +100,8 @@ class CiCoverageTest(unittest.TestCase):
         raw = replay / "raw"
         copy_compiled_snapshot(self.sealed, raw)
         records = [{"test": name, "passed": passing} for name in sorted(COVERAGE_REQUIRED_RESULTS)]
+        if api >= 33:
+            records.append({"test": NOTIFICATION_CHECK, "passed": True})
         if api >= 37:
             records += [{"test": name, "passed": True} for name in LOCAL_NETWORK_CHECKS]
         android = next(record for record in records if record["test"] == "Android socket integration")

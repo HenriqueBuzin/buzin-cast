@@ -41,6 +41,7 @@ class GestureDetectorContractTest {
         val drags = CopyOnWriteArrayList<Pair<Offset, Float>>()
         val zooms = CopyOnWriteArrayList<Float>()
         val ends = AtomicInteger()
+        val pinchConsumption = AtomicReference<List<Boolean>>()
         fun clear() { starts.clear(); drags.clear(); zooms.clear(); ends.set(0) }
     }
 
@@ -59,6 +60,14 @@ class GestureDetectorContractTest {
                     }.pointerInput(consumed) {
                         if (consumed) awaitPointerEventScope {
                             while (true) awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
+                        } else if (mode == Mode.ZOOM) awaitPointerEventScope {
+                            // Observe the production detector's decision after the Main pass.
+                            while (true) {
+                                val changes = awaitPointerEvent(PointerEventPass.Final).changes
+                                if (changes.size == 2 && changes.all { it.pressed }) {
+                                    events.pinchConsumption.set(changes.map { it.isConsumed })
+                                }
+                            }
                         }
                     }.pointerInput(mode) {
                         when (mode) {
@@ -179,6 +188,32 @@ class GestureDetectorContractTest {
         assertTrue("Pinch did not report contraction", events.zooms.any { it < 1f })
         finishTwo(left, right)
         assertEquals(1, events.ends.get())
+    }
+
+    @Test fun anchoredPinchConsumesOnlyTheFingerThatMovedAndReleasesOnce() = fixture(Mode.ZOOM) { events, center ->
+        val left = center + Offset(-40f, 0f)
+        val right = center + Offset(40f, 0f)
+        send(MotionEvent.ACTION_DOWN, left)
+        send(MotionEvent.ACTION_POINTER_DOWN or (1 shl MotionEvent.ACTION_POINTER_INDEX_SHIFT), left, right)
+
+        // Expand from 80 to 200 px around a stationary left finger. A MOVE with
+        // two stationary fingers may be dropped before reaching Compose.
+        val expandedRight = center + Offset(160f, 0f)
+        send(MotionEvent.ACTION_MOVE, left, expandedRight)
+        assertEquals(1, events.zooms.size)
+        assertEquals(2.5f, events.zooms.single(), .01f)
+        assertEquals(listOf(false, true), events.pinchConsumption.get())
+
+        // Switch anchors during the same gesture and contract to 100 px.
+        val contractedLeft = center + Offset(60f, 0f)
+        send(MotionEvent.ACTION_MOVE, contractedLeft, expandedRight)
+        assertEquals(2, events.zooms.size)
+        assertEquals(.5f, events.zooms.last(), .01f)
+        assertEquals(listOf(true, false), events.pinchConsumption.get())
+        assertEquals(0, events.ends.get())
+        finishTwo(contractedLeft, expandedRight)
+        assertEquals(1, events.ends.get())
+        assertEquals(2, events.zooms.size)
     }
 
     @Test fun zoomRejectsOnePointerAndAllowsTwoPointerPanWithoutChangingScale() = fixture(Mode.ZOOM) { events, center ->
